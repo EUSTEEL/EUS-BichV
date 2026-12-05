@@ -1,0 +1,64 @@
+# AGENTS.md — Quy ước kỹ thuật & kiến trúc repo EUS-BichV
+
+## 1. Mục đích dự án
+**EUS-BichV** là Web App CAD độc lập phục vụ xưởng **EUSTEEL Hải Phòng**, thiết kế và xuất phôi cắt CNC (`.DXF` `AC1021`) + bản vẽ đột xưởng (`.PDF` A4 ngang) + mô phỏng 3D thời gian thực cho:
+- **Đợt 1 (đang triển khai):**
+  1. `bich-v-vuong` — Bích V vuông (Quay Trong / Quay Ngoài, Ống Thường / EI-30..120).
+  2. `bich-u-vuong` — Bích U vuông (kế thừa Bích V + gờ bẻ ngoài `G`, Hở 4 góc mặc định / Kín 4 góc tùy chọn).
+  3. `vanh-v-tron` — Vành V tròn đột lỗ mặt phẳng (nguyên vành 1 mảnh hoặc chia 2/3/4 mảnh khớp nối Lego).
+- **Đợt 2 (chừa sẵn slot trong `src/flanges/registry.ts`):**
+  4. `bich-v-tyren-ong` — Bích V tyren ống.
+  5. `bich-v-tyren-cut` — Bích V tyren cút.
+
+## 2. Kiến trúc 3 lớp cắm-rút (Import một chiều nghiêm ngặt)
+```
+src/
+├── core/        # Lõi dùng chung: types, hình học theo độ dày t, chia lỗ, DXF, PDF, UI base
+├── flanges/     # Các phân hệ sản phẩm (chỉ import từ ../core) + registry.ts
+├── batch/       # Quản lý LSX nhiều mục, dán từ Excel/Sheets, xuất gộp (chỉ import từ ../core)
+├── assets/      # Font Unicode tiếng Việt (Roboto-Regular.ttf, Roboto-Bold.ttf) nhúng offline
+└── App.tsx      # Composition root duy nhất kết nối core + flanges/registry + batch
+```
+
+### Luật Import Bắt Buộc
+- `src/core/*` **KHÔNG** được import từ `src/flanges/*` hoặc `src/batch/*`.
+- `src/flanges/<module>/*` **CHỈ** được import từ `src/core/*` và các file nội bộ cùng phân hệ; **KHÔNG** import từ `src/batch/*` hay phân hệ khác.
+- `src/batch/*` **CHỈ** được import từ `src/core/*`; nhận cấu hình/module thông qua props/callback từ `App.tsx`.
+- Luật này được kiểm chứng tự động trong bộ unit test `tests/`.
+
+## 3. Quy chuẩn hình học bất biến (Không tự ý thay đổi)
+1. **KHÔNG trừ chấn (bỏ K-factor / bend deduction):**
+   - Khổ phôi trải phẳng Bích V = đúng `A + B`.
+   - Khổ phôi trải phẳng Bích U = đúng `A + B + G`.
+2. **Công thức kích thước lắp ghép (`L_CAD`, `W_CAD`) từ ống (`L`, `W`):**
+   - `Quay Trong` (Ống thường & EI): `L_CAD = L - 3`, `W_CAD = W - 3`.
+   - `Quay Ngoài + Ống thường`: `L_CAD = L + 5 + 2*B`, `W_CAD = W + 5 + 2*B`.
+   - `Quay Ngoài + EI-30 / EI-45 / EI-60 / EI-120`: `L_CAD = L - 3 + 2*B`, `W_CAD = W - 3 + 2*B`.
+   - `Quay Ngoài + EI-120`: bắt buộc `V40x40` (cảnh báo lỗi đỏ nổi bật nếu khác), tim lỗ mặc định `8 mm` từ mép ngoài (`32 mm` từ lòng trong).
+3. **Bù trừ độ dày tôn `t` khi ghép 4 thanh:**
+   - **V Quay Trong:** 2 thanh phủ bì chữ nhật `L_CAD × (A + B)`; 2 thanh lọt lòng cánh ôm `W_CAD - 2*t`, cánh lỗ `W_CAD - 2*B`, ngàm vuông mỗi đầu rộng `B - t`.
+   - **V Quay Ngoài:** 2 thanh phủ bì dài `L_CAD`, cánh ôm vát chéo `45°` phần thừa ở 2 đầu phía đối diện hàng lỗ (giữ nguyên 4 lỗ góc); 2 thanh lọt lòng chữ nhật dài `W_in = W_CAD - 2*B`.
+   - **Bích U:** mặc định Hở 4 góc ngoài (gờ `G` trên 2 thanh phủ bì khấu bỏ mỗi đầu đúng `B`); tùy chọn Kín 4 góc ngoài (gờ `G` phủ kín vuông góc với khe thoát độ dày `t`).
+4. **Chia lỗ & xử lý số lẻ 1 mm (PA 1):**
+   - **3D & `.DXF`:** luôn đối xứng tâm tuyệt đối (VD `72.5 - 72.5 mm`).
+   - **`.PDF`:** mặc định bật "Làm tròn số nguyên đối xứng" (`72.5 → 72 - 72`, giữ nguyên tổng); có công tắc tắt hiện số thực `.5`.
+   - Tách riêng cấu hình 4 lỗ góc và lỗ thân; hỗ trợ lỗ Tròn & Oval; hỗ trợ liên kết `Hàn` / `Tán đinh` (D6 mặc định, bước `<= 100 mm`, né vùng vát/ngàm).
+5. **Vành V tròn & Khớp Lego:**
+   - Chỉ vẽ vành phẳng; chia `1 / 2 / 3 / 4` mảnh.
+   - Mộng Lego mặc định `rộng = W_rim / 3`, `sâu = W_rim / 3`, khe hở cắt laser mặc định `0.2 mm`.
+   - Thuật toán tự xoay góc mối nối né lỗ bulong và ưu tiên các mảnh giống hệt nhau (`× N`).
+6. **Xuất `.DXF` (`AC1021`):**
+   - Dùng `@tarikjabiri/dxf`, `$INSUNITS = 4` (mm), tỷ lệ 1:1, trục Y hướng lên.
+   - Đúng 2 layer: `CUT` (chỉ `LWPOLYLINE` khép kín biên phôi + mọi lỗ dùng `LWPOLYLINE` `bulge = 1`, không đường chấn/text) và `DIM` (chỉ `DIMENSION` gốc AutoCAD, không vẽ Dim giả bằng `LINE + TEXT`).
+7. **Quy chuẩn mép miệng ống 3D (`EUSTEEL DUCT3D`):**
+   - `Bích V ngoài + Ống thường (V30/V40/V50)` bẻ lật mép `+8 mm`.
+   - `Bích V ngoài + EI / V80x30`, `Bích V trong`, `Bích U`: để thẳng `+0 mm`.
+
+## 4. Lệnh kiểm thử & quy trình Preview / Phát hành
+```bash
+npm test             # Chạy toàn bộ unit test Vitest
+npm run build        # Kiểm tra TypeScript + đóng gói production
+npm run build:preview # Build với --base=/EUS-BichV/preview/
+```
+- **Preview:** Đẩy kết quả `dist/` từ `build:preview` **chỉ vào thư mục `preview/` trên nhánh `gh-pages`** → xem tại `https://eusteel.github.io/EUS-BichV/preview/`.
+- **KHÔNG push lên `main` và KHÔNG ghi đè trang chính** trước khi người phụ trách duyệt bản preview.

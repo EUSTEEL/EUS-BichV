@@ -1,0 +1,18 @@
+import React from 'react';
+import { RectFlange3DMesh } from '../../core/components/RectFlange3DMesh';
+import type { BichUParams, FlangeScene3DProps } from '../../core/types';
+
+export const BichUScene3D: React.FC<FlangeScene3DProps<BichUParams>> = ({
+  params,
+  showDuct,
+  explode,
+}) => {
+  return (
+    <RectFlange3DMesh
+      flangeType="bich-u-vuong"
+      params={params}
+      showDuct={showDuct}
+      explode={explode}
+    />
+  );
+};

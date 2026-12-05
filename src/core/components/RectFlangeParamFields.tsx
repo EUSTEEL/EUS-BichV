@@ -1,0 +1,467 @@
+import React from 'react';
+import { ArrowLeftRight, RotateCcw } from 'lucide-react';
+import { HoleSpecEditor } from './HoleSpecEditor';
+import { NumberInput } from './NumberInput';
+import { ThicknessPicker } from './ThicknessPicker';
+import { ValidationBanner } from './ValidationBanner';
+import {
+  DUCT_TYPE_LABELS,
+  getDefaultAssemblyOffset,
+  getDefaultHoleEdgeOffset,
+  WING_PRESETS,
+} from '../thicknessGeometry';
+import type { BichUParams, BichVParams, ComputedFlangeResult, DuctType } from '../types';
+
+interface RectFlangeParamFieldsProps<T extends BichVParams> {
+  isUFlange: boolean;
+  params: T;
+  computed: ComputedFlangeResult;
+  onChange: (next: T) => void;
+}
+
+const DUCT_OPTIONS: DuctType[] = ['normal', 'EI-30', 'EI-45', 'EI-60', 'EI-120'];
+
+export function RectFlangeParamFields<T extends BichVParams>({
+  isUFlange,
+  params,
+  computed,
+  onChange,
+}: RectFlangeParamFieldsProps<T>): React.ReactElement {
+  const defaultOffset = getDefaultAssemblyOffset(params.ductType, params.orientation);
+  const defaultHoleEdge = getDefaultHoleEdgeOffset(
+    params.wingB,
+    params.ductType,
+    params.orientation,
+  );
+
+  const uParams = params as unknown as BichUParams;
+
+  return (
+    <div className="space-y-3.5">
+      {/* Cảnh báo & lỗi kỹ thuật */}
+      <ValidationBanner messages={computed.messages} />
+
+      {/* 1. Kích thước ống & Loại hệ ống */}
+      <section className="rounded-xl border border-slate-200 bg-white p-3 shadow-2xs">
+        <h3 className="mb-2.5 text-xs font-bold uppercase tracking-wider text-slate-500">
+          1. Kích thước ống & Chiều quay
+        </h3>
+
+        <div className="grid grid-cols-2 gap-2">
+          <NumberInput
+            label="Chiều dài ống (L)"
+            value={params.L}
+            min={80}
+            max={6000}
+            suffix="mm"
+            onChange={(v) => v !== null && onChange({ ...params, L: Math.max(50, v) })}
+          />
+          <NumberInput
+            label="Chiều rộng ống (W)"
+            value={params.W}
+            min={80}
+            max={6000}
+            suffix="mm"
+            onChange={(v) => v !== null && onChange({ ...params, W: Math.max(50, v) })}
+          />
+        </div>
+
+        {/* Chiều quay */}
+        <div className="mt-2.5 grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            onClick={() => onChange({ ...params, orientation: 'inward' })}
+            className={`rounded-lg border px-2.5 py-2 text-xs font-bold transition-all ${
+              params.orientation === 'inward'
+                ? 'border-sky-700 bg-sky-700 text-white shadow-xs'
+                : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+            }`}
+          >
+            Quay Trong
+          </button>
+          <button
+            type="button"
+            onClick={() => onChange({ ...params, orientation: 'outward' })}
+            className={`rounded-lg border px-2.5 py-2 text-xs font-bold transition-all ${
+              params.orientation === 'outward'
+                ? 'border-sky-700 bg-sky-700 text-white shadow-xs'
+                : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+            }`}
+          >
+            Quay Ngoài
+          </button>
+        </div>
+
+        {/* Loại ống Thường / EI */}
+        <div className="mt-2.5">
+          <span className="mb-1 block text-[11px] font-medium text-slate-600">
+            Phân loại ống (Thường / Chống cháy EI)
+          </span>
+          <div className="grid grid-cols-5 gap-1">
+            {DUCT_OPTIONS.map((dt) => {
+              const active = params.ductType === dt;
+              const isEi120 = dt === 'EI-120';
+              return (
+                <button
+                  key={dt}
+                  type="button"
+                  onClick={() => {
+                    // Khi chọn EI-120 Quay ngoài: giữ quy cách hiện tại để nếu khác V40x40 hiện cảnh báo lỗi rõ ràng,
+                    // đồng thời reset tim lỗ tự động (null) để mặc định 8 mm!
+                    onChange({ ...params, ductType: dt, holeEdgeOffset: null });
+                  }}
+                  className={`rounded-md border px-1 py-1.5 text-[11px] font-semibold transition-all ${
+                    active
+                      ? isEi120
+                        ? 'border-amber-600 bg-amber-600 text-white'
+                        : 'border-sky-700 bg-sky-700 text-white'
+                      : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  {dt === 'normal' ? 'Thường' : DUCT_TYPE_LABELS[dt]}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Bù trừ thủ công & Đảo chiều thanh phủ bì */}
+        <div className="mt-2.5 grid grid-cols-2 gap-2">
+          <div>
+            <NumberInput
+              label="Hệ số bù trừ"
+              value={params.customOffset}
+              placeholder={`Mặc định ${defaultOffset >= 0 ? `+${defaultOffset}` : defaultOffset}`}
+              suffix="mm"
+              allowEmpty
+              step={1}
+              onChange={(v) => onChange({ ...params, customOffset: v })}
+            />
+            {params.customOffset !== null && (
+              <button
+                type="button"
+                onClick={() => onChange({ ...params, customOffset: null })}
+                className="mt-1 inline-flex items-center gap-1 text-[10px] font-medium text-sky-700 hover:underline"
+              >
+                <RotateCcw className="h-2.5 w-2.5" /> Về mặc định ({defaultOffset >= 0 ? `+${defaultOffset}` : defaultOffset})
+              </button>
+            )}
+          </div>
+          <div>
+            <NumberInput
+              label="Tim lỗ từ mép ngoài"
+              value={params.holeEdgeOffset}
+              placeholder={`Mặc định ${defaultHoleEdge}`}
+              suffix="mm"
+              allowEmpty
+              min={4}
+              max={Math.max(10, params.wingB - 3)}
+              step={0.5}
+              onChange={(v) => onChange({ ...params, holeEdgeOffset: v })}
+            />
+            {params.holeEdgeOffset !== null && (
+              <button
+                type="button"
+                onClick={() => onChange({ ...params, holeEdgeOffset: null })}
+                className="mt-1 inline-flex items-center gap-1 text-[10px] font-medium text-sky-700 hover:underline"
+              >
+                <RotateCcw className="h-2.5 w-2.5" /> Về mặc định ({defaultHoleEdge} mm)
+              </button>
+            )}
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => onChange({ ...params, swapOuterBars: !params.swapOuterBars })}
+          className="mt-2.5 flex w-full items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
+        >
+          <span className="inline-flex items-center gap-1.5">
+            <ArrowLeftRight className="h-3.5 w-3.5 text-sky-700" />
+            Ghép 4 thanh:
+          </span>
+          <strong className="text-sky-800">
+            {params.swapOuterBars ? '2 Ngắn phủ bì – 2 Dài lọt lòng' : '2 Dài phủ bì – 2 Ngắn lọt lòng'}
+          </strong>
+        </button>
+      </section>
+
+      {/* 2. Quy cách cánh V / U & Độ dày tôn */}
+      <section className="rounded-xl border border-slate-200 bg-white p-3 shadow-2xs space-y-2.5">
+        <div className="flex items-center justify-between">
+          <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+            2. Quy cách {isUFlange ? 'cánh U (A×B×G)' : 'cánh V (A×B)'} & Tôn
+          </h3>
+          <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
+            Không trừ chấn
+          </span>
+        </div>
+
+        <div className="grid grid-cols-4 gap-1">
+          {WING_PRESETS.map((p) => {
+            const active = params.wingA === p.wingA && params.wingB === p.wingB;
+            return (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() =>
+                  onChange({
+                    ...params,
+                    wingA: p.wingA,
+                    wingB: p.wingB,
+                    holeEdgeOffset: null,
+                  })
+                }
+                className={`rounded-md border px-1.5 py-1.5 text-xs font-semibold tabular-nums transition-all ${
+                  active
+                    ? 'border-sky-700 bg-sky-700 text-white shadow-xs'
+                    : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                {isUFlange ? p.label.replace('V', 'U') : p.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className={`grid gap-2 ${isUFlange ? 'grid-cols-3' : 'grid-cols-2'}`}>
+          <NumberInput
+            label="Cánh ôm (A)"
+            value={params.wingA}
+            min={15}
+            max={150}
+            suffix="mm"
+            onChange={(v) => v !== null && onChange({ ...params, wingA: Math.max(10, v) })}
+          />
+          <NumberInput
+            label="Cánh lỗ (B)"
+            value={params.wingB}
+            min={15}
+            max={120}
+            suffix="mm"
+            onChange={(v) =>
+              v !== null && onChange({ ...params, wingB: Math.max(10, v), holeEdgeOffset: null })
+            }
+          />
+          {isUFlange && (
+            <NumberInput
+              label="Gờ ngoài (G)"
+              value={uParams.lipG}
+              min={5}
+              max={60}
+              suffix="mm"
+              onChange={(v) =>
+                v !== null && onChange({ ...params, lipG: Math.max(0, v) } as T)
+              }
+            />
+          )}
+        </div>
+
+        {isUFlange && (
+          <div className="rounded-lg border border-slate-200 bg-slate-50 p-2">
+            <span className="mb-1.5 block text-[11px] font-semibold text-slate-700">
+              Kiểu 4 góc ngoài gờ bẻ G
+            </span>
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={() => onChange({ ...params, closedCorners: false } as T)}
+                className={`rounded-md border px-2 py-1.5 text-xs font-semibold transition-all ${
+                  !uParams.closedCorners
+                    ? 'border-sky-700 bg-sky-700 text-white'
+                    : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                Hở 4 góc (Mặc định)
+              </button>
+              <button
+                type="button"
+                onClick={() => onChange({ ...params, closedCorners: true } as T)}
+                className={`rounded-md border px-2 py-1.5 text-xs font-semibold transition-all ${
+                  uParams.closedCorners
+                    ? 'border-sky-700 bg-sky-700 text-white'
+                    : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                Kín 4 góc ngoài
+              </button>
+            </div>
+          </div>
+        )}
+
+        <ThicknessPicker
+          value={params.thickness}
+          onChange={(thickness) => onChange({ ...params, thickness })}
+        />
+      </section>
+
+      {/* 3. Chia lỗ bulong, Lỗ góc & Đinh tán */}
+      <section className="rounded-xl border border-slate-200 bg-white p-3 shadow-2xs space-y-2.5">
+        <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+          3. Lỗ bulong, Lỗ góc & Liên kết đuôi
+        </h3>
+
+        {/* Chế độ chia lỗ */}
+        <div className="grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            onClick={() =>
+              onChange({ ...params, holes: { ...params.holes, mode: 'standard' } })
+            }
+            className={`rounded-lg border px-2 py-1.5 text-xs font-semibold transition-all ${
+              params.holes.mode === 'standard'
+                ? 'border-sky-700 bg-sky-700 text-white'
+                : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+            }`}
+          >
+            V Tiêu chuẩn (&lt;150)
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              onChange({ ...params, holes: { ...params.holes, mode: 'custom' } })
+            }
+            className={`rounded-lg border px-2 py-1.5 text-xs font-semibold transition-all ${
+              params.holes.mode === 'custom'
+                ? 'border-sky-700 bg-sky-700 text-white'
+                : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+            }`}
+          >
+            V Theo yêu cầu
+          </button>
+        </div>
+
+        {params.holes.mode === 'custom' && (
+          <div className="grid grid-cols-3 gap-1.5 rounded-lg border border-sky-200 bg-sky-50/60 p-2">
+            <NumberInput
+              label="Bước lỗ"
+              value={params.holes.customStep}
+              min={20}
+              max={400}
+              suffix="mm"
+              onChange={(v) =>
+                v !== null &&
+                onChange({ ...params, holes: { ...params.holes, customStep: Math.max(15, v) } })
+              }
+            />
+            <NumberInput
+              label="Mép Min"
+              value={params.holes.edgeMin}
+              min={10}
+              max={300}
+              suffix="mm"
+              onChange={(v) =>
+                v !== null &&
+                onChange({ ...params, holes: { ...params.holes, edgeMin: Math.max(5, v) } })
+              }
+            />
+            <NumberInput
+              label="Mép Max"
+              value={params.holes.edgeMax}
+              min={20}
+              max={400}
+              suffix="mm"
+              onChange={(v) =>
+                v !== null &&
+                onChange({ ...params, holes: { ...params.holes, edgeMax: Math.max(10, v) } })
+              }
+            />
+          </div>
+        )}
+
+        {/* Bỏ 4 lỗ góc */}
+        <label className="flex cursor-pointer items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs">
+          <span className="font-medium text-slate-700">Bỏ 4 lỗ góc</span>
+          <input
+            type="checkbox"
+            checked={params.holes.skipCornerHoles}
+            onChange={(e) =>
+              onChange({
+                ...params,
+                holes: { ...params.holes, skipCornerHoles: e.target.checked },
+              })
+            }
+            className="h-4 w-4 accent-sky-700"
+          />
+        </label>
+
+        {/* Độc lập 4 lỗ góc & Lỗ thân */}
+        <HoleSpecEditor
+          title="4 Lỗ góc (độc lập)"
+          mode="rect"
+          value={params.holes.cornerHole}
+          disabled={params.holes.skipCornerHoles}
+          onChange={(cornerHole) =>
+            onChange({ ...params, holes: { ...params.holes, cornerHole } })
+          }
+        />
+        <HoleSpecEditor
+          title="Các lỗ thân (độc lập)"
+          mode="rect"
+          value={params.holes.bodyHole}
+          onChange={(bodyHole) => onChange({ ...params, holes: { ...params.holes, bodyHole } })}
+        />
+
+        {/* Liên kết đuôi bích: Hàn / Tán đinh */}
+        <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-2.5">
+          <div className="mb-2 flex items-center justify-between">
+            <span className="text-xs font-semibold text-slate-800">Liên kết cánh ôm</span>
+            <div className="inline-flex rounded-md border border-slate-300 bg-white p-0.5 text-[11px]">
+              <button
+                type="button"
+                onClick={() => onChange({ ...params, rivet: { ...params.rivet, mode: 'weld' } })}
+                className={`rounded px-2.5 py-0.5 font-semibold transition-colors ${
+                  params.rivet.mode === 'weld'
+                    ? 'bg-sky-700 text-white'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Hàn
+              </button>
+              <button
+                type="button"
+                onClick={() => onChange({ ...params, rivet: { ...params.rivet, mode: 'rivet' } })}
+                className={`rounded px-2.5 py-0.5 font-semibold transition-colors ${
+                  params.rivet.mode === 'rivet'
+                    ? 'bg-sky-700 text-white'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Tán đinh
+              </button>
+            </div>
+          </div>
+
+          {params.rivet.mode === 'rivet' && (
+            <div className="grid grid-cols-2 gap-2">
+              <NumberInput
+                label="Đường kính lỗ tán"
+                value={params.rivet.diameter}
+                min={3}
+                max={16}
+                step={0.5}
+                suffix="mm"
+                onChange={(v) =>
+                  v !== null &&
+                  onChange({ ...params, rivet: { ...params.rivet, diameter: Math.max(2, v) } })
+                }
+              />
+              <NumberInput
+                label="Bước tối đa"
+                value={params.rivet.maxStep}
+                min={40}
+                max={150}
+                step={5}
+                suffix="mm"
+                onChange={(v) =>
+                  v !== null &&
+                  onChange({ ...params, rivet: { ...params.rivet, maxStep: Math.max(30, v) } })
+                }
+              />
+            </div>
+          )}
+        </div>
+      </section>
+    </div>
+  );
+}
