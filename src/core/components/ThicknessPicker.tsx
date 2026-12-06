@@ -1,5 +1,6 @@
 import React from 'react';
 import { THICKNESS_PRESETS } from '../thicknessGeometry';
+import { NumericDraftInput } from './NumericDraftInput';
 
 interface ThicknessPickerProps {
   value: number;
@@ -11,7 +12,7 @@ export const ThicknessPicker: React.FC<ThicknessPickerProps> = ({ value, onChang
     <div>
       <div className="mb-1 flex items-center justify-between">
         <span className="text-[11px] font-medium text-slate-600">Độ dày tôn (t)</span>
-        <span className="text-[10px] text-slate-400">Chuẩn 1.5 – 5 mm</span>
+        <span className="text-[10px] text-slate-400">1.5 – 5 mm</span>
       </div>
       <div className="flex items-center gap-1.5">
         <div className="grid flex-1 grid-cols-5 gap-1">
@@ -34,17 +35,14 @@ export const ThicknessPicker: React.FC<ThicknessPickerProps> = ({ value, onChang
           })}
         </div>
         <div className="relative w-20">
-          <input
-            type="number"
+          <NumericDraftInput
+            value={value}
             min={0.5}
             max={12}
-            step={0.1}
-            value={value}
-            onChange={(e) => {
-              const v = Number(e.target.value);
-              if (Number.isFinite(v) && v > 0) onChange(v);
+            onCommit={(v) => {
+              if (v !== null && v > 0) onChange(v);
             }}
-            aria-label="Độ dày tôn tự do (mm)"
+            ariaLabel="Độ dày tôn tự do (mm)"
             className="w-full rounded-md border border-slate-300 bg-white py-1.5 pl-2 pr-7 text-xs font-semibold text-slate-900 tabular-nums focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20"
           />
           <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10px] text-slate-400">

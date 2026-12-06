@@ -6,6 +6,7 @@ export const BichVScene3D: React.FC<FlangeScene3DProps<BichVParams>> = ({
   params,
   showDuct,
   explode,
+  onQuickInteract,
 }) => {
   return (
     <RectFlange3DMesh
@@ -13,6 +14,7 @@ export const BichVScene3D: React.FC<FlangeScene3DProps<BichVParams>> = ({
       params={params}
       showDuct={showDuct}
       explode={explode}
+      onQuickInteract={onQuickInteract}
     />
   );
 };

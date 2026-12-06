@@ -32,16 +32,24 @@ export const DEFAULT_OVAL_HOLE: HoleSpec = {
   circularOvalOrientation: 'tangential',
 };
 
+/** Mặc định khi tạo mới: Bật lỗ đột, đổi đồng loạt, lỗ Oval 10×14 */
 export function createDefaultRectBoltConfig(): RectBoltHoleConfig {
   return {
+    enabled: true,
+    independentCornerHoles: false,
     mode: 'standard',
     customStep: 100,
     edgeMin: 50,
     edgeMax: 120,
     skipCornerHoles: false,
-    cornerHole: { ...DEFAULT_ROUND_HOLE },
-    bodyHole: { ...DEFAULT_ROUND_HOLE },
+    cornerHole: { ...DEFAULT_OVAL_HOLE },
+    bodyHole: { ...DEFAULT_OVAL_HOLE },
   };
+}
+
+/** Lấy quy cách lỗ góc hiệu lực (khi chưa tách riêng thì đồng bộ tuyệt đối với bodyHole) */
+export function getEffectiveCornerHoleSpec(config: RectBoltHoleConfig): HoleSpec {
+  return config.independentCornerHoles ? config.cornerHole : config.bodyHole;
 }
 
 /** Mô tả ngắn quy cách lỗ cho bản vẽ PDF / UI */
@@ -59,7 +67,7 @@ export function formatCleanNumber(val: number, maxDecimals = 2): string {
 }
 
 /**
- * PA 1 — Định dạng kích thước bước lỗ trên bản vẽ PDF:
+ * Định dạng kích thước bước lỗ trên bản vẽ PDF:
  * - Khi roundSymmetricInteger = true (mặc định):
  *   + Nếu đúng số lẻ .5 (VD: 72.5) -> làm tròn xuống đối xứng (72 - 72), giữ nguyên tổng.
  *   + Các số thực khác (VD: 136.71, 114.25) -> làm tròn số nguyên gần nhất (137, 114).
@@ -77,37 +85,16 @@ export function formatPdfStepDim(value: number, roundSymmetricInteger: boolean):
 }
 
 export interface EdgeHoleDistribution {
-  /** Tọa độ tuyệt đối của các lỗ góc (trên thanh phủ bì, 0 hoặc 2 phần tử) */
   cornerPositions: number[];
-  /** Tọa độ tuyệt đối của các lỗ thân (nằm trong khoảng giữa 2 đầu) */
   bodyPositions: number[];
-  /** Tất cả tọa độ lỗ theo thứ tự tăng dần */
   allPositions: number[];
-  /** Khoảng cách liên tiếp giữa các lỗ trong allPositions (mm thực chính xác) */
   steps: number[];
-  /** Khoảng cách từ mép lọt lòng tới lỗ thân đầu tiên (chế độ Custom) */
   edgeFromInner: number | null;
-  /** Khoảng cách từ tim lỗ góc tới lỗ thân đầu tiên (mm thực chính xác) */
   firstStepFromCorner: number | null;
-  /** Bước lỗ thân thực tế (mm) */
   nominalStep: number;
   warnings: ValidationMessage[];
 }
 
-/**
- * Tính phân bố lỗ trên 1 cạnh có kích thước phủ bì K_CAD và cánh đột lỗ B.
- * - Chế độ Standard (< 150 mm):
- *   span = K_CAD - 2*d_lo
- *   N = Math.max(1, Math.ceil(span / 150))
- *   bước = span / N, các lỗ góc ở d_lo và K_CAD - d_lo, lỗ thân ở i = 1..N-1.
- * - Chế độ Custom:
- *   K_in = K_CAD - 2*B
- *   Nếu K_in < 2*edgeMin => 0 lỗ thân.
- *   Ngược lại n = Math.floor((K_in - 2*edgeMin) / step),
- *   edgeFromInner = (K_in - n * step) / 2,
- *   x_i = B + edgeFromInner + i * step (i = 0..n).
- * Luôn giữ đối xứng tâm tuyệt đối (PA 1) cho 3D và DXF.
- */
 export function computeEdgeHoleDistribution(params: {
   K_CAD: number;
   wingB: number;
@@ -116,6 +103,20 @@ export function computeEdgeHoleDistribution(params: {
   axisLabel: string;
 }): EdgeHoleDistribution {
   const { K_CAD, wingB, holeEdgeOffset: d_lo, config, axisLabel } = params;
+
+  if (!config.enabled) {
+    return {
+      cornerPositions: [],
+      bodyPositions: [],
+      allPositions: [],
+      steps: [],
+      edgeFromInner: null,
+      firstStepFromCorner: null,
+      nominalStep: 0,
+      warnings: [],
+    };
+  }
+
   const warnings: ValidationMessage[] = [];
 
   const cornerPositions: number[] = config.skipCornerHoles
@@ -131,8 +132,6 @@ export function computeEdgeHoleDistribution(params: {
   if (config.mode === 'standard') {
     const span = K_CAD - 2 * d_lo;
     if (span > 0) {
-      // Đảm bảo bước lỗ < 150 mm (nếu span chia hết cho 150 như 300 thì bước = 150 -> tăng thêm 1 hoặc ceil(span / 149.999)?)
-      // Theo công thức đặc tả chính xác: N = Math.max(1, Math.ceil(span / 150))
       const N = Math.max(1, Math.ceil(span / 150));
       const step = span / N;
       nominalStep = step;
@@ -159,7 +158,7 @@ export function computeEdgeHoleDistribution(params: {
         warnings.push({
           severity: 'warning',
           code: `CUSTOM_EDGE_EXCEEDS_MAX_${axisLabel}`,
-          message: `Cạnh ${axisLabel} (${K_CAD} mm): khoảng cách lỗ mép tính ra = ${formatCleanNumber(edgeFromInner, 1)} mm vượt quá KC mép Max (${edgeMax} mm).`,
+          message: `Cạnh ${axisLabel} (${K_CAD} mm): khoảng cách lỗ mép = ${formatCleanNumber(edgeFromInner, 1)} mm vượt quá KC mép Max (${edgeMax} mm).`,
         });
       }
     } else {
@@ -198,8 +197,8 @@ export function computeEdgeHoleDistribution(params: {
 
 /**
  * Tính tọa độ hàng lỗ đinh tán dọc chính giữa bề rộng cánh ôm A:
- * - Tự động né vùng vát 45° / vùng ngàm vuông ở hai đầu (`safeStart` .. `safeEnd`)
- * - Bước lỗ <= maxStep (mặc định 100 mm), chia đều bằng nhau, đối xứng tâm.
+ * - Tự động né vùng vát / ngàm / khấu 2 đầu (`safeStart` .. `safeEnd`)
+ * - Bước lỗ <= maxStep (mặc định 100 mm), chia đều đối xứng tâm.
  */
 export function computeRivetPositions(params: {
   safeStart: number;

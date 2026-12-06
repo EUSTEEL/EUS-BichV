@@ -1,5 +1,5 @@
 import React from 'react';
-import { ArrowLeftRight, RotateCcw } from 'lucide-react';
+import { ArrowLeftRight, CircleDot, CircleOff, RotateCcw } from 'lucide-react';
 import { HoleSpecEditor } from './HoleSpecEditor';
 import { NumberInput } from './NumberInput';
 import { ThicknessPicker } from './ThicknessPicker';
@@ -8,6 +8,7 @@ import {
   DUCT_TYPE_LABELS,
   getDefaultAssemblyOffset,
   getDefaultHoleEdgeOffset,
+  isV80x30Spec,
   WING_PRESETS,
 } from '../thicknessGeometry';
 import type { BichUParams, BichVParams, ComputedFlangeResult, DuctType } from '../types';
@@ -27,8 +28,20 @@ export function RectFlangeParamFields<T extends BichVParams>({
   computed,
   onChange,
 }: RectFlangeParamFieldsProps<T>): React.ReactElement {
-  const defaultOffset = getDefaultAssemblyOffset(params.ductType, params.orientation);
+  const flangeType = isUFlange ? 'bich-u-vuong' : 'bich-v-vuong';
+  const isV80x30 = !isUFlange && isV80x30Spec(params.wingA, params.wingB);
+  const hideDuctTypeSelector = isUFlange || isV80x30;
+
+  const defaultOffset = getDefaultAssemblyOffset(
+    flangeType,
+    params.ductType,
+    params.orientation,
+    params.wingA,
+    params.wingB,
+  );
   const defaultHoleEdge = getDefaultHoleEdgeOffset(
+    flangeType,
+    params.wingA,
     params.wingB,
     params.ductType,
     params.orientation,
@@ -38,10 +51,9 @@ export function RectFlangeParamFields<T extends BichVParams>({
 
   return (
     <div className="space-y-3.5">
-      {/* Cảnh báo & lỗi kỹ thuật */}
       <ValidationBanner messages={computed.messages} />
 
-      {/* 1. Kích thước ống & Loại hệ ống */}
+      {/* 1. Kích thước ống & Chiều quay */}
       <section className="rounded-xl border border-slate-200 bg-white p-3 shadow-2xs">
         <h3 className="mb-2.5 text-xs font-bold uppercase tracking-wider text-slate-500">
           1. Kích thước ống & Chiều quay
@@ -49,36 +61,25 @@ export function RectFlangeParamFields<T extends BichVParams>({
 
         <div className="grid grid-cols-2 gap-2">
           <NumberInput
-            label="Chiều dài ống (L)"
+            label="Chiều dài (L)"
             value={params.L}
-            min={80}
+            min={50}
             max={6000}
             suffix="mm"
             onChange={(v) => v !== null && onChange({ ...params, L: Math.max(50, v) })}
           />
           <NumberInput
-            label="Chiều rộng ống (W)"
+            label="Chiều rộng (W)"
             value={params.W}
-            min={80}
+            min={50}
             max={6000}
             suffix="mm"
             onChange={(v) => v !== null && onChange({ ...params, W: Math.max(50, v) })}
           />
         </div>
 
-        {/* Chiều quay */}
+        {/* Chiều quay: luôn đặt Quay Ngoài bên trái, Quay Trong bên phải */}
         <div className="mt-2.5 grid grid-cols-2 gap-1.5">
-          <button
-            type="button"
-            onClick={() => onChange({ ...params, orientation: 'inward' })}
-            className={`rounded-lg border px-2.5 py-2 text-xs font-bold transition-all ${
-              params.orientation === 'inward'
-                ? 'border-sky-700 bg-sky-700 text-white shadow-xs'
-                : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
-            }`}
-          >
-            Quay Trong
-          </button>
           <button
             type="button"
             onClick={() => onChange({ ...params, orientation: 'outward' })}
@@ -90,51 +91,59 @@ export function RectFlangeParamFields<T extends BichVParams>({
           >
             Quay Ngoài
           </button>
+          <button
+            type="button"
+            onClick={() => onChange({ ...params, orientation: 'inward' })}
+            className={`rounded-lg border px-2.5 py-2 text-xs font-bold transition-all ${
+              params.orientation === 'inward'
+                ? 'border-sky-700 bg-sky-700 text-white shadow-xs'
+                : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+            }`}
+          >
+            Quay Trong
+          </button>
         </div>
 
-        {/* Loại ống Thường / EI */}
-        <div className="mt-2.5">
-          <span className="mb-1 block text-[11px] font-medium text-slate-600">
-            Phân loại ống (Thường / Chống cháy EI)
-          </span>
-          <div className="grid grid-cols-5 gap-1">
-            {DUCT_OPTIONS.map((dt) => {
-              const active = params.ductType === dt;
-              const isEi120 = dt === 'EI-120';
-              return (
-                <button
-                  key={dt}
-                  type="button"
-                  onClick={() => {
-                    // Khi chọn EI-120 Quay ngoài: giữ quy cách hiện tại để nếu khác V40x40 hiện cảnh báo lỗi rõ ràng,
-                    // đồng thời reset tim lỗ tự động (null) để mặc định 8 mm!
-                    onChange({ ...params, ductType: dt, holeEdgeOffset: null });
-                  }}
-                  className={`rounded-md border px-1 py-1.5 text-[11px] font-semibold transition-all ${
-                    active
-                      ? isEi120
-                        ? 'border-amber-600 bg-amber-600 text-white'
-                        : 'border-sky-700 bg-sky-700 text-white'
-                      : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
-                  }`}
-                >
-                  {dt === 'normal' ? 'Thường' : DUCT_TYPE_LABELS[dt]}
-                </button>
-              );
-            })}
+        {/* Phân loại ống: Ẩn trên Bích U và khi chọn V80×30 (cánh ôm luôn nhét trong lòng ống) */}
+        {!hideDuctTypeSelector && (
+          <div className="mt-2.5">
+            <span className="mb-1 block text-[11px] font-medium text-slate-600">
+              Phân loại ống
+            </span>
+            <div className="grid grid-cols-5 gap-1">
+              {DUCT_OPTIONS.map((dt) => {
+                const active = params.ductType === dt;
+                const isEi120 = dt === 'EI-120';
+                return (
+                  <button
+                    key={dt}
+                    type="button"
+                    onClick={() => onChange({ ...params, ductType: dt, holeEdgeOffset: null })}
+                    className={`rounded-md border px-1 py-1.5 text-[11px] font-semibold transition-all ${
+                      active
+                        ? isEi120
+                          ? 'border-amber-600 bg-amber-600 text-white'
+                          : 'border-sky-700 bg-sky-700 text-white'
+                        : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    {dt === 'normal' ? 'Thường' : DUCT_TYPE_LABELS[dt]}
+                  </button>
+                );
+              })}
+            </div>
           </div>
-        </div>
+        )}
 
-        {/* Bù trừ thủ công & Đảo chiều thanh phủ bì */}
+        {/* Bù trừ thủ công & Tim lỗ */}
         <div className="mt-2.5 grid grid-cols-2 gap-2">
           <div>
             <NumberInput
-              label="Hệ số bù trừ"
+              label="Bù trừ lắp ghép"
               value={params.customOffset}
-              placeholder={`Mặc định ${defaultOffset >= 0 ? `+${defaultOffset}` : defaultOffset}`}
+              placeholder={`${defaultOffset >= 0 ? `+${defaultOffset}` : defaultOffset}`}
               suffix="mm"
               allowEmpty
-              step={1}
               onChange={(v) => onChange({ ...params, customOffset: v })}
             />
             {params.customOffset !== null && (
@@ -143,7 +152,7 @@ export function RectFlangeParamFields<T extends BichVParams>({
                 onClick={() => onChange({ ...params, customOffset: null })}
                 className="mt-1 inline-flex items-center gap-1 text-[10px] font-medium text-sky-700 hover:underline"
               >
-                <RotateCcw className="h-2.5 w-2.5" /> Về mặc định ({defaultOffset >= 0 ? `+${defaultOffset}` : defaultOffset})
+                <RotateCcw className="h-2.5 w-2.5" /> Mặc định ({defaultOffset >= 0 ? `+${defaultOffset}` : defaultOffset})
               </button>
             )}
           </div>
@@ -151,12 +160,11 @@ export function RectFlangeParamFields<T extends BichVParams>({
             <NumberInput
               label="Tim lỗ từ mép ngoài"
               value={params.holeEdgeOffset}
-              placeholder={`Mặc định ${defaultHoleEdge}`}
+              placeholder={`${defaultHoleEdge}`}
               suffix="mm"
               allowEmpty
-              min={4}
+              min={3}
               max={Math.max(10, params.wingB - 3)}
-              step={0.5}
               onChange={(v) => onChange({ ...params, holeEdgeOffset: v })}
             />
             {params.holeEdgeOffset !== null && (
@@ -165,7 +173,7 @@ export function RectFlangeParamFields<T extends BichVParams>({
                 onClick={() => onChange({ ...params, holeEdgeOffset: null })}
                 className="mt-1 inline-flex items-center gap-1 text-[10px] font-medium text-sky-700 hover:underline"
               >
-                <RotateCcw className="h-2.5 w-2.5" /> Về mặc định ({defaultHoleEdge} mm)
+                <RotateCcw className="h-2.5 w-2.5" /> Mặc định ({defaultHoleEdge} mm)
               </button>
             )}
           </div>
@@ -187,15 +195,10 @@ export function RectFlangeParamFields<T extends BichVParams>({
       </section>
 
       {/* 2. Quy cách cánh V / U & Độ dày tôn */}
-      <section className="rounded-xl border border-slate-200 bg-white p-3 shadow-2xs space-y-2.5">
-        <div className="flex items-center justify-between">
-          <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-            2. Quy cách {isUFlange ? 'cánh U (A×B×G)' : 'cánh V (A×B)'} & Tôn
-          </h3>
-          <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
-            Không trừ chấn
-          </span>
-        </div>
+      <section className="space-y-2.5 rounded-xl border border-slate-200 bg-white p-3 shadow-2xs">
+        <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+          2. Quy cách {isUFlange ? 'cánh U (A×B×G)' : 'cánh V (A×B)'} & Tôn
+        </h3>
 
         <div className="grid grid-cols-4 gap-1">
           {WING_PRESETS.map((p) => {
@@ -228,7 +231,7 @@ export function RectFlangeParamFields<T extends BichVParams>({
           <NumberInput
             label="Cánh ôm (A)"
             value={params.wingA}
-            min={15}
+            min={10}
             max={150}
             suffix="mm"
             onChange={(v) => v !== null && onChange({ ...params, wingA: Math.max(10, v) })}
@@ -236,8 +239,8 @@ export function RectFlangeParamFields<T extends BichVParams>({
           <NumberInput
             label="Cánh lỗ (B)"
             value={params.wingB}
-            min={15}
-            max={120}
+            min={10}
+            max={150}
             suffix="mm"
             onChange={(v) =>
               v !== null && onChange({ ...params, wingB: Math.max(10, v), holeEdgeOffset: null })
@@ -247,12 +250,10 @@ export function RectFlangeParamFields<T extends BichVParams>({
             <NumberInput
               label="Gờ ngoài (G)"
               value={uParams.lipG}
-              min={5}
+              min={4}
               max={60}
               suffix="mm"
-              onChange={(v) =>
-                v !== null && onChange({ ...params, lipG: Math.max(0, v) } as T)
-              }
+              onChange={(v) => v !== null && onChange({ ...params, lipG: Math.max(0, v) } as T)}
             />
           )}
         </div>
@@ -260,7 +261,7 @@ export function RectFlangeParamFields<T extends BichVParams>({
         {isUFlange && (
           <div className="rounded-lg border border-slate-200 bg-slate-50 p-2">
             <span className="mb-1.5 block text-[11px] font-semibold text-slate-700">
-              Kiểu 4 góc ngoài gờ bẻ G
+              Kiểu 4 góc gờ bẻ G
             </span>
             <div className="grid grid-cols-2 gap-1.5">
               <button
@@ -283,7 +284,7 @@ export function RectFlangeParamFields<T extends BichVParams>({
                     : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
                 }`}
               >
-                Kín 4 góc ngoài
+                Kín 4 góc
               </button>
             </div>
           </div>
@@ -295,117 +296,212 @@ export function RectFlangeParamFields<T extends BichVParams>({
         />
       </section>
 
-      {/* 3. Chia lỗ bulong, Lỗ góc & Đinh tán */}
-      <section className="rounded-xl border border-slate-200 bg-white p-3 shadow-2xs space-y-2.5">
+      {/* 3. Lỗ đột & Liên kết đuôi */}
+      <section className="space-y-2.5 rounded-xl border border-slate-200 bg-white p-3 shadow-2xs">
         <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-          3. Lỗ bulong, Lỗ góc & Liên kết đuôi
+          3. Lỗ đột & Liên kết
         </h3>
 
-        {/* Chế độ chia lỗ */}
-        <div className="grid grid-cols-2 gap-1.5">
-          <button
-            type="button"
-            onClick={() =>
-              onChange({ ...params, holes: { ...params.holes, mode: 'standard' } })
-            }
-            className={`rounded-lg border px-2 py-1.5 text-xs font-semibold transition-all ${
-              params.holes.mode === 'standard'
-                ? 'border-sky-700 bg-sky-700 text-white'
-                : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
-            }`}
-          >
-            V Tiêu chuẩn (&lt;150)
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              onChange({ ...params, holes: { ...params.holes, mode: 'custom' } })
-            }
-            className={`rounded-lg border px-2 py-1.5 text-xs font-semibold transition-all ${
-              params.holes.mode === 'custom'
-                ? 'border-sky-700 bg-sky-700 text-white'
-                : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
-            }`}
-          >
-            V Theo yêu cầu
-          </button>
-        </div>
-
-        {params.holes.mode === 'custom' && (
-          <div className="grid grid-cols-3 gap-1.5 rounded-lg border border-sky-200 bg-sky-50/60 p-2">
-            <NumberInput
-              label="Bước lỗ"
-              value={params.holes.customStep}
-              min={20}
-              max={400}
-              suffix="mm"
-              onChange={(v) =>
-                v !== null &&
-                onChange({ ...params, holes: { ...params.holes, customStep: Math.max(15, v) } })
-              }
-            />
-            <NumberInput
-              label="Mép Min"
-              value={params.holes.edgeMin}
-              min={10}
-              max={300}
-              suffix="mm"
-              onChange={(v) =>
-                v !== null &&
-                onChange({ ...params, holes: { ...params.holes, edgeMin: Math.max(5, v) } })
-              }
-            />
-            <NumberInput
-              label="Mép Max"
-              value={params.holes.edgeMax}
-              min={20}
-              max={400}
-              suffix="mm"
-              onChange={(v) =>
-                v !== null &&
-                onChange({ ...params, holes: { ...params.holes, edgeMax: Math.max(10, v) } })
-              }
-            />
-          </div>
-        )}
-
-        {/* Bỏ 4 lỗ góc */}
-        <label className="flex cursor-pointer items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs">
-          <span className="font-medium text-slate-700">Bỏ 4 lỗ góc</span>
-          <input
-            type="checkbox"
-            checked={params.holes.skipCornerHoles}
-            onChange={(e) =>
-              onChange({
-                ...params,
-                holes: { ...params.holes, skipCornerHoles: e.target.checked },
-              })
-            }
-            className="h-4 w-4 accent-sky-700"
-          />
-        </label>
-
-        {/* Độc lập 4 lỗ góc & Lỗ thân */}
-        <HoleSpecEditor
-          title="4 Lỗ góc (độc lập)"
-          mode="rect"
-          value={params.holes.cornerHole}
-          disabled={params.holes.skipCornerHoles}
-          onChange={(cornerHole) =>
-            onChange({ ...params, holes: { ...params.holes, cornerHole } })
+        {/* Nút Bật / Tắt lỗ đột cỡ lớn, nổi bật */}
+        <button
+          type="button"
+          onClick={() =>
+            onChange({
+              ...params,
+              holes: { ...params.holes, enabled: !params.holes.enabled },
+            })
           }
-        />
-        <HoleSpecEditor
-          title="Các lỗ thân (độc lập)"
-          mode="rect"
-          value={params.holes.bodyHole}
-          onChange={(bodyHole) => onChange({ ...params, holes: { ...params.holes, bodyHole } })}
-        />
+          className={`flex w-full items-center justify-between rounded-xl border-2 px-3.5 py-2.5 text-left transition-all ${
+            params.holes.enabled
+              ? 'border-sky-600 bg-sky-50 text-sky-950 hover:bg-sky-100/80'
+              : 'border-amber-400 bg-amber-50 text-amber-950 hover:bg-amber-100/70'
+          }`}
+        >
+          <div className="flex items-center gap-2.5">
+            {params.holes.enabled ? (
+              <CircleDot className="h-5 w-5 text-sky-700" />
+            ) : (
+              <CircleOff className="h-5 w-5 text-amber-700" />
+            )}
+            <div>
+              <div className="text-xs font-extrabold tracking-tight">
+                {params.holes.enabled ? 'ĐỘT LỖ: ĐANG BẬT' : 'KHÔNG ĐỘT LỖ (ĐANG TẮT)'}
+              </div>
+              <div className="text-[11px] opacity-80">
+                {params.holes.enabled
+                  ? 'Bấm để tắt toàn bộ lỗ trên 3D, DXF & PDF'
+                  : 'Bấm để bật lại lỗ đột'}
+              </div>
+            </div>
+          </div>
+          <span
+            className={`inline-flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition-colors ${
+              params.holes.enabled ? 'bg-sky-700' : 'bg-slate-400'
+            }`}
+          >
+            <span
+              className={`h-5 w-5 rounded-full bg-white shadow-xs transition-transform ${
+                params.holes.enabled ? 'translate-x-5' : 'translate-x-0'
+              }`}
+            />
+          </span>
+        </button>
+
+        {params.holes.enabled && (
+          <>
+            {/* Chế độ chia lỗ */}
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={() =>
+                  onChange({ ...params, holes: { ...params.holes, mode: 'standard' } })
+                }
+                className={`rounded-lg border px-2 py-1.5 text-xs font-semibold transition-all ${
+                  params.holes.mode === 'standard'
+                    ? 'border-sky-700 bg-sky-700 text-white'
+                    : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                Tiêu chuẩn (&lt;150)
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  onChange({ ...params, holes: { ...params.holes, mode: 'custom' } })
+                }
+                className={`rounded-lg border px-2 py-1.5 text-xs font-semibold transition-all ${
+                  params.holes.mode === 'custom'
+                    ? 'border-sky-700 bg-sky-700 text-white'
+                    : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                Theo yêu cầu
+              </button>
+            </div>
+
+            {params.holes.mode === 'custom' && (
+              <div className="grid grid-cols-3 gap-1.5 rounded-lg border border-sky-200 bg-sky-50/60 p-2">
+                <NumberInput
+                  label="Bước lỗ"
+                  value={params.holes.customStep}
+                  min={15}
+                  max={400}
+                  suffix="mm"
+                  onChange={(v) =>
+                    v !== null &&
+                    onChange({
+                      ...params,
+                      holes: { ...params.holes, customStep: Math.max(15, v) },
+                    })
+                  }
+                />
+                <NumberInput
+                  label="Mép Min"
+                  value={params.holes.edgeMin}
+                  min={5}
+                  max={300}
+                  suffix="mm"
+                  onChange={(v) =>
+                    v !== null &&
+                    onChange({ ...params, holes: { ...params.holes, edgeMin: Math.max(5, v) } })
+                  }
+                />
+                <NumberInput
+                  label="Mép Max"
+                  value={params.holes.edgeMax}
+                  min={10}
+                  max={400}
+                  suffix="mm"
+                  onChange={(v) =>
+                    v !== null &&
+                    onChange({ ...params, holes: { ...params.holes, edgeMax: Math.max(10, v) } })
+                  }
+                />
+              </div>
+            )}
+
+            {/* Mặc định: 1 cụm đổi đồng loạt tất cả lỗ; chỉ tách 2 khối khi bật checkbox phụ */}
+            {!params.holes.independentCornerHoles ? (
+              <HoleSpecEditor
+                title="Quy cách tất cả lỗ đột"
+                mode="rect"
+                value={params.holes.bodyHole}
+                onChange={(spec) =>
+                  onChange({
+                    ...params,
+                    holes: { ...params.holes, bodyHole: spec, cornerHole: { ...spec } },
+                  })
+                }
+              />
+            ) : (
+              <div className="space-y-2">
+                <HoleSpecEditor
+                  title="4 Lỗ góc"
+                  mode="rect"
+                  value={params.holes.cornerHole}
+                  disabled={params.holes.skipCornerHoles}
+                  onChange={(cornerHole) =>
+                    onChange({ ...params, holes: { ...params.holes, cornerHole } })
+                  }
+                />
+                <HoleSpecEditor
+                  title="Các lỗ thân"
+                  mode="rect"
+                  value={params.holes.bodyHole}
+                  onChange={(bodyHole) =>
+                    onChange({ ...params, holes: { ...params.holes, bodyHole } })
+                  }
+                />
+              </div>
+            )}
+
+            <div className="space-y-1.5">
+              <label className="flex cursor-pointer items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs">
+                <span className="font-medium text-slate-700">
+                  Tách riêng 4 lỗ góc độc lập với lỗ thân
+                </span>
+                <input
+                  type="checkbox"
+                  checked={params.holes.independentCornerHoles}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    onChange({
+                      ...params,
+                      holes: {
+                        ...params.holes,
+                        independentCornerHoles: checked,
+                        cornerHole: checked
+                          ? { ...params.holes.cornerHole }
+                          : { ...params.holes.bodyHole },
+                      },
+                    });
+                  }}
+                  className="h-4 w-4 accent-sky-700"
+                />
+              </label>
+
+              <label className="flex cursor-pointer items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs">
+                <span className="font-medium text-slate-700">Bỏ 4 lỗ góc</span>
+                <input
+                  type="checkbox"
+                  checked={params.holes.skipCornerHoles}
+                  onChange={(e) =>
+                    onChange({
+                      ...params,
+                      holes: { ...params.holes, skipCornerHoles: e.target.checked },
+                    })
+                  }
+                  className="h-4 w-4 accent-sky-700"
+                />
+              </label>
+            </div>
+          </>
+        )}
 
         {/* Liên kết đuôi bích: Hàn / Tán đinh */}
         <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-2.5">
           <div className="mb-2 flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-800">Liên kết cánh ôm</span>
+            <span className="text-xs font-semibold text-slate-800">Liên kết</span>
             <div className="inline-flex rounded-md border border-slate-300 bg-white p-0.5 text-[11px]">
               <button
                 type="button"
@@ -437,9 +533,8 @@ export function RectFlangeParamFields<T extends BichVParams>({
               <NumberInput
                 label="Đường kính lỗ tán"
                 value={params.rivet.diameter}
-                min={3}
+                min={2}
                 max={16}
-                step={0.5}
                 suffix="mm"
                 onChange={(v) =>
                   v !== null &&
@@ -449,9 +544,8 @@ export function RectFlangeParamFields<T extends BichVParams>({
               <NumberInput
                 label="Bước tối đa"
                 value={params.rivet.maxStep}
-                min={40}
+                min={30}
                 max={150}
-                step={5}
                 suffix="mm"
                 onChange={(v) =>
                   v !== null &&

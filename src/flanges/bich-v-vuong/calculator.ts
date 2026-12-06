@@ -2,6 +2,7 @@ import { createDefaultRectBoltConfig } from '../../core/holeDistribution';
 import { computeRectangularFlange } from '../../core/rectFlangeBase';
 import type { BichVParams, ComputedFlangeResult } from '../../core/types';
 
+/** Mặc định khi mở app: Bích V vuông, Ống thường, V40×40 dày 2 mm, Quay Ngoài, lỗ Oval 10×14 */
 export function createDefaultBichVParams(): BichVParams {
   return {
     L: 1000,
@@ -10,7 +11,7 @@ export function createDefaultBichVParams(): BichVParams {
     wingB: 40,
     thickness: 2,
     ductType: 'normal',
-    orientation: 'inward',
+    orientation: 'outward',
     customOffset: null,
     holeEdgeOffset: null,
     swapOuterBars: false,

@@ -1,7 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { Maximize2, ZoomIn, ZoomOut } from 'lucide-react';
 import { arrangeSingleItemParts } from '../dxfExporter';
-import { polylineToSvgPath, translatePolyline } from '../geometry2d';
+import { computePolylinesBBox, polylineToSvgPath, translatePolyline } from '../geometry2d';
 import { formatCleanNumber } from '../holeDistribution';
 import type { ComputedFlangeResult, Dimension2D } from '../types';
 
@@ -24,15 +24,21 @@ export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
   );
 
   const layout = useMemo(() => arrangeSingleItemParts(computed), [computed]);
+  const isCircular = computed.flangeType === 'vanh-v-tron';
 
-  const pad = 70;
-  const vbW = Math.max(200, layout.totalWidth + 2 * pad);
-  const vbH = Math.max(140, layout.totalHeight + 2 * pad);
+  // Dành biên trái rộng hơn cho Bích V/U để đặt nhãn thanh gọn gàng, không bao giờ đè lên đường Dim
+  const padLeft = isCircular ? 85 : 185;
+  const padRight = 95;
+  const padTop = 85;
+  const padBottom = 85;
+
+  const vbW = Math.max(320, layout.totalWidth + padLeft + padRight);
+  const vbH = Math.max(200, layout.totalHeight + padTop + padBottom);
 
   // Chuyển hệ tọa độ CAD (Y hướng lên) sang SVG (Y hướng xuống)
   const mapPt = (x: number, y: number) => ({
-    x: x + pad,
-    y: layout.totalHeight - y + pad,
+    x: x + padLeft,
+    y: layout.totalHeight - y + padTop,
   });
 
   const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
@@ -71,8 +77,8 @@ export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
           <line x1={p1.x} y1={p1.y} x2={p2.x} y2={p2.y} stroke="#38bdf8" strokeWidth={1.1} />
           <text
             x={mx}
-            y={my - 4}
-            fill="#38bdf8"
+            y={my - 5}
+            fill="#7dd3fc"
             fontSize={12}
             fontWeight={600}
             textAnchor="middle"
@@ -86,36 +92,69 @@ export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
     const angle = dim.angle ?? 0;
     const offset = dim.offset ?? 15;
     if (angle === 0) {
-      // Dim ngang: offset dương nằm phía trên (Y CAD lớn hơn -> Y SVG nhỏ hơn)
+      // Dim ngang: offset dương -> lên trên (Y SVG nhỏ hơn); offset âm -> xuống dưới (Y SVG lớn hơn)
       const yLine = p1.y - offset;
       const mx = (p1.x + p2.x) / 2;
       const dist = Math.abs(dim.p2.x - dim.p1.x);
+      const labelY = offset >= 0 ? yLine - 4.5 : yLine + 13;
       return (
         <g key={key} className="pointer-events-none">
-          <line x1={p1.x} y1={p1.y} x2={p1.x} y2={yLine} stroke="#38bdf8" strokeWidth={0.8} strokeOpacity={0.7} />
-          <line x1={p2.x} y1={p2.y} x2={p2.x} y2={yLine} stroke="#38bdf8" strokeWidth={0.8} strokeOpacity={0.7} />
+          <line
+            x1={p1.x}
+            y1={p1.y}
+            x2={p1.x}
+            y2={yLine}
+            stroke="#38bdf8"
+            strokeWidth={0.8}
+            strokeOpacity={0.65}
+          />
+          <line
+            x1={p2.x}
+            y1={p2.y}
+            x2={p2.x}
+            y2={yLine}
+            stroke="#38bdf8"
+            strokeWidth={0.8}
+            strokeOpacity={0.65}
+          />
           <line x1={p1.x} y1={yLine} x2={p2.x} y2={yLine} stroke="#38bdf8" strokeWidth={1.1} />
-          <text x={mx} y={yLine - 3.5} fill="#7dd3fc" fontSize={11} fontWeight={600} textAnchor="middle">
+          <text x={mx} y={labelY} fill="#7dd3fc" fontSize={11.5} fontWeight={600} textAnchor="middle">
             {dim.label ?? formatCleanNumber(dist)}
           </text>
         </g>
       );
     }
 
-    // Dim dọc (angle === 90): offset dương nằm bên phải
+    // Dim dọc (angle === 90)
     const xLine = p1.x + offset;
     const my = (p1.y + p2.y) / 2;
     const dist = Math.abs(dim.p2.y - dim.p1.y);
     return (
       <g key={key} className="pointer-events-none">
-        <line x1={p1.x} y1={p1.y} x2={xLine} y2={p1.y} stroke="#38bdf8" strokeWidth={0.8} strokeOpacity={0.7} />
-        <line x1={p2.x} y1={p2.y} x2={xLine} y2={p2.y} stroke="#38bdf8" strokeWidth={0.8} strokeOpacity={0.7} />
+        <line
+          x1={p1.x}
+          y1={p1.y}
+          x2={xLine}
+          y2={p1.y}
+          stroke="#38bdf8"
+          strokeWidth={0.8}
+          strokeOpacity={0.65}
+        />
+        <line
+          x1={p2.x}
+          y1={p2.y}
+          x2={xLine}
+          y2={p2.y}
+          stroke="#38bdf8"
+          strokeWidth={0.8}
+          strokeOpacity={0.65}
+        />
         <line x1={xLine} y1={p1.y} x2={xLine} y2={p2.y} stroke="#38bdf8" strokeWidth={1.1} />
         <text
-          x={xLine + (offset >= 0 ? 5 : -5)}
+          x={xLine + (offset >= 0 ? 6 : -6)}
           y={my + 4}
           fill="#7dd3fc"
-          fontSize={11}
+          fontSize={11.5}
           fontWeight={600}
           textAnchor={offset >= 0 ? 'start' : 'end'}
         >
@@ -131,7 +170,7 @@ export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900/90 px-3 py-2 text-xs text-slate-200">
         <div className="flex flex-wrap items-center gap-3">
           <span className="inline-flex items-center gap-1.5 font-semibold text-white">
-            <span className="h-2.5 w-2.5 rounded-full bg-white" /> Layer CUT (LWPOLYLINE, bulge=1)
+            <span className="h-2.5 w-2.5 rounded-full bg-white" /> Layer CUT
           </span>
           <label className="inline-flex cursor-pointer items-center gap-1.5 text-sky-300">
             <input
@@ -140,17 +179,19 @@ export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
               onChange={(e) => onToggleDim(e.target.checked)}
               className="accent-sky-500"
             />
-            Layer DIM (DIMENSION gốc AutoCAD)
+            Layer DIM
           </label>
-          <label className="inline-flex cursor-pointer items-center gap-1.5 text-amber-300/90">
-            <input
-              type="checkbox"
-              checked={showBendGuides}
-              onChange={(e) => setShowBendGuides(e.target.checked)}
-              className="accent-amber-500"
-            />
-            Đường chấn tham khảo (không xuất DXF)
-          </label>
+          {!isCircular && (
+            <label className="inline-flex cursor-pointer items-center gap-1.5 text-amber-300/90">
+              <input
+                type="checkbox"
+                checked={showBendGuides}
+                onChange={(e) => setShowBendGuides(e.target.checked)}
+                className="accent-amber-500"
+              />
+              Đường chấn tham khảo
+            </label>
+          )}
         </div>
 
         <div className="flex items-center gap-1">
@@ -184,7 +225,7 @@ export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
         </div>
       </div>
 
-      {/* Vùng vẽ SVG tương tác (kéo thả + cuộn zoom) */}
+      {/* Vùng vẽ SVG tương tác */}
       <div className="relative flex-1 overflow-hidden">
         <svg
           className="h-full w-full cursor-grab active:cursor-grabbing"
@@ -200,23 +241,43 @@ export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
           >
             {layout.placedParts.map((placed, pIdx) => {
               const { part, offsetX, offsetY } = placed;
-              const labelPos = mapPt(offsetX, offsetY + part.height + 3);
+              const movedContours = part.contours.map((c) => translatePolyline(c, offsetX, offsetY));
+              const bbox = computePolylinesBBox(movedContours);
+              const topLeftSvg = mapPt(bbox.minX, bbox.maxY);
+              const botRightSvg = mapPt(bbox.maxX, bbox.minY);
+              const midYSvg = (topLeftSvg.y + botRightSvg.y) / 2;
+              const midXSvg = (topLeftSvg.x + botRightSvg.x) / 2;
 
               return (
                 <g key={`${part.id}-${pIdx}`}>
-                  {/* Nhãn chi tiết chỉ hiển thị trên UI */}
-                  <text
-                    x={labelPos.x}
-                    y={labelPos.y}
-                    fill="#94a3b8"
-                    fontSize={10}
-                    fontWeight={500}
-                  >
-                    {part.label} ({formatCleanNumber(part.width)} × {formatCleanNumber(part.height)} mm)
-                  </text>
+                  {/* Nhãn thanh / mảnh — tách biệt hoàn toàn khỏi biên cắt & đường Dim */}
+                  {!isCircular ? (
+                    <text
+                      x={topLeftSvg.x - 14}
+                      y={midYSvg + 4}
+                      fill="#94a3b8"
+                      fontSize={12}
+                      fontWeight={600}
+                      textAnchor="end"
+                    >
+                      {part.label} ({formatCleanNumber(part.width)}×{formatCleanNumber(part.height)})
+                    </text>
+                  ) : (
+                    <text
+                      x={midXSvg}
+                      y={botRightSvg.y + 19}
+                      fill="#94a3b8"
+                      fontSize={12}
+                      fontWeight={600}
+                      textAnchor="middle"
+                    >
+                      {part.label}
+                    </text>
+                  )}
 
-                  {/* Đường chấn tham khảo (chỉ preview UI, không xuất vào DXF CUT) */}
-                  {showBendGuides &&
+                  {/* Đường chấn tham khảo (chỉ preview UI) */}
+                  {!isCircular &&
+                    showBendGuides &&
                     part.bendGuides?.map((g, gi) => {
                       const a = mapPt(g.x1 + offsetX, g.y1 + offsetY);
                       const b = mapPt(g.x2 + offsetX, g.y2 + offsetY);
@@ -236,10 +297,10 @@ export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
                     })}
 
                   {/* Biên cắt CUT */}
-                  {part.contours.map((poly, ci) => (
+                  {movedContours.map((poly, ci) => (
                     <path
                       key={`c-${ci}`}
-                      d={polylineToSvgPath(translatePolyline(poly, offsetX, offsetY), mapPt)}
+                      d={polylineToSvgPath(poly, mapPt)}
                       fill="rgba(56, 189, 248, 0.06)"
                       stroke="#f8fafc"
                       strokeWidth={1.6}
@@ -278,15 +339,20 @@ export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
           </g>
         </svg>
 
-        {/* Chú giải góc dưới */}
+        {/* Chú giải gọn góc dưới */}
         <div className="pointer-events-none absolute bottom-2.5 left-3 flex flex-wrap items-center gap-3 rounded-md border border-slate-700/80 bg-slate-900/85 px-2.5 py-1 text-[11px] text-slate-300">
-          <span>DXF AC1021 · 1:1 mm · $INSUNITS=4</span>
+          <span>DXF AC1021 · 1:1 mm</span>
           <span className="text-slate-500">|</span>
           <span>
-            Bao tổng: <strong className="text-white">{formatCleanNumber(layout.totalWidth)} × {formatCleanNumber(layout.totalHeight)} mm</strong>
+            Bao tổng:{' '}
+            <strong className="text-white">
+              {formatCleanNumber(layout.totalWidth)} × {formatCleanNumber(layout.totalHeight)} mm
+            </strong>
           </span>
           <span className="text-slate-500">|</span>
-          <span>Số chi tiết: <strong className="text-white">{layout.placedParts.length}</strong></span>
+          <span>
+            Chi tiết: <strong className="text-white">{layout.placedParts.length}</strong>
+          </span>
         </div>
       </div>
     </div>

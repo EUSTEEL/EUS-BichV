@@ -5,7 +5,7 @@ import {
   createHolePolylineFromSpec,
 } from '../../core/geometry2d';
 import {
-  DEFAULT_ROUND_HOLE,
+  DEFAULT_OVAL_HOLE,
   formatCleanNumber,
   formatHoleSpecShort,
 } from '../../core/holeDistribution';
@@ -25,6 +25,9 @@ import type {
 } from '../../core/types';
 
 const TWO_PI = Math.PI * 2;
+/** Tỷ lệ cổ mộng / đầu mộng hình thang loe (dovetail) so với bề rộng trung bình w_avg = W_rim / 3 */
+export const DOVETAIL_NECK_RATIO = 0.8;
+export const DOVETAIL_TIP_RATIO = 1.2;
 
 export function createDefaultVanhVTronParams(): VanhVTronParams {
   return {
@@ -32,8 +35,9 @@ export function createDefaultVanhVTronParams(): VanhVTronParams {
     rimWidth: 40,
     bcd: null, // Tự động chính giữa vành = D_in + W_rim = 540
     thickness: 2,
+    holesEnabled: true,
     holeCount: null, // Tự động gợi ý theo bước < 150 mm
-    holeSpec: { ...DEFAULT_ROUND_HOLE },
+    holeSpec: { ...DEFAULT_OVAL_HOLE },
     segments: 3,
     legoTabWidth: null, // Mặc định W_rim / 3
     legoTabDepth: null, // Mặc định W_rim / 3
@@ -41,10 +45,10 @@ export function createDefaultVanhVTronParams(): VanhVTronParams {
   };
 }
 
-/** Gợi ý số lỗ mặc định sao cho bước cung trên vòng chia BCD luôn < 150 mm */
-export function suggestCircularHoleCount(bcd: number): number {
-  if (bcd <= 0) return 4;
-  const circ = Math.PI * bcd;
+/** Gợi ý số lỗ mặc định sao cho bước cung trên đường kính vòng lỗ luôn < 150 mm */
+export function suggestCircularHoleCount(pitchDia: number): number {
+  if (pitchDia <= 0) return 4;
+  const circ = Math.PI * pitchDia;
   return Math.max(4, Math.floor(circ / 150) + 1);
 }
 
@@ -72,8 +76,42 @@ function distPointToSegment(
   return Math.hypot(px - (ax + t * vx), py - (ay + t * vy));
 }
 
+/** Tính kích thước hình học khớp mộng hình thang loe (dovetail) cho cả đầu dương và ngàm âm */
+export function computeDovetailDimensions(
+  tabW: number,
+  tabD: number,
+  clearance: number,
+): {
+  maleHalfNeck: number;
+  maleHalfTip: number;
+  maleDepth: number;
+  femaleHalfNeck: number;
+  femaleHalfTip: number;
+  femaleDepth: number;
+} {
+  const maleHalfNeck = (tabW * DOVETAIL_NECK_RATIO) / 2;
+  const maleHalfTip = (tabW * DOVETAIL_TIP_RATIO) / 2;
+  const maleDepth = tabD;
+
+  // Mở rộng thành ngàm âm theo phương pháp tuyến đều đúng bằng `clearance` trên cả 2 cạnh nghiêng & đáy ngàm
+  const slope = (maleHalfTip - maleHalfNeck) / Math.max(1e-6, maleDepth);
+  const radialOffset = clearance * Math.sqrt(1 + slope * slope);
+  const femaleDepth = maleDepth + clearance;
+  const femaleHalfNeck = maleHalfNeck + radialOffset;
+  const femaleHalfTip = maleHalfNeck + slope * femaleDepth + radialOffset;
+
+  return {
+    maleHalfNeck,
+    maleHalfTip,
+    maleDepth,
+    femaleHalfNeck,
+    femaleHalfTip,
+    femaleDepth,
+  };
+}
+
 /**
- * Tính khoảng cách tối thiểu (mm) từ biên lỗ bulong (r_bcd, phi) tới biên cắt khớp Lego tại góc mối nối `seamAngle`.
+ * Tính khoảng cách tối thiểu (mm) từ biên lỗ đột tới biên cắt khớp Lego hình thang loe tại góc `seamAngle`.
  */
 function holeToSeamClearanceMm(
   rBcd: number,
@@ -82,22 +120,28 @@ function holeToSeamClearanceMm(
   seamAngle: number,
   rIn: number,
   rOut: number,
-  socketW: number,
-  socketD: number,
+  tabW: number,
+  tabD: number,
+  clearance: number,
 ): number {
   const rel = holeAngle - seamAngle;
   const r = rBcd * Math.cos(rel);
   const t = rBcd * Math.sin(rel);
   const rMid = (rIn + rOut) / 2;
-  const r1 = rMid - socketW / 2;
-  const r2 = rMid + socketW / 2;
+
+  const dt = computeDovetailDimensions(tabW, tabD, clearance);
+  const rNeck1 = rMid - dt.femaleHalfNeck;
+  const rNeck2 = rMid + dt.femaleHalfNeck;
+  const rTip1 = rMid - dt.femaleHalfTip;
+  const rTip2 = rMid + dt.femaleHalfTip;
+  const sockD = dt.femaleDepth;
 
   const segs: Array<[number, number, number, number]> = [
-    [rIn, 0, r1, 0],
-    [r1, 0, r1, socketD],
-    [r1, socketD, r2, socketD],
-    [r2, socketD, r2, 0],
-    [r2, 0, rOut, 0],
+    [rIn, 0, rNeck1, 0],
+    [rNeck1, 0, rTip1, sockD],
+    [rTip1, sockD, rTip2, sockD],
+    [rTip2, sockD, rNeck2, 0],
+    [rNeck2, 0, rOut, 0],
   ];
 
   let minDist = Infinity;
@@ -106,16 +150,20 @@ function holeToSeamClearanceMm(
     if (d < minDist) minDist = d;
   }
 
-  // Nếu tâm lỗ rơi vào bên trong vùng chữ nhật ngàm âm -> trả về giá trị âm (va chạm!)
-  if (r >= r1 && r <= r2 && t >= 0 && t <= socketD) {
-    return -minDist - holeHalfMax;
+  // Kiểm tra tâm lỗ có rơi vào bên trong hình thang ngàm âm hay không
+  if (t >= 0 && t <= sockD) {
+    const frac = sockD > 1e-6 ? t / sockD : 0;
+    const halfAtT = dt.femaleHalfNeck + frac * (dt.femaleHalfTip - dt.femaleHalfNeck);
+    if (Math.abs(r - rMid) <= halfAtT) {
+      return -minDist - holeHalfMax;
+    }
   }
   return minDist - holeHalfMax;
 }
 
 /**
  * Tối ưu góc xoay bắt đầu `psi0` của các mối nối Lego sao cho khoảng cách tối thiểu từ
- * mọi lỗ bulong tới mọi khớp nối Lego là LỚN NHẤT (luôn né lỗ bulong).
+ * mọi lỗ đột tới mọi khớp nối Lego hình thang là LỚN NHẤT.
  */
 function optimizeLegoSeamStartAngle(params: {
   segments: 2 | 3 | 4;
@@ -124,10 +172,11 @@ function optimizeLegoSeamStartAngle(params: {
   holeHalfMax: number;
   rIn: number;
   rOut: number;
-  socketW: number;
-  socketD: number;
+  tabW: number;
+  tabD: number;
+  clearance: number;
 }): { seamStartRad: number; minClearanceMm: number } {
-  const { segments, holeAngles, rBcd, holeHalfMax, rIn, rOut, socketW, socketD } = params;
+  const { segments, holeAngles, rBcd, holeHalfMax, rIn, rOut, tabW, tabD, clearance } = params;
   if (holeAngles.length === 0) {
     return { seamStartRad: 0, minClearanceMm: Infinity };
   }
@@ -147,8 +196,9 @@ function optimizeLegoSeamStartAngle(params: {
           seamAngle,
           rIn,
           rOut,
-          socketW,
-          socketD,
+          tabW,
+          tabD,
+          clearance,
         );
         if (c < worst) worst = c;
       }
@@ -168,7 +218,6 @@ function optimizeLegoSeamStartAngle(params: {
     }
   }
 
-  // Tinh chỉnh cục bộ quanh góc tối ưu
   const halfStep = searchSpan / coarseSteps;
   for (let i = -20; i <= 20; i++) {
     const candidate = bestPsi + (i / 20) * halfStep;
@@ -186,11 +235,11 @@ function optimizeLegoSeamStartAngle(params: {
 }
 
 /**
- * Dựng biên LWPOLYLINE khép kín cho 1 mảnh vành tròn có khớp nối Lego:
+ * Dựng biên LWPOLYLINE khép kín cho 1 mảnh vành tròn có khớp nối Lego HÌNH THANG LOE (dovetail):
  * - Cung ngoài CCW từ `startRad` đến `endRad` (bulge = +tan(Δθ/4))
- * - Đầu `endRad`: mộng chữ nhật lồi (dương) rộng `tabW`, sâu `tabD` nhô ra hướng +u_t
+ * - Đầu `endRad` (dương): mộng hình thang loe dần từ cổ `0.80*w` ra đầu `1.20*w`, sâu `tabD`
  * - Cung trong CW từ `endRad` về `startRad` (bulge = -tan(Δθ/4))
- * - Đầu `startRad`: ngàm chữ nhật lõm (âm) rộng `socketW = tabW + 2*clearance`, sâu `socketD = tabD + clearance` ăn vào hướng +u_t
+ * - Đầu `startRad` (âm): ngàm hình thang loe vào trong khớp ngược với mộng dương + khe cắt laser `clearance`
  */
 export function createLegoArcSegmentPolyline(params: {
   rIn: number;
@@ -206,14 +255,11 @@ export function createLegoArcSegmentPolyline(params: {
   const delta = endRad - startRad;
   const arcBulge = Math.tan(delta / 4);
 
-  const socketW = tabW + 2 * clearance;
-  const socketD = tabD + clearance;
+  const dt = computeDovetailDimensions(tabW, tabD, clearance);
 
-  // Hệ cơ sở tại đầu dương (endRad)
   const urE = { x: Math.cos(endRad), y: Math.sin(endRad) };
   const utE = { x: -Math.sin(endRad), y: Math.cos(endRad) };
 
-  // Hệ cơ sở tại đầu âm (startRad)
   const urS = { x: Math.cos(startRad), y: Math.sin(startRad) };
   const utS = { x: -Math.sin(startRad), y: Math.cos(startRad) };
 
@@ -230,22 +276,22 @@ export function createLegoArcSegmentPolyline(params: {
   });
 
   const vertices: Vertex2D[] = [
-    // 0. Điểm bắt đầu cung ngoài -> cung ngoài CCW tới endRad
+    // 0. Cung ngoài CCW tới endRad
     pt(urS, utS, rOut, 0, arcBulge),
-    // 1..5. Đầu mộng chữ nhật lồi (dương) tại endRad, đi hướng tâm vào trong
+    // 1..5. Đầu mộng hình thang loe (dương) tại endRad (cổ hẹp -> đầu loe rộng chống bung)
     pt(urE, utE, rOut, 0),
-    pt(urE, utE, rMid + tabW / 2, 0),
-    pt(urE, utE, rMid + tabW / 2, tabD),
-    pt(urE, utE, rMid - tabW / 2, tabD),
-    pt(urE, utE, rMid - tabW / 2, 0),
-    // 6. Điểm bắt đầu cung trong -> cung trong CW về startRad
+    pt(urE, utE, rMid + dt.maleHalfNeck, 0),
+    pt(urE, utE, rMid + dt.maleHalfTip, dt.maleDepth),
+    pt(urE, utE, rMid - dt.maleHalfTip, dt.maleDepth),
+    pt(urE, utE, rMid - dt.maleHalfNeck, 0),
+    // 6. Cung trong CW về startRad
     pt(urE, utE, rIn, 0, -arcBulge),
-    // 7..11. Đầu ngàm chữ nhật lõm (âm) tại startRad, đi hướng tâm ra ngoài
+    // 7..11. Đầu ngàm hình thang loe (âm) tại startRad (loe vào trong + khe cắt laser clearance)
     pt(urS, utS, rIn, 0),
-    pt(urS, utS, rMid - socketW / 2, 0),
-    pt(urS, utS, rMid - socketW / 2, socketD),
-    pt(urS, utS, rMid + socketW / 2, socketD),
-    pt(urS, utS, rMid + socketW / 2, 0),
+    pt(urS, utS, rMid - dt.femaleHalfNeck, 0),
+    pt(urS, utS, rMid - dt.femaleHalfTip, dt.femaleDepth),
+    pt(urS, utS, rMid + dt.femaleHalfTip, dt.femaleDepth),
+    pt(urS, utS, rMid + dt.femaleHalfNeck, 0),
   ];
 
   return {
@@ -270,12 +316,14 @@ export function computeVanhVTron(params: VanhVTronParams): ComputedFlangeResult 
     params.bcd !== null && Number.isFinite(params.bcd) ? params.bcd : dIn + rimWidth;
   const rBcd = bcd / 2;
   const t = params.thickness;
+  const holesEnabled = params.holesEnabled !== false;
 
   const suggestedHoles = suggestCircularHoleCount(bcd);
-  const holeCount =
+  const rawHoleCount =
     params.holeCount !== null && Number.isFinite(params.holeCount)
       ? Math.max(0, Math.round(params.holeCount))
       : suggestedHoles;
+  const holeCount = holesEnabled ? rawHoleCount : 0;
 
   const segments = params.segments;
   const defaultTab = rimWidth / 3;
@@ -299,25 +347,24 @@ export function computeVanhVTron(params: VanhVTronParams): ComputedFlangeResult 
     });
   }
 
-  // Kiểm tra BCD nằm trong vành
   const holeMaxDia =
     params.holeSpec.shape === 'oval'
       ? Math.max(params.holeSpec.ovalWidth, params.holeSpec.ovalLength)
       : params.holeSpec.diameter;
   const holeHalfMax = holeMaxDia / 2;
 
-  if (bcd <= dIn + holeMaxDia || bcd >= dOut - holeMaxDia) {
+  if (holesEnabled && holeCount > 0 && (bcd <= dIn + holeMaxDia || bcd >= dOut - holeMaxDia)) {
     messages.push({
       severity: 'error',
       code: 'BCD_OUT_OF_RIM',
-      message: `Vòng chia lỗ BCD = Ø${formatCleanNumber(bcd)} quá sát biên vành (Ø${formatCleanNumber(dIn)} – Ø${formatCleanNumber(dOut)}).`,
+      message: `Đường kính vòng lỗ Ø${formatCleanNumber(bcd)} quá sát biên vành (Ø${formatCleanNumber(dIn)} – Ø${formatCleanNumber(dOut)}).`,
     });
   }
 
-  // Giới hạn an toàn mộng Lego tránh cắt thủng biên vành
-  const maxSafeTabW = Math.max(4, rimWidth - 2 * clearance - 6);
+  // Giới hạn an toàn mộng hình thang loe tránh cắt thủng biên vành (tính theo đầu loe 1.2×)
+  const maxSafeTabW = Math.max(4, (rimWidth - 2 * clearance - 6) / DOVETAIL_TIP_RATIO);
   const tabW = Math.max(3, Math.min(rawTabW, maxSafeTabW));
-  const rOuterSocket = (rIn + rOut) / 2 + (tabW + 2 * clearance) / 2;
+  const rOuterSocket = (rIn + rOut) / 2 + (tabW * DOVETAIL_TIP_RATIO) / 2 + clearance * 1.2;
   const maxSafeTabD = Math.max(
     4,
     Math.sqrt(Math.max(1, (rOut - 2) * (rOut - 2) - rOuterSocket * rOuterSocket)) - clearance,
@@ -332,7 +379,6 @@ export function computeVanhVTron(params: VanhVTronParams): ComputedFlangeResult 
     });
   }
 
-  // Tạo góc các lỗ bulong đều nhau quanh vòng tròn
   const holeAngles: number[] = [];
   const holeStepDeg = holeCount > 0 ? 360 / holeCount : 0;
   for (let k = 0; k < holeCount; k++) {
@@ -380,7 +426,7 @@ export function computeVanhVTron(params: VanhVTronParams): ComputedFlangeResult 
     cncParts = [
       {
         id: 'ring-full',
-        label: 'Vành V tròn nguyên mảnh',
+        label: `Nguyên vành (Ø${formatCleanNumber(dIn)}/Ø${formatCleanNumber(dOut)})`,
         quantity: 1,
         width: dOut,
         height: dOut,
@@ -390,7 +436,6 @@ export function computeVanhVTron(params: VanhVTronParams): ComputedFlangeResult 
       },
     ];
   } else {
-    // Chia 2 / 3 / 4 mảnh khớp nối Lego — tối ưu góc mối nối né lỗ bulong
     const opt = optimizeLegoSeamStartAngle({
       segments,
       holeAngles,
@@ -398,8 +443,9 @@ export function computeVanhVTron(params: VanhVTronParams): ComputedFlangeResult 
       holeHalfMax,
       rIn,
       rOut,
-      socketW: tabW + 2 * clearance,
-      socketD: tabD + clearance,
+      tabW,
+      tabD,
+      clearance,
     });
     minClearanceMm = opt.minClearanceMm;
     const delta = TWO_PI / segments;
@@ -409,14 +455,14 @@ export function computeVanhVTron(params: VanhVTronParams): ComputedFlangeResult 
     }
 
     allSegmentsIdentical = holeCount === 0 || holeCount % segments === 0;
-    if (!allSegmentsIdentical) {
+    if (holesEnabled && !allSegmentsIdentical) {
       const lower = Math.floor(holeCount / segments) * segments;
       const upper = Math.ceil(holeCount / segments) * segments;
       const suggestStr = lower >= segments ? `${lower} hoặc ${upper}` : `${upper}`;
       messages.push({
         severity: 'info',
         code: 'HOLES_NOT_DIVISIBLE',
-        message: `Số lỗ (${holeCount}) không chia hết cho ${segments} mảnh — gợi ý dùng ${suggestStr} lỗ để toàn bộ ${segments} mảnh giống hệt nhau (nhân bản ×${segments} tối ưu cắt CNC).`,
+        message: `Số lỗ (${holeCount}) không chia hết cho ${segments} mảnh — gợi ý dùng ${suggestStr} lỗ để toàn bộ ${segments} mảnh giống hệt nhau (×${segments}).`,
       });
     }
 
@@ -426,12 +472,11 @@ export function computeVanhVTron(params: VanhVTronParams): ComputedFlangeResult 
         code: 'LEGO_NEAR_HOLE',
         message:
           minClearanceMm <= 0
-            ? `CẢNH BÁO VA CHẠM: Khớp nối Lego đang cắt sát/đè vào lỗ bulong (khoảng hở ${formatCleanNumber(minClearanceMm, 1)} mm). Hãy giảm số lỗ hoặc giảm sâu mộng.`
-            : `Khớp nối Lego khá sát lỗ bulong gần nhất (cách mép lỗ ${formatCleanNumber(minClearanceMm, 1)} mm).`,
+            ? `CẢNH BÁO VA CHẠM: Khớp nối Lego đang cắt sát/đè vào lỗ đột (khoảng hở ${formatCleanNumber(minClearanceMm, 1)} mm). Hãy giảm số lỗ hoặc giảm sâu mộng.`
+            : `Khớp nối Lego khá sát lỗ gần nhất (cách mép lỗ ${formatCleanNumber(minClearanceMm, 1)} mm).`,
       });
     }
 
-    // Dựng biên từng mảnh ở vị trí lắp ghép + vị trí trải CNC (xoay cung cân đối hướng lên +Y)
     for (let m = 0; m < segments; m++) {
       const startRad = opt.seamStartRad + m * delta;
       const endRad = startRad + delta;
@@ -447,7 +492,6 @@ export function computeVanhVTron(params: VanhVTronParams): ComputedFlangeResult 
       });
       assembledContours.push(assembledPoly);
 
-      // Xoay mảnh về vị trí chuẩn CNC (đối xứng hướng lên +Y)
       const cncStart = Math.PI / 2 - delta / 2;
       const cncEnd = Math.PI / 2 + delta / 2;
       const rotShift = cncStart - startRad;
@@ -462,7 +506,6 @@ export function computeVanhVTron(params: VanhVTronParams): ComputedFlangeResult 
         clearance,
       });
 
-      // Chọn các lỗ thuộc mảnh m (góc tương đối từ startRad nằm trong [0, delta))
       const segHoles: Polyline2D[] = [];
       for (const phi of holeAngles) {
         const rel = normalizeAngle(phi - startRad);
@@ -487,7 +530,7 @@ export function computeVanhVTron(params: VanhVTronParams): ComputedFlangeResult 
                 p1: { x: bbox.minX, y: bbox.maxY },
                 p2: { x: bbox.maxX, y: bbox.maxY },
                 angle: 0,
-                offset: 18,
+                offset: 24,
                 label: formatCleanNumber(partW, 1),
               },
               {
@@ -495,17 +538,16 @@ export function computeVanhVTron(params: VanhVTronParams): ComputedFlangeResult 
                 p1: { x: bbox.maxX, y: bbox.minY },
                 p2: { x: bbox.maxX, y: bbox.maxY },
                 angle: 90,
-                offset: 18,
+                offset: 22,
                 label: formatCleanNumber(partH, 1),
               },
             ]
           : [];
 
+      const holeTag = holesEnabled ? ` · ${segHoles.length} lỗ` : '';
       cncParts.push({
         id: `ring-seg-${m + 1}`,
-        label: allSegmentsIdentical
-          ? `Mảnh vành Lego #${m + 1}/${segments} (giống nhau ×${segments})`
-          : `Mảnh vành Lego #${m + 1}/${segments} (${segHoles.length} lỗ)`,
+        label: `Mảnh #${m + 1}/${segments}${holeTag}`,
         quantity: 1,
         width: partW,
         height: partH,
@@ -525,6 +567,7 @@ export function computeVanhVTron(params: VanhVTronParams): ComputedFlangeResult 
     segments,
     seamAnglesRad,
     assembledContours,
+    holesEnabled,
     holes: placedHoles,
     holeCount,
     holeStepDeg,
@@ -534,50 +577,68 @@ export function computeVanhVTron(params: VanhVTronParams): ComputedFlangeResult 
     allSegmentsIdentical,
   };
 
-  const infoLines = (lsx: string, meta: FlangeItemMeta): InfoBlockLine[] => [
-    { label: 'LSX:', value: lsx || '—', bold: true },
-    { label: 'Mục Số:', value: meta.itemNo || '1', bold: true },
-    { label: 'KT Vành:', value: `Ø${formatCleanNumber(dIn)} / Ø${formatCleanNumber(dOut)}`, bold: true },
-    { label: 'Số lượng:', value: `${meta.quantity}`, bold: true },
-    {
-      label: 'Vật liệu:',
-      value: `Vành V tròn dày ${formatCleanNumber(t)}mm`,
-      bold: true,
-    },
-    { label: 'Bề rộng vành:', value: `W = ${formatCleanNumber(rimWidth)} mm` },
-    { label: 'Vòng chia BCD:', value: `Ø${formatCleanNumber(bcd)} mm`, bold: true },
-    {
-      label: 'Lỗ bulong:',
-      value: `${holeCount} lỗ ${formatHoleSpecShort(params.holeSpec)} (góc ${formatCleanNumber(holeStepDeg, 1)}°)`,
-    },
-    {
+  // Khối thông tin gọn gàng cho PDF (dùng "ĐK vòng lỗ", ẩn LSX/Mục nếu trống, bỏ dòng Mộng Lego thừa)
+  const infoLines = (lsx: string, meta: FlangeItemMeta): InfoBlockLine[] => {
+    const lines: InfoBlockLine[] = [];
+    if (lsx.trim().length > 0) {
+      lines.push({ label: 'LSX:', value: lsx.trim(), bold: true, tier: 'hero' });
+    }
+    if (meta.itemNo.trim().length > 0) {
+      lines.push({ label: 'Mục Số:', value: meta.itemNo.trim(), bold: true, tier: 'primary' });
+    }
+    lines.push(
+      { label: 'KT Vành:', value: `Ø${formatCleanNumber(dIn)} / Ø${formatCleanNumber(dOut)}`, bold: true, tier: 'primary' },
+      { label: 'Số lượng:', value: `${meta.quantity}`, bold: true, tier: 'primary' },
+      {
+        label: 'Loại:',
+        value: `Vành V tròn dày ${formatCleanNumber(t)}mm`,
+        bold: true,
+        tier: 'primary',
+      },
+      { label: 'Rộng vành:', value: `${formatCleanNumber(rimWidth)} mm`, tier: 'normal' },
+    );
+
+    if (holesEnabled && holeCount > 0) {
+      lines.push(
+        { label: 'ĐK vòng lỗ:', value: `Ø${formatCleanNumber(bcd)}`, bold: true, tier: 'primary' },
+        {
+          label: 'Lỗ:',
+          value: `${formatHoleSpecShort(params.holeSpec)} (${holeCount} lỗ × ${formatCleanNumber(holeStepDeg, 1)}°)`,
+          tier: 'normal',
+        },
+      );
+    } else {
+      lines.push({ label: 'Lỗ:', value: 'Không đột lỗ', bold: true, tier: 'normal' });
+    }
+
+    lines.push({
       label: 'Chia mảnh:',
       value:
         segments === 1
-          ? 'Nguyên vành (1 mảnh)'
-          : `${segments} mảnh khớp Lego${allSegmentsIdentical ? ` (×${segments} giống nhau)` : ''}`,
-    },
-    ...(segments > 1
-      ? [
-          {
-            label: 'Mộng Lego:',
-            value: `${formatCleanNumber(tabW, 1)}×${formatCleanNumber(tabD, 1)} mm · Khe ${formatCleanNumber(clearance, 2)} mm`,
-          },
-        ]
-      : []),
-  ];
+          ? 'Nguyên vành'
+          : allSegmentsIdentical
+            ? `Chia ${segments} mảnh giống nhau`
+            : `Chia ${segments} mảnh`,
+      tier: 'normal',
+    });
+
+    return lines;
+  };
 
   const arcPitch = holeCount > 0 ? (Math.PI * bcd) / holeCount : 0;
+  const dovetail = computeDovetailDimensions(tabW, tabD, clearance);
 
   return {
     flangeType: 'vanh-v-tron',
     summary: {
       title: `Vành V tròn Ø${formatCleanNumber(dIn)}/Ø${formatCleanNumber(dOut)} dày ${formatCleanNumber(t)}mm`,
-      primaryDims: `D_in Ø${formatCleanNumber(dIn)} · D_out Ø${formatCleanNumber(dOut)} · BCD Ø${formatCleanNumber(bcd)} mm`,
+      primaryDims: `Ø trong ${formatCleanNumber(dIn)} · Ø ngoài ${formatCleanNumber(dOut)} · ĐK vòng lỗ Ø${formatCleanNumber(bcd)}`,
       blankSizeText:
         segments === 1
-          ? `Nguyên vành 1 mảnh · Bước cung ${formatCleanNumber(arcPitch, 1)} mm`
-          : `Chia ${segments} mảnh Lego (${formatCleanNumber(tabW, 1)}×${formatCleanNumber(tabD, 1)}, khe ${formatCleanNumber(clearance, 2)} mm)`,
+          ? 'Nguyên vành (1 mảnh)'
+          : allSegmentsIdentical
+            ? `Chia ${segments} mảnh giống nhau`
+            : `Chia ${segments} mảnh khớp Lego`,
       totalBoltHoles: holeCount,
       totalRivetHoles: 0,
       ductLipMm: 0,
@@ -586,12 +647,17 @@ export function computeVanhVTron(params: VanhVTronParams): ComputedFlangeResult 
         dOut,
         rimWidth,
         bcd,
+        holesEnabled,
         holeCount,
         suggestedHoles,
         arcPitchMm: Number(arcPitch.toFixed(2)),
         segments,
         tabWidth: Number(tabW.toFixed(3)),
         tabDepth: Number(tabD.toFixed(3)),
+        maleNeckWidth: Number((dovetail.maleHalfNeck * 2).toFixed(3)),
+        maleTipWidth: Number((dovetail.maleHalfTip * 2).toFixed(3)),
+        femaleNeckWidth: Number((dovetail.femaleHalfNeck * 2).toFixed(3)),
+        femaleTipWidth: Number((dovetail.femaleHalfTip * 2).toFixed(3)),
         clearance,
         allSegmentsIdentical,
         minHoleClearanceMm: Number.isFinite(minClearanceMm)

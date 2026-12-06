@@ -1,6 +1,6 @@
 import {
   createDefaultRectBoltConfig,
-  DEFAULT_ROUND_HOLE,
+  DEFAULT_OVAL_HOLE,
 } from '../core/holeDistribution';
 import type {
   BatchFlangeItem,
@@ -62,6 +62,10 @@ function parseWingSpec(raw: string): { wingA: number; wingB: number; lipG?: numb
     return { wingA: nums[0], wingB: nums[1], lipG: nums[2] };
   }
   if (nums.length >= 2) {
+    // Quy ước xưởng V80x30: cánh ôm A = 30, cánh lỗ B = 80
+    if (nums[0] === 80 && nums[1] === 30) {
+      return { wingA: 30, wingB: 80 };
+    }
     return { wingA: nums[0], wingB: nums[1] };
   }
   if (nums.length === 1 && nums[0] >= 20) {
@@ -80,11 +84,6 @@ function parseNum(raw: string | undefined, fallback: number): number {
 
 /**
  * Phân tích dữ liệu dán hàng loạt từ Excel / Google Sheets (phân cách TAB hoặc dấu chấm phẩy/phẩy).
- *
- * Định dạng chuẩn (mỗi dòng 1 mục):
- * `Mục | Loại (V/U/Tròn) | L (hoặc D_in) | W (hoặc Rộng vành) | Quy cách (V40x40 / U40x40x10 / 3 mảnh) | Dày t | Hệ ống (Thường/EI-60/EI-120) | Chiều (Trong/Ngoài) | SL`
- *
- * Hỗ trợ bỏ qua dòng tiêu đề tự động và hỗ trợ gộp `1000x500` ở cột kích thước.
  */
 export function parseExcelPaste(rawText: string, startItemIndex = 1): ParsedPasteResult {
   const lines = rawText
@@ -102,7 +101,6 @@ export function parseExcelPaste(rawText: string, startItemIndex = 1): ParsedPast
         ? line.split(';').map((c) => c.trim())
         : line.split(',').map((c) => c.trim());
 
-    // Bỏ qua dòng tiêu đề (VD: "Mục | Loại | L | W ...")
     const firstNorm = normalizeStr(cols[0] ?? '');
     const secondNorm = normalizeStr(cols[1] ?? '');
     if (
@@ -119,10 +117,9 @@ export function parseExcelPaste(rawText: string, startItemIndex = 1): ParsedPast
       return;
     }
 
-    const itemNo = cols[0] || String(startItemIndex + items.length);
+    const itemNo = cols[0] ?? String(startItemIndex + items.length);
     const flangeType = parseFlangeType(cols[1] || 'V');
 
-    // Kiểm tra cột kích thước có dạng gộp "1000x500" hay tách 2 cột L, W
     const dimCombined = cols[2]?.match(/(\d+(?:\.\d+)?)\s*[x×*]\s*(\d+(?:\.\d+)?)/i);
     let dim1: number;
     let dim2: number;
@@ -156,8 +153,9 @@ export function parseExcelPaste(rawText: string, startItemIndex = 1): ParsedPast
         rimWidth: Math.max(15, dim2),
         bcd: null,
         thickness,
+        holesEnabled: true,
         holeCount: null,
-        holeSpec: { ...DEFAULT_ROUND_HOLE },
+        holeSpec: { ...DEFAULT_OVAL_HOLE },
         segments,
         legoTabWidth: null,
         legoTabDepth: null,

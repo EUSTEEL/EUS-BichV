@@ -30,7 +30,7 @@ export interface ArrangedCncLayout {
 }
 
 const RECT_BAR_GAP_MM = 20;
-const CIRCULAR_PART_GAP_MM = 20;
+const CIRCULAR_PART_GAP_MM = 45;
 const BATCH_CLUSTER_GAP_MM = 120;
 
 /**

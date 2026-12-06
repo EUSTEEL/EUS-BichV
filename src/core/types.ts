@@ -7,6 +7,7 @@ export type FlangeTypeId = Phase1FlangeId | Phase2FlangeId;
 
 export type DuctType = 'normal' | 'EI-30' | 'EI-45' | 'EI-60' | 'EI-120';
 export type FlangeOrientation = 'inward' | 'outward';
+export type RectGeometryMode = 'inward' | 'outward-wrap' | 'outward-insert';
 export type HoleMode = 'standard' | 'custom';
 export type HoleShape = 'round' | 'oval';
 export type ConnectionMode = 'weld' | 'rivet';
@@ -30,8 +31,12 @@ export interface HoleSpec {
   circularOvalOrientation?: CircularOvalOrientation;
 }
 
-/** Cấu hình chia lỗ bulong dùng chung cho bích vuông */
+/** Cấu hình chia lỗ đột dùng chung cho bích vuông */
 export interface RectBoltHoleConfig {
+  /** Công tắc Bật / Tắt toàn bộ lỗ đột (mặc định true; tắt = không đột lỗ) */
+  enabled: boolean;
+  /** Chế độ tách riêng 4 lỗ góc độc lập với lỗ thân (mặc định false = đổi đồng loạt) */
+  independentCornerHoles: boolean;
   mode: HoleMode;
   /** Bước lỗ yêu cầu cho chế độ Custom (mm) */
   customStep: number;
@@ -41,9 +46,9 @@ export interface RectBoltHoleConfig {
   edgeMax: number;
   /** Bỏ 4 lỗ góc hay không (mặc định false = bật đủ 4 lỗ góc) */
   skipCornerHoles: boolean;
-  /** Cấu hình riêng cho 4 lỗ góc */
+  /** Cấu hình riêng cho 4 lỗ góc (khi independentCornerHoles = false sẽ đồng bộ với bodyHole) */
   cornerHole: HoleSpec;
-  /** Cấu hình riêng cho các lỗ thân */
+  /** Cấu hình các lỗ thân (và toàn bộ lỗ khi đổi đồng loạt) */
   bodyHole: HoleSpec;
 }
 
@@ -56,7 +61,7 @@ export interface RivetConfig {
   maxStep: number;
 }
 
-/** Thông tin hành chính 1 mục trong LSX */
+/** Thông tin hành chính 1 mục trong LSX (cho phép để trống itemNo) */
 export interface FlangeItemMeta {
   itemNo: string;
   quantity: number;
@@ -77,15 +82,15 @@ export interface BichVParams {
   thickness: number;
   /** Loại ống (Thường / EI-30 / EI-45 / EI-60 / EI-120) */
   ductType: DuctType;
-  /** Chiều quay bích (Quay Trong / Quay Ngoài) */
+  /** Chiều quay bích (Quay Ngoài / Quay Trong) */
   orientation: FlangeOrientation;
-  /** Bù trừ lắp ghép thủ công (null = dùng giá trị chuẩn theo ductType & orientation) */
+  /** Bù trừ lắp ghép thủ công (null = dùng giá trị chuẩn theo nhóm hình học) */
   customOffset: number | null;
   /** Khoảng cách tim lỗ tính từ mép ngoài cánh đột lỗ B (null = dùng mặc định) */
   holeEdgeOffset: number | null;
   /** Đảo chiều thanh phủ bì: false = 2 thanh Dài phủ bì (mặc định), true = 2 thanh Ngắn phủ bì */
   swapOuterBars: boolean;
-  /** Cấu hình lỗ bulong & lỗ góc */
+  /** Cấu hình lỗ đột & lỗ góc */
   holes: RectBoltHoleConfig;
   /** Liên kết đuôi bích: Hàn / Tán đinh */
   rivet: RivetConfig;
@@ -95,27 +100,29 @@ export interface BichVParams {
 export interface BichUParams extends BichVParams {
   /** Gờ bẻ ngoài G (mm), mặc định 10, quay cùng chiều cánh ôm A */
   lipG: number;
-  /** Chế độ 4 góc ngoài: false = Hở 4 góc ngoài (mặc định), true = Kín 4 góc ngoài */
+  /** Chế độ 4 góc ngoài: false = Hở 4 góc (mặc định, chỉ hở 2 đầu cạnh ngắn), true = Kín 4 góc */
   closedCorners: boolean;
 }
 
-/** Tham số Vành V tròn đột lỗ (mặt phẳng + khớp nối Lego) */
+/** Tham số Vành V tròn đột lỗ (mặt phẳng + khớp nối Lego hình thang loe) */
 export interface VanhVTronParams {
   /** Đường kính trong D_in (mm) */
   dIn: number;
   /** Bề rộng vành W_rim (mm), D_out = D_in + 2*W_rim */
   rimWidth: number;
-  /** Đường kính vòng chia lỗ BCD (null = tự động chính giữa vành D_in + W_rim) */
+  /** Đường kính vòng lỗ (null = tự động chính giữa vành D_in + W_rim) */
   bcd: number | null;
   /** Độ dày tôn t (mm) */
   thickness: number;
-  /** Số lỗ bulong (null = gợi ý tự động theo bước < 150 mm) */
+  /** Công tắc Bật / Tắt lỗ đột (mặc định true) */
+  holesEnabled: boolean;
+  /** Số lỗ đột (null = gợi ý tự động theo bước < 150 mm) */
   holeCount: number | null;
-  /** Quy cách lỗ bulong (Tròn / Oval) */
+  /** Quy cách lỗ đột (Oval / Tròn) */
   holeSpec: HoleSpec;
   /** Số mảnh chia (1 = nguyên vành, 2/3/4 = chia mảnh khớp Lego) */
   segments: 1 | 2 | 3 | 4;
-  /** Chiều rộng mộng Lego (null = mặc định W_rim / 3) */
+  /** Chiều rộng trung bình mộng Lego (null = mặc định W_rim / 3) */
   legoTabWidth: number | null;
   /** Chiều sâu mộng Lego (null = mặc định W_rim / 3) */
   legoTabDepth: number | null;
@@ -151,9 +158,7 @@ export interface Polyline2D {
 /** Kích thước chuẩn AutoCAD để xuất sang layer DIM (DIMENSION entity) */
 export interface Dimension2D {
   kind: 'linear' | 'diameter';
-  /** Điểm gốc 1 */
   p1: { x: number; y: number };
-  /** Điểm gốc 2 */
   p2: { x: number; y: number };
   /** Góc đường đo cho linear: 0 = ngang, 90 = dọc */
   angle?: number;
@@ -168,16 +173,11 @@ export interface FlatPart2D {
   id: string;
   label: string;
   quantity: number;
-  /** Kích thước bao (mm) */
   width: number;
   height: number;
-  /** Biên cắt chính (luôn vào layer CUT) */
   contours: Polyline2D[];
-  /** Toàn bộ lỗ cắt CNC (luôn dùng LWPOLYLINE bulge=1, vào layer CUT) */
   holes: Polyline2D[];
-  /** Đường chấn tham khảo CHỈ hiển thị trên UI preview (KHÔNG xuất ra layer CUT của DXF) */
   bendGuides?: Array<{ x1: number; y1: number; x2: number; y2: number; label?: string }>;
-  /** Các kích thước gốc AutoCAD cho chi tiết này (xuất vào layer DIM khi bật) */
   dimensions: Dimension2D[];
 }
 
@@ -186,7 +186,6 @@ export interface PlacedHole2D {
   cx: number;
   cy: number;
   spec: HoleSpec;
-  /** Góc xoay (radian) của trục dài oval (0 = ngang) */
   rotationRad: number;
   role: 'corner' | 'body' | 'circular';
 }
@@ -194,26 +193,21 @@ export interface PlacedHole2D {
 /** Bản vẽ đột 2D/PDF cho bích chữ nhật (V & U) */
 export interface RectPunchDrawing {
   kind: 'rect';
-  outerW: number; // L_CAD (trục ngang)
-  outerH: number; // W_CAD (trục dọc)
-  innerW: number; // L_in
-  innerH: number; // W_in
+  outerW: number;
+  outerH: number;
+  innerW: number;
+  innerH: number;
   wingB: number;
-  holeEdgeOffset: number; // d_lo từ mép ngoài
+  holeEdgeOffset: number;
+  holesEnabled: boolean;
   holes: PlacedHole2D[];
-  /** Tọa độ X các tim lỗ trên cạnh ngang (đã sắp xếp tăng dần từ 0..outerW) */
   topHoleXs: number[];
-  /** Tọa độ Y các tim lỗ trên cạnh dọc (đã sắp xếp tăng dần từ 0..outerH, tính từ mép trên xuống hoặc dưới lên) */
   leftHoleYs: number[];
-  /** Chi tiết khoảng cách giữa các lỗ kề nhau trên cạnh ngang (mm chính xác) */
   topSteps: number[];
-  /** Chi tiết khoảng cách giữa các lỗ kề nhau trên cạnh dọc (mm chính xác) */
   leftSteps: number[];
-  /** Có gờ U hay không */
   isUFlange?: boolean;
   lipG?: number;
   closedCorners?: boolean;
-  /** Thông tin hàng lỗ tán đinh (nếu bật) */
   rivetSummary?: string;
 }
 
@@ -225,10 +219,9 @@ export interface CircularPunchDrawing {
   bcd: number;
   rimWidth: number;
   segments: 1 | 2 | 3 | 4;
-  /** Góc các mối nối Lego (radian) */
   seamAnglesRad: number[];
-  /** Biên dạng 2D từng mảnh ở vị trí lắp ghép quanh tâm (0,0) để vẽ nét khớp Lego */
   assembledContours: Polyline2D[];
+  holesEnabled: boolean;
   holes: PlacedHole2D[];
   holeCount: number;
   holeStepDeg: number;
@@ -252,30 +245,25 @@ export interface InfoBlockLine {
   label: string;
   value: string;
   bold?: boolean;
+  /** Cấp cỡ chữ: 'hero' cho LSX (to nhất), 'primary' cho Mục/KT/SL/Loại, 'normal' cho phụ */
+  tier?: 'hero' | 'primary' | 'normal';
 }
 
 /** Kết quả tính toán hoàn chỉnh của 1 mục bích */
 export interface ComputedFlangeResult {
   flangeType: Phase1FlangeId;
-  /** Tóm tắt nhanh các kích thước chủ chốt */
   summary: {
     title: string;
     primaryDims: string;
     blankSizeText: string;
     totalBoltHoles: number;
     totalRivetHoles: number;
-    /** Quy ước mép miệng ống mô phỏng 3D (mm): +8 hoặc 0 */
     ductLipMm: 0 | 8;
-    /** Số liệu chi tiết cho kiểm thử & hiển thị */
     metrics: Record<string, number | string | boolean>;
   };
-  /** Danh sách cảnh báo / lỗi kỹ thuật */
   messages: ValidationMessage[];
-  /** Các chi tiết phôi phẳng 2D cắt CNC (đã sẵn sàng xuất DXF & preview CNC) */
   cncParts: FlatPart2D[];
-  /** Bản vẽ mặt bích đột 2D/PDF */
   punchDrawing: PunchDrawingData;
-  /** Dòng thông tin in bên trái bản vẽ PDF (chuẩn theo mẫu nhà máy) */
   infoLines: (lsx: string, meta: FlangeItemMeta) => InfoBlockLine[];
 }
 
@@ -292,6 +280,18 @@ export interface FlangeScene3DProps<TParams extends AnyFlangeParams> {
   computed: ComputedFlangeResult;
   showDuct: boolean;
   explode: number; // 0..1
+  /** Gọi khi người dùng đúp chuột trái trực tiếp lên hình 3D */
+  onQuickInteract?: (clientX: number, clientY: number) => void;
+}
+
+/** Mục menu ngữ cảnh tương tác nhanh trên màn 3D */
+export interface ContextMenuItem {
+  id: string;
+  label: string;
+  hint?: string;
+  active?: boolean;
+  dividerBefore?: boolean;
+  onSelect: () => void;
 }
 
 /** Giao diện plugin cho mỗi loại bích (Đợt 1 & mở rộng Đợt 2) */
@@ -323,8 +323,6 @@ export interface DxfExportOptions {
 
 /** Tùy chọn xuất & hiển thị PDF */
 export interface PdfExportOptions {
-  /** Làm tròn số nguyên đối xứng (mặc định true: 72.5 -> 72 - 72) */
   roundSymmetricInteger: boolean;
-  /** Số mục trên 1 trang A4 ngang: 1 hoặc 2 */
   itemsPerPage: PdfDensity;
 }

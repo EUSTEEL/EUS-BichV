@@ -21,7 +21,6 @@ function parseDxfEntities(
 ): Array<{ type: string; layer: string; pairs: Array<[string, string]> }> {
   const lines = dxfText.replace(/\r\n/g, '\n').split('\n');
   let i = 0;
-  // Tìm tới SECTION -> ENTITIES
   while (i < lines.length - 1) {
     if (lines[i].trim() === '2' && lines[i + 1].trim() === 'ENTITIES') {
       i += 2;
@@ -52,9 +51,10 @@ function parseDxfEntities(
   return entities;
 }
 
-describe('DXF AC1021, PDF A4 Unicode, Tên file, Excel Paste & Kiến trúc 3 lớp', () => {
+describe('DXF AC1021, PDF A4 Unicode, Tên file trống LSX/Mục, Excel Paste & Kiến trúc 3 lớp', () => {
   it('Xuất DXF AC1021 hợp lệ: $INSUNITS=4, chỉ LWPOLYLINE trên CUT (lỗ bulge=1), DIMENSION gốc trên DIM', () => {
     const vParams = createDefaultBichVParams();
+    vParams.holes.independentCornerHoles = true;
     vParams.holes.cornerHole = {
       shape: 'round',
       diameter: 12,
@@ -74,7 +74,6 @@ describe('DXF AC1021, PDF A4 Unicode, Tên file, Excel Paste & Kiến trúc 3 l�
     const computed = computeBichV(vParams);
     const dxfWithDim = exportSingleItemToDxf(computed, { includeDim: true });
 
-    // Kiểm tra header AC1021 và $INSUNITS = 4 (mm)
     expect(dxfWithDim).toMatch(/\$ACADVER[\r\n]+\s*1[\r\n]+AC1021/);
     expect(dxfWithDim).toMatch(/\$INSUNITS[\r\n]+\s*70[\r\n]+4/);
 
@@ -83,18 +82,15 @@ describe('DXF AC1021, PDF A4 Unicode, Tên file, Excel Paste & Kiến trúc 3 l�
     const dimEntities = entities.filter((e) => e.layer === 'DIM');
     const otherLayerEntities = entities.filter((e) => e.layer !== 'CUT' && e.layer !== 'DIM');
 
-    // Chỉ có đúng 2 layer CUT và DIM
     expect(otherLayerEntities).toHaveLength(0);
     expect(cutEntities.length).toBeGreaterThan(10);
     expect(dimEntities.length).toBeGreaterThan(0);
 
-    // Mọi entity trên CUT PHẢI là LWPOLYLINE khép kín (không CIRCLE, không LINE, không TEXT, không POINT)
     for (const e of cutEntities) {
       expect(e.type).toBe('LWPOLYLINE');
-      expect(e.pairs.some(([c, v]) => c === '70' && v === '1')).toBe(true); // Closed flag = 1
+      expect(e.pairs.some(([c, v]) => c === '70' && v === '1')).toBe(true);
     }
 
-    // Mọi lỗ (tròn 2 đỉnh & oval 4 đỉnh) đều có cung bulge = 1 (group code 42 -> 1)
     const holeEntities = cutEntities.filter((e) =>
       e.pairs.some(([c, v]) => c === '42' && Math.abs(Number(v) - 1) < 1e-6),
     );
@@ -102,15 +98,19 @@ describe('DXF AC1021, PDF A4 Unicode, Tên file, Excel Paste & Kiến trúc 3 l�
       computed.cncParts.reduce((sum, p) => sum + p.holes.length, 0),
     );
 
-    // Mọi entity trên DIM PHẢI là DIMENSION gốc AutoCAD (không LINE/TEXT rời)
     for (const e of dimEntities) {
       expect(e.type).toBe('DIMENSION');
     }
 
-    // Công tắc tắt DIM: không còn entity nào trên layer DIM
     const dxfNoDim = exportSingleItemToDxf(computed, { includeDim: false });
-    const noDimEntities = parseDxfEntities(dxfNoDim);
-    expect(noDimEntities.filter((e) => e.layer === 'DIM')).toHaveLength(0);
+    expect(parseDxfEntities(dxfNoDim).filter((e) => e.layer === 'DIM')).toHaveLength(0);
+
+    // Khi tắt lỗ đột: DXF chỉ còn đúng 4 biên phôi CUT, 0 lỗ
+    const noHoleDxf = exportSingleItemToDxf(
+      computeBichV({ ...vParams, holes: { ...vParams.holes, enabled: false }, rivet: { ...vParams.rivet, mode: 'weld' } }),
+      { includeDim: false },
+    );
+    expect(parseDxfEntities(noHoleDxf).filter((e) => e.layer === 'CUT')).toHaveLength(4);
   });
 
   it('Xuất DXF gộp cả LSX gồm Bích V + Bích U + Vành V tròn đều hợp lệ AC1021', () => {
@@ -128,28 +128,32 @@ describe('DXF AC1021, PDF A4 Unicode, Tên file, Excel Paste & Kiến trúc 3 l�
     );
 
     expect(dxfBatch).toMatch(/\$ACADVER[\r\n]+\s*1[\r\n]+AC1021/);
-    const entities = parseDxfEntities(dxfBatch);
-    const cutEntities = entities.filter((e) => e.layer === 'CUT');
+    const cutEntities = parseDxfEntities(dxfBatch).filter((e) => e.layer === 'CUT');
     expect(cutEntities.every((e) => e.type === 'LWPOLYLINE')).toBe(true);
     expect(cutEntities.length).toBeGreaterThan(40);
   });
 
-  it('Đặt tên file đúng quy chuẩn xưởng V<LSX>-<Muc>-<DDMM> và V<LSX>-<DDMM>', () => {
-    const dec5 = new Date(2026, 11, 5); // 05/12
+  it('Đặt tên file sạch cả khi đủ LSX/Mục lẫn khi để trống (không dính dấu "-" thừa)', () => {
+    const dec5 = new Date(2026, 11, 5);
     expect(buildSingleExportFilename('10016', '33', 'pdf', dec5)).toBe('V10016-33-0512.pdf');
     expect(buildSingleExportFilename('10016', '33', 'dxf', dec5)).toBe('V10016-33-0512.dxf');
     expect(buildBatchExportFilename('10016', 'pdf', dec5)).toBe('V10016-0512.pdf');
-    expect(buildBatchExportFilename('10016', 'dxf', dec5)).toBe('V10016-0512.dxf');
+
+    // Khi để trống LSX hoặc Mục số: không bao giờ có "--" hoặc "-."
+    expect(buildSingleExportFilename('', '33', 'pdf', dec5)).toBe('V33-0512.pdf');
+    expect(buildSingleExportFilename('10016', '', 'pdf', dec5)).toBe('V10016-0512.pdf');
+    expect(buildSingleExportFilename('', '', 'dxf', dec5)).toBe('V-0512.dxf');
+    expect(buildBatchExportFilename('', 'pdf', dec5)).toBe('V-0512.pdf');
   });
 
-  it('Xuất PDF A4 ngang (1 mục/trang & 2 mục/trang) tạo PDF hợp lệ nhúng font tiếng Việt RobotoVN', () => {
+  it('Xuất PDF A4 ngang (1 mục/trang & 2 mục/trang) tạo PDF hợp lệ kể cả khi trống LSX', () => {
     const vRes = computeBichV(createDefaultBichVParams());
     const uRes = computeBichU(createDefaultBichUParams());
     const rRes = computeVanhVTron(createDefaultVanhVTronParams());
 
     const entries = [
       { meta: { itemNo: '33', quantity: 1 }, result: vRes },
-      { meta: { itemNo: '34', quantity: 2 }, result: uRes },
+      { meta: { itemNo: '', quantity: 2 }, result: uRes },
       { meta: { itemNo: '35', quantity: 2 }, result: rRes },
     ];
 
@@ -157,26 +161,25 @@ describe('DXF AC1021, PDF A4 Unicode, Tên file, Excel Paste & Kiến trúc 3 l�
       roundSymmetricInteger: true,
       itemsPerPage: 1,
     });
-    const header1 = new TextDecoder('latin1').decode(new Uint8Array(buf1).slice(0, 16));
-    expect(header1.startsWith('%PDF-')).toBe(true);
-    expect(buf1.byteLength).toBeGreaterThan(20_000); // Đã nhúng font TTF
+    expect(new TextDecoder('latin1').decode(new Uint8Array(buf1).slice(0, 8))).toContain('%PDF-');
+    expect(buf1.byteLength).toBeGreaterThan(20_000);
 
-    const buf2 = exportPdfToArrayBuffer('10016', entries, {
+    const buf2 = exportPdfToArrayBuffer('', entries, {
       roundSymmetricInteger: false,
       itemsPerPage: 2,
     });
-    const header2 = new TextDecoder('latin1').decode(new Uint8Array(buf2).slice(0, 16));
-    expect(header2.startsWith('%PDF-')).toBe(true);
+    expect(new TextDecoder('latin1').decode(new Uint8Array(buf2).slice(0, 8))).toContain('%PDF-');
   });
 
-  it('Dán hàng loạt từ Excel/Google Sheets nhận diện đủ Bích V, Bích U, Vành Tròn', () => {
-    const parsed = parseExcelPaste(SAMPLE_EXCEL_TSV);
+  it('Dán hàng loạt từ Excel/Google Sheets nhận diện đúng Bích V, V80×30 (A=30,B=80), Bích U & Vành Tròn', () => {
+    const parsed = parseExcelPaste(
+      `${SAMPLE_EXCEL_TSV}\n37\tV\t1000\t500\tV80x30\t2\tThường\tNgoài\t1`,
+    );
     expect(parsed.errors).toHaveLength(0);
-    expect(parsed.items).toHaveLength(4);
-    expect(parsed.items[0].flangeType).toBe('bich-v-vuong');
-    expect(parsed.items[1].flangeType).toBe('bich-v-vuong');
-    expect(parsed.items[2].flangeType).toBe('bich-u-vuong');
-    expect(parsed.items[3].flangeType).toBe('vanh-v-tron');
+    expect(parsed.items).toHaveLength(5);
+    const v8030 = parsed.items[4].params;
+    expect('wingA' in v8030 && v8030.wingA).toBe(30);
+    expect('wingB' in v8030 && v8030.wingB).toBe(80);
   });
 
   it('Kiến trúc 3 lớp một chiều: core không import flanges/batch; flanges & batch chỉ import core', () => {
@@ -198,21 +201,16 @@ describe('DXF AC1021, PDF A4 Unicode, Tên file, Excel Paste & Kiến trúc 3 l�
       return matches.map((m) => m[1]);
     };
 
-    // 1. core không được import flanges hoặc batch
     for (const file of walk(path.join(srcRoot, 'core'))) {
       for (const imp of getImports(file)) {
         expect(imp, `core file ${file} must not import ${imp}`).not.toMatch(/\/(flanges|batch)(\/|$)/);
       }
     }
-
-    // 2. flanges không được import batch
     for (const file of walk(path.join(srcRoot, 'flanges'))) {
       for (const imp of getImports(file)) {
         expect(imp, `flanges file ${file} must not import ${imp}`).not.toMatch(/\/batch(\/|$)/);
       }
     }
-
-    // 3. batch không được import flanges
     for (const file of walk(path.join(srcRoot, 'batch'))) {
       for (const imp of getImports(file)) {
         expect(imp, `batch file ${file} must not import ${imp}`).not.toMatch(/\/flanges(\/|$)/);

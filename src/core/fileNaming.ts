@@ -2,11 +2,11 @@
  * Chuẩn hóa tên file xuất DXF / PDF theo quy ước xưởng EUSTEEL Hải Phòng:
  * - Xuất lẻ 1 mục: V<soLSX>-<soMuc>-<DDMM>.dxf / .pdf (VD: V10016-33-0512.pdf)
  * - Xuất gộp cả LSX: V<soLSX>-<DDMM>.dxf / .pdf (VD: V10016-0512.pdf)
+ * - Cho phép để trống LSX hoặc Mục số: tự động loại bỏ phần trống, không dính dấu '-' thừa.
  */
 
-function sanitizeToken(raw: string, fallback: string): string {
-  const cleaned = raw.trim().replace(/[^a-zA-Z0-9_.-]+/g, '');
-  return cleaned.length > 0 ? cleaned : fallback;
+function sanitizeOptionalToken(raw: string): string {
+  return raw.trim().replace(/[^a-zA-Z0-9_.-]+/g, '').replace(/^-+|-+$/g, '');
 }
 
 export function formatDateDDMM(date: Date = new Date()): string {
@@ -21,10 +21,22 @@ export function buildSingleExportFilename(
   ext: 'dxf' | 'pdf',
   date: Date = new Date(),
 ): string {
-  const cleanLsx = sanitizeToken(lsx, '0000');
-  const cleanItem = sanitizeToken(itemNo, '1');
+  const cleanLsx = sanitizeOptionalToken(lsx);
+  const cleanItem = sanitizeOptionalToken(itemNo);
   const ddmm = formatDateDDMM(date);
-  return `V${cleanLsx}-${cleanItem}-${ddmm}.${ext}`;
+
+  const parts: string[] = [];
+  if (cleanLsx) {
+    parts.push(`V${cleanLsx}`);
+    if (cleanItem) parts.push(cleanItem);
+  } else if (cleanItem) {
+    parts.push(`V${cleanItem}`);
+  } else {
+    parts.push('V');
+  }
+  parts.push(ddmm);
+
+  return `${parts.join('-')}.${ext}`;
 }
 
 export function buildBatchExportFilename(
@@ -32,9 +44,9 @@ export function buildBatchExportFilename(
   ext: 'dxf' | 'pdf',
   date: Date = new Date(),
 ): string {
-  const cleanLsx = sanitizeToken(lsx, '0000');
+  const cleanLsx = sanitizeOptionalToken(lsx);
   const ddmm = formatDateDDMM(date);
-  return `V${cleanLsx}-${ddmm}.${ext}`;
+  return cleanLsx ? `V${cleanLsx}-${ddmm}.${ext}` : `V-${ddmm}.${ext}`;
 }
 
 /** Tải xuống Blob trên trình duyệt */

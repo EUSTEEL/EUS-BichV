@@ -45,10 +45,11 @@ function getCompactSpec(item: BatchFlangeItem): string {
     return `Ø${p.dIn}/Ø${p.dIn + 2 * p.rimWidth} · t${p.thickness} · ${p.segments} mảnh`;
   }
   const p = item.params as BichVParams;
+  const wingTag = p.wingA === 30 && p.wingB === 80 ? '80×30' : `${p.wingA}×${p.wingB}`;
   const spec =
     item.flangeType === 'bich-u-vuong'
-      ? `U${p.wingA}×${p.wingB}×${(p as BichUParams).lipG}`
-      : `V${p.wingA}×${p.wingB}`;
+      ? `U${wingTag}×${(p as BichUParams).lipG}`
+      : `V${wingTag}`;
   const orient = p.orientation === 'inward' ? 'Trong' : 'Ngoài';
   return `${p.L}×${p.W} · ${spec}×${p.thickness} · ${orient}`;
 }
@@ -83,7 +84,7 @@ export const BatchDock: React.FC<BatchDockProps> = ({
               className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 text-xs font-bold text-slate-800 hover:bg-slate-200/70"
             >
               <Layers className="h-3.5 w-3.5 text-sky-700" />
-              <span>Danh sách LSX {lsx || '—'}</span>
+              <span>{lsx.trim() ? `Danh sách LSX ${lsx.trim()}` : 'Danh sách mục'}</span>
               <span className="rounded-full bg-sky-100 px-1.5 py-0.5 text-[10px] font-bold text-sky-800 tabular-nums">
                 {items.length} mục · {totalSets} bộ
               </span>
@@ -152,7 +153,7 @@ export const BatchDock: React.FC<BatchDockProps> = ({
         {/* Danh sách mục ngang cuộn mượt */}
         {!collapsed && (
           <div className="flex gap-2 overflow-x-auto px-3 py-2">
-            {items.map((item) => {
+            {items.map((item, idx) => {
               const active = item.id === activeId;
               const badge = getBadgeInfo(item.flangeType);
               return (
@@ -173,7 +174,7 @@ export const BatchDock: React.FC<BatchDockProps> = ({
                   <div className="flex items-center justify-between gap-1.5">
                     <div className="flex items-center gap-1.5">
                       <span className="text-xs font-extrabold text-slate-900">
-                        Mục {item.meta.itemNo}
+                        {item.meta.itemNo.trim() ? `Mục ${item.meta.itemNo.trim()}` : `#${idx + 1}`}
                       </span>
                       <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${badge.cls}`}>
                         {badge.label}

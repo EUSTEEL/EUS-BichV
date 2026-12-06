@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react';
 import * as THREE from 'three';
+import type { ThreeEvent } from '@react-three/fiber';
 import { createHolePolylineFromSpec, samplePolylinePoints } from '../../core/geometry2d';
 import type {
   CircularPunchDrawing,
@@ -43,6 +44,7 @@ export const VanhVTronScene3D: React.FC<FlangeScene3DProps<VanhVTronParams>> = (
   computed,
   showDuct,
   explode,
+  onQuickInteract,
 }) => {
   const drawing = computed.punchDrawing as CircularPunchDrawing;
 
@@ -64,9 +66,11 @@ export const VanhVTronScene3D: React.FC<FlangeScene3DProps<VanhVTronParams>> = (
       const shape = polylineToShape(outerPts);
       shape.holes.push(polylineToHolePath(innerPts));
 
-      for (const h of drawing.holes) {
-        const hPoly = createHolePolylineFromSpec(h.cx, h.cy, h.spec, h.rotationRad, 'hole-body');
-        shape.holes.push(polylineToHolePath(samplePolylinePoints(hPoly, 12)));
+      if (drawing.holesEnabled) {
+        for (const h of drawing.holes) {
+          const hPoly = createHolePolylineFromSpec(h.cx, h.cy, h.spec, h.rotationRad, 'hole-body');
+          shape.holes.push(polylineToHolePath(samplePolylinePoints(hPoly, 12)));
+        }
       }
 
       const geo = new THREE.ExtrudeGeometry(shape, {
@@ -84,19 +88,20 @@ export const VanhVTronScene3D: React.FC<FlangeScene3DProps<VanhVTronParams>> = (
         const pts = samplePolylinePoints(poly, 24);
         const shape = polylineToShape(pts);
 
-        // Đục đúng các lỗ thuộc mảnh idx
-        for (const h of drawing.holes) {
-          const phi = normalizeAngle(Math.atan2(h.cy, h.cx));
-          const rel = normalizeAngle(phi - startRad);
-          if (rel > 1e-5 && rel < delta - 1e-5) {
-            const hPoly = createHolePolylineFromSpec(
-              h.cx,
-              h.cy,
-              h.spec,
-              h.rotationRad,
-              'hole-body',
-            );
-            shape.holes.push(polylineToHolePath(samplePolylinePoints(hPoly, 12)));
+        if (drawing.holesEnabled) {
+          for (const h of drawing.holes) {
+            const phi = normalizeAngle(Math.atan2(h.cy, h.cx));
+            const rel = normalizeAngle(phi - startRad);
+            if (rel > 1e-5 && rel < delta - 1e-5) {
+              const hPoly = createHolePolylineFromSpec(
+                h.cx,
+                h.cy,
+                h.spec,
+                h.rotationRad,
+                'hole-body',
+              );
+              shape.holes.push(polylineToHolePath(samplePolylinePoints(hPoly, 12)));
+            }
           }
         }
 
@@ -113,21 +118,20 @@ export const VanhVTronScene3D: React.FC<FlangeScene3DProps<VanhVTronParams>> = (
       });
     }
 
-    return {
-      segmentMeshes,
-      fitScale,
-      rIn,
-      rOut,
-      t,
-    };
+    return { segmentMeshes, fitScale, rIn, rOut, t };
   }, [drawing, params.thickness]);
 
   const explodeRadius = explode * (drawing.dOut * 0.16) * MM_TO_SCENE;
   const ductLen = Math.max(200, drawing.dIn * 0.45) * MM_TO_SCENE;
   const ductShiftZ = -explode * (drawing.dOut * 0.2) * MM_TO_SCENE;
 
+  const handleDoubleClick = (e: ThreeEvent<MouseEvent>) => {
+    e.stopPropagation();
+    onQuickInteract?.(e.nativeEvent.clientX, e.nativeEvent.clientY);
+  };
+
   return (
-    <group scale={sceneData.fitScale}>
+    <group scale={sceneData.fitScale} onDoubleClick={handleDoubleClick}>
       {sceneData.segmentMeshes.map((seg, idx) => {
         const dx = drawing.segments > 1 ? Math.cos(seg.bisectorAngle) * explodeRadius : 0;
         const dy = drawing.segments > 1 ? Math.sin(seg.bisectorAngle) * explodeRadius : 0;
@@ -144,7 +148,6 @@ export const VanhVTronScene3D: React.FC<FlangeScene3DProps<VanhVTronParams>> = (
         );
       })}
 
-      {/* Ống tròn mô phỏng phía sau (khi bật Miệng ống 3D) */}
       {showDuct && (
         <mesh
           position={[0, 0, -ductLen / 2 - sceneData.t * MM_TO_SCENE + ductShiftZ]}

@@ -1,115 +1,80 @@
-# Đặc tả Kỹ thuật EUS-BichV (SPEC v1.0 — Đợt 1)
+# Đặc tả Kỹ thuật EUS-BichV (SPEC v1.1 — Đợt 1)
 
 Tài liệu đặc tả đầy đủ hình học, chia lỗ, xuất file CNC/PDF và mô phỏng 3D cho phần mềm **EUS-BichV** (xưởng **EUSTEEL Hải Phòng**).
 
 ---
 
-## 1. Thông số đầu vào dùng chung
+## 1. Thông số đầu vào & mặc định khởi động
 | Tham số | Ký hiệu | Giá trị mặc định / Preset | Ghi chú |
 |---|---|---|---|
-| Số lệnh sản xuất | `lsx` | `10016` | Dùng cho tên file & khung tên PDF |
-| Mục số | `itemNo` | `33` | Dùng cho tên file & khung tên PDF |
-| Số lượng | `quantity` | `1` | Số bộ bích |
+| Số lệnh sản xuất | `lsx` | Cho phép để trống | Gom chung đầu sidebar cùng Mục số & Số lượng; trống sẽ ẩn dòng trên PDF & không dư dấu `-` ở tên file |
+| Mục số | `itemNo` | Cho phép để trống | Ẩn dòng trên PDF nếu để trống |
+| Số lượng | `quantity` | `1` | Nhập tự do qua `NumericDraftInput` |
 | Độ dày tôn | `t` | `2 mm` (`1.5 / 2 / 3 / 4 / 5 mm` + tự do) | Dùng bù trừ lắp ghép & dựng 3D |
-| Quy cách cánh | `A x B` | `V30x30`, `V40x40`, `V50x50`, `V80x30` + tự do | `A`: cánh ôm ống, `B`: cánh đột lỗ |
-| Loại ống | `ductType` | `Ống thường`, `EI-30`, `EI-45`, `EI-60`, `EI-120` | Quyết định bù trừ & cảnh báo EI-120 |
-| Chiều quay | `orientation` | `Quay Trong`, `Quay Ngoài` | Bích nằm trong ống hay ngoài ống |
+| Quy cách cánh | `A x B` | `V30×30`, `V40×40`, `V50×50`, `V80×30` (`A=30, B=80`) + tự do | `A`: cánh ôm ống, `B`: cánh đột lỗ |
+| Mặc định mở app | — | Bích V vuông, Ống thường, `V40×40` dày `2 mm`, `Quay Ngoài`, lỗ `Oval 10×14` | Thứ tự nút: `Quay Ngoài \| Quay Trong`, `Oval \| Tròn` |
 
 ---
 
-## 2. Công thức hình học Bích V vuông & Bích U vuông
+## 2. Quy chuẩn 3 nhóm Hình học Bích V vuông & Bích U vuông (Đồng bộ 3D / 2D CNC / DXF)
 
-### 2.1 Khổ phôi trải phẳng (KHÔNG trừ chấn)
-- Bích V vuông: $W_{\text{phôi}} = A + B$
-- Bích U vuông: $W_{\text{phôi}} = A + B + G$ (với $G$ mặc định `10 mm`, quay cùng chiều cánh ôm `A` về phía thân ống)
+Khổ phôi trải phẳng lấy đúng tổng danh nghĩa: $A + B$ (Bích V) và $A + B + G$ (Bích U). Mặc định **2 thanh Dài phủ bì (`P = L_CAD`) – 2 thanh Ngắn lọt lòng (`Q = W_CAD`)**, hỗ trợ đảo chiều.
 
-### 2.2 Kích thước lắp ghép `L_CAD`, `W_CAD` từ ống (`L`, `W`)
-Ký hiệu $\delta$ là hệ số bù trừ (có thể sửa tay):
-- **Quay Trong (Ống thường & mọi cấp EI):**
-  - Mặc định $\delta = -3\text{ mm}$
-  - $L_{\text{CAD}} = L + \delta = L - 3$, $W_{\text{CAD}} = W + \delta = W - 3$
-  - Lọt lòng mặt bích: $L_{\text{in}} = L_{\text{CAD}} - 2B$, $W_{\text{in}} = W_{\text{CAD}} - 2B$
-- **Quay Ngoài + Ống thường:**
-  - Mặc định $\delta = +5\text{ mm}$ (lòng trong tăng `5 mm`)
-  - $L_{\text{in}} = L + 5$, $W_{\text{in}} = W + 5$
-  - $L_{\text{CAD}} = L + 5 + 2B$, $W_{\text{CAD}} = W + 5 + 2B$
-- **Quay Ngoài + EI-30 / EI-45 / EI-60:**
-  - Mặc định $\delta = -3\text{ mm}$ (lòng trong giảm `3 mm`)
-  - $L_{\text{in}} = L - 3$, $W_{\text{in}} = W - 3$
-  - $L_{\text{CAD}} = L - 3 + 2B$, $W_{\text{CAD}} = W - 3 + 2B$
-- **Quay Ngoài + EI-120:**
-  - Bắt buộc `V40x40` (nếu $A \ne 40$ hoặc $B \ne 40$ hiển thị cảnh báo lỗi kỹ thuật nổi bật).
-  - Mặc định $\delta = -3\text{ mm}$.
-  - Tim lỗ mặc định: $d_{\text{lỗ}} = 8\text{ mm}$ tính từ mép ngoài (`32 mm` từ lòng trong), vẫn cho phép sửa tay.
-- **Các trường hợp khác:**
-  - Tim lỗ mặc định: $d_{\text{lỗ}} = \lfloor B / 2 \rfloor$ tính từ mép ngoài cánh đột lỗ `B`, cho phép sửa tay.
+### Nhóm 1: Bích V Ống thường — Quay Ngoài (`outward-wrap`, trừ `V80×30`)
+- Cánh ôm `A` lồng ngoài miệng ống, mép miệng ống 3D bẻ lật `+8 mm` (với `V30×30`, `V40×40`, `V50×50`).
+- Lòng trong: $L_{\text{in}} = L + 5$, $W_{\text{in}} = W + 5$.
+- Phủ bì: $L_{\text{CAD}} = L + 5 + 2B$, $W_{\text{CAD}} = W + 5 + 2B$.
+- **2 thanh phủ bì:** Cánh lỗ `B` chạy hết `P`, giữ nguyên 4 lỗ góc; cánh ôm `A` chỉ **vát chéo $45^\circ$ nửa bề rộng cánh ôm** ($\text{chamfer} = \min(A/2, B)$ mỗi chiều) ở 2 góc ngoài phía đối diện hàng lỗ (VD: `V40` vát `20×20 mm`, `V30` vát `15×15 mm`, `V50` vát `25×25 mm`).
+- **2 thanh lọt lòng:** Hình chữ nhật phẳng $Q_{\text{in}} \times (A + B)$.
 
-### 2.3 Ghép 4 thanh & Bù trừ độ dày tôn `t`
-Mặc định **2 thanh Dài phủ bì (`P = L_CAD`) – 2 thanh Ngắn lọt lòng (`Q = W_CAD`)**. Khi bật đảo chiều: `P = W_CAD`, `Q = L_CAD`.
+### Nhóm 2: `V80×30` (`A=30, B=80`), `Bích V EI` (mọi cấp `EI-30/45/60/120` Quay Ngoài) và `Bích U` (`outward-insert` — cánh ôm nhét trong lòng ống)
+- Cánh ôm `A` nhét vào **trong lòng ống**, cánh lỗ `B` quay ra ngoài; mép miệng ống 3D để thẳng `+0 mm`.
+- Bỏ nút chọn phân loại ống thừa trên **Bích U** và khi chọn **`V80×30`**.
+- Riêng `Bích V Quay Ngoài + EI-120`: bắt buộc `V40×40` (cảnh báo lỗi đỏ nếu khác), tim lỗ mặc định `8 mm` từ mép ngoài (`32 mm` từ lòng trong).
+- Lòng trong bích (= phủ bì phần cánh ôm nhét trong ống): $L_{\text{in}} = L - 3$, $W_{\text{in}} = W - 3$.
+- Phủ bì mặt bích lỗ: $L_{\text{CAD}} = L_{\text{in}} + 2B$, $W_{\text{CAD}} = W_{\text{in}} + 2B$.
+- **Tuyệt đối KHÔNG vát góc $45^\circ$:**
+  - **2 thanh phủ bì (cạnh L):** Cánh lỗ `B` dài hết `P`; cánh ôm `A` **khấu vuông bỏ mỗi đầu bằng `B`** nên cánh ôm dài đúng $P_{\text{in}} = L_{\text{in}}$.
+  - **2 thanh lọt lòng (cạnh W):** Cánh lỗ `B` dài $Q_{\text{in}} = W_{\text{in}}$; cánh ôm `A` **ngắn đi $2t$** (thụt mỗi đầu `t`, dài $W_{\text{in}} - 2t$) để chui lọt khít vào mặt trong cánh ôm 2 thanh phủ bì.
+- **Riêng Bích U (thêm gờ bẻ ngoài `G`, mặc định `10 mm`, quay cùng chiều cánh ôm `A`):**
+  - **Mặc định `Hở 4 góc`:**
+    - Trên **2 thanh phủ bì (cạnh L)**: gờ `G` **chạy thẳng suốt 100% chiều dài `L_CAD`, KHÔNG khấu bỏ 2 đầu**.
+    - Trên **2 thanh lọt lòng (cạnh W)**: gờ `G` chạy đúng chiều dài `W_in`.
+    - Khi ghép 3D: cạnh dài `L_CAD` có gờ kín liên tục; cạnh ngắn `W_CAD` có gờ `W_in` ở giữa và **chỉ hở 1 chiều duy nhất ở 2 đầu cạnh ngắn** (mỗi đầu hở đúng `B`).
+  - **Tùy chọn `Kín 4 góc`:** Giữ thanh phủ bì nguyên như trên; kéo dài gờ `G` của 2 thanh lọt lòng ra 2 đầu thành $W_{\text{CAD}} - 2t$ (có khe thoát độ dày `t` tại $y = G - t$) để ôm kín mặt trong gờ `G` thanh phủ bì.
 
-#### A. Bích V Quay Trong
-- **2 thanh phủ bì:** hình chữ nhật $P \times (A + B)$, chứa 4 lỗ góc ở khoảng cách $d_{\text{lỗ}}$ từ hai đầu.
-- **2 thanh lọt lòng:**
-  - Cánh ôm `A` chui lọt vào mặt trong cánh ôm thanh phủ bì → dài $Q - 2t$.
-  - Cánh đột lỗ `B` nằm lọt giữa 2 cánh lỗ thanh phủ bì → dài $Q_{\text{in}} = Q - 2B$.
-  - Tạo 2 **ngàm vuông** ở 2 đầu cánh lỗ, mỗi ngàm rộng $B - t$ và sâu $B$.
-
-#### B. Bích V Quay Ngoài
-- **2 thanh phủ bì:**
-  - Cánh đột lỗ `B`: dài $P$, giữ nguyên vẹn 4 lỗ góc.
-  - Cánh ôm `A`: vát chéo $45^\circ$ phần thừa 2 đầu phía đối diện hàng lỗ. Với $c = \min(A, B)$, đường vát đi từ mép ngoài đường chấn $(0, B)$ vào $(c, B + c)$ và thẳng ra biên cánh ôm $(B, B + A)$ nếu $A > B$.
-- **2 thanh lọt lòng:** hình chữ nhật phẳng $Q_{\text{in}} \times (A + B)$ với $Q_{\text{in}} = Q - 2B$, tỳ vào lưng cánh ôm thanh phủ bì.
-
-#### C. Bích U vuông
-- Phôi phẳng rộng $G + B + A$ (trục Y: `0..G` là gờ ngoài `G`, `G..G+B` là cánh lỗ `B`, `G+B..G+B+A` là cánh ôm `A`).
-- **Hở 4 góc ngoài (Mặc định):** Trên 2 thanh phủ bì, gờ bẻ `G` khấu bỏ mỗi đầu một đoạn đúng bằng $B$ (phần còn lại $x \in [B, P - B]$). Trên 2 thanh lọt lòng, gờ `G` chạy suốt chiều dài $Q_{\text{in}}$. Kết quả 4 góc ngoài hở thoáng dễ chấn và lùa tấm thạch cao.
-- **Kín 4 góc ngoài (Tùy chọn):** Trên 2 thanh phủ bì, gờ `G` chạy hết chiều dài $P$; trên 2 thanh lọt lòng (Quay Ngoài), gờ `G` nối dài thêm $B - t$ mỗi đầu (có rãnh thoát độ dày $t$ tại $y = G - t$) để ôm kín vuông góc phía sau cánh lỗ thanh phủ bì với tổng phủ bì chính xác $Q$.
+### Nhóm 3: Bích V Quay Trong (`inward`)
+- Phủ bì mỗi chiều giảm `3 mm`: $L_{\text{CAD}} = L - 3$, $W_{\text{CAD}} = W - 3$; mép miệng ống 3D thẳng `+0 mm`.
+- **2 thanh phủ bì:** Chữ nhật phẳng $P \times (A + B)$.
+- **2 thanh lọt lòng:** Cánh ôm dài $Q - 2t$, cánh lỗ dài $Q - 2B$, tạo 2 ngàm vuông mỗi đầu rộng $B - t$.
 
 ---
 
-## 3. Thuật toán chia lỗ bulong, lỗ góc & đinh tán
-
-### 3.1 Chế độ V Tiêu chuẩn (`standard`)
-- Tính trên khoảng cách giữa 2 tim lỗ góc: $\text{span} = K_{\text{CAD}} - 2 d_{\text{lỗ}}$.
-- Số khoảng chia: $N = \max(1, \lceil \text{span} / 150 \rceil)$ → bước lỗ luôn $< 150\text{ mm}$ (trừ khi đúng bội số 150, đảm bảo $\le 150\text{ mm}$; với `span = 957`, $N = 7$, bước $= 136.71\text{ mm}$).
-- Tọa độ các lỗ: $x_i = d_{\text{lỗ}} + i \cdot \frac{\text{span}}{N}$ ($i = 0 \dots N$).
-
-### 3.2 Chế độ V Theo yêu cầu (`custom`)
-- Đầu vào: `step` (bước lỗ), `edgeMin` (KC lỗ mép Min), `edgeMax` (KC lỗ mép Max).
-- Tính trên khoảng lọt lòng $K_{\text{in}} = K_{\text{CAD}} - 2B$:
-  - Nếu $K_{\text{in}} < 2 \cdot \text{edgeMin}$ → không đột lỗ thân.
-  - Ngược lại:
-    - $n = \lfloor (K_{\text{in}} - 2 \cdot \text{edgeMin}) / \text{step} \rfloor$
-    - $\text{edgeFromInner} = (K_{\text{in}} - n \cdot \text{step}) / 2$
-    - Tọa độ lỗ thân: $x_i = B + \text{edgeFromInner} + i \cdot \text{step}$ ($i = 0 \dots n$).
-    - Khoảng cách từ tim lỗ góc đến lỗ thân đầu tiên: $e_{\text{corner}} = B + \text{edgeFromInner} - d_{\text{lỗ}}$.
-    - Cảnh báo vàng nếu $\text{edgeFromInner} > \text{edgeMax}$.
-
-### 3.3 Xử lý số lẻ 1 mm (PA 1)
-- **3D & `.DXF`:** Giữ nguyên tọa độ thực đối xứng tâm tuyệt đối (VD: `72.5 – 72.5 mm`).
-- **`.PDF`:** Mặc định bật **Làm tròn số nguyên đối xứng** (VD `72.5 → 72 – 72`, `136.71 → 137`, giữ nguyên kích thước tổng); tắt công tắc sẽ hiển thị `.5`.
-
-### 3.4 Tách riêng 4 lỗ góc, lỗ thân & lỗ đinh tán
-- 4 lỗ góc: bật mặc định, có công tắc `Bỏ lỗ góc`, chọn độc lập hình dạng (Tròn/Oval) và kích thước với lỗ thân.
-- Lỗ tròn mặc định: `D12`. Lỗ Oval preset: `D8 (10x14)`, `D10 (12x16)`, `D12 (14x18)` + tự do.
-- Liên kết đuôi bích `Hàn` / `Tán đinh`: khi chọn `Tán đinh`, đột 1 hàng lỗ tròn tâm giữa cánh ôm `A`, đường kính mặc định `D6`, bước $\le 100\text{ mm}$ chia đều và tự né vùng vát 45° / ngàm vuông 2 đầu.
+## 3. Lỗ đột & Liên kết
+- **Công tắc Bật / Tắt lỗ đột cỡ lớn:** Khi tắt sẽ loại bỏ toàn bộ lỗ trên 3D, 2D CNC, DXF và PDF (`Không đột lỗ`).
+- **Đổi đồng loạt mặc định:** Khi bật lỗ đột, hiển thị 1 cụm cấu hình chung (mặc định `Oval 10×14`). Checkbox phụ `Tách riêng 4 lỗ góc độc lập với lỗ thân` (mặc định TẮT) chỉ mở 2 khối riêng khi cần.
+- **Chia lỗ Tiêu chuẩn (`< 150 mm`) & Theo yêu cầu (`Custom`):** 3D/DXF luôn đối xứng tâm tuyệt đối (VD `72.5 – 72.5`); PDF mặc định làm tròn đối xứng (`72 – 72`, bật/tắt được).
+- **Liên kết đuôi:** `Hàn` hoặc `Tán đinh` (`D6`, bước $\le 100\text{ mm}$, né vùng vát/ngàm/khấu).
 
 ---
 
-## 4. Vành V tròn đột lỗ & Khớp nối Lego
-- Đường kính trong $D_{\text{in}}$, bề rộng vành $W_{\text{rim}}$, đường kính ngoài $D_{\text{out}} = D_{\text{in}} + 2 W_{\text{rim}}$ (đồng bộ 2 chiều).
-- Đường kính vòng chia lỗ $BCD$ mặc định $= (D_{\text{in}} + D_{\text{out}}) / 2$, cho sửa tự do.
-- Gợi ý số lỗ theo bước $< 150\text{ mm}$ trên chu vi $\pi \cdot BCD$: $H_{\text{gợi ý}} = \max(4, \lceil \pi \cdot BCD / 150 \rceil)$.
-- Chia `1 / 2 / 3 / 4` mảnh:
-  - Mỗi mảnh ($S \ge 2$) có 1 đầu mộng chữ nhật lồi (dương) rộng $w_m = W_{\text{rim}} / 3$, sâu $d_m = W_{\text{rim}} / 3$ và 1 đầu ngàm chữ nhật lõm (âm) rộng $w_m + 2c$, sâu $d_m + c$ với khe hở laser $c = 0.2\text{ mm}$ mặc định.
-  - Tự tối ưu góc xoay mối nối $\psi_0$ để cực đại hóa khoảng cách tối thiểu từ biên lỗ bulong gần nhất tới biên mộng/ngàm Lego.
-  - Khi $H \bmod S = 0$: toàn bộ $S$ mảnh giống hệt nhau (nhân bản $\times S$). Khi không chia hết: hiển thị gợi ý số lỗ chia hết gần nhất.
+## 4. Vành V tròn đột lỗ & Mộng Lego hình thang loe (Dovetail)
+- Đồng bộ 2 chiều `ĐK trong` ↔ `Rộng vành` ↔ `ĐK ngoài`, `Đường kính vòng lỗ` (mặc định giữa vành), công tắc Bật/Tắt lỗ đột, chia `1 / 2 / 3 / 4` mảnh.
+- **Mộng Lego hình thang loe (dovetail):**
+  - Rộng trung bình $w_{\text{avg}} = W_{\text{rim}} / 3$, sâu $d = W_{\text{rim}} / 3$ (cho chỉnh tay).
+  - Đầu dương: cổ mộng tại đường chia mảnh $= 0.80 \cdot w_{\text{avg}}$, loe đều ra đầu mộng $= 1.20 \cdot w_{\text{avg}}$.
+  - Ngàm âm: hình thang loe vào trong khớp ngược với đầu dương, mở rộng vuông góc đều khe cắt laser $c = 0.2\text{ mm}$ để khóa chặt chống bung.
+- Tự tối ưu góc mối nối né toàn bộ lỗ đột và ưu tiên các mảnh giống nhau (`×N`).
 
 ---
 
-## 5. Chuẩn xuất file `.DXF`, `.PDF` & Đặt tên
-- **DXF (`AC1021`):** `$INSUNITS = 4` (mm), tỷ lệ 1:1, Y hướng lên, 2 layer duy nhất `CUT` (`LWPOLYLINE` khép kín, lỗ dùng cung 180° `bulge = 1`) và `DIM` (chỉ `DIMENSION` gốc AutoCAD, bật/tắt được).
-- **PDF (A4 ngang, vector thuần):** Nhúng sẵn `Roboto-Regular.ttf` & `Roboto-Bold.ttf` trong `src/assets/fonts/`. Mật độ `1 mục / trang` hoặc `2 mục / trang`.
-- **Tên file:**
-  - Xuất lẻ 1 mục: `V<soLSX>-<soMuc>-<DDMM>.dxf` / `.pdf`
-  - Xuất gộp cả LSX: `V<soLSX>-<DDMM>.dxf` / `.pdf`
+## 5. Xuất `.DXF` (`AC1021`), `.PDF` A4 ngang & Tương tác 3D
+- **3D:** Hỗ trợ chuột phải & đúp chuột trái trực tiếp mở menu thao tác nhanh (bật/tắt lỗ, đổi kiểu lỗ, đổi chiều quay, bật/tắt miệng ống, Hàn/Tán đinh).
+- **DXF (`AC1021`):** `$INSUNITS = 4`, đúng 2 layer `CUT` (`LWPOLYLINE` khép kín, lỗ `bulge = 1`) và `DIM` (`DIMENSION` gốc AutoCAD).
+- **PDF A4 ngang:** Nhúng font `Roboto` Unicode offline; bố cục `1 mục / trang A4` và `2 mục / trang A4` (chia đôi bằng nét đứt mảnh); phóng to in đậm số `LSX`, ẩn dòng nếu trống, bỏ các dòng thừa.
+
+---
+
+## 6. Lộ trình Đợt tiếp theo (Đợt 2)
+1. Phân hệ `bich-v-tyren-ong` (Bích V tyren ngoài cho ống thẳng) và `bich-v-tyren-cut` (Bích V tyren ngoài cho cút).
+2. **Trải phôi xếp tấm (Sheet Nesting) theo khổ tôn chọn sẵn** (VD `1200×2400`, `1250×2500`, `1500×3000`, `1500×6000`) để xuất bản vẽ **PDF cắt tấm & thống kê hao hụt tôn** trực tiếp cho xưởng.

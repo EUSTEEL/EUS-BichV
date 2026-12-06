@@ -4,31 +4,24 @@
 - **Repository:** `https://github.com/EUSTEEL/EUS-BichV`
 - **Preview URL:** `https://eusteel.github.io/EUS-BichV/preview/`
 - **Đơn vị sử dụng:** Xưởng cơ khí & ống gió EUSTEEL Hải Phòng.
-- **Phạm vi Đợt 1:** Bích V vuông (`bich-v-vuong`), Bích U vuông (`bich-u-vuong`), Vành V tròn đột lỗ + khớp Lego (`vanh-v-tron`), quản lý Batch LSX (dán Excel/Sheets, xuất lẻ/gộp DXF `AC1021` & PDF A4 ngang).
+- **Trạng thái hiện tại:** Đợt 1 bản hoàn thiện v1.1 trên `/preview/` (nhánh `gh-pages`), chưa push `main` chờ duyệt cuối.
 
-## Bản đồ Kiến trúc 3 lớp
-1. **`src/core/`** (không phụ thuộc `flanges`/`batch`):
-   - `types.ts` — Hợp đồng dữ liệu dùng chung và giao diện `FlangeModule` (đã định nghĩa sẵn slot Đợt 2: `bich-v-tyren-ong`, `bich-v-tyren-cut`).
-   - `thicknessGeometry.ts` — Tính `L_CAD / W_CAD`, kiểm tra EI-120, quy ước mép miệng ống 3D (`+8 mm` / `+0 mm`).
-   - `holeDistribution.ts` — Chia lỗ Tiêu chuẩn (`< 150 mm`), Theo yêu cầu (`step`, `edgeMin`, `edgeMax`), xử lý PA 1 (`72.5` CNC vs `72` PDF), lỗ góc/thân độc lập, đinh tán cánh ôm.
-   - `geometry2d.ts` — Dựng biên `LWPOLYLINE` (chữ nhật, vát 45°, ngàm vuông `B-t`, gờ U hở/kín 4 góc, lỗ tròn/oval `bulge = 1`, cung tròn vành Lego `bulge = tan(Δθ/4)`).
-   - `rectFlangeBase.ts` — Lõi dựng 4 thanh 2D CNC & khung 2D PDF dùng chung cho họ bích chữ nhật (V & U).
-   - `dxfExporter.ts` — Xuất DXF `AC1021` bằng `@tarikjabiri/dxf`, `$INSUNITS = 4`, đúng 2 layer `CUT` & `DIM`.
-   - `pdfExporter.ts` — Xuất PDF A4 ngang bằng `jsPDF` nhúng font Roboto Unicode offline (`1 mục/trang` & `2 mục/trang`).
-   - `fileNaming.ts` — Chuẩn hóa tên file `V<LSX>-<Muc>-<DDMM>` và `V<LSX>-<DDMM>`.
-2. **`src/flanges/`** (chỉ import từ `../core`):
-   - `registry.ts` — Đăng ký phân hệ Đợt 1 & khai báo kế hoạch Đợt 2.
-   - `bich-v-vuong/`, `bich-u-vuong/`, `vanh-v-tron/` — Mỗi phân hệ gồm `calculator.ts`, `Scene3D.tsx`, `ParamForm.tsx`, `index.ts`.
-3. **`src/batch/`** (chỉ import từ `../core`):
-   - Quản lý danh sách nhiều mục trong cùng 1 LSX, dán hàng loạt từ Excel/Google Sheets, chuyển mục xem ngay 3D/2D/PDF, xuất lẻ hoặc xuất gộp cả LSX.
+## Bản đồ Kiến trúc 3 lớp (Import một chiều: `flanges` & `batch` chỉ import từ `core`)
+1. **`src/core/`**:
+   - `types.ts` — Hợp đồng dữ liệu, `RectGeometryMode`, công tắc `holes.enabled` / `independentCornerHoles`, `ContextMenuItem`.
+   - `thicknessGeometry.ts` — 3 nhóm hình học (`inward`, `outward-wrap`, `outward-insert`), `V80×30` (`A=30, B=80`), kiểm tra EI-120, mép ống 3D (`+8/+0 mm`).
+   - `holeDistribution.ts` — Chia lỗ Tiêu chuẩn / Custom, xử lý `.5` CNC vs làm tròn PDF, mặc định `Oval 10×14`, lỗ đinh tán.
+   - `rectFlangeBase.ts` — Dựng 4 thanh phôi 2D CNC (vát `A/2` V thường, khấu vuông `B` & thụt `t` cho `EI / V80×30 / Bích U`, gờ `G` chạy suốt thanh phủ bì Bích U) & bản vẽ đột 2D.
+   - `dxfExporter.ts` — Xuất DXF `AC1021` (`$INSUNITS = 4`, đúng 2 layer `CUT` & `DIM`).
+   - `pdfExporter.ts` — Xuất PDF A4 ngang (`Roboto` Unicode offline, `1 mục / trang` & `2 mục / trang`, phóng to `LSX`, ẩn dòng trống, dọn sạch chữ thừa).
+   - `fileNaming.ts` — Chuẩn hóa `V<LSX>-<Muc>-<DDMM>` & `V<LSX>-<DDMM>`, xử lý sạch khi trống `LSX` hoặc `Mục số`.
+   - `components/` — `NumericDraftInput`, `NumberInput`, `ThicknessPicker`, `HoleSpecEditor`, `RectFlangeParamFields`, `RectFlange3DMesh`, `Viewport3DFrame` (menu chuột phải & đúp chuột trái trên 3D), `Cnc2DViewport` (tách nhãn không chồng Dim), `Punch2DViewport` (xem trước trực tiếp 1 mục/trang & 2 mục/trang).
+2. **`src/flanges/`**:
+   - `registry.ts`, `bich-v-vuong/`, `bich-u-vuong/`, `vanh-v-tron/` (mộng Lego hình thang loe `0.80w → 1.20w`, khe `0.2 mm`, đổi toàn bộ `BCD` → `ĐK vòng lỗ`).
+3. **`src/batch/`**:
+   - `BatchDock.tsx`, `ExcelPasteModal.tsx`, `excelPasteParser.ts`.
 
-## Quy trình Preview & Phát hành
-1. Chạy `npm test` và `npm run build` đạt 0 lỗi.
-2. Build bản thử nghiệm: `npm run build:preview` (`vite build --base=/EUS-BichV/preview/`).
-3. Đẩy thư mục đầu ra **chỉ vào đường dẫn `preview/` trên nhánh `gh-pages`** (giữ nguyên trang chính nếu có, **không push lên `main`** cho tới khi được duyệt).
-4. Sau khi người dùng duyệt bản preview: mới tiến hành push `main` và deploy bản chính thức lên root `gh-pages`.
-
-## Kế hoạch Đợt 2 (đã chừa sẵn interface)
-- `bich-v-tyren-ong`: Bích V gia cường tyren cho ống thẳng.
-- `bich-v-tyren-cut`: Bích V gia cường tyren cho cút.
-Chỉ cần thêm thư mục phân hệ mới trong `src/flanges/` và đăng ký tại `src/flanges/registry.ts` — không cần sửa lõi `src/core/` hay `src/batch/`.
+## Lộ trình Đợt tiếp theo (Đợt 2)
+- **`bich-v-tyren-ong`:** Bích V gia cường tyren ngoài cho ống gió thẳng.
+- **`bich-v-tyren-cut`:** Bích V gia cường tyren ngoài cho cút chuyển hướng.
+- **Trải phôi xếp tấm theo khổ tôn chọn sẵn để xuất PDF:** Cho phép chọn khổ tôn xưởng (`1200×2400`, `1250×2500`, `1500×3000`, `1500×6000` hoặc nhập tự do), tự động xếp gọn các thanh/mảnh cả LSX lên từng tấm tôn, thống kê số tấm & tỷ lệ sử dụng tôn, xuất bản vẽ PDF xếp tấm trực tiếp cho tổ cắt.
