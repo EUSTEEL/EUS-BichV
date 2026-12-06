@@ -38,23 +38,58 @@ export const DEFAULT_NESTING_CONFIG: NestingSheetConfig = {
   gap: 3,
   coEdge: false,
   smartRotate: false,
+  /** Công tắc khắc laser MARK (DXF) mặc định TẮT — độc lập hoàn toàn với số mục hiển thị trên PDF */
+  laserMarkEnabled: false,
 };
 
 export interface NestingInputItem {
   id: string;
+  lsx?: string;
   itemNo: string;
   flangeType: Phase1FlangeId;
   material: string;
   thickness: number;
   quantity: number;
-  /** Tổng chiều dài L_CAD hiện tại của mục (dùng gợi ý số đoạn chia khi vượt khổ tôn) */
+  /** Tổng chiều dài thanh L hiện tại của mục (dùng gợi ý số đoạn chia khi vượt khổ tôn) */
   totalLengthL?: number;
   computed: ComputedFlangeResult;
+}
+
+/**
+ * Tạo bảng nhãn hiển thị phân biệt khi nhiều LSX khác nhau trùng số mục trên cùng 1 phiên Trải tấm:
+ * - Không trùng số mục giữa các LSX: giữ nguyên số mục (VD '33', '1')
+ * - Có 2 LSX khác nhau trùng số mục (VD LSX 10016 mục 1 & LSX 10018 mục 1): tự gắn 3 ký tự cuối LSX -> '016-1', '018-1'.
+ */
+export function resolveNestingTagMap(
+  items: Array<{ id: string; lsx?: string; itemNo: string }>,
+): Map<string, string> {
+  const lsxByItemNo = new Map<string, Set<string>>();
+  items.forEach((it, idx) => {
+    const tag = it.itemNo.trim() || String(idx + 1);
+    const cleanLsx = (it.lsx ?? '').trim();
+    if (!lsxByItemNo.has(tag)) lsxByItemNo.set(tag, new Set());
+    if (cleanLsx) lsxByItemNo.get(tag)!.add(cleanLsx);
+  });
+
+  const out = new Map<string, string>();
+  items.forEach((it, idx) => {
+    const tag = it.itemNo.trim() || String(idx + 1);
+    const cleanLsx = (it.lsx ?? '').trim().replace(/[^a-zA-Z0-9]/g, '');
+    const conflict = (lsxByItemNo.get(tag)?.size ?? 0) > 1;
+    if (conflict && cleanLsx.length > 0) {
+      const shortLsx = cleanLsx.slice(-3);
+      out.set(it.id, `${shortLsx}-${tag}`);
+    } else {
+      out.set(it.id, tag);
+    }
+  });
+  return out;
 }
 
 interface RawNestPart {
   uid: string;
   sourceItemId: string;
+  sourceLsx: string;
   sourceItemNo: string;
   flangeType: Phase1FlangeId;
   totalLengthL?: number;
@@ -64,25 +99,38 @@ interface RawNestPart {
   normContours: Polyline2D[];
   normHoles: Polyline2D[];
   normMarks: Polyline2D[];
+  normPdfLabelPos: { x: number; y: number };
+  pdfLabel: string;
   areaMm2: number;
 }
 
-function normalizePartToOrigin(part: FlatPart2D): {
+function normalizePartToOrigin(part: FlatPart2D, fallbackTag: string): {
   w: number;
   h: number;
   contours: Polyline2D[];
   holes: Polyline2D[];
   marks: Polyline2D[];
+  pdfLabelPos: { x: number; y: number };
+  pdfLabel: string;
 } {
   const bbox = computePolylinesBBox(part.contours);
   const dx = -bbox.minX;
   const dy = -bbox.minY;
+  const w = cleanCoord(bbox.maxX - bbox.minX);
+  const h = cleanCoord(bbox.maxY - bbox.minY);
+  const rawPos = part.pdfLabelPos ?? {
+    x: (bbox.minX + bbox.maxX) / 2,
+    y: (bbox.minY + bbox.maxY) / 2,
+  };
   return {
-    w: cleanCoord(bbox.maxX - bbox.minX),
-    h: cleanCoord(bbox.maxY - bbox.minY),
+    w,
+    h,
     contours: part.contours.map((c) => translatePolyline(c, dx, dy)),
-    holes: part.holes.map((h) => translatePolyline(h, dx, dy)),
-    marks: (part.marks ?? []).map((m) => translatePolyline(m, dx, dy)),
+    holes: part.holes.map((hPoly) => translatePolyline(hPoly, dx, dy)),
+    // Tai treo (noLaserMark = true) tuyệt đối không mang nét khắc MARK!
+    marks: part.noLaserMark ? [] : (part.marks ?? []).map((m) => translatePolyline(m, dx, dy)),
+    pdfLabelPos: { x: cleanCoord(rawPos.x + dx), y: cleanCoord(rawPos.y + dy) },
+    pdfLabel: part.pdfLabel ?? part.markText ?? fallbackTag,
   };
 }
 
@@ -91,15 +139,19 @@ function placeNormalizedPart(
   x: number,
   y: number,
   rotationDeg: 0 | 90,
+  laserMarkEnabled: boolean,
 ): NestedPartPlacement {
   let contours = raw.normContours;
   let holes = raw.normHoles;
-  let marks = raw.normMarks;
+  let marks = laserMarkEnabled && !raw.part.noLaserMark ? raw.normMarks : [];
   let placedWidth = raw.normW;
   let placedHeight = raw.normH;
+  let pdfLabelPos = {
+    x: cleanCoord(raw.normPdfLabelPos.x + x),
+    y: cleanCoord(raw.normPdfLabelPos.y + y),
+  };
 
   if (rotationDeg === 90) {
-    // Xoay 90° CCW: (x, y) -> (-y, x), sau đó dịch về gốc minX=0, minY=0 rồi đặt tại (x, y)
     const rotC = contours.map(rotatePolylineCCW90);
     const rotH = holes.map(rotatePolylineCCW90);
     const rotM = marks.map(rotatePolylineCCW90);
@@ -111,6 +163,11 @@ function placeNormalizedPart(
     marks = rotM.map((p) => translatePolyline(p, dx, dy));
     placedWidth = cleanCoord(bbox.maxX - bbox.minX);
     placedHeight = cleanCoord(bbox.maxY - bbox.minY);
+    // Áp dụng đúng phép xoay CCW 90° (px, py) -> (-py, px) + (dx, dy) cho tọa độ nhãn PDF
+    pdfLabelPos = {
+      x: cleanCoord(-raw.normPdfLabelPos.y + dx),
+      y: cleanCoord(raw.normPdfLabelPos.x + dy),
+    };
   } else {
     contours = contours.map((p) => translatePolyline(p, x, y));
     holes = holes.map((p) => translatePolyline(p, x, y));
@@ -120,10 +177,13 @@ function placeNormalizedPart(
   return {
     uid: raw.uid,
     sourceItemId: raw.sourceItemId,
+    sourceLsx: raw.sourceLsx,
     sourceItemNo: raw.sourceItemNo,
     flangeType: raw.flangeType,
     partLabel: raw.part.label,
-    markText: raw.part.markText,
+    markText: laserMarkEnabled && !raw.part.noLaserMark ? raw.part.markText : undefined,
+    pdfLabel: raw.pdfLabel,
+    pdfLabelPos,
     x: cleanCoord(x),
     y: cleanCoord(y),
     rotationDeg,
@@ -137,8 +197,7 @@ function placeNormalizedPart(
 }
 
 /**
- * Tính bước dịch dọc `dyNest` tối ưu khi lồng 2 mảnh cung tròn Lego giống nhau song song theo trục Y
- * (đảm bảo 0 mm va chạm kể cả mộng hình thang loe & ngàm âm, tiết kiệm tới ~70% diện tích tôn).
+ * Tính bước dịch dọc `dyNest` tối ưu khi lồng 2 mảnh cung tròn Lego giống nhau song song theo trục Y.
  */
 export function computeArcStackPitchY(contour: Polyline2D, gap: number): number {
   const pts = samplePolylinePoints(contour, 24);
@@ -154,7 +213,6 @@ export function computeArcStackPitchY(contour: Polyline2D, gap: number): number 
   const topY = new Float64Array(bins).fill(-Infinity);
   const botY = new Float64Array(bins).fill(Infinity);
 
-  // Rải điểm dày dọc từng cạnh để lấy chính xác đường bao trên & dưới ở mỗi lát X
   const n = pts.length;
   for (let i = 0; i < n; i++) {
     const a = pts[i];
@@ -205,7 +263,6 @@ interface WorkingSheet {
   sheetLength: number;
   sheetWidth: number;
   shelves: WorkingShelf[];
-  /** Các vùng chữ nhật dọc dành riêng cho phôi xoay 90° ở cuối tấm khi bật Smart Rotate */
   rightRotCursorX: number;
   rightRotCursorY: number;
   rightRotColW: number;
@@ -214,12 +271,12 @@ interface WorkingSheet {
 }
 
 /**
- * Thuật toán Trải tấm (Nesting) cho toàn bộ LSX:
- * 1) Tự động gom nhóm chặt chẽ theo `(Vật liệu, Độ dày t)` — không xếp lẫn phôi khác độ dày.
- * 2) Tự động nhân bản theo `Số lượng bộ` của từng mục.
- * 3) Phát hiện phôi vượt khổ tôn & tính sẵn số đoạn chia `k` khuyến nghị theo chiều L.
- * 4) Thanh thẳng Bích V/U: hỗ trợ khe chuẩn hoặc `Co-Edge` (khe `0 mm`), mặc định xếp `0°`, tùy chọn xoay thông minh `0°/90°`.
- * 5) Mảnh vành V tròn: xếp lồng cung song song (Arc Nesting) tối ưu vật liệu.
+ * Thuật toán Trải tấm (Nesting) cho toàn bộ danh sách đa LSX:
+ * 1) Gom nhóm chặt chẽ theo `(Vật liệu, Độ dày t)`.
+ * 2) Nhân bản theo `Số lượng` từng mục (gồm cả Tai treo V/U xếp lưới chung cùng độ dày t).
+ * 3) Phát hiện phôi vượt khổ tôn & gợi ý số đoạn chia `k` theo chiều L.
+ * 4) Thanh Bích V/U hỗ trợ Co-Edge (`0 mm`) & Xoay thông minh (`0°/90°`); Vành tròn dùng Arc Nesting.
+ * 5) Tách bạch hoàn toàn cờ khắc laser DXF `laserMarkEnabled` với nhãn số mục PDF `pdfLabel`.
  */
 export function computeNestingLayout(
   items: NestingInputItem[],
@@ -230,10 +287,12 @@ export function computeNestingLayout(
   const margin = Math.max(0, config.margin);
   const gap = Math.max(0, config.gap);
   const rectGap = config.coEdge ? 0 : gap;
+  const laserMarkEnabled = Boolean(config.laserMarkEnabled);
   const usableL = Math.max(10, sheetL - 2 * margin);
   const usableW = Math.max(10, sheetW - 2 * margin);
 
-  // 1. Gom nhóm theo (Vật liệu, Độ dày t)
+  const tagMap = resolveNestingTagMap(items);
+
   const groups = new Map<
     string,
     { material: string; thickness: number; parts: RawNestPart[] }
@@ -241,7 +300,7 @@ export function computeNestingLayout(
   const oversizeMap = new Map<string, OversizePartAlert>();
 
   let partUidSeq = 1;
-  for (const item of items) {
+  items.forEach((item, itemIdx) => {
     const mat = item.material?.trim() || 'Tôn mạ kẽm';
     const thk = Number(item.thickness.toFixed(2));
     const key = `${mat}::${thk}`;
@@ -250,17 +309,23 @@ export function computeNestingLayout(
     }
     const group = groups.get(key)!;
     const itemQty = Math.max(1, Math.round(item.quantity));
+    const fallbackTag = tagMap.get(item.id) ?? (item.itemNo.trim() || String(itemIdx + 1));
 
     for (const part of item.computed.cncParts) {
-      const norm = normalizePartToOrigin(part);
+      const norm = normalizePartToOrigin(part, fallbackTag);
+      const isAccessory = part.nestingKind === 'accessory-rect';
       const fits0 = norm.w <= usableL + 1e-4 && norm.h <= usableW + 1e-4;
-      const fits90 = config.smartRotate && norm.h <= usableL + 1e-4 && norm.w <= usableW + 1e-4;
+      const fits90 =
+        (config.smartRotate || isAccessory) &&
+        norm.h <= usableL + 1e-4 &&
+        norm.w <= usableW + 1e-4;
 
       if (!fits0 && !fits90) {
         if (!oversizeMap.has(item.id)) {
           const totalLen = item.totalLengthL ?? norm.w;
           oversizeMap.set(item.id, {
             itemId: item.id,
+            lsx: (item.lsx ?? '').trim(),
             itemNo: item.itemNo,
             flangeType: item.flangeType,
             partLabel: part.label,
@@ -269,7 +334,7 @@ export function computeNestingLayout(
             recommendedSplits: Math.max(2, Math.ceil(totalLen / usableL)),
           });
         }
-        continue; // Không xếp phôi vượt khổ tôn ra ngoài biên tấm
+        continue;
       }
 
       const repeat = itemQty * Math.max(1, part.quantity);
@@ -278,7 +343,8 @@ export function computeNestingLayout(
         group.parts.push({
           uid: `np-${partUidSeq++}`,
           sourceItemId: item.id,
-          sourceItemNo: item.itemNo,
+          sourceLsx: (item.lsx ?? '').trim(),
+          sourceItemNo: item.itemNo.trim(),
           flangeType: item.flangeType,
           totalLengthL: item.totalLengthL,
           part,
@@ -287,18 +353,19 @@ export function computeNestingLayout(
           normContours: norm.contours,
           normHoles: norm.holes,
           normMarks: norm.marks,
+          normPdfLabelPos: norm.pdfLabelPos,
+          pdfLabel: norm.pdfLabel,
           areaMm2: area,
         });
       }
     }
-  }
+  });
 
   const allSheets: NestedSheet[] = [];
   const groupSummaries: NestingGroupSummary[] = [];
   let globalSheetNumber = 1;
   let totalPartsPlaced = 0;
 
-  // 2. Xếp từng nhóm độ dày độc lập
   const sortedGroups = Array.from(groups.values()).sort(
     (a, b) => a.thickness - b.thickness || a.material.localeCompare(b.material),
   );
@@ -326,19 +393,21 @@ export function computeNestingLayout(
 
     const rectParts = grp.parts.filter((p) => p.part.nestingKind === 'rect-bar');
     const arcParts = grp.parts.filter((p) => p.part.nestingKind === 'circular-arc');
+    const accessoryParts = grp.parts.filter((p) => p.part.nestingKind === 'accessory-rect');
     const otherParts = grp.parts.filter(
-      (p) => p.part.nestingKind !== 'rect-bar' && p.part.nestingKind !== 'circular-arc',
+      (p) =>
+        p.part.nestingKind !== 'rect-bar' &&
+        p.part.nestingKind !== 'circular-arc' &&
+        p.part.nestingKind !== 'accessory-rect',
     );
 
-    // --- A. Xếp các thanh Bích V / Bích U (Shelf First-Fit Decreasing Height, hỗ trợ Co-Edge & Smart Rotate) ---
+    // --- A. Xếp thanh Bích V / V8 / Bích U ---
     rectParts.sort((a, b) => b.normH - a.normH || b.normW - a.normW);
 
     for (const rp of rectParts) {
       let placed = false;
 
-      // 1) Thử đặt 0° vào các dải (shelf) hiện có cùng chiều cao (ưu tiên Co-Edge khít hoàn hảo)
       for (const ws of workingSheets) {
-        // Sắp xếp dải ưu tiên khớp chiều cao trước để Co-Edge thẳng hàng
         const candidateShelves = ws.shelves
           .filter((s) => s.isRectShelf && rp.normH <= s.height + 1e-4)
           .sort((a, b) => a.height - b.height);
@@ -346,7 +415,7 @@ export function computeNestingLayout(
         for (const shelf of candidateShelves) {
           const xStart = shelf.usedX > margin ? shelf.usedX + rectGap : margin;
           if (xStart + rp.normW <= ws.rightRotCursorX + 1e-4) {
-            ws.placements.push(placeNormalizedPart(rp, xStart, shelf.y, 0));
+            ws.placements.push(placeNormalizedPart(rp, xStart, shelf.y, 0, laserMarkEnabled));
             shelf.usedX = cleanCoord(xStart + rp.normW);
             ws.usedAreaMm2 += rp.areaMm2;
             placed = true;
@@ -355,32 +424,31 @@ export function computeNestingLayout(
         }
         if (placed) break;
 
-        // 2) Thử mở dải mới trên tấm hiện tại (0°)
         const lastShelf = ws.shelves[ws.shelves.length - 1];
         const nextY = lastShelf
           ? cleanCoord(lastShelf.y + lastShelf.height + (lastShelf.isRectShelf ? rectGap : gap))
           : margin;
-        if (nextY + rp.normH <= sheetW - margin + 1e-4 && margin + rp.normW <= ws.rightRotCursorX + 1e-4) {
-          const shelf: WorkingShelf = {
+        if (
+          nextY + rp.normH <= sheetW - margin + 1e-4 &&
+          margin + rp.normW <= ws.rightRotCursorX + 1e-4
+        ) {
+          ws.shelves.push({
             y: nextY,
             height: rp.normH,
             usedX: cleanCoord(margin + rp.normW),
             isRectShelf: true,
-          };
-          ws.shelves.push(shelf);
-          ws.placements.push(placeNormalizedPart(rp, margin, nextY, 0));
+          });
+          ws.placements.push(placeNormalizedPart(rp, margin, nextY, 0, laserMarkEnabled));
           ws.usedAreaMm2 += rp.areaMm2;
           placed = true;
           break;
         }
 
-        // 3) Nếu bật Xoay thông minh (0° / 90°): tận dụng dải trống bên phải cuối tấm tôn!
         if (config.smartRotate && rp.normW <= usableW + 1e-4) {
           const maxShelfX = ws.shelves.reduce((mx, s) => Math.max(mx, s.usedX), margin);
           const rotW = rp.normH;
           const rotH = rp.normW;
 
-          // Thử đặt tiếp vào cột xoay dọc hiện tại hoặc tạo cột xoay mới từ mép phải đi vào
           if (
             ws.rightRotColW > 0 &&
             rotW <= ws.rightRotColW + 1e-4 &&
@@ -388,21 +456,19 @@ export function computeNestingLayout(
           ) {
             const rx = cleanCoord(ws.rightRotCursorX);
             const ry = cleanCoord(ws.rightRotCursorY);
-            ws.placements.push(placeNormalizedPart(rp, rx, ry, 90));
+            ws.placements.push(placeNormalizedPart(rp, rx, ry, 90, laserMarkEnabled));
             ws.rightRotCursorY = cleanCoord(ry + rotH + rectGap);
             ws.usedAreaMm2 += rp.areaMm2;
             placed = true;
             break;
           } else {
             const newColX = cleanCoord(
-              ws.rightRotColW > 0
-                ? ws.rightRotCursorX - rectGap - rotW
-                : sheetL - margin - rotW,
+              ws.rightRotColW > 0 ? ws.rightRotCursorX - rectGap - rotW : sheetL - margin - rotW,
             );
             if (newColX >= maxShelfX + rectGap - 1e-4 && margin + rotH <= sheetW - margin + 1e-4) {
               ws.rightRotCursorX = newColX;
               ws.rightRotColW = rotW;
-              ws.placements.push(placeNormalizedPart(rp, newColX, margin, 90));
+              ws.placements.push(placeNormalizedPart(rp, newColX, margin, 90, laserMarkEnabled));
               ws.rightRotCursorY = cleanCoord(margin + rotH + rectGap);
               ws.usedAreaMm2 += rp.areaMm2;
               placed = true;
@@ -412,7 +478,6 @@ export function computeNestingLayout(
         }
       }
 
-      // 4) Không còn chỗ trên các tấm cũ -> mở tấm mới
       if (!placed) {
         const ws = newSheet();
         const fits0 = rp.normW <= usableL + 1e-4 && rp.normH <= usableW + 1e-4;
@@ -425,14 +490,13 @@ export function computeNestingLayout(
           usedX: cleanCoord(margin + pW),
           isRectShelf: true,
         });
-        ws.placements.push(placeNormalizedPart(rp, margin, margin, rot));
+        ws.placements.push(placeNormalizedPart(rp, margin, margin, rot, laserMarkEnabled));
         ws.usedAreaMm2 += rp.areaMm2;
       }
     }
 
-    // --- B. Xếp lồng cung song song (Arc Nesting) cho các mảnh Vành V tròn chia mảnh ---
+    // --- B. Xếp lồng cung song song (Arc Nesting) cho Vành V tròn chia mảnh ---
     if (arcParts.length > 0) {
-      // Nhóm các mảnh cùng kích thước cung để xếp thành cột lồng nhau tối ưu nhất
       const arcBuckets = new Map<string, RawNestPart[]>();
       for (const ap of arcParts) {
         const bKey = `${ap.normW.toFixed(1)}x${ap.normH.toFixed(1)}`;
@@ -449,7 +513,6 @@ export function computeNestingLayout(
 
         let idx = 0;
         while (idx < bucket.length) {
-          // Tìm vùng trống ngang có chiều cao đủ rộng trên tấm hiện có hoặc tạo tấm mới
           let targetSheet: WorkingSheet | null = null;
           let colX = margin;
           let colStartY = margin;
@@ -475,7 +538,6 @@ export function computeNestingLayout(
             maxColH = usableW;
           }
 
-          // Xếp nhiều cột cung lồng nhau cạnh nhau dọc theo chiều dài tấm tôn
           let bandMaxTopY = colStartY;
           let bandMaxRightX = colX;
           while (idx < bucket.length && colX + arcW <= targetSheet.rightRotCursorX + 1e-4) {
@@ -483,7 +545,9 @@ export function computeNestingLayout(
             let countInCol = 0;
             while (idx < bucket.length && curY + arcH <= colStartY + maxColH + 1e-4) {
               const ap = bucket[idx++];
-              targetSheet.placements.push(placeNormalizedPart(ap, colX, curY, 0));
+              targetSheet.placements.push(
+                placeNormalizedPart(ap, colX, curY, 0, laserMarkEnabled),
+              );
               targetSheet.usedAreaMm2 += ap.areaMm2;
               bandMaxTopY = Math.max(bandMaxTopY, curY + arcH);
               curY = cleanCoord(curY + dyPitch);
@@ -504,7 +568,71 @@ export function computeNestingLayout(
       }
     }
 
-    // --- C. Xếp các chi tiết còn lại (vành tròn nguyên 1 mảnh) bằng shelf bounding-box ---
+    // --- C. Xếp lưới gọn cho Tai treo V / Tai treo U (chung độ dày t, xoay nằm ngang 90° cho gọn dải) ---
+    if (accessoryParts.length > 0) {
+      accessoryParts.sort((a, b) => b.normW - a.normW || b.normH - a.normH);
+      for (const acc of accessoryParts) {
+        // Tai treo cao > rộng -> ưu tiên xoay 90° nằm ngang (chiều rộng W làm chiều cao dải!) để xếp lưới rất sát & tận dụng chỗ trống trên dải thanh V
+        const preferRot: 0 | 90 = acc.normH > acc.normW ? 90 : 0;
+        const pW = preferRot === 90 ? acc.normH : acc.normW;
+        const pH = preferRot === 90 ? acc.normW : acc.normH;
+        let placed = false;
+
+        for (const ws of workingSheets) {
+          // 1) Tận dụng khoảng trống cuối các dải hiện có (khe hở >= gap để bảo vệ bo R5 / vát 5×5)
+          const candShelves = ws.shelves
+            .filter((s) => pH <= s.height + 1e-4)
+            .sort((a, b) => a.height - b.height);
+          for (const shelf of candShelves) {
+            const xStart = shelf.usedX > margin ? shelf.usedX + gap : margin;
+            if (xStart + pW <= ws.rightRotCursorX + 1e-4) {
+              ws.placements.push(
+                placeNormalizedPart(acc, xStart, shelf.y, preferRot, laserMarkEnabled),
+              );
+              shelf.usedX = cleanCoord(xStart + pW);
+              ws.usedAreaMm2 += acc.areaMm2;
+              placed = true;
+              break;
+            }
+          }
+          if (placed) break;
+
+          // 2) Mở dải lưới mới trên tấm hiện tại
+          const lastShelf = ws.shelves[ws.shelves.length - 1];
+          const nextY = lastShelf ? cleanCoord(lastShelf.y + lastShelf.height + gap) : margin;
+          if (nextY + pH <= sheetW - margin + 1e-4 && margin + pW <= ws.rightRotCursorX + 1e-4) {
+            ws.shelves.push({
+              y: nextY,
+              height: pH,
+              usedX: cleanCoord(margin + pW),
+              isRectShelf: false,
+            });
+            ws.placements.push(
+              placeNormalizedPart(acc, margin, nextY, preferRot, laserMarkEnabled),
+            );
+            ws.usedAreaMm2 += acc.areaMm2;
+            placed = true;
+            break;
+          }
+        }
+
+        if (!placed) {
+          const ws = newSheet();
+          ws.shelves.push({
+            y: margin,
+            height: pH,
+            usedX: cleanCoord(margin + pW),
+            isRectShelf: false,
+          });
+          ws.placements.push(
+            placeNormalizedPart(acc, margin, margin, preferRot, laserMarkEnabled),
+          );
+          ws.usedAreaMm2 += acc.areaMm2;
+        }
+      }
+    }
+
+    // --- D. Xếp các chi tiết còn lại (vành tròn nguyên 1 mảnh) ---
     otherParts.sort((a, b) => b.normH - a.normH || b.normW - a.normW);
     for (const op of otherParts) {
       let placed = false;
@@ -513,7 +641,7 @@ export function computeNestingLayout(
           if (op.normH <= shelf.height + 1e-4) {
             const xStart = shelf.usedX > margin ? shelf.usedX + gap : margin;
             if (xStart + op.normW <= ws.rightRotCursorX + 1e-4) {
-              ws.placements.push(placeNormalizedPart(op, xStart, shelf.y, 0));
+              ws.placements.push(placeNormalizedPart(op, xStart, shelf.y, 0, laserMarkEnabled));
               shelf.usedX = cleanCoord(xStart + op.normW);
               ws.usedAreaMm2 += op.areaMm2;
               placed = true;
@@ -525,14 +653,17 @@ export function computeNestingLayout(
 
         const lastShelf = ws.shelves[ws.shelves.length - 1];
         const nextY = lastShelf ? cleanCoord(lastShelf.y + lastShelf.height + gap) : margin;
-        if (nextY + op.normH <= sheetW - margin + 1e-4 && margin + op.normW <= ws.rightRotCursorX + 1e-4) {
+        if (
+          nextY + op.normH <= sheetW - margin + 1e-4 &&
+          margin + op.normW <= ws.rightRotCursorX + 1e-4
+        ) {
           ws.shelves.push({
             y: nextY,
             height: op.normH,
             usedX: cleanCoord(margin + op.normW),
             isRectShelf: false,
           });
-          ws.placements.push(placeNormalizedPart(op, margin, nextY, 0));
+          ws.placements.push(placeNormalizedPart(op, margin, nextY, 0, laserMarkEnabled));
           ws.usedAreaMm2 += op.areaMm2;
           placed = true;
           break;
@@ -547,12 +678,11 @@ export function computeNestingLayout(
           usedX: cleanCoord(margin + op.normW),
           isRectShelf: false,
         });
-        ws.placements.push(placeNormalizedPart(op, margin, margin, 0));
+        ws.placements.push(placeNormalizedPart(op, margin, margin, 0, laserMarkEnabled));
         ws.usedAreaMm2 += op.areaMm2;
       }
     }
 
-    // Đóng gói danh sách tấm của nhóm độ dày hiện tại
     const totalSheetArea = sheetL * sheetW;
     let groupUsedArea = 0;
     let groupPartsCount = 0;
@@ -592,7 +722,7 @@ export function computeNestingLayout(
   }
 
   return {
-    config: { ...config, sheetWidth: sheetW, sheetLength: sheetL, margin, gap },
+    config: { ...config, sheetWidth: sheetW, sheetLength: sheetL, margin, gap, laserMarkEnabled },
     sheets: allSheets,
     groupSummaries,
     oversizeAlerts: Array.from(oversizeMap.values()),

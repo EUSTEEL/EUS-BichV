@@ -314,29 +314,33 @@ function getCircularHoleRotation(spec: HoleSpec, holeAngleRad: number): number {
   return orient === 'radial' ? holeAngleRad : holeAngleRad + Math.PI / 2;
 }
 
-/** Tìm góc đặt chữ MARK trên vành tròn sao cho cách xa mọi lỗ bulong nhất (ưu tiên gần đỉnh cung π/2) */
-function buildCircularRimMarks(params: {
-  text: string;
-  height: number;
+/** Tìm vị trí an toàn (tránh xa lỗ đột, ưu tiên gần đỉnh cung π/2) trên giữa bề rộng vành tròn */
+function findSafeRimAnchor(params: {
   rIn: number;
   rOut: number;
   startRad: number;
   endRad: number;
   holeAngles: number[];
-}): Polyline2D[] {
-  const { text, height, rIn, rOut, startRad, endRad, holeAngles } = params;
+  marginArcMm?: number;
+}): { cx: number; cy: number; bestAng: number } {
+  const { rIn, rOut, startRad, endRad, holeAngles, marginArcMm = 12 } = params;
   const rMid = (rIn + rOut) / 2;
-  const markW = measureTxtMarkWidth(text, height);
-  if (markW <= 0 || rOut - rIn < height + 4) return [];
-
-  const halfAngSpan = (markW / 2 + 4) / Math.max(20, rMid);
   const fullCircle = endRad - startRad >= TWO_PI - 1e-4;
+  const halfAngSpan = marginArcMm / Math.max(20, rMid);
   const candStart = fullCircle ? 0 : startRad + Math.max(halfAngSpan, 0.14);
   const candEnd = fullCircle ? TWO_PI : endRad - Math.max(halfAngSpan, 0.14);
-  if (!fullCircle && candEnd <= candStart) return [];
+
+  const midAng = (startRad + endRad) / 2;
+  if (!fullCircle && candEnd <= candStart) {
+    return {
+      cx: cleanCoord(rMid * Math.cos(midAng)),
+      cy: cleanCoord(rMid * Math.sin(midAng)),
+      bestAng: midAng,
+    };
+  }
 
   const samples = 48;
-  let bestAng = (startRad + endRad) / 2;
+  let bestAng = midAng;
   let bestScore = -Infinity;
 
   for (let i = 0; i <= samples; i++) {
@@ -348,8 +352,7 @@ function buildCircularRimMarks(params: {
       const arcDist = diff * rMid;
       if (arcDist < minHoleDist) minHoleDist = arcDist;
     }
-    // Ưu tiên góc gần đỉnh cung (π/2) khi độ thoáng lỗ tương đương
-    const centerBias = -Math.abs(ang - (startRad + endRad) / 2) * 3;
+    const centerBias = -Math.abs(ang - midAng) * 3;
     const score = Math.min(minHoleDist, 80) + centerBias;
     if (score > bestScore) {
       bestScore = score;
@@ -357,16 +360,48 @@ function buildCircularRimMarks(params: {
     }
   }
 
-  // Căn giữa văn bản tại bán kính rMid theo phương tiếp tuyến cung
-  const rot = bestAng - Math.PI / 2;
+  return {
+    cx: cleanCoord(rMid * Math.cos(bestAng)),
+    cy: cleanCoord(rMid * Math.sin(bestAng)),
+    bestAng,
+  };
+}
+
+/** Dựng nét khắc MARK 1 nét trên vành tròn tại vị trí an toàn tránh lỗ đột */
+function buildCircularRimMarks(params: {
+  text: string;
+  height: number;
+  rIn: number;
+  rOut: number;
+  startRad: number;
+  endRad: number;
+  holeAngles: number[];
+}): { marks: Polyline2D[]; anchor: { x: number; y: number } } {
+  const { text, height, rIn, rOut, startRad, endRad, holeAngles } = params;
+  const markW = measureTxtMarkWidth(text, height);
+  const anchor = findSafeRimAnchor({
+    rIn,
+    rOut,
+    startRad,
+    endRad,
+    holeAngles,
+    marginArcMm: Math.max(10, markW / 2 + 4),
+  });
+
+  if (markW <= 0 || rOut - rIn < height + 4) {
+    return { marks: [], anchor: { x: anchor.cx, y: anchor.cy } };
+  }
+
+  const rot = anchor.bestAng - Math.PI / 2;
   const cos = Math.cos(rot);
   const sin = Math.sin(rot);
-  const cx = rMid * Math.cos(bestAng);
-  const cy = rMid * Math.sin(bestAng);
-  const ox = cx - (markW / 2) * cos + (height / 2) * sin;
-  const oy = cy - (markW / 2) * sin - (height / 2) * cos;
+  const ox = anchor.cx - (markW / 2) * cos + (height / 2) * sin;
+  const oy = anchor.cy - (markW / 2) * sin - (height / 2) * cos;
 
-  return buildTxtMarkPolylines(text, ox, oy, height, rot);
+  return {
+    marks: buildTxtMarkPolylines(text, ox, oy, height, rot),
+    anchor: { x: anchor.cx, y: anchor.cy },
+  };
 }
 
 export function computeVanhVTron(
@@ -386,19 +421,19 @@ export function computeVanhVTron(
 
   const markCfg = params.mark ?? DEFAULT_MARK_CONFIG;
   const markEnabled =
-    markCfg.enabled === true
-      ? true
-      : markCfg.enabled === false
-        ? false
-        : Boolean(ctx?.forceMark);
+    ctx?.forceMark !== undefined
+      ? ctx.forceMark
+      : markCfg.enabled === true;
   const markHeight =
     markCfg.height !== null && Number.isFinite(markCfg.height)
       ? Math.max(5, Math.min(10, markCfg.height))
       : getAutoMarkHeight(rimWidth);
   const baseMarkTag =
-    ctx?.itemNo && ctx.itemNo.trim().length > 0
-      ? ctx.itemNo.trim()
-      : String(ctx?.autoIndex ?? 1);
+    ctx?.markTagOverride && ctx.markTagOverride.trim().length > 0
+      ? ctx.markTagOverride.trim()
+      : ctx?.itemNo && ctx.itemNo.trim().length > 0
+        ? ctx.itemNo.trim()
+        : String(ctx?.autoIndex ?? 1);
 
   const suggestedHoles = suggestCircularHoleCount(bcd);
   const rawHoleCount =
@@ -443,7 +478,6 @@ export function computeVanhVTron(
     });
   }
 
-  // Giới hạn an toàn mộng hình thang loe tránh cắt thủng biên vành (tính theo đầu loe 1.2×)
   const maxSafeTabW = Math.max(4, (rimWidth - 2 * clearance - 6) / DOVETAIL_TIP_RATIO);
   const tabW = Math.max(3, Math.min(rawTabW, maxSafeTabW));
   const rOuterSocket = (rIn + rOut) / 2 + (tabW * DOVETAIL_TIP_RATIO) / 2 + clearance * 1.2;
@@ -505,17 +539,15 @@ export function computeVanhVTron(
       },
     ];
 
-    const fullMarks = markEnabled
-      ? buildCircularRimMarks({
-          text: baseMarkTag,
-          height: markHeight,
-          rIn,
-          rOut,
-          startRad: 0,
-          endRad: TWO_PI,
-          holeAngles,
-        })
-      : [];
+    const fullRimInfo = buildCircularRimMarks({
+      text: baseMarkTag,
+      height: markHeight,
+      rIn,
+      rOut,
+      startRad: 0,
+      endRad: TWO_PI,
+      holeAngles,
+    });
 
     cncParts = [
       {
@@ -526,8 +558,10 @@ export function computeVanhVTron(
         height: dOut,
         contours: [outerCircle, innerCircle],
         holes: cncHoles,
-        marks: fullMarks,
+        marks: markEnabled ? fullRimInfo.marks : [],
         markText: markEnabled ? baseMarkTag : undefined,
+        pdfLabel: baseMarkTag,
+        pdfLabelPos: fullRimInfo.anchor,
         nestingKind: 'circular-full',
         arcMeta: { rIn, rOut, deltaRad: TWO_PI, rimWidth },
         dimensions: dims,
@@ -645,17 +679,15 @@ export function computeVanhVTron(
           : [];
 
       const segMarkTag = allSegmentsIdentical ? baseMarkTag : `${baseMarkTag}-${m + 1}`;
-      const segMarks = markEnabled
-        ? buildCircularRimMarks({
-            text: segMarkTag,
-            height: markHeight,
-            rIn,
-            rOut,
-            startRad: cncStart,
-            endRad: cncEnd,
-            holeAngles: segHoleCncAngles,
-          })
-        : [];
+      const segRimInfo = buildCircularRimMarks({
+        text: segMarkTag,
+        height: markHeight,
+        rIn,
+        rOut,
+        startRad: cncStart,
+        endRad: cncEnd,
+        holeAngles: segHoleCncAngles,
+      });
 
       const holeTag = holesEnabled ? ` · ${segHoles.length} lỗ` : '';
       cncParts.push({
@@ -666,8 +698,10 @@ export function computeVanhVTron(
         height: partH,
         contours: [cncPoly],
         holes: segHoles,
-        marks: segMarks,
+        marks: markEnabled ? segRimInfo.marks : [],
         markText: markEnabled ? segMarkTag : undefined,
+        pdfLabel: segMarkTag,
+        pdfLabelPos: segRimInfo.anchor,
         nestingKind: 'circular-arc',
         arcMeta: { rIn, rOut, deltaRad: delta, rimWidth },
         dimensions: segDims,

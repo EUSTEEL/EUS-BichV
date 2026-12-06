@@ -6,7 +6,7 @@ import { NumericDraftInput } from './NumericDraftInput';
 interface HoleSpecEditorProps {
   title: string;
   value: HoleSpec;
-  mode: 'rect' | 'circular';
+  mode?: 'rect' | 'circular' | 'accessory';
   disabled?: boolean;
   onChange: (next: HoleSpec) => void;
 }
@@ -14,11 +14,12 @@ interface HoleSpecEditorProps {
 export const HoleSpecEditor: React.FC<HoleSpecEditorProps> = ({
   title,
   value,
-  mode,
+  mode = 'rect',
   disabled = false,
   onChange,
 }) => {
   const isOval = value.shape === 'oval';
+  const roundPresets = mode === 'accessory' ? [8, 10, 12, 14] : [8, 10, 12, 14];
 
   return (
     <div
@@ -65,7 +66,12 @@ export const HoleSpecEditor: React.FC<HoleSpecEditorProps> = ({
                   key={p.id}
                   type="button"
                   onClick={() =>
-                    onChange({ ...value, ovalWidth: p.ovalWidth, ovalLength: p.ovalLength })
+                    onChange({
+                      ...value,
+                      ovalWidth: p.ovalWidth,
+                      ovalLength: p.ovalLength,
+                      ovalOrientation: 'along',
+                    })
                   }
                   className={`rounded border px-1.5 py-1 text-[11px] font-semibold transition-colors ${
                     active
@@ -78,7 +84,8 @@ export const HoleSpecEditor: React.FC<HoleSpecEditorProps> = ({
               );
             })}
           </div>
-          <div className="grid grid-cols-3 gap-1.5">
+          {/* Đã bỏ hoàn toàn dropdown Hướng rãnh — lỗ Oval luôn dọc thanh phôi (hoặc ngang W trên tai treo) */}
+          <div className="grid grid-cols-2 gap-1.5">
             <label className="block">
               <span className="mb-0.5 block text-[10px] text-slate-500">Rộng (mm)</span>
               <NumericDraftInput
@@ -91,6 +98,7 @@ export const HoleSpecEditor: React.FC<HoleSpecEditorProps> = ({
                       ...value,
                       ovalWidth: w,
                       ovalLength: Math.max(w, value.ovalLength),
+                      ovalOrientation: 'along',
                     });
                   }
                 }}
@@ -106,50 +114,22 @@ export const HoleSpecEditor: React.FC<HoleSpecEditorProps> = ({
                 max={80}
                 onCommit={(l) => {
                   if (l !== null) {
-                    onChange({ ...value, ovalLength: Math.max(value.ovalWidth, l) });
+                    onChange({
+                      ...value,
+                      ovalLength: Math.max(value.ovalWidth, l),
+                      ovalOrientation: 'along',
+                    });
                   }
                 }}
                 ariaLabel={`${title} dài oval`}
                 className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs font-semibold tabular-nums focus:border-sky-600 focus:outline-none"
               />
             </label>
-            <label className="block">
-              <span className="mb-0.5 block text-[10px] text-slate-500">Hướng rãnh</span>
-              {mode === 'rect' ? (
-                <select
-                  value={value.ovalOrientation ?? 'along'}
-                  onChange={(e) =>
-                    onChange({
-                      ...value,
-                      ovalOrientation: e.target.value as 'along' | 'across',
-                    })
-                  }
-                  className="w-full rounded border border-slate-300 bg-white px-1.5 py-1 text-xs font-medium focus:border-sky-600 focus:outline-none"
-                >
-                  <option value="along">Dọc cạnh</option>
-                  <option value="across">Ngang cạnh</option>
-                </select>
-              ) : (
-                <select
-                  value={value.circularOvalOrientation ?? 'tangential'}
-                  onChange={(e) =>
-                    onChange({
-                      ...value,
-                      circularOvalOrientation: e.target.value as 'tangential' | 'radial',
-                    })
-                  }
-                  className="w-full rounded border border-slate-300 bg-white px-1.5 py-1 text-xs font-medium focus:border-sky-600 focus:outline-none"
-                >
-                  <option value="tangential">Tiếp tuyến</option>
-                  <option value="radial">Hướng tâm</option>
-                </select>
-              )}
-            </label>
           </div>
         </div>
       ) : (
         <div className="flex items-center gap-1.5">
-          {[4, 8, 10, 12, 14].map((d) => {
+          {roundPresets.map((d) => {
             const active = Math.abs(value.diameter - d) < 1e-6;
             return (
               <button
@@ -162,7 +142,7 @@ export const HoleSpecEditor: React.FC<HoleSpecEditorProps> = ({
                     : 'border-slate-300 bg-white text-slate-600 hover:border-slate-400'
                 }`}
               >
-                D{d}
+                Ø{d}
               </button>
             );
           })}

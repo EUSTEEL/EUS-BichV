@@ -5,9 +5,10 @@ import { BichUScene3D } from './Scene3D';
 
 export const bichUVuongModule: FlangeModule<BichUParams> = {
   id: 'bich-u-vuong',
+  category: 'flange',
   name: 'Bích U vuông',
-  shortName: 'Bích U vuông',
-  description: 'Bích U có gờ bẻ ngoài G bọc thạch cao/EI (Hở 4 góc mặc định / Kín 4 góc)',
+  shortName: 'Bích U',
+  description: 'Bích U có gờ bẻ ngoài G (Hở 4 góc mặc định / Kín 4 góc tùy chọn)',
   phase: 1,
   createDefaultParams: createDefaultBichUParams,
   compute: computeBichU,

@@ -1,84 +1,86 @@
-# Đặc tả Kỹ thuật EUS-BichV (SPEC v1.2 — Đợt 1 Nâng cấp)
+# Đặc tả Kỹ thuật EUS-BichV by VietEUSHP (SPEC v1.3)
 
-Tài liệu đặc tả đầy đủ hình học, chia module, dấu chấn V, khắc số 1 nét `txt.shx`, Trải tấm (Nesting) Kiểu B, xuất file CNC/PDF và mô phỏng 3D cho phần mềm **EUS-BichV** (xưởng **EUSTEEL Hải Phòng**).
-
----
-
-## 1. Thông số đầu vào & mặc định khởi động
-| Tham số | Ký hiệu | Giá trị mặc định / Preset | Ghi chú |
-|---|---|---|---|
-| Số lệnh sản xuất | `lsx` | Cho phép để trống | Gom chung đầu sidebar cùng Mục số, Số lượng & Vật liệu; trống sẽ ẩn dòng trên PDF & không dư dấu `-` ở tên file |
-| Mục số | `itemNo` | Cho phép để trống | Ẩn dòng trên PDF nếu để trống; dùng cho nội dung khắc `MARK` (nếu trống tự dùng STT `1, 2, 3...`) |
-| Số lượng | `quantity` | `1` | Tự động nhân bản số phôi khi Trải tấm (Nesting) |
-| Vật liệu & Độ dày tôn | `material`, `t` | `Tôn mạ kẽm`, `2 mm` (`1.5 / 2 / 3 / 4 / 5 mm` + tự do) | Dùng bù trừ lắp ghép, dựng 3D & gom nhóm tách biệt khi Trải tấm |
-| Quy cách cánh | `A × B` | `V30×30`, `V40×40`, `V50×50`, `V80×30` (`A=30, B=80`) + tự do | `A`: cánh ôm ống, `B`: cánh đột lỗ |
-| Mặc định mở app | — | Bích V vuông, Ống thường, `V40×40` dày `2 mm`, `Quay Ngoài`, lỗ `Oval 10×14` | Thứ tự nút: `Quay Ngoài \| Quay Trong`, `Oval \| Tròn` |
+Tài liệu đặc tả đầy đủ 7 phân hệ sản phẩm (2 nhóm: Hệ Bích + Vật tư phụ), hình học chuẩn xưởng, chia module chiều L, dấu chấn V, khắc số 1 nét `txt.shx`, Trải tấm (Nesting) đa LSX, Bảng LSX & xuất Excel mẫu `.xlsx`, xuất DXF CNC / PDF A4 và mô phỏng 3D cho phần mềm **EUS-BichV by VietEUSHP** (xưởng **EUSTEEL Hải Phòng**).
 
 ---
 
-## 2. Quy chuẩn 3 nhóm Hình học Bích V vuông & Bích U vuông (Đồng bộ 3D / 2D CNC / DXF)
+## 1. Danh mục 7 sản phẩm (2 nhóm điều hướng) & Mặc định khởi động
 
-Khổ phôi trải phẳng lấy đúng tổng danh nghĩa: $A + B$ (Bích V) và $A + B + G$ (Bích U). Mặc định **2 thanh Dài phủ bì (`P = L_CAD`) – 2 thanh Ngắn lọt lòng (`Q = W_CAD`)**, hỗ trợ đảo chiều.
+### Nhóm 1 — Hệ Bích (5 loại)
+1. **`V Chuẩn (V3 / V4 / V5)`** (`bich-v-vuong`, mặc định khi mở app):
+   - Chỉ gồm 3 quy cách chuẩn: **`V3`** (`30×30`), **`V4`** (`40×40`, mặc định), **`V5`** (`50×50`).
+   - Hệ ống: `Thường / EI-30 / EI-45 / EI-60 / EI-120`.
+   - **Mở rộng `EI-120` Quay Ngoài cho cả `V4` và `V5`** (chỉ báo lỗi đỏ `EI120_REQUIRES_V4_OR_V5` khi chọn `V3` hoặc quy cách khác). Tim lỗ mặc định khi `EI-120` Quay Ngoài: **`V4` = `8 mm`** từ mép ngoài (`32 mm` từ lòng trong); **`V5` = `10 mm`** từ mép ngoài (`40 mm` từ lòng trong).
+   - Mặc định mở app: `V4 (40×40)` dày `2 mm`, Ống thường, `Quay Ngoài`, lỗ `Oval D8 (10×14)`.
+2. **`V8 (V80×30)`** (`bich-v8`):
+   - Cố định cánh ôm `A = 30 mm`, cánh lỗ `B = 80 mm`, mặc định cánh ôm nhét trong lòng ống (`outward-insert`), ẩn các nút chọn `Thường / EI-30..120`.
+3. **`Bích U`** (`bich-u-vuong`):
+   - Cánh ôm nhét trong lòng ống (`outward-insert`), gờ bẻ ngoài `G = 10 mm` tùy chỉnh, mặc định `Hở 4 góc` / tùy chọn `Kín 4 góc`, ẩn `EI-30..120`.
+4. **`Vành tròn`** (`vanh-v-tron`):
+   - Vành phẳng nguyên vành (`1 mảnh`) hoặc chia `2 / 3 / 4 mảnh` khớp nối Lego hình thang loe (`0.80w → 1.20w`, khe `0.2 mm`), tự xoay góc né lỗ bulong.
+5. **`V Tùy chọn`** (`bich-v-tuy-chon`):
+   - Cho phép nhập tự do `A × B`, độ dày `t`, hệ số bù trừ, tim lỗ dựa trên đúng 2 chiều quay (`Quay Ngoài / Quay Trong`) và hệ ống (`Thường / EI`).
 
-### Nhóm 1: Bích V Ống thường — Quay Ngoài (`outward-wrap`, trừ `V80×30`)
-- Cánh ôm `A` lồng ngoài miệng ống, mép miệng ống 3D bẻ lật `+8 mm` (với `V30×30`, `V40×40`, `V50×50`).
-- Lòng trong: $L_{\text{in}} = L + 5$, $W_{\text{in}} = W + 5$.
-- Phủ bì: $L_{\text{CAD}} = L + 5 + 2B$, $W_{\text{CAD}} = W + 5 + 2B$.
-- **2 thanh phủ bì:** Cánh lỗ `B` chạy hết `P`, giữ nguyên 4 lỗ góc; cánh ôm `A` **vát chéo $45^\circ$ nửa bề rộng cánh ôm** ($\text{chamfer} = \min(A/2, B)$ mỗi chiều) ở 2 góc ngoài phía đối diện hàng lỗ (VD: `V40` vát `20×20 mm`, `V30` vát `15×15 mm`, `V50` vát `25×25 mm`).
-- **2 thanh lọt lòng:** Hình chữ nhật phẳng $Q_{\text{in}} \times (A + B)$.
-
-### Nhóm 2: `V80×30` (`A=30, B=80`), `Bích V EI` (`EI-30/45/60/120` Quay Ngoài) và `Bích U` (`outward-insert` — cánh ôm nhét trong lòng ống)
-- Cánh ôm `A` nhét vào **trong lòng ống**, cánh lỗ `B` quay ra ngoài; mép miệng ống 3D để thẳng `+0 mm`.
-- Riêng `Bích V Quay Ngoài + EI-120`: bắt buộc `V40×40` (cảnh báo lỗi đỏ nếu khác), tim lỗ mặc định `8 mm` từ mép ngoài (`32 mm` từ lòng trong).
-- Lòng trong bích (= phủ bì phần cánh ôm nhét trong ống): $L_{\text{in}} = L - 3$, $W_{\text{in}} = W - 3$.
-- Phủ bì mặt bích lỗ: $L_{\text{CAD}} = L_{\text{in}} + 2B$, $W_{\text{CAD}} = W_{\text{in}} + 2B$.
-- **Quy chuẩn v1.2 — Dồn toàn bộ trừ độ dày $2t$ sang tấm phủ bì đã có khấu sẵn (tuyệt đối KHÔNG cắt bậc nhỏ $t$ trên tấm vuông):**
-  - **2 thanh lọt lòng (cạnh W):** Giữ nguyên là **hình chữ nhật vuông trơn** $W_{\text{in}} \times (A + B)$ (hoặc $W_{\text{in}} \times (A + B + G)$ với Bích U Hở 4 góc).
-  - **2 thanh phủ bì (cạnh L):** Cánh lỗ `B` chạy hết $P = L_{\text{CAD}}$; cánh ôm `A` **khấu vuông mỗi đầu dài $B + t$**, nên chiều dài cánh ôm còn $L_{\text{in}} - 2t$ (VD `V80×30`, `L=1000`, `W=500`, `t=5`: thanh ngắn vuông trơn `497`, thanh dài `1157` khấu mỗi đầu `85 × 30`, cánh ôm còn `987`, ghép 2 thanh ngắn dày `5 mm` vào đúng `987 + 10 = 997 mm`).
-- **Riêng Bích U (thêm gờ bẻ ngoài `G`, mặc định `10 mm`, quay cùng chiều cánh ôm `A`):**
-  - **Mặc định `Hở 4 góc`:** Gờ `G` trên 2 thanh phủ bì chạy suốt 100% $L_{\text{CAD}}$; 2 thanh lọt lòng là hình chữ nhật vuông trơn $W_{\text{in}} \times (A + B + G)$.
-  - **Tùy chọn `Kín 4 góc`:** Kéo dài tai gờ `G` của 2 thanh lọt lòng thành $W_{\text{CAD}} - 2t$ (khe thoát độ dày `t` tại $y = G - t$), cánh lỗ `B` & cánh ôm `A` vẫn giữ thẳng $W_{\text{in}}$ (không cắt bậc nhỏ $t$).
-
-### Nhóm 3: Bích V Quay Trong (`inward`)
-- Phủ bì mỗi chiều giảm `3 mm`: $L_{\text{CAD}} = L - 3$, $W_{\text{CAD}} = W - 3$; mép miệng ống 3D thẳng `+0 mm`.
-- **2 thanh phủ bì:** Hình chữ nhật phẳng $P \times (A + B)$.
-- **2 thanh lọt lòng:** Giữ trừ $2t$ trên tấm vốn đã có bậc ngàm vuông: cánh ôm dài $Q - 2t$, cánh lỗ dài $Q - 2B$, ngàm vuông mỗi đầu rộng $B - t$.
-
----
-
-## 3. Dấu chấn V (`1.0 × 2.0 mm`), Chia Module chiều L & Khắc số 1 nét `txt.shx` (Layer `MARK`)
-- **Dấu chấn chữ V (`bendNotch`):** Mặc định **BẬT** (`rộng = 1.0 mm`, `sâu = 2.0 mm`, chỉnh tay được). Tự động khoét liền mũi V nhọn hướng vào trong phôi trên đường biên kín `LWPOLYLINE` layer `CUT` tại mọi điểm đường chấn chạm cạnh đứng thẳng (tự bỏ qua vị trí góc bậc khấu vuông đã tự định vị sẵn đường chấn). Áp dụng cho Bích V, Bích U (cả 2 đường chấn `G-B` và `B-A`) và các mép cắt chia module.
-- **Chia Module theo chiều dài L (`moduleSplit`):** CHỈ chia dọc theo chiều `L` (2 thanh cạnh `W` giữ nguyên thanh). Hỗ trợ chọn nhanh `Nguyên thanh (1)` / `Chia 2` / `Chia 3` / `Chia 4+` hoặc nhập chiều dài từng đoạn (tự cân bằng đoạn cuối).
-  - Đoạn đầu giữ khấu/vát bên trái, đoạn giữa cắt phẳng 2 đầu, đoạn cuối giữ khấu/vát bên phải.
-  - **Luật bỏ lỗ sát vết cắt:** Tính lỗ liên tục theo tổng `L_CAD`, sau đó tự động loại bỏ mọi lỗ bulong và lỗ đinh tán có mép lỗ cách đường cắt chia module $< 5\text{ mm}$ và cập nhật lại số lỗ trên 3D, 2D CNC, DXF và PDF (kèm đường nét đứt cam + kích thước từng đoạn trên PDF).
-- **Khắc số 1 nét font `txt.shx` (`MARK`):**
-  - Dựng hoàn toàn bằng `LWPOLYLINE` hở (tuyệt đối KHÔNG dùng DXF `TEXT`), hỗ trợ chữ số `0–9`, `-`, `.`, `/`, chữ in hoa `A–Z`.
-  - Chế độ `Tự động` (mặc định tự bật khi chia module hoặc Trải tấm nhiều mục) / `Luôn bật` / `Tắt`; cỡ chữ tự động `6 / 8 / 10 mm` theo bề rộng cánh ôm `A` (chỉnh tay `5–10 mm`).
-  - Đặt trên cánh ôm `A`, cách mép trái phần cánh ôm thực tế `25 mm`, căn giữa theo bề rộng cánh ôm, tự dịch né nếu cách mép lỗ đinh tán $< 5\text{ mm}$. Nội dung: `<Mục>` (VD `33`) hoặc `<Mục>-<Đoạn>` (VD `33-1`, `33-2`).
+### Nhóm 2 — Vật tư phụ (2 loại — đầy đủ 3D + 2D CNC + DXF + PDF + Nesting)
+6. **`Tai treo V`** (`tai-treo-v`, đúng hình học Lisp `TAITREOV`):
+   - Thông số: phần lỗ `L1 = 45`, đuôi hàn `L2 = 45`, rộng tai `W = 40`, dày `t = 2 mm` (`1.5–5 mm`), tâm lỗ cách đỉnh `kcDinh = L1 / 2` (tự do chỉnh), lỗ mặc định `Oval D10 (11×15)` nằm ngang theo `W`.
+   - Phôi phẳng 2D đúng **14 đỉnh khép kín CCW**: 2 góc đỉnh bo cung `R5` (`bulge = +0.414213562373095`), 2 góc đáy đuôi hàn vát `5×5`, 2 dấu chấn chữ V (`1×2 mm`) tại `y = L2`. Mô phỏng 3D chấn gập 90° dạng chữ `L`.
+   - Tham gia Trải tấm chung theo cùng `(Vật liệu, Độ dày t)` và **tuyệt đối KHÔNG khắc laser `MARK`** (`noLaserMark: true`).
+7. **`Tai treo U`** (`tai-treo-u`, đúng hình học Lisp `TAITREOU`):
+   - Thông số: phần lỗ `L1 = 45`, cổ giữa `L2 = 40` (tối thiểu `2 mm`), đuôi hàn `L3 = 45`, rộng tai `W = 40`, dày `t = 2 mm`, lỗ mặc định `Oval D10 (11×15)`.
+   - Phôi phẳng 2D đúng **20 đỉnh khép kín CCW**: `R5` đỉnh, vát `5×5` đáy, 4 dấu chấn chữ V tại 2 đường chấn `y = L3` và `y = L3 + L2`. Mô phỏng 3D chấn 2 nếp 90° dạng chữ `U` (`⊂`).
+   - Tham gia Trải tấm chung theo độ dày `t` và **tuyệt đối KHÔNG khắc laser `MARK`** (`noLaserMark: true`).
 
 ---
 
-## 4. Trải tấm (Nesting) & Xuất DXF Kiểu B (`.ZIP` 1 tấm / 1 file DXF)
-- Tab chính thứ 4 **`Trải tấm (Nesting)`** gom toàn bộ mục trong LSX (nhân bản theo `Số lượng`), **gom nhóm tách biệt chặt chẽ theo `(Vật liệu, Độ dày t)`**.
-- **Khổ tôn xưởng:** Preset `1250 × 3200` (mặc định), `830 × 3200`, `1200 × 6000` + nhập tự do `Rộng × Dài`; `Lề` (`3 mm`), `Khe hở` (`3 mm`).
-- **`Co-Edge (0 mm)`:** Xếp sát `0 mm` cho các thanh thẳng Bích V/U và tự động tách + khử trùng mọi đoạn biên thẳng trùng nhau trong DXF (đầu cắt laser chỉ chạy 1 lần duy nhất).
-- **`Xoay thông minh`:** Mặc định xếp thẳng `0°`; tùy chọn bật `0° / 90°` để tận dụng dải trống cuối tấm tôn.
-- **Vành V tròn chia mảnh (`Arc Nesting`):** Lồng các mảnh cung tròn song song sát nhau theo bước dọc thực tế thay vì hộp bao chữ nhật.
-- **Phát hiện vượt khổ tôn:** Hiện cảnh báo đỏ + nút 1-click **"Tự chia chiều L theo khổ tôn (Chia k đoạn)"** tự cập nhật `moduleSplit` và xếp lại ngay.
-- **Xuất Kiểu B (CHỈ Kiểu B — 1 file DXF riêng cho mỗi tấm tôn):**
-  - Gói `.ZIP`: `V<LSX>-Nesting-<DDMM>.zip` chứa các file `V<LSX>_<t>mm_Tam<n>_<DDMM>.dxf`.
-  - Mỗi file DXF có đúng 3 layer chuẩn máy Bodor Thinker 3.0: `SHEET` (khung khổ tôn, KHÔNG nằm trong `CUT`), `CUT` (biên phôi + dấu chấn V + lỗ `bulge = 1`, đã khử trùng Co-Edge nếu bật), `MARK` (1 nét `txt.shx`).
-  - Hỗ trợ tải lẻ từng tấm DXF và xuất `V<LSX>-Nesting-<DDMM>.pdf` (A4 ngang, sơ đồ từng tấm + bảng thống kê chi tiết).
+## 2. Bảng lỗ Oval chuẩn, Xoay 4 lỗ góc & Chế độ `1 lỗ chính giữa mỗi cạnh`
+- **Bảng lỗ Oval thống nhất trên toàn app (Sidebar, 3D/2D Context Menu, Bảng LSX, Excel mẫu):**
+  - **`Oval D8 = 10 × 14 mm`** (mặc định Hệ Bích)
+  - **`Oval D10 = 11 × 15 mm`** (mặc định Tai treo V/U)
+  - **`Oval D12 = 13 × 17 mm`**
+- **Bỏ hoàn toàn dropdown `Hướng rãnh`:** lỗ Oval luôn chạy dọc theo chiều dài thanh trên Bích V/U và ngang theo chiều rộng `W` trên Tai treo.
+- **Sửa đồng bộ góc xoay 4 lỗ góc khi hoán đổi `Dài phủ bì ↔ Ngắn phủ bì` (`swapOuterBars`):** trên 3D, 2D CNC, DXF và PDF, 4 lỗ góc luôn xoay đúng theo phương thanh phủ bì (`0°` khi L phủ bì, `90°` khi W phủ bì).
+- **Chế độ chia lỗ thứ 3 — `1 lỗ chính giữa mỗi cạnh` (`center-one`):** giữ nguyên 4 lỗ góc mặc định và đặt đúng 1 lỗ chính giữa từng cạnh L & W (cho 2 bước chia đối xứng tuyệt đối).
 
 ---
 
-## 5. Tương tác 3D & Bản vẽ
-- **Menu chuột phải / đúp chuột trái 4 nhóm trên 3D:** (1) Lỗ đột, (2) Bích & Chia mảnh, (3) Gia công (Hàn/Tán, Dấu chấn V, MARK), (4) Hiển thị & Xuất nhanh (Miệng ống 3D, Tách mảnh `0/50/100%`, Reset camera, chuyển tab, xuất DXF/PDF, nhân bản mục).
-- **2D CNC:** Dim phân tầng chống đè chữ + đầy đủ Dim vùng khấu vuông (`B+t` / `B-t` × `A` / `B`) & vát `A/2 × A/2`, biên trái co giãn động chống cắt nhãn, hiển thị trực quan layer `MARK`.
-- **PDF A4 ngang:** Nhúng font `Roboto` Unicode offline; `1 mục/trang` & `2 mục/trang`; hiển thị đường nét đứt cam & kích thước các đoạn khi chia module chiều L.
+## 3. Quy chuẩn Hình học 3 nhóm Bích V/U & Chia Module chiều L
+- **Không trừ chấn (bỏ K-factor):** khổ trải phẳng = `A + B` (Bích V) và `A + B + G` (Bích U).
+- **Dồn trừ độ dày $2t$ sang tấm đã có khấu sẵn:**
+  - `outward-insert` (`V8`, `V EI Quay Ngoài`, `Bích U`): thanh lọt lòng là hình chữ nhật vuông trơn `W_in × H`; thanh phủ bì khấu vuông mỗi đầu `B + t` (cánh ôm còn `L_in - 2t`).
+  - `outward-wrap` (`V Chuẩn Ống thường Quay Ngoài`): thanh phủ bì vát $45^\circ$ nửa cánh ôm (`A/2 × A/2`); thanh lọt lòng vuông trơn `W_in × (A + B)`; mép miệng ống 3D bẻ lật `+8 mm`.
+  - `inward` (`Quay Trong`): thanh phủ bì vuông trơn `L_CAD`; thanh lọt lòng giữ ngàm vuông `B - t` (cánh ôm `W_CAD - 2t`).
+- **Chia Module chiều L (`moduleSplit`):**
+  - Khi bật chia từ `1 → ≥2`: tự động đặt **`swapOuterBars = true`** (chiều L là thanh lọt lòng = đúng `L_in` để khớp 2 khung chữ C ở 2 đầu + các thanh thẳng ở giữa). Đồng thời xử lý chính xác cả khi người dùng chủ động chuyển lại `swapOuterBars = false`.
+  - **Chia đều:** $L_{\text{in}} / k$ (VD `L = 4500`, Thường `+5` → `4505 / 2 = 2252.5 + 2252.5`).
+  - **Chia lệch theo kích thước đoạn ống danh nghĩa** (tổng = `L`, VD `2500 + 2000`): phân bổ đều nửa phần bù (`+2.5 mm` cho ống thường, `-1.5 mm` cho EI) vào **2 khung C ở 2 đầu**, các đoạn thẳng ở giữa giữ nguyên kích thước ống danh nghĩa (`2500 + 2000` Thường → `2502.5 + 2002.5`; EI → `2498.5 + 1998.5`; `1500 + 1500 + 1500` Thường → `1502.5 + 1500 + 1502.5`).
+  - **3D & Tách mảnh:** hiển thị đúng cụm 2 khung chữ C (chia 2) hoặc 2 khung chữ C + 2 thanh giữa (chia 3), tự động ẩn ống gió 3D khi bật chia module.
+  - **Luật bỏ lỗ sát vết cắt:** tự loại bỏ mọi lỗ bulong/đinh tán có mép lỗ cách đường cắt `< 5 mm`.
+
+---
+
+## 4. Giao diện 2 tầng (80/20), Context Menu 3D/2D/PDF & Tab `Bảng LSX` đa LSX
+- **Sidebar 2 tầng:**
+  - *Tầng 1 (luôn mở):* `LSX | Mục | SL` + Vật liệu + nút **"Lưu mặc định LSX"**, kích thước + `Quay Ngoài/Trong` + `Thường/EI`, preset cánh + `t`, nút lớn `Bật/Tắt lỗ đột` + 4 pill chọn nhanh (`Oval D8 | D10 | D12 | Tròn Ø12`).
+  - *Tầng 2 (thu gọn mặc định, có tóm tắt sống):* (1) *Tùy chỉnh lỗ & Liên kết*, (2) *Chia module L & Gia công*.
+- **Menu chuột phải / đúp chuột 4 nhóm dùng chung** trên cả 3 màn hình: `Mô phỏng 3D`, `Phôi 2D CNC`, và `Bản vẽ PDF A4`.
+- **Tab thứ 5 `Bảng LSX`:**
+  - Hỗ trợ nhập và quản lý **nhiều số LSX khác nhau** cùng lúc trên lưới bảng Excel với dropdown & ô số cho đủ 7 sản phẩm (tự làm mờ ô không áp dụng).
+  - **Thanh Bulk Edit** khi tick chọn nhiều dòng (`Gán LSX`, `Dày t`, `Chiều quay`, `Lỗ đột`, `Liên kết`, `Vật liệu`).
+  - Nút **`Sửa`** nhảy thẳng về 3D của mục đó; nút **`Xuất Excel mẫu (.xlsx)`** xuất file 2 sheet (`Danh sach LSX` + `Huong dan`) bằng SheetJS (`xlsx`), tương thích dán ngược 100% vào `Dán Excel/Sheets`.
+
+---
+
+## 5. PDF Đột (Cách B & Đa LSX) và Tách biệt DXF `MARK` vs PDF Trải tấm
+- **PDF Đột xưởng (A4 ngang):**
+  - Đếm lỗ theo **Cách B** cho từng thanh kèm cỡ bulong: VD `Thanh dài: 10 lỗ oval Ø8`, `Thanh ngắn: 4 lỗ oval Ø8` (hoặc `8 lỗ oval Ø8 + 2 lỗ góc Ø10` khi lỗ góc khác lỗ thân); thêm dòng `Chia lỗ: 1 lỗ giữa mỗi cạnh` khi ở chế độ `center-one`.
+  - Chế độ **`2 mục / trang A4`**: tự động ngắt sang trang A4 mới bất cứ khi nào đổi số `LSX` (không trộn 2 LSX khác nhau trên cùng 1 tờ A4).
+- **Trải tấm (Nesting) — DXF `MARK` độc lập hoàn toàn với PDF:**
+  - Công tắc **`Khắc MARK (DXF)`** đặt nổi bật trên thanh công cụ Trải tấm, **mặc định TẮT (`laserMarkEnabled: false`)**; tự đánh dấu phân biệt khi 2 LSX trùng số mục (VD `016-1`, `018-1`), và **không bao giờ khắc `MARK` lên Tai treo V/U**.
+  - **PDF Trải tấm (`V<LSX>-Nesting-<DDMM>.pdf`):** tiêu đề gọn `Tấm #n/N` (bỏ chữ `SƠ ĐỒ TRẢI TẤM`), **xóa hoàn toàn bảng `Chi tiết phôi trên tấm` thừa ở đáy trang** để phóng to tối đa bản vẽ tấm tôn, luôn in **số mục in đậm to rõ** tại vùng an toàn không đè lỗ (`cánh ôm A` trên thanh thẳng, thân vành an toàn trên cung tròn, đuôi hàn trên Tai treo) bất kể công tắc `MARK` DXF đang tắt hay bật.
 
 ---
 
 ## 6. Lộ trình Đợt 2
-1. Phân hệ `bich-v-tyren-ong` (Bích V gia cường tyren ngoài cho ống gió thẳng).
-2. Phân hệ `bich-v-tyren-cut` (Bích V gia cường tyren ngoài cho cút chuyển hướng).
+1. `bich-v-tyren-ong` — Bích V gia cường tyren ngoài cho ống gió thẳng.
+2. `bich-v-tyren-cut` — Bích V gia cường tyren ngoài cho cút chuyển hướng.

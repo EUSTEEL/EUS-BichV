@@ -10,15 +10,15 @@ import {
 import {
   computeRectAssemblyDimensions,
   getSimulatedDuctLipMm,
-  resolveModuleSegmentLengths,
+  resolveModuleSplitPlan,
 } from '../thicknessGeometry';
-import type { BichUParams, BichVParams, HoleSpec, Phase1FlangeId } from '../types';
+import type { BichUParams, BichVParams, HoleSpec, RectFlangeId } from '../types';
 
 const MM_TO_SCENE = 0.01;
 
 function holeHalfExtent(spec: HoleSpec): number {
   if (spec.shape === 'round') return spec.diameter / 2;
-  return (spec.ovalOrientation ?? 'along') === 'along' ? spec.ovalLength / 2 : spec.ovalWidth / 2;
+  return spec.ovalLength / 2;
 }
 
 function isNearCut(pos: number, half: number, cuts: number[], minClear = 5): boolean {
@@ -89,41 +89,41 @@ function makeExtrudedRect(
 }
 
 function makeWingASegmentGeo(
-  x0: number,
-  x1: number,
+  a0: number,
+  a1: number,
   wingA: number,
   thickness: number,
-  chamferLeft: number,
-  chamferRight: number,
-  rivetXs: number[],
+  chamferStart: number,
+  chamferEnd: number,
+  rivetCoords: number[],
   rivetDia: number,
 ): THREE.ExtrudeGeometry {
   const zLen = Math.max(2, wingA - thickness);
-  const span = Math.max(1, x1 - x0);
-  const chL = Math.max(0, Math.min(chamferLeft, zLen - 0.5, span / 2 - 0.5));
-  const chR = Math.max(0, Math.min(chamferRight, zLen - 0.5, span / 2 - 0.5));
+  const span = Math.max(1, a1 - a0);
+  const chS = Math.max(0, Math.min(chamferStart, zLen - 0.5, span / 2 - 0.5));
+  const chE = Math.max(0, Math.min(chamferEnd, zLen - 0.5, span / 2 - 0.5));
 
   const shape = new THREE.Shape();
-  shape.moveTo(x0 * MM_TO_SCENE, 0);
-  shape.lineTo(x1 * MM_TO_SCENE, 0);
-  if (chR > 0.5) {
-    shape.lineTo(x1 * MM_TO_SCENE, (zLen - chR) * MM_TO_SCENE);
-    shape.lineTo((x1 - chR) * MM_TO_SCENE, zLen * MM_TO_SCENE);
+  shape.moveTo(a0 * MM_TO_SCENE, 0);
+  shape.lineTo(a1 * MM_TO_SCENE, 0);
+  if (chE > 0.5) {
+    shape.lineTo(a1 * MM_TO_SCENE, (zLen - chE) * MM_TO_SCENE);
+    shape.lineTo((a1 - chE) * MM_TO_SCENE, zLen * MM_TO_SCENE);
   } else {
-    shape.lineTo(x1 * MM_TO_SCENE, zLen * MM_TO_SCENE);
+    shape.lineTo(a1 * MM_TO_SCENE, zLen * MM_TO_SCENE);
   }
-  if (chL > 0.5) {
-    shape.lineTo((x0 + chL) * MM_TO_SCENE, zLen * MM_TO_SCENE);
-    shape.lineTo(x0 * MM_TO_SCENE, (zLen - chL) * MM_TO_SCENE);
+  if (chS > 0.5) {
+    shape.lineTo((a0 + chS) * MM_TO_SCENE, zLen * MM_TO_SCENE);
+    shape.lineTo(a0 * MM_TO_SCENE, (zLen - chS) * MM_TO_SCENE);
   } else {
-    shape.lineTo(x0 * MM_TO_SCENE, zLen * MM_TO_SCENE);
+    shape.lineTo(a0 * MM_TO_SCENE, zLen * MM_TO_SCENE);
   }
   shape.closePath();
 
   const rivetZ = zLen / 2;
-  for (const rx of rivetXs) {
-    if (rx > x0 + rivetDia && rx < x1 - rivetDia) {
-      addRoundHolePath(shape, rx, rivetZ, rivetDia);
+  for (const r of rivetCoords) {
+    if (r > a0 + rivetDia && r < a1 - rivetDia) {
+      addRoundHolePath(shape, r, rivetZ, rivetDia);
     }
   }
 
@@ -134,7 +134,7 @@ function makeWingASegmentGeo(
   });
 }
 
-interface OuterSegmentMeshData {
+interface HorizontalSegmentMeshData {
   segIdx: number;
   topBoltGeo: THREE.ExtrudeGeometry;
   botBoltGeo: THREE.ExtrudeGeometry;
@@ -143,13 +143,20 @@ interface OuterSegmentMeshData {
 }
 
 interface RectFlange3DMeshProps {
-  flangeType: 'bich-v-vuong' | 'bich-u-vuong';
+  flangeType: RectFlangeId;
   params: BichVParams | BichUParams;
   showDuct: boolean;
   explode: number;
   onQuickInteract?: (clientX: number, clientY: number) => void;
 }
 
+/**
+ * Dựng mô hình 3D trực tiếp trong hệ tọa độ thế giới cố định (L = trục X ngang, W = trục Y đứng):
+ * - Đồng bộ tuyệt đối cả 2 trạng thái phủ bì/lọt lòng (`swapOuterBars = false | true`),
+ * - Xoay chính xác 4 lỗ Oval góc dọc theo thanh phủ bì,
+ * - Hiển thị chia module chiều L thành các cụm khung chữ C hai đầu + các thanh thẳng ở giữa,
+ * - Tự động ẩn miệng ống 3D khi đang bật chế độ chia module!
+ */
 export const RectFlange3DMesh: React.FC<RectFlange3DMeshProps> = ({
   flangeType,
   params,
@@ -158,10 +165,18 @@ export const RectFlange3DMesh: React.FC<RectFlange3DMeshProps> = ({
   onQuickInteract,
 }) => {
   const isU = flangeType === 'bich-u-vuong';
+  const isV8 = flangeType === 'bich-v8';
   const lipG = isU ? Math.max(0, (params as BichUParams).lipG) : 0;
   const closedCorners = isU ? Boolean((params as BichUParams).closedCorners) : false;
 
-  const { L, W, wingA: A, wingB: B, thickness: t, ductType, orientation, swapOuterBars } = params;
+  const L = params.L;
+  const W = params.W;
+  const A = isV8 ? 30 : params.wingA;
+  const B = isV8 ? 80 : params.wingB;
+  const t = params.thickness;
+  const ductType = isV8 || isU ? 'normal' : params.ductType;
+  const orientation = params.orientation;
+  const swapOuterBars = params.swapOuterBars;
 
   const sceneData = useMemo(() => {
     const dims = computeRectAssemblyDimensions({
@@ -179,16 +194,17 @@ export const RectFlange3DMesh: React.FC<RectFlange3DMeshProps> = ({
     });
 
     const mode = dims.geometryMode;
-    const moduleLengths = resolveModuleSegmentLengths(dims.L_CAD, params.moduleSplit);
-    const isSplitL = moduleLengths.length > 1;
-    const moduleCutXs: number[] = [];
-    if (isSplitL) {
-      let acc = 0;
-      for (let i = 0; i < moduleLengths.length - 1; i++) {
-        acc += moduleLengths[i];
-        moduleCutXs.push(acc);
-      }
-    }
+    const splitPlan = resolveModuleSplitPlan({
+      L,
+      L_in: dims.L_in,
+      L_CAD: dims.L_CAD,
+      wingB: B,
+      offsetUsed: dims.offsetUsed,
+      geometryMode: mode,
+      split: params.moduleSplit,
+    });
+    const isSplitL = splitPlan.isSplit;
+    const moduleCutXs = splitPlan.cutXsOnFrame;
 
     const rawDistL = computeEdgeHoleDistribution({
       K_CAD: dims.L_CAD,
@@ -212,102 +228,124 @@ export const RectFlange3DMesh: React.FC<RectFlange3DMeshProps> = ({
 
     const distL = {
       ...rawDistL,
-      cornerPositions: isSplitL
-        ? rawDistL.cornerPositions.filter((x) => !isNearCut(x, cHalf, moduleCutXs, 5))
-        : rawDistL.cornerPositions,
+      cornerPositions:
+        isSplitL && !swapOuterBars
+          ? rawDistL.cornerPositions.filter((x) => !isNearCut(x, cHalf, moduleCutXs, 5))
+          : rawDistL.cornerPositions,
       bodyPositions: isSplitL
         ? rawDistL.bodyPositions.filter((x) => !isNearCut(x, bHalf, moduleCutXs, 5))
         : rawDistL.bodyPositions,
     };
 
-    const P = dims.outerBarSpan;
-    const Q = dims.innerBarFullSpan;
-    const P_in = P - 2 * B;
-    const Q_in = Q - 2 * B;
-    const outerDist = swapOuterBars ? distW : distL;
-    const innerDist = swapOuterBars ? distL : distW;
-    const dLo = dims.holeEdgeOffset;
+    const { L_CAD, W_CAD, L_in, W_in, holeEdgeOffset: dLo } = dims;
+    const lipDepth = Math.max(0, lipG - t);
 
-    const cornerRotH = (cornerSpec.ovalOrientation ?? 'along') === 'along' ? 0 : Math.PI / 2;
-    const bodyRotH = (bodySpec.ovalOrientation ?? 'along') === 'along' ? 0 : Math.PI / 2;
-    const bodyRotV = (bodySpec.ovalOrientation ?? 'along') === 'along' ? Math.PI / 2 : 0;
-
-    // 1. Đinh tán cánh ôm A
-    let outerRivets: number[] = [];
-    let innerRivets: number[] = [];
+    // 1. Đinh tán dọc chiều L (ngang) & chiều W (đứng)
+    let rivetsL: number[] = [];
+    let rivetsW: number[] = [];
     if (params.rivet.mode === 'rivet') {
-      const safeStart =
-        mode === 'outward-insert'
+      const safeStartL = !swapOuterBars
+        ? mode === 'outward-insert'
           ? dims.outerInsertNotchLength
           : mode === 'outward-wrap'
             ? dims.outwardWrapChamfer
-            : Math.max(t, B * 0.5);
-      const rOut = computeRivetPositions({
-        safeStart,
-        safeEnd: P - safeStart,
+            : Math.max(t, B * 0.5)
+        : B;
+      const rL = computeRivetPositions({
+        safeStart: safeStartL,
+        safeEnd: L_CAD - safeStartL,
         maxStep: params.rivet.maxStep,
       });
-      outerRivets = (!swapOuterBars && isSplitL
-        ? rOut.positions.filter((rx) => !isNearCut(rx, params.rivet.diameter / 2, moduleCutXs, 5))
-        : rOut.positions
-      ).map((x) => x - P / 2);
+      rivetsL = (isSplitL
+        ? rL.positions.filter((rx) => !isNearCut(rx, params.rivet.diameter / 2, moduleCutXs, 5))
+        : rL.positions
+      ).map((x) => x - L_CAD / 2);
 
-      const rIn = computeRivetPositions({
-        safeStart: -Q_in / 2,
-        safeEnd: Q_in / 2,
+      const safeStartW = swapOuterBars
+        ? mode === 'outward-insert'
+          ? dims.outerInsertNotchLength
+          : mode === 'outward-wrap'
+            ? dims.outwardWrapChamfer
+            : Math.max(t, B * 0.5)
+        : B;
+      const rW = computeRivetPositions({
+        safeStart: safeStartW,
+        safeEnd: W_CAD - safeStartW,
         maxStep: params.rivet.maxStep,
       });
-      innerRivets = rIn.positions;
+      rivetsW = rW.positions.map((y) => y - W_CAD / 2);
     }
 
-    // 2. Các đoạn của 2 thanh phủ bì (chia theo moduleLengths nếu chiều L chia module)
-    const outerSegBounds: Array<{ x0: number; x1: number }> = [];
-    if (!swapOuterBars && isSplitL) {
-      let cur = -P / 2;
-      for (const segL of moduleLengths) {
-        outerSegBounds.push({ x0: cur, x1: cur + segL });
-        cur += segL;
+    // 2. Dựng k đoạn thanh ngang L (Top & Bottom)
+    const segBoundsL: Array<{ x0: number; x1: number }> = [];
+    if (!swapOuterBars) {
+      // L là thanh phủ bì (tổng = L_CAD)
+      let cur = -L_CAD / 2;
+      for (const segLen of splitPlan.outerLengths) {
+        segBoundsL.push({ x0: cur, x1: cur + segLen });
+        cur += segLen;
       }
     } else {
-      outerSegBounds.push({ x0: -P / 2, x1: P / 2 });
+      // L là thanh lọt lòng (mặc định khi chia module, tổng = L_in)
+      let cur = -L_in / 2;
+      for (const segLen of splitPlan.innerLengths) {
+        segBoundsL.push({ x0: cur, x1: cur + segLen });
+        cur += segLen;
+      }
     }
 
-    const lipDepth = Math.max(0, lipG - t);
-    const outerSegments: OuterSegmentMeshData[] = outerSegBounds.map((seg, segIdx) => {
+    const topBoltY = W_CAD / 2 - dLo;
+    const botBoltY = -(W_CAD / 2 - dLo);
+
+    const horizSegments: HorizontalSegmentMeshData[] = segBoundsL.map((seg, segIdx) => {
       const hasLeft = segIdx === 0;
-      const hasRight = segIdx === outerSegBounds.length - 1;
-      const topBoltY = Q / 2 - dLo;
-      const botBoltY = -(Q / 2 - dLo);
+      const hasRight = segIdx === segBoundsL.length - 1;
 
       const topHoles: Array<{ cx: number; cy: number; spec: HoleSpec; rot: number }> = [];
       if (params.holes.enabled) {
-        for (const xAbs of outerDist.cornerPositions) {
-          const cx = xAbs - P / 2;
-          if (cx > seg.x0 + 0.5 && cx < seg.x1 - 0.5) {
-            topHoles.push({ cx, cy: topBoltY, spec: cornerSpec, rot: cornerRotH });
+        if (!swapOuterBars) {
+          for (const xAbs of distL.cornerPositions) {
+            const cx = xAbs - L_CAD / 2;
+            if (cx > seg.x0 + 0.5 && cx < seg.x1 - 0.5) {
+              topHoles.push({ cx, cy: topBoltY, spec: cornerSpec, rot: 0 });
+            }
           }
         }
-        for (const xAbs of outerDist.bodyPositions) {
-          const cx = xAbs - P / 2;
+        for (const xAbs of distL.bodyPositions) {
+          const cx = xAbs - L_CAD / 2;
           if (cx > seg.x0 + 0.5 && cx < seg.x1 - 0.5) {
-            topHoles.push({ cx, cy: topBoltY, spec: bodySpec, rot: bodyRotH });
+            topHoles.push({ cx, cy: topBoltY, spec: bodySpec, rot: 0 });
           }
         }
       }
       const botHoles = topHoles.map((h) => ({ ...h, cy: botBoltY }));
 
-      const topBoltGeo = makeExtrudedRect(seg.x0, seg.x1, Q_in / 2, Q / 2, t, topHoles);
-      const botBoltGeo = makeExtrudedRect(seg.x0, seg.x1, -Q / 2, -Q_in / 2, t, botHoles);
+      const topBoltGeo = makeExtrudedRect(seg.x0, seg.x1, W_in / 2, W_CAD / 2, t, topHoles);
+      const botBoltGeo = makeExtrudedRect(seg.x0, seg.x1, -W_CAD / 2, -W_in / 2, t, botHoles);
 
-      // Cánh ôm A của thanh phủ bì:
-      // - outward-insert: khấu vuông mỗi đầu B + t -> đoạn nằm trong [-(P_in/2 - t), +(P_in/2 - t)]
-      // - outward-wrap: vát 45° nửa cánh ôm A/2 ở 2 góc ngoài
-      // - inward: chạy hết từ seg.x0 đến seg.x1
+      // Cánh ôm A của thanh ngang L
       let wingAX0 = seg.x0;
       let wingAX1 = seg.x1;
-      if (mode === 'outward-insert') {
-        if (hasLeft) wingAX0 = Math.min(seg.x1, seg.x0 + dims.outerInsertNotchLength);
-        if (hasRight) wingAX1 = Math.max(wingAX0, seg.x1 - dims.outerInsertNotchLength);
+      let chL = 0;
+      let chR = 0;
+
+      if (!swapOuterBars) {
+        // L là phủ bì
+        if (mode === 'outward-insert') {
+          if (hasLeft) wingAX0 = Math.min(seg.x1, seg.x0 + dims.outerInsertNotchLength);
+          if (hasRight) wingAX1 = Math.max(wingAX0, seg.x1 - dims.outerInsertNotchLength);
+        } else if (mode === 'outward-wrap') {
+          chL = hasLeft ? dims.outwardWrapChamfer : 0;
+          chR = hasRight ? dims.outwardWrapChamfer : 0;
+        }
+      } else {
+        // L là lọt lòng
+        if (mode === 'inward') {
+          const notch = Math.max(0, B - t);
+          if (hasLeft) wingAX0 = seg.x0 - notch;
+          if (hasRight) wingAX1 = seg.x1 + notch;
+        }
+        // outward-wrap & outward-insert: giữ nguyên seg.x0 .. seg.x1 (tấm vuông trơn!)
       }
 
       const wingAGeo =
@@ -317,20 +355,32 @@ export const RectFlange3DMesh: React.FC<RectFlange3DMeshProps> = ({
               wingAX1,
               A,
               t,
-              mode === 'outward-wrap' && hasLeft ? dims.outwardWrapChamfer : 0,
-              mode === 'outward-wrap' && hasRight ? dims.outwardWrapChamfer : 0,
-              outerRivets,
+              chL,
+              chR,
+              rivetsL,
               params.rivet.diameter,
             )
           : null;
 
+      // Gờ ngoài G của thanh ngang L (chỉ Bích U)
       let lipGeo: THREE.ExtrudeGeometry | null = null;
       if (isU && lipDepth > 0.4) {
         let lx0 = seg.x0;
         let lx1 = seg.x1;
-        if (mode === 'inward') {
-          if (hasLeft) lx0 = Math.min(seg.x1, seg.x0 + B);
-          if (hasRight) lx1 = Math.max(lx0, seg.x1 - B);
+        if (!swapOuterBars) {
+          if (mode === 'inward') {
+            if (hasLeft) lx0 = Math.min(seg.x1, seg.x0 + B);
+            if (hasRight) lx1 = Math.max(lx0, seg.x1 - B);
+          }
+        } else {
+          if (mode === 'outward-insert' && closedCorners) {
+            const ear = Math.max(0, B - t);
+            if (hasLeft) lx0 = seg.x0 - ear;
+            if (hasRight) lx1 = seg.x1 + ear;
+          } else if (mode === 'inward' && closedCorners) {
+            if (hasLeft) lx0 = seg.x0 + t;
+            if (hasRight) lx1 = seg.x1 - t;
+          }
         }
         if (lx1 - lx0 > 1) {
           lipGeo = makeExtrudedRect(lx0, lx1, 0, lipDepth, t);
@@ -340,101 +390,126 @@ export const RectFlange3DMesh: React.FC<RectFlange3DMeshProps> = ({
       return { segIdx, topBoltGeo, botBoltGeo, wingAGeo, lipGeo };
     });
 
-    // 3. Cánh lỗ B thanh lọt lòng (Left & Right)
-    const rightBoltX = P / 2 - dLo;
+    // 3. Dựng 2 thanh đứng W (Right & Left — luôn nguyên thanh)
+    const rightBoltX = L_CAD / 2 - dLo;
+    const leftBoltX = -(L_CAD / 2 - dLo);
+    const wBoltY0 = swapOuterBars ? -W_CAD / 2 : -W_in / 2;
+    const wBoltY1 = swapOuterBars ? W_CAD / 2 : W_in / 2;
+
     const rightBoltHoles: Array<{ cx: number; cy: number; spec: HoleSpec; rot: number }> = [];
     if (params.holes.enabled) {
-      for (const y of innerDist.bodyPositions) {
-        rightBoltHoles.push({ cx: rightBoltX, cy: y - Q / 2, spec: bodySpec, rot: bodyRotV });
+      if (swapOuterBars) {
+        // Khi W là phủ bì -> 4 lỗ góc nằm trên 2 thanh đứng W và xoay dọc (Math.PI / 2)!
+        for (const yAbs of distW.cornerPositions) {
+          rightBoltHoles.push({
+            cx: rightBoltX,
+            cy: yAbs - W_CAD / 2,
+            spec: cornerSpec,
+            rot: Math.PI / 2,
+          });
+        }
+      }
+      for (const yAbs of distW.bodyPositions) {
+        rightBoltHoles.push({
+          cx: rightBoltX,
+          cy: yAbs - W_CAD / 2,
+          spec: bodySpec,
+          rot: Math.PI / 2,
+        });
       }
     }
-    const rightBoltGeo = makeExtrudedRect(P_in / 2, P / 2, -Q_in / 2, Q_in / 2, t, rightBoltHoles);
-    const leftBoltX = -(P / 2 - dLo);
     const leftBoltHoles = rightBoltHoles.map((h) => ({ ...h, cx: leftBoltX }));
-    const leftBoltGeo = makeExtrudedRect(-P / 2, -P_in / 2, -Q_in / 2, Q_in / 2, t, leftBoltHoles);
 
-    // 4. Cánh ôm A thanh lọt lòng (Left & Right):
-    // - inward: dài Q - 2*t (chui lọt trong thanh phủ bì)
-    // - outward-wrap & outward-insert: DÀI ĐÚNG W_in (= Q_in, tấm vuông trơn KHÔNG cắt bậc nhỏ t!)
-    const innerWingAHalf = dims.innerBarWingASpan / 2;
-    const innerWingAGeo = makeWingASegmentGeo(
-      -innerWingAHalf,
-      innerWingAHalf,
+    const rightBoltGeo = makeExtrudedRect(L_in / 2, L_CAD / 2, wBoltY0, wBoltY1, t, rightBoltHoles);
+    const leftBoltGeo = makeExtrudedRect(-L_CAD / 2, -L_in / 2, wBoltY0, wBoltY1, t, leftBoltHoles);
+
+    // Cánh ôm A của 2 thanh đứng W
+    let wWingY0 = -W_in / 2;
+    let wWingY1 = W_in / 2;
+    let wChamfer = 0;
+    if (swapOuterBars) {
+      if (mode === 'outward-insert') {
+        wWingY0 = -(W_in / 2 - t);
+        wWingY1 = W_in / 2 - t;
+      } else if (mode === 'outward-wrap') {
+        wWingY0 = -W_CAD / 2;
+        wWingY1 = W_CAD / 2;
+        wChamfer = dims.outwardWrapChamfer;
+      } else {
+        wWingY0 = -W_CAD / 2;
+        wWingY1 = W_CAD / 2;
+      }
+    } else if (mode === 'inward') {
+      wWingY0 = -(W_CAD / 2 - t);
+      wWingY1 = W_CAD / 2 - t;
+    }
+
+    const vertWingAGeo = makeWingASegmentGeo(
+      wWingY0,
+      wWingY1,
       A,
       t,
-      0,
-      0,
-      innerRivets,
+      wChamfer,
+      wChamfer,
+      rivetsW,
       params.rivet.diameter,
     );
 
-    let innerLipGeo: THREE.ExtrudeGeometry | null = null;
+    // Gờ ngoài G của 2 thanh đứng W (Bích U)
+    let vertLipGeo: THREE.ExtrudeGeometry | null = null;
     if (isU && lipDepth > 0.4) {
-      const innerLipHalf =
-        mode === 'inward'
-          ? closedCorners
-            ? Q_in / 2 - t
-            : Q_in / 2
-          : closedCorners
-            ? Q / 2 - t
-            : Q_in / 2;
-      innerLipGeo = makeExtrudedRect(-innerLipHalf, innerLipHalf, 0, lipDepth, t);
+      let wLipHalf = W_in / 2;
+      if (swapOuterBars) {
+        wLipHalf = mode === 'inward' ? W_in / 2 : W_CAD / 2;
+      } else {
+        wLipHalf =
+          mode === 'inward'
+            ? closedCorners
+              ? W_in / 2 - t
+              : W_in / 2
+            : closedCorners
+              ? W_CAD / 2 - t
+              : W_in / 2;
+      }
+      vertLipGeo = makeExtrudedRect(-wLipHalf, wLipHalf, 0, lipDepth, t);
     }
 
-    const outerWingAY =
-      mode === 'inward'
-        ? Q / 2 - t
-        : mode === 'outward-insert'
-          ? Q_in / 2 - t
-          : Q_in / 2;
+    const wingAY =
+      mode === 'inward' ? W_CAD / 2 - t : mode === 'outward-insert' ? W_in / 2 - t : W_in / 2;
+    const wingAX =
+      mode === 'inward' ? L_CAD / 2 - t : mode === 'outward-insert' ? L_in / 2 - t : L_in / 2;
+    const lipY = mode === 'inward' ? W_in / 2 : W_CAD / 2 - t;
+    const lipX = mode === 'inward' ? L_in / 2 : L_CAD / 2 - t;
 
-    const innerWingAX =
-      mode === 'inward'
-        ? P / 2 - t
-        : mode === 'outward-insert'
-          ? P_in / 2 - t
-          : P_in / 2;
-
-    const outerLipY = mode === 'inward' ? Q_in / 2 : Q / 2 - t;
-    const innerLipX = mode === 'inward' ? P_in / 2 : P / 2 - t;
-
-    const ductLipMm = getSimulatedDuctLipMm(
-      flangeType as Phase1FlangeId,
-      ductType,
-      orientation,
-      A,
-      B,
-    );
-
-    const ductSpanX = swapOuterBars ? W : L;
-    const ductSpanY = swapOuterBars ? L : W;
+    const ductLipMm = getSimulatedDuctLipMm(flangeType, ductType, orientation, A, B);
     const ductLen = Math.max(240, A * 2.6);
-    const maxDim = Math.max(dims.L_CAD, dims.W_CAD, 250);
+    const maxDim = Math.max(L_CAD, W_CAD, 250);
     const fitScale = 7.2 / (maxDim * MM_TO_SCENE);
 
     return {
       mode,
-      P,
-      Q,
+      isSplitL,
+      L_CAD,
+      W_CAD,
       t,
-      outerSegments,
+      horizSegments,
       rightBoltGeo,
       leftBoltGeo,
-      innerWingAGeo,
-      innerLipGeo,
-      outerWingAY,
-      innerWingAX,
-      outerLipY,
-      innerLipX,
+      vertWingAGeo,
+      vertLipGeo,
+      wingAY,
+      wingAX,
+      lipY,
+      lipX,
       ductLipMm,
-      ductSpanX,
-      ductSpanY,
       ductLen,
+      maxDim,
       fitScale,
     };
   }, [
     flangeType,
     isU,
+    isV8,
     lipG,
     closedCorners,
     L,
@@ -450,34 +525,43 @@ export const RectFlange3DMesh: React.FC<RectFlange3DMeshProps> = ({
 
   const {
     mode,
+    isSplitL,
     t: thk,
-    outerSegments,
-    outerWingAY,
-    innerWingAX,
-    outerLipY,
-    innerLipX,
+    horizSegments,
+    wingAY,
+    wingAX,
+    lipY,
+    lipX,
     ductLipMm,
-    ductSpanX,
-    ductSpanY,
     ductLen,
+    maxDim,
     fitScale,
   } = sceneData;
 
-  const baseScaleDim = Math.max(sceneData.P, sceneData.Q);
-  const explodeDist = explode * baseScaleDim * 0.16 * MM_TO_SCENE;
-  const segExplodeGap =
-    outerSegments.length > 1 ? explode * baseScaleDim * 0.08 * MM_TO_SCENE : 0;
-  // Thanh lọt lòng (trái/phải) tách rộng hơn phần dịch X của đoạn đầu/cuối khi chia module để không bao giờ va chạm!
-  const sideExplodeDist =
-    explodeDist + ((outerSegments.length - 1) / 2) * segExplodeGap;
-  const ductShiftZ = -explode * baseScaleDim * 0.22 * MM_TO_SCENE;
+  const segCount = horizSegments.length;
+  // Khi đang chia module chiều L:
+  // - Nhóm thành các cụm thực tế (Khung C trái + các cặp thanh thẳng giữa + Khung C phải)
+  // - Ngay ở explode = 0% vẫn giữ 1 khe tách nhẹ (1.6%) để nhìn rõ ngay đường ghép các khung C & thanh giữa!
+  const clusterStepX = isSplitL
+    ? (0.016 + explode * 0.12) * maxDim * MM_TO_SCENE
+    : 0;
+  const explodeY = isSplitL
+    ? explode * maxDim * 0.04 * MM_TO_SCENE
+    : explode * maxDim * 0.16 * MM_TO_SCENE;
+  const sideExplodeX = isSplitL
+    ? ((segCount - 1) / 2) * clusterStepX
+    : explode * maxDim * 0.16 * MM_TO_SCENE;
+  const ductShiftZ = -explode * maxDim * 0.22 * MM_TO_SCENE;
+
+  // Tự động ẩn miệng ống 3D khi bật chế độ chia module!
+  const effectiveShowDuct = showDuct && !isSplitL;
 
   const outerMat = useMemo(
     () => ({ color: '#cbd5e1', metalness: 0.72, roughness: 0.28 }),
     [],
   );
-  const outerMatAlt = useMemo(
-    () => ({ color: '#b6c4d6', metalness: 0.72, roughness: 0.29 }),
+  const midSegMat = useMemo(
+    () => ({ color: '#bae6fd', metalness: 0.68, roughness: 0.3 }),
     [],
   );
   const innerMat = useMemo(
@@ -500,8 +584,8 @@ export const RectFlange3DMesh: React.FC<RectFlange3DMeshProps> = ({
   );
 
   const ductWallT = 1.4 * MM_TO_SCENE;
-  const dX = ductSpanX * MM_TO_SCENE;
-  const dY = ductSpanY * MM_TO_SCENE;
+  const dX = L * MM_TO_SCENE;
+  const dY = W * MM_TO_SCENE;
   const dL = ductLen * MM_TO_SCENE;
   const lip8 = 8 * MM_TO_SCENE;
 
@@ -511,27 +595,31 @@ export const RectFlange3DMesh: React.FC<RectFlange3DMeshProps> = ({
   };
 
   return (
-    <group
-      scale={fitScale}
-      rotation={[0, 0, swapOuterBars ? Math.PI / 2 : 0]}
-      onDoubleClick={handleDoubleClick}
-    >
-      {/* === 1 & 2. THANH PHỦ BÌ TRÊN & DƯỚI (tách rõ từng đoạn module khi chia chiều L) === */}
-      {outerSegments.map((seg) => {
-        const segShiftX = (seg.segIdx - (outerSegments.length - 1) / 2) * segExplodeGap;
-        const mat = seg.segIdx % 2 === 0 ? outerMat : outerMatAlt;
+    <group scale={fitScale} onDoubleClick={handleDoubleClick}>
+      {/* === 1 & 2. THANH NGANG L (TRÊN & DƯỚI — chia k đoạn khi bật Module chiều L) === */}
+      {horizSegments.map((seg) => {
+        const isMiddle = isSplitL && seg.segIdx > 0 && seg.segIdx < segCount - 1;
+        const segShiftX = isSplitL ? (seg.segIdx - (segCount - 1) / 2) * clusterStepX : 0;
+        // Các đầu mút C-frame khóa chặt với thanh đứng W khi explode; đoạn giữa tách nhẹ theo Y nếu kéo Tách mảnh
+        const segShiftY = isSplitL ? (isMiddle ? explodeY : 0) : explodeY;
+        const mat = isMiddle ? midSegMat : swapOuterBars ? innerMat : outerMat;
 
         return (
           <React.Fragment key={seg.segIdx}>
             {/* Đoạn trên (TOP) */}
-            <group position={[segShiftX, explodeDist, 0]}>
-              <mesh geometry={seg.topBoltGeo} position={[0, 0, -thk * MM_TO_SCENE]} castShadow receiveShadow>
+            <group position={[segShiftX, segShiftY, 0]}>
+              <mesh
+                geometry={seg.topBoltGeo}
+                position={[0, 0, -thk * MM_TO_SCENE]}
+                castShadow
+                receiveShadow
+              >
                 <meshStandardMaterial {...mat} />
               </mesh>
               {seg.wingAGeo && (
                 <mesh
                   geometry={seg.wingAGeo}
-                  position={[0, outerWingAY * MM_TO_SCENE, -thk * MM_TO_SCENE]}
+                  position={[0, wingAY * MM_TO_SCENE, -thk * MM_TO_SCENE]}
                   rotation={[-Math.PI / 2, 0, 0]}
                   castShadow
                   receiveShadow
@@ -542,7 +630,7 @@ export const RectFlange3DMesh: React.FC<RectFlange3DMeshProps> = ({
               {seg.lipGeo && (
                 <mesh
                   geometry={seg.lipGeo}
-                  position={[0, outerLipY * MM_TO_SCENE, -thk * MM_TO_SCENE]}
+                  position={[0, lipY * MM_TO_SCENE, -thk * MM_TO_SCENE]}
                   rotation={[-Math.PI / 2, 0, 0]}
                   castShadow
                 >
@@ -552,14 +640,19 @@ export const RectFlange3DMesh: React.FC<RectFlange3DMeshProps> = ({
             </group>
 
             {/* Đoạn dưới (BOTTOM) */}
-            <group position={[segShiftX, -explodeDist, 0]}>
-              <mesh geometry={seg.botBoltGeo} position={[0, 0, -thk * MM_TO_SCENE]} castShadow receiveShadow>
+            <group position={[segShiftX, -segShiftY, 0]}>
+              <mesh
+                geometry={seg.botBoltGeo}
+                position={[0, 0, -thk * MM_TO_SCENE]}
+                castShadow
+                receiveShadow
+              >
                 <meshStandardMaterial {...mat} />
               </mesh>
               {seg.wingAGeo && (
                 <mesh
                   geometry={seg.wingAGeo}
-                  position={[0, -(outerWingAY + thk) * MM_TO_SCENE, -thk * MM_TO_SCENE]}
+                  position={[0, -(wingAY + thk) * MM_TO_SCENE, -thk * MM_TO_SCENE]}
                   rotation={[-Math.PI / 2, 0, 0]}
                   castShadow
                   receiveShadow
@@ -570,7 +663,7 @@ export const RectFlange3DMesh: React.FC<RectFlange3DMeshProps> = ({
               {seg.lipGeo && (
                 <mesh
                   geometry={seg.lipGeo}
-                  position={[0, -(outerLipY + thk) * MM_TO_SCENE, -thk * MM_TO_SCENE]}
+                  position={[0, -(lipY + thk) * MM_TO_SCENE, -thk * MM_TO_SCENE]}
                   rotation={[-Math.PI / 2, 0, 0]}
                   castShadow
                 >
@@ -582,60 +675,70 @@ export const RectFlange3DMesh: React.FC<RectFlange3DMeshProps> = ({
         );
       })}
 
-      {/* === 3. THANH LỌT LÒNG PHẢI (RIGHT — cạnh W luôn nguyên thanh vuông trơn) === */}
-      <group position={[sideExplodeDist, 0, 0]}>
-        <mesh geometry={sceneData.rightBoltGeo} position={[0, 0, -thk * MM_TO_SCENE]} castShadow receiveShadow>
-          <meshStandardMaterial {...innerMat} />
+      {/* === 3. THANH ĐỨNG W PHẢI (RIGHT — ghép liền khung C phải khi chia module) === */}
+      <group position={[sideExplodeX, 0, 0]}>
+        <mesh
+          geometry={sceneData.rightBoltGeo}
+          position={[0, 0, -thk * MM_TO_SCENE]}
+          castShadow
+          receiveShadow
+        >
+          <meshStandardMaterial {...(swapOuterBars ? outerMat : innerMat)} />
         </mesh>
         <mesh
-          geometry={sceneData.innerWingAGeo}
-          position={[innerWingAX * MM_TO_SCENE, 0, -thk * MM_TO_SCENE]}
+          geometry={sceneData.vertWingAGeo}
+          position={[wingAX * MM_TO_SCENE, 0, -thk * MM_TO_SCENE]}
           rotation={[-Math.PI / 2, Math.PI / 2, 0]}
           castShadow
           receiveShadow
         >
-          <meshStandardMaterial {...innerMat} />
+          <meshStandardMaterial {...(swapOuterBars ? outerMat : innerMat)} />
         </mesh>
-        {sceneData.innerLipGeo && (
+        {sceneData.vertLipGeo && (
           <mesh
-            geometry={sceneData.innerLipGeo}
-            position={[innerLipX * MM_TO_SCENE, 0, -thk * MM_TO_SCENE]}
+            geometry={sceneData.vertLipGeo}
+            position={[lipX * MM_TO_SCENE, 0, -thk * MM_TO_SCENE]}
             rotation={[-Math.PI / 2, Math.PI / 2, 0]}
             castShadow
           >
-            <meshStandardMaterial {...innerMat} />
+            <meshStandardMaterial {...(swapOuterBars ? outerMat : innerMat)} />
           </mesh>
         )}
       </group>
 
-      {/* === 4. THANH LỌT LÒNG TRÁI (LEFT) === */}
-      <group position={[-sideExplodeDist, 0, 0]}>
-        <mesh geometry={sceneData.leftBoltGeo} position={[0, 0, -thk * MM_TO_SCENE]} castShadow receiveShadow>
-          <meshStandardMaterial {...innerMat} />
+      {/* === 4. THANH ĐỨNG W TRÁI (LEFT — ghép liền khung C trái khi chia module) === */}
+      <group position={[-sideExplodeX, 0, 0]}>
+        <mesh
+          geometry={sceneData.leftBoltGeo}
+          position={[0, 0, -thk * MM_TO_SCENE]}
+          castShadow
+          receiveShadow
+        >
+          <meshStandardMaterial {...(swapOuterBars ? outerMat : innerMat)} />
         </mesh>
         <mesh
-          geometry={sceneData.innerWingAGeo}
-          position={[-(innerWingAX + thk) * MM_TO_SCENE, 0, -thk * MM_TO_SCENE]}
+          geometry={sceneData.vertWingAGeo}
+          position={[-(wingAX + thk) * MM_TO_SCENE, 0, -thk * MM_TO_SCENE]}
           rotation={[-Math.PI / 2, Math.PI / 2, 0]}
           castShadow
           receiveShadow
         >
-          <meshStandardMaterial {...innerMat} />
+          <meshStandardMaterial {...(swapOuterBars ? outerMat : innerMat)} />
         </mesh>
-        {sceneData.innerLipGeo && (
+        {sceneData.vertLipGeo && (
           <mesh
-            geometry={sceneData.innerLipGeo}
-            position={[-(innerLipX + thk) * MM_TO_SCENE, 0, -thk * MM_TO_SCENE]}
+            geometry={sceneData.vertLipGeo}
+            position={[-(lipX + thk) * MM_TO_SCENE, 0, -thk * MM_TO_SCENE]}
             rotation={[-Math.PI / 2, Math.PI / 2, 0]}
             castShadow
           >
-            <meshStandardMaterial {...innerMat} />
+            <meshStandardMaterial {...(swapOuterBars ? outerMat : innerMat)} />
           </mesh>
         )}
       </group>
 
-      {/* === 5. ĐOẠN MIỆNG ỐNG MÔ PHỎNG === */}
-      {showDuct && (
+      {/* === 5. ĐOẠN MIỆNG ỐNG MÔ PHỎNG (tự động ẩn khi chia module chiều L!) === */}
+      {effectiveShowDuct && (
         <group position={[0, 0, ductShiftZ]}>
           {(() => {
             const ductWrapsOutside = mode !== 'outward-wrap';

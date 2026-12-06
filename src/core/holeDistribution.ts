@@ -1,17 +1,19 @@
 import type { HoleSpec, RectBoltHoleConfig, ValidationMessage } from './types';
 
-/** Preset lỗ Oval tiêu chuẩn xưởng */
+/** Preset lỗ Oval tiêu chuẩn xưởng (thống nhất trên toàn app v1.3) */
 export interface OvalPreset {
-  id: string;
+  id: 'D8' | 'D10' | 'D12';
+  boltLabel: 'Ø8' | 'Ø10' | 'Ø12';
   label: string;
+  shortLabel: string;
   ovalWidth: number;
   ovalLength: number;
 }
 
 export const OVAL_PRESETS: OvalPreset[] = [
-  { id: 'D8', label: 'D8 (10×14)', ovalWidth: 10, ovalLength: 14 },
-  { id: 'D10', label: 'D10 (12×16)', ovalWidth: 12, ovalLength: 16 },
-  { id: 'D12', label: 'D12 (14×18)', ovalWidth: 14, ovalLength: 18 },
+  { id: 'D8', boltLabel: 'Ø8', label: 'D8 (10×14)', shortLabel: 'Oval D8', ovalWidth: 10, ovalLength: 14 },
+  { id: 'D10', boltLabel: 'Ø10', label: 'D10 (11×15)', shortLabel: 'Oval D10', ovalWidth: 11, ovalLength: 15 },
+  { id: 'D12', boltLabel: 'Ø12', label: 'D12 (13×17)', shortLabel: 'Oval D12', ovalWidth: 13, ovalLength: 17 },
 ];
 
 export const DEFAULT_ROUND_HOLE: HoleSpec = {
@@ -23,6 +25,7 @@ export const DEFAULT_ROUND_HOLE: HoleSpec = {
   circularOvalOrientation: 'tangential',
 };
 
+/** Mặc định cho Hệ Bích: Oval D8 = 10 × 14 mm */
 export const DEFAULT_OVAL_HOLE: HoleSpec = {
   shape: 'oval',
   diameter: 12,
@@ -32,7 +35,17 @@ export const DEFAULT_OVAL_HOLE: HoleSpec = {
   circularOvalOrientation: 'tangential',
 };
 
-/** Mặc định khi tạo mới: Bật lỗ đột, đổi đồng loạt, lỗ Oval 10×14 */
+/** Mặc định cho Tai treo V / Tai treo U: Oval D10 = 11 × 15 mm */
+export const DEFAULT_ACCESSORY_OVAL_HOLE: HoleSpec = {
+  shape: 'oval',
+  diameter: 10,
+  ovalWidth: 11,
+  ovalLength: 15,
+  ovalOrientation: 'along',
+  circularOvalOrientation: 'tangential',
+};
+
+/** Mặc định khi tạo mới: Bật lỗ đột, đổi đồng loạt, lỗ Oval D8 (10×14) */
 export function createDefaultRectBoltConfig(): RectBoltHoleConfig {
   return {
     enabled: true,
@@ -52,10 +65,53 @@ export function getEffectiveCornerHoleSpec(config: RectBoltHoleConfig): HoleSpec
   return config.independentCornerHoles ? config.cornerHole : config.bodyHole;
 }
 
+/** Kiểm tra 2 quy cách lỗ có giống nhau hoàn toàn hay không */
+export function areHoleSpecsEqual(a: HoleSpec, b: HoleSpec): boolean {
+  if (a.shape !== b.shape) return false;
+  if (a.shape === 'round') {
+    return Math.abs(a.diameter - b.diameter) < 1e-6;
+  }
+  return (
+    Math.abs(a.ovalWidth - b.ovalWidth) < 1e-6 &&
+    Math.abs(a.ovalLength - b.ovalLength) < 1e-6
+  );
+}
+
+/**
+ * Ký hiệu cỡ bulong gọn đúng thực tế thợ đột (Cách B trên bản vẽ PDF):
+ * - Oval 10×14 -> 'oval Ø8'
+ * - Oval 11×15 -> 'oval Ø10'
+ * - Oval 13×17 -> 'oval Ø12'
+ * - Oval tự do -> 'oval W×L'
+ * - Tròn Ød -> 'Ød'
+ */
+export function formatHoleBoltTag(spec: HoleSpec): string {
+  if (spec.shape === 'round') {
+    return `Ø${formatCleanNumber(spec.diameter)}`;
+  }
+  const matched = OVAL_PRESETS.find(
+    (p) =>
+      Math.abs(spec.ovalWidth - p.ovalWidth) < 1e-6 &&
+      Math.abs(spec.ovalLength - p.ovalLength) < 1e-6,
+  );
+  if (matched) {
+    return `oval ${matched.boltLabel}`;
+  }
+  return `oval ${formatCleanNumber(spec.ovalWidth)}×${formatCleanNumber(spec.ovalLength)}`;
+}
+
 /** Mô tả ngắn quy cách lỗ cho bản vẽ PDF / UI */
 export function formatHoleSpecShort(spec: HoleSpec): string {
   if (spec.shape === 'round') {
-    return `Ø${formatCleanNumber(spec.diameter)}`;
+    return `Tròn Ø${formatCleanNumber(spec.diameter)}`;
+  }
+  const matched = OVAL_PRESETS.find(
+    (p) =>
+      Math.abs(spec.ovalWidth - p.ovalWidth) < 1e-6 &&
+      Math.abs(spec.ovalLength - p.ovalLength) < 1e-6,
+  );
+  if (matched) {
+    return `Oval ${matched.id} (${formatCleanNumber(spec.ovalWidth)}×${formatCleanNumber(spec.ovalLength)})`;
   }
   return `Oval ${formatCleanNumber(spec.ovalWidth)}×${formatCleanNumber(spec.ovalLength)}`;
 }
@@ -129,7 +185,14 @@ export function computeEdgeHoleDistribution(params: {
   let edgeFromInner: number | null = null;
   let nominalStep = 0;
 
-  if (config.mode === 'standard') {
+  if (config.mode === 'center-one') {
+    // Đúng 1 lỗ tại chính giữa cạnh (vẫn giữ 4 lỗ góc nếu skipCornerHoles = false)
+    const mid = K_CAD / 2;
+    if (K_CAD > 2 * d_lo + 4) {
+      bodyPositions.push(mid);
+      nominalStep = mid - d_lo;
+    }
+  } else if (config.mode === 'standard') {
     const span = K_CAD - 2 * d_lo;
     if (span > 0) {
       const N = Math.max(1, Math.ceil(span / 150));

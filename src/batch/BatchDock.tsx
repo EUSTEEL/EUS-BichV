@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ChevronDown,
   ChevronUp,
@@ -8,6 +8,7 @@ import {
   FileText,
   Layers,
   Plus,
+  Table2,
   Trash2,
 } from 'lucide-react';
 import { buildBatchExportFilename } from '../core/fileNaming';
@@ -16,6 +17,8 @@ import type {
   BichUParams,
   BichVParams,
   Phase1FlangeId,
+  TaiTreoUParams,
+  TaiTreoVParams,
   VanhVTronParams,
 } from '../core/types';
 import { ExcelPasteModal } from './ExcelPasteModal';
@@ -31,27 +34,53 @@ interface BatchDockProps {
   onBulkImport: (items: BatchFlangeItem[], mode: 'append' | 'replace') => void;
   onExportBatchDxf: () => void;
   onExportBatchPdf: () => void;
+  onOpenTableTab?: () => void;
 }
 
 function getBadgeInfo(type: Phase1FlangeId): { label: string; cls: string } {
-  if (type === 'bich-v-vuong') return { label: 'Bích V', cls: 'bg-sky-100 text-sky-800' };
-  if (type === 'bich-u-vuong') return { label: 'Bích U', cls: 'bg-indigo-100 text-indigo-800' };
-  return { label: 'Vành Tròn', cls: 'bg-emerald-100 text-emerald-800' };
+  switch (type) {
+    case 'bich-v-vuong':
+      return { label: 'V Chuẩn', cls: 'bg-sky-100 text-sky-800' };
+    case 'bich-v8':
+      return { label: 'V8', cls: 'bg-cyan-100 text-cyan-800' };
+    case 'bich-u-vuong':
+      return { label: 'Bích U', cls: 'bg-indigo-100 text-indigo-800' };
+    case 'vanh-v-tron':
+      return { label: 'Vành Tròn', cls: 'bg-emerald-100 text-emerald-800' };
+    case 'bich-v-tuy-chon':
+      return { label: 'V Tùy chọn', cls: 'bg-violet-100 text-violet-800' };
+    case 'tai-treo-v':
+      return { label: 'Tai V', cls: 'bg-amber-100 text-amber-900' };
+    case 'tai-treo-u':
+      return { label: 'Tai U', cls: 'bg-orange-100 text-orange-900' };
+  }
 }
 
 function getCompactSpec(item: BatchFlangeItem): string {
+  if (item.flangeType === 'tai-treo-v') {
+    const p = item.params as TaiTreoVParams;
+    return `${p.L1}/${p.L2} · W${p.W} · t${p.thickness}`;
+  }
+  if (item.flangeType === 'tai-treo-u') {
+    const p = item.params as TaiTreoUParams;
+    return `${p.L1}/${p.L2}/${p.L3} · W${p.W} · t${p.thickness}`;
+  }
   if (item.flangeType === 'vanh-v-tron') {
     const p = item.params as VanhVTronParams;
     return `Ø${p.dIn}/Ø${p.dIn + 2 * p.rimWidth} · t${p.thickness} · ${p.segments} mảnh`;
   }
   const p = item.params as BichVParams;
-  const wingTag = p.wingA === 30 && p.wingB === 80 ? '80×30' : `${p.wingA}×${p.wingB}`;
+  const wingTag =
+    item.flangeType === 'bich-v8' || (p.wingA === 30 && p.wingB === 80)
+      ? '80×30'
+      : `${p.wingA}×${p.wingB}`;
   const spec =
     item.flangeType === 'bich-u-vuong'
       ? `U${wingTag}×${(p as BichUParams).lipG}`
       : `V${wingTag}`;
   const orient = p.orientation === 'inward' ? 'Trong' : 'Ngoài';
-  return `${p.L}×${p.W} · ${spec}×${p.thickness} · ${orient}`;
+  const splitNote = (p.moduleSplit?.count ?? 1) >= 2 ? ` · /${p.moduleSplit?.count}L` : '';
+  return `${p.L}×${p.W} · ${spec}×${p.thickness} · ${orient}${splitNote}`;
 }
 
 export const BatchDock: React.FC<BatchDockProps> = ({
@@ -65,6 +94,7 @@ export const BatchDock: React.FC<BatchDockProps> = ({
   onBulkImport,
   onExportBatchDxf,
   onExportBatchPdf,
+  onOpenTableTab,
 }) => {
   const [collapsed, setCollapsed] = useState(false);
   const [pasteOpen, setPasteOpen] = useState(false);
@@ -72,19 +102,36 @@ export const BatchDock: React.FC<BatchDockProps> = ({
   const nextNum = items.length + 1;
   const totalSets = items.reduce((acc, it) => acc + Math.max(1, it.meta.quantity), 0);
 
+  const distinctLsxs = useMemo(() => {
+    const s = new Set<string>();
+    items.forEach((it) => {
+      const code = (it.meta.lsx ?? lsx).trim();
+      if (code) s.add(code);
+    });
+    return Array.from(s);
+  }, [items, lsx]);
+
+  const multiLsx = distinctLsxs.length > 1;
+  const headerTitle =
+    distinctLsxs.length > 1
+      ? `Danh sách đa LSX (${distinctLsxs.length})`
+      : distinctLsxs.length === 1
+        ? `Danh sách LSX ${distinctLsxs[0]}`
+        : 'Danh sách mục';
+
   return (
     <>
       <div className="border-t border-slate-300 bg-white shadow-[0_-2px_10px_rgba(15,23,42,0.06)]">
         {/* Thanh tiêu đề Batch LSX */}
         <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 px-3 py-1.5">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={() => setCollapsed((c) => !c)}
               className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 text-xs font-bold text-slate-800 hover:bg-slate-200/70"
             >
               <Layers className="h-3.5 w-3.5 text-sky-700" />
-              <span>{lsx.trim() ? `Danh sách LSX ${lsx.trim()}` : 'Danh sách mục'}</span>
+              <span>{headerTitle}</span>
               <span className="rounded-full bg-sky-100 px-1.5 py-0.5 text-[10px] font-bold text-sky-800 tabular-nums">
                 {items.length} mục · {totalSets} bộ
               </span>
@@ -101,35 +148,65 @@ export const BatchDock: React.FC<BatchDockProps> = ({
               <button
                 type="button"
                 onClick={() => onAdd('bich-v-vuong')}
-                className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:border-sky-400 hover:bg-sky-50 hover:text-sky-800"
+                className="inline-flex items-center gap-0.5 rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:border-sky-400 hover:bg-sky-50 hover:text-sky-800"
               >
-                <Plus className="h-3 w-3" /> Bích V
+                <Plus className="h-3 w-3" /> V
+              </button>
+              <button
+                type="button"
+                onClick={() => onAdd('bich-v8')}
+                className="inline-flex items-center gap-0.5 rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:border-cyan-400 hover:bg-cyan-50 hover:text-cyan-800"
+              >
+                <Plus className="h-3 w-3" /> V8
               </button>
               <button
                 type="button"
                 onClick={() => onAdd('bich-u-vuong')}
-                className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:border-indigo-400 hover:bg-indigo-50 hover:text-indigo-800"
+                className="inline-flex items-center gap-0.5 rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:border-indigo-400 hover:bg-indigo-50 hover:text-indigo-800"
               >
-                <Plus className="h-3 w-3" /> Bích U
+                <Plus className="h-3 w-3" /> U
               </button>
               <button
                 type="button"
                 onClick={() => onAdd('vanh-v-tron')}
-                className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:border-emerald-400 hover:bg-emerald-50 hover:text-emerald-800"
+                className="inline-flex items-center gap-0.5 rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:border-emerald-400 hover:bg-emerald-50 hover:text-emerald-800"
               >
-                <Plus className="h-3 w-3" /> Vành Tròn
+                <Plus className="h-3 w-3" /> Tròn
+              </button>
+              <button
+                type="button"
+                onClick={() => onAdd('tai-treo-v')}
+                className="inline-flex items-center gap-0.5 rounded-md border border-amber-300 bg-amber-50/70 px-2 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-100"
+              >
+                <Plus className="h-3 w-3" /> Tai V
+              </button>
+              <button
+                type="button"
+                onClick={() => onAdd('tai-treo-u')}
+                className="inline-flex items-center gap-0.5 rounded-md border border-orange-300 bg-orange-50/70 px-2 py-1 text-[11px] font-semibold text-orange-900 hover:bg-orange-100"
+              >
+                <Plus className="h-3 w-3" /> Tai U
               </button>
               <button
                 type="button"
                 onClick={() => setPasteOpen(true)}
                 className="inline-flex items-center gap-1 rounded-md border border-sky-300 bg-sky-50 px-2 py-1 text-[11px] font-semibold text-sky-800 hover:bg-sky-100"
               >
-                <FileSpreadsheet className="h-3 w-3" /> Dán Excel/Sheets
+                <FileSpreadsheet className="h-3 w-3" /> Dán Excel
               </button>
+              {onOpenTableTab && (
+                <button
+                  type="button"
+                  onClick={onOpenTableTab}
+                  className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                >
+                  <Table2 className="h-3 w-3 text-sky-700" /> Bảng LSX
+                </button>
+              )}
             </div>
           </div>
 
-          {/* Nút xuất gộp cả LSX */}
+          {/* Nút xuất gộp cả DS */}
           <div className="flex items-center gap-1.5">
             <button
               type="button"
@@ -156,6 +233,7 @@ export const BatchDock: React.FC<BatchDockProps> = ({
             {items.map((item, idx) => {
               const active = item.id === activeId;
               const badge = getBadgeInfo(item.flangeType);
+              const itemLsx = (item.meta.lsx ?? lsx).trim();
               return (
                 <div
                   key={item.id}
@@ -165,14 +243,19 @@ export const BatchDock: React.FC<BatchDockProps> = ({
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') onSelect(item.id);
                   }}
-                  className={`group flex min-w-[230px] max-w-[260px] shrink-0 cursor-pointer flex-col justify-between rounded-lg border px-2.5 py-2 transition-all ${
+                  className={`group flex min-w-[232px] max-w-[268px] shrink-0 cursor-pointer flex-col justify-between rounded-lg border px-2.5 py-2 transition-all ${
                     active
                       ? 'border-sky-600 bg-sky-50/70 ring-1 ring-sky-600/30'
                       : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-1.5">
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-1">
+                      {multiLsx && itemLsx && (
+                        <span className="rounded bg-slate-200 px-1 py-0.5 font-mono text-[9.5px] font-bold text-slate-700">
+                          {itemLsx}
+                        </span>
+                      )}
                       <span className="text-xs font-extrabold text-slate-900">
                         {item.meta.itemNo.trim() ? `Mục ${item.meta.itemNo.trim()}` : `#${idx + 1}`}
                       </span>
@@ -221,6 +304,7 @@ export const BatchDock: React.FC<BatchDockProps> = ({
 
       <ExcelPasteModal
         open={pasteOpen}
+        defaultLsx={lsx}
         nextItemNumber={nextNum}
         onClose={() => setPasteOpen(false)}
         onImport={onBulkImport}

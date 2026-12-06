@@ -1,20 +1,23 @@
 import type { ComponentType } from 'react';
 
-/** Danh sách định danh phân hệ Đợt 1 + slot mở rộng Đợt 2 */
-export type Phase1FlangeId = 'bich-v-vuong' | 'bich-u-vuong' | 'vanh-v-tron';
+/** 7 phân hệ sản phẩm hiện hoạt chia thành 2 nhóm (Hệ Bích + Vật tư phụ) */
+export type RectFlangeId = 'bich-v-vuong' | 'bich-v8' | 'bich-u-vuong' | 'bich-v-tuy-chon';
+export type AccessoryId = 'tai-treo-v' | 'tai-treo-u';
+export type Phase1FlangeId = RectFlangeId | 'vanh-v-tron' | AccessoryId;
 export type Phase2FlangeId = 'bich-v-tyren-ong' | 'bich-v-tyren-cut';
 export type FlangeTypeId = Phase1FlangeId | Phase2FlangeId;
+export type ProductCategory = 'flange' | 'accessory';
 
 export type DuctType = 'normal' | 'EI-30' | 'EI-45' | 'EI-60' | 'EI-120';
 export type FlangeOrientation = 'inward' | 'outward';
 export type RectGeometryMode = 'inward' | 'outward-wrap' | 'outward-insert';
-export type HoleMode = 'standard' | 'custom';
+export type HoleMode = 'standard' | 'custom' | 'center-one';
 export type HoleShape = 'round' | 'oval';
 export type ConnectionMode = 'weld' | 'rivet';
 export type OvalOrientation = 'along' | 'across';
 export type CircularOvalOrientation = 'tangential' | 'radial';
 export type PdfDensity = 1 | 2;
-export type ViewportTab = '3d' | 'cnc2d' | 'punch2d' | 'nesting';
+export type ViewportTab = '3d' | 'cnc2d' | 'punch2d' | 'nesting' | 'table';
 
 /** Cấu hình 1 loại lỗ (Tròn hoặc Oval) */
 export interface HoleSpec {
@@ -57,7 +60,7 @@ export interface BendNotchConfig {
 
 /** Cấu hình khắc số 1 nét font txt.shx vào layer MARK */
 export interface MarkConfig {
-  /** Bật/tắt khắc số phôi (null = tự động bật khi chia module hoặc trải tấm nhiều mục) */
+  /** Bật/tắt khắc số phôi (null = tự động bật khi chia module) */
   enabled: boolean | null;
   /** Chiều cao chữ (mm, 5–10 mm; null = tự động theo bề rộng cánh ôm A) */
   height: number | null;
@@ -67,12 +70,14 @@ export interface MarkConfig {
 export interface ModuleSplitConfig {
   /** Số đoạn chia dọc theo chiều dài L (1 = nguyên thanh, 2 = 2 khung C, 3 = 2 khung C + 2 thanh giữa, 4+...) */
   count: number;
-  /** Chiều dài tùy chỉnh từng đoạn (mm); nếu rỗng hoặc không khớp số đoạn sẽ chia đều tự động */
+  /** Chiều dài danh nghĩa các đoạn ống (mm, tổng = L); nếu rỗng sẽ chia đều L_in / count */
   customLengths: number[];
 }
 
-/** Thông tin hành chính 1 mục trong LSX */
+/** Thông tin hành chính 1 mục (hỗ trợ nhiều số LSX khác nhau trong cùng 1 phiên làm việc) */
 export interface FlangeItemMeta {
+  /** Số LSX riêng của mục (cho phép nhiều LSX trong Bảng LSX & Trải tấm) */
+  lsx?: string;
   itemNo: string;
   quantity: number;
   /** Vật liệu tôn (mặc định 'Tôn mạ kẽm') dùng gom nhóm khi trải tấm */
@@ -80,7 +85,7 @@ export interface FlangeItemMeta {
   note?: string;
 }
 
-/** Tham số Bích V vuông */
+/** Tham số Bích V vuông (dùng cho V Chuẩn, V8 và V Tùy chọn) */
 export interface BichVParams {
   L: number;
   W: number;
@@ -121,9 +126,48 @@ export interface VanhVTronParams {
   mark?: MarkConfig;
 }
 
-export type AnyFlangeParams = BichVParams | BichUParams | VanhVTronParams;
+/** Tham số Tai treo V (Lisp TAITREOV — 14 đỉnh khép kín, 1 đường chấn 90°) */
+export interface TaiTreoVParams {
+  /** Phần lỗ (mm), mặc định 45 */
+  L1: number;
+  /** Đuôi hàn (mm), mặc định 45 */
+  L2: number;
+  /** Rộng tai (mm), mặc định 40 */
+  W: number;
+  /** Độ dày tôn (mm), mặc định 2 */
+  thickness: number;
+  /** Khoảng cách từ đỉnh phần lỗ tới tâm lỗ (mm); null = mặc định L1 / 2 */
+  kcDinh: number | null;
+  holesEnabled: boolean;
+  holeSpec: HoleSpec;
+}
 
-/** Một mục trong LSX */
+/** Tham số Tai treo U (Lisp TAITREOU — 20 đỉnh khép kín, 2 đường chấn 90° dạng chữ U) */
+export interface TaiTreoUParams {
+  /** Phần lỗ (mm), mặc định 45 */
+  L1: number;
+  /** Cổ giữa (mm), mặc định 40, tối thiểu 2 */
+  L2: number;
+  /** Đuôi hàn (mm), mặc định 45 */
+  L3: number;
+  /** Rộng tai (mm), mặc định 40 */
+  W: number;
+  /** Độ dày tôn (mm), mặc định 2 */
+  thickness: number;
+  /** Khoảng cách từ đỉnh phần lỗ tới tâm lỗ (mm); null = mặc định L1 / 2 */
+  kcDinh: number | null;
+  holesEnabled: boolean;
+  holeSpec: HoleSpec;
+}
+
+export type AnyFlangeParams =
+  | BichVParams
+  | BichUParams
+  | VanhVTronParams
+  | TaiTreoVParams
+  | TaiTreoUParams;
+
+/** Một mục trong danh sách LSX (hỗ trợ đa LSX) */
 export interface BatchFlangeItem {
   id: string;
   flangeType: Phase1FlangeId;
@@ -173,10 +217,16 @@ export interface FlatPart2D {
   holes: Polyline2D[];
   /** Các nét khắc số 1 nét font txt.shx (xuất ra layer MARK, là LWPOLYLINE hở) */
   marks?: Polyline2D[];
-  /** Nội dung chuỗi khắc số (phục vụ kiểm thử & sơ đồ trải tấm) */
+  /** Nội dung chuỗi khắc laser MARK (chỉ dùng cho DXF layer MARK) */
   markText?: string;
-  /** Phân loại hình học hỗ trợ thuật toán trải tấm (thanh thẳng vs mảnh cung tròn) */
-  nestingKind?: 'rect-bar' | 'circular-arc' | 'circular-full';
+  /** Tuyệt đối không khắc laser MARK (VD: Tai treo V / Tai treo U) */
+  noLaserMark?: boolean;
+  /** Nhãn số mục hiển thị trên bản vẽ PDF Trải tấm (độc lập hoàn toàn với MARK DXF) */
+  pdfLabel?: string;
+  /** Vị trí đặt nhãn PDF an toàn tránh đè lỗ đột trong hệ tọa độ cục bộ của phôi (mm) */
+  pdfLabelPos?: { x: number; y: number };
+  /** Phân loại hình học hỗ trợ thuật toán trải tấm */
+  nestingKind?: 'rect-bar' | 'circular-arc' | 'circular-full' | 'accessory-rect';
   /** Tham số phụ phục vụ lồng cung song song cho vành tròn */
   arcMeta?: { rIn: number; rOut: number; deltaRad: number; rimWidth: number };
   bendGuides?: Array<{ x1: number; y1: number; x2: number; y2: number; label?: string }>;
@@ -207,7 +257,7 @@ export interface RectPunchDrawing {
   leftHoleYs: number[];
   topSteps: number[];
   leftSteps: number[];
-  /** Chiều dài các đoạn khi chia module chiều L (rỗng hoặc 1 phần tử nếu nguyên thanh) */
+  /** Chiều dài thực tế các đoạn thanh L khi chia module */
   moduleLengths?: number[];
   /** Tọa độ X các đường cắt chia module dọc theo L_CAD */
   moduleCutXs?: number[];
@@ -237,7 +287,27 @@ export interface CircularPunchDrawing {
   allSegmentsIdentical: boolean;
 }
 
-export type PunchDrawingData = RectPunchDrawing | CircularPunchDrawing;
+/** Bản vẽ phẳng 2D/PDF cho Vật tư phụ (Tai treo V / Tai treo U) */
+export interface AccessoryPunchDrawing {
+  kind: 'accessory';
+  accessoryType: AccessoryId;
+  width: number;
+  totalLength: number;
+  segments: Array<{ label: string; length: number }>;
+  bendYs: number[];
+  contour: Polyline2D;
+  holesEnabled: boolean;
+  holes: Polyline2D[];
+  holeCenterY: number;
+  kcDinh: number;
+  filletR: number;
+  chamferC: number;
+}
+
+export type PunchDrawingData =
+  | RectPunchDrawing
+  | CircularPunchDrawing
+  | AccessoryPunchDrawing;
 
 export interface ValidationMessage {
   severity: 'error' | 'warning' | 'info';
@@ -253,11 +323,15 @@ export interface InfoBlockLine {
 }
 
 export interface ComputeContext {
-  /** Số mục (dùng cho nội dung khắc MARK, VD '33') */
+  /** Số LSX riêng của mục */
+  lsx?: string;
+  /** Số mục (dùng cho nhãn PDF & khắc MARK, VD '33') */
   itemNo?: string;
   /** Số thứ tự tự động (1, 2, 3...) khi itemNo để trống */
   autoIndex?: number;
-  /** Bắt buộc bật MARK (VD khi xuất trải tấm nhiều mục) */
+  /** Ghi đè nhãn hiển thị (VD '016-33' khi có 2 LSX trùng số mục trên cùng tấm tôn) */
+  markTagOverride?: string;
+  /** Bắt buộc bật/tắt khắc laser MARK (truyền từ công tắc Nesting: true = bật, false = tắt, undefined = theo tham số mục) */
   forceMark?: boolean;
 }
 
@@ -309,6 +383,7 @@ export interface ContextMenuGroup {
 
 export interface FlangeModule<TParams extends AnyFlangeParams = AnyFlangeParams> {
   id: Phase1FlangeId;
+  category: ProductCategory;
   name: string;
   shortName: string;
   description: string;
@@ -354,15 +429,23 @@ export interface NestingSheetConfig {
   coEdge: boolean;
   /** Chế độ xoay phôi Bích V/U: false = xếp thẳng 0° (mặc định), true = xoay thông minh 0°/90° */
   smartRotate: boolean;
+  /** Công tắc khắc số laser MARK vào layer MARK trong DXF (mặc định TẮT, độc lập hoàn toàn với PDF!) */
+  laserMarkEnabled: boolean;
 }
 
 export interface NestedPartPlacement {
   uid: string;
   sourceItemId: string;
+  sourceLsx: string;
   sourceItemNo: string;
   flangeType: Phase1FlangeId;
   partLabel: string;
+  /** Mã khắc laser MARK (chỉ có khi laserMarkEnabled = true & không phải Tai treo) */
   markText?: string;
+  /** Nhãn số mục in trên PDF Trải tấm (luôn hiển thị độc lập với cờ MARK DXF) */
+  pdfLabel: string;
+  /** Tọa độ đặt nhãn số mục trên tấm tôn (mm, Y hướng lên) tránh đè lỗ đột */
+  pdfLabelPos: { x: number; y: number };
   /** Tọa độ góc dưới-trái trên tấm tôn (mm) */
   x: number;
   y: number;
@@ -395,6 +478,7 @@ export interface NestedSheet {
 
 export interface OversizePartAlert {
   itemId: string;
+  lsx: string;
   itemNo: string;
   flangeType: Phase1FlangeId;
   partLabel: string;

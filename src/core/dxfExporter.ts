@@ -50,6 +50,28 @@ const BATCH_CLUSTER_GAP_MM = 120;
 export function arrangeSingleItemParts(result: ComputedFlangeResult): ArrangedCncLayout {
   const placedParts: PlacedCncPart[] = [];
 
+  if (result.flangeType === 'tai-treo-v' || result.flangeType === 'tai-treo-u') {
+    let curX = 0;
+    let maxH = 0;
+    for (const part of result.cncParts) {
+      const bbox = computePolylinesBBox(part.contours);
+      const pw = bbox.maxX - bbox.minX;
+      const ph = bbox.maxY - bbox.minY;
+      placedParts.push({
+        part,
+        offsetX: curX - bbox.minX,
+        offsetY: -bbox.minY,
+      });
+      curX += pw + CIRCULAR_PART_GAP_MM;
+      if (ph > maxH) maxH = ph;
+    }
+    return {
+      placedParts,
+      totalWidth: Math.max(0, curX - CIRCULAR_PART_GAP_MM),
+      totalHeight: maxH,
+    };
+  }
+
   if (result.flangeType === 'vanh-v-tron') {
     const parts = result.cncParts;
     const cols = parts.length === 4 ? 2 : parts.length;

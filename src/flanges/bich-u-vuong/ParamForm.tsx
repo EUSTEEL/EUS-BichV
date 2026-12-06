@@ -9,7 +9,7 @@ export const BichUParamForm: React.FC<FlangeParamFormProps<BichUParams>> = ({
 }) => {
   return (
     <RectFlangeParamFields
-      isUFlange={true}
+      variant="u"
       params={params}
       computed={computed}
       onChange={onChange}

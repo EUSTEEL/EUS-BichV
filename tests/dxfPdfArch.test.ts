@@ -171,15 +171,28 @@ describe('DXF AC1021, PDF A4 Unicode, Tên file trống LSX/Mục, Excel Paste &
     expect(new TextDecoder('latin1').decode(new Uint8Array(buf2).slice(0, 8))).toContain('%PDF-');
   });
 
-  it('Dán hàng loạt từ Excel/Google Sheets nhận diện đúng Bích V, V80×30 (A=30,B=80), Bích U & Vành Tròn', () => {
-    const parsed = parseExcelPaste(
-      `${SAMPLE_EXCEL_TSV}\n37\tV\t1000\t500\tV80x30\t2\tThường\tNgoài\t1`,
-    );
+  it('Dán hàng loạt từ Excel/Google Sheets nhận diện đủ 7 loại sản phẩm đa LSX (kể cả V8 80×30 và Tai treo V/U)', () => {
+    const parsed = parseExcelPaste(SAMPLE_EXCEL_TSV);
     expect(parsed.errors).toHaveLength(0);
-    expect(parsed.items).toHaveLength(5);
-    const v8030 = parsed.items[4].params;
-    expect('wingA' in v8030 && v8030.wingA).toBe(30);
-    expect('wingB' in v8030 && v8030.wingB).toBe(80);
+    expect(parsed.items).toHaveLength(7);
+    expect(parsed.items[0].flangeType).toBe('bich-v-vuong');
+    expect(parsed.items[0].meta.lsx).toBe('10016');
+    expect(parsed.items[2].flangeType).toBe('bich-v8');
+    const v8Params = parsed.items[2].params;
+    expect('wingA' in v8Params && v8Params.wingA).toBe(30);
+    expect('wingB' in v8Params && v8Params.wingB).toBe(80);
+    expect(parsed.items[4].flangeType).toBe('vanh-v-tron');
+    expect(parsed.items[4].meta.lsx).toBe('10018');
+    expect(parsed.items[5].flangeType).toBe('tai-treo-v');
+    expect(parsed.items[6].flangeType).toBe('tai-treo-u');
+
+    // Tương thích ngược định dạng rút gọn cũ không có cột LSX
+    const legacy = parseExcelPaste(
+      'Mục\tLoại\tL\tW\tQuy cách\tDày\tHệ ống\tChiều\tSL\n37\tV\t1000\t500\tV80x30\t2\tThường\tNgoài\t1',
+    );
+    expect(legacy.errors).toHaveLength(0);
+    expect(legacy.items).toHaveLength(1);
+    expect(legacy.items[0].flangeType).toBe('bich-v8');
   });
 
   it('Kiến trúc 3 lớp một chiều: core không import flanges/batch; flanges & batch chỉ import core', () => {

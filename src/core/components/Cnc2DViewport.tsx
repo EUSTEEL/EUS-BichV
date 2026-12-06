@@ -3,7 +3,8 @@ import { Maximize2, ZoomIn, ZoomOut } from 'lucide-react';
 import { arrangeSingleItemParts } from '../dxfExporter';
 import { computePolylinesBBox, polylineToSvgPath, translatePolyline } from '../geometry2d';
 import { formatCleanNumber } from '../holeDistribution';
-import type { ComputedFlangeResult, Dimension2D } from '../types';
+import type { ComputedFlangeResult, ContextMenuGroup, Dimension2D } from '../types';
+import { ContextMenuOverlay } from './ContextMenuOverlay';
 
 interface Cnc2DViewportProps {
   computed: ComputedFlangeResult;
@@ -11,6 +12,7 @@ interface Cnc2DViewportProps {
   onToggleDim: (val: boolean) => void;
   includeMark?: boolean;
   onToggleMark?: (val: boolean) => void;
+  contextMenuGroups?: ContextMenuGroup[];
 }
 
 export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
@@ -19,11 +21,15 @@ export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
   onToggleDim,
   includeMark = true,
   onToggleMark,
+  contextMenuGroups = [],
 }) => {
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [showBendGuides, setShowBendGuides] = useState(true);
   const [localShowMarks, setLocalShowMarks] = useState(true);
+  const [menuPos, setMenuPos] = useState<{ x: number; y: number } | null>(null);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const rightDownPos = useRef<{ x: number; y: number } | null>(null);
   const dragging = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(
     null,
   );
@@ -36,19 +42,25 @@ export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
 
   const layout = useMemo(() => arrangeSingleItemParts(computed), [computed]);
   const isCircular = computed.flangeType === 'vanh-v-tron';
+  const isAccessory = computed.flangeType === 'tai-treo-v' || computed.flangeType === 'tai-treo-u';
+  const isCenteredLayout = isCircular || isAccessory;
   const hasAnyMarks = useMemo(
     () => layout.placedParts.some((p) => (p.part.marks?.length ?? 0) > 0),
     [layout],
   );
 
   // Co giãn cỡ chữ tỷ lệ nhẹ theo kích thước phôi để không bao giờ bị quá nhỏ hoặc đè nhau
-  const baseSpan = Math.max(layout.totalWidth, layout.totalHeight, 360);
-  const dimFont = Math.max(10.5, Math.min(16, baseSpan * 0.0115));
-  const labelFont = Math.max(11.5, Math.min(16.5, baseSpan * 0.0125));
+  const baseSpan = Math.max(layout.totalWidth, layout.totalHeight, isAccessory ? 140 : 360);
+  const dimFont = isAccessory
+    ? Math.max(4.5, Math.min(8, baseSpan * 0.042))
+    : Math.max(10.5, Math.min(16, baseSpan * 0.0115));
+  const labelFont = isAccessory
+    ? Math.max(5.5, Math.min(9, baseSpan * 0.048))
+    : Math.max(11.5, Math.min(16.5, baseSpan * 0.0125));
 
   // Tính biên trái động theo độ dài nhãn dài nhất để tuyệt đối không cắt mất chữ ở lề trái
   const maxLabelLen = useMemo(() => {
-    if (isCircular) return 10;
+    if (isCenteredLayout) return 10;
     let mx = 16;
     for (const p of layout.placedParts) {
       if (p.offsetX > 1) continue;
@@ -56,17 +68,19 @@ export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
       if (txt.length > mx) mx = txt.length;
     }
     return mx;
-  }, [layout, isCircular]);
+  }, [layout, isCenteredLayout]);
 
-  const padLeft = isCircular
-    ? 95
-    : Math.max(225, Math.ceil(maxLabelLen * labelFont * 0.62 + 38));
-  const padRight = isCircular ? 95 : Math.max(125, Math.ceil(dimFont * 8.5));
-  const padTop = Math.max(92, Math.ceil(dimFont * 6.5));
-  const padBottom = Math.max(92, Math.ceil(dimFont * 6.5));
+  const padLeft = isAccessory
+    ? 52
+    : isCircular
+      ? 95
+      : Math.max(225, Math.ceil(maxLabelLen * labelFont * 0.62 + 38));
+  const padRight = isAccessory ? 52 : isCircular ? 95 : Math.max(125, Math.ceil(dimFont * 8.5));
+  const padTop = isAccessory ? 36 : Math.max(92, Math.ceil(dimFont * 6.5));
+  const padBottom = isAccessory ? 42 : Math.max(92, Math.ceil(dimFont * 6.5));
 
-  const vbW = Math.max(420, layout.totalWidth + padLeft + padRight);
-  const vbH = Math.max(240, layout.totalHeight + padTop + padBottom);
+  const vbW = Math.max(isAccessory ? 150 : 420, layout.totalWidth + padLeft + padRight);
+  const vbH = Math.max(isAccessory ? 140 : 240, layout.totalHeight + padTop + padBottom);
 
   // Chuyển hệ tọa độ CAD (Y hướng lên) sang SVG (Y hướng xuống)
   const mapPt = (x: number, y: number) => ({
@@ -75,6 +89,10 @@ export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
   });
 
   const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (e.button === 2) {
+      rightDownPos.current = { x: e.clientX, y: e.clientY };
+      return;
+    }
     dragging.current = { startX: e.clientX, startY: e.clientY, origX: pan.x, origY: pan.y };
     (e.currentTarget as SVGSVGElement).setPointerCapture(e.pointerId);
   };
@@ -312,8 +330,25 @@ export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
         </div>
       </div>
 
-      {/* Vùng vẽ SVG tương tác */}
-      <div className="relative flex-1 overflow-hidden">
+      {/* Vùng vẽ SVG tương tác + Chuột phải / Đúp chuột trái mở Menu nhanh */}
+      <div
+        ref={containerRef}
+        className="relative flex-1 overflow-hidden"
+        onContextMenu={(e) => {
+          e.preventDefault();
+          const start = rightDownPos.current;
+          const moved = start ? Math.hypot(e.clientX - start.x, e.clientY - start.y) : 0;
+          rightDownPos.current = null;
+          if (moved < 6 && contextMenuGroups.length > 0) {
+            setMenuPos({ x: e.clientX, y: e.clientY });
+          }
+        }}
+        onDoubleClick={(e) => {
+          if (contextMenuGroups.length > 0) {
+            setMenuPos({ x: e.clientX, y: e.clientY });
+          }
+        }}
+      >
         <svg
           className="h-full w-full cursor-grab active:cursor-grabbing"
           viewBox={`0 0 ${vbW} ${vbH}`}
@@ -338,8 +373,8 @@ export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
 
               return (
                 <g key={`${part.id}-${pIdx}`}>
-                  {/* Nhãn thanh / mảnh — tách hẳn sang lề trái riêng, không cắt chữ và không đè đường Dim */}
-                  {!isCircular ? (
+                  {/* Nhãn thanh / mảnh — tách hẳn sang lề trái riêng (bích thẳng) hoặc căn dưới (vành tròn / tai treo) */}
+                  {!isCenteredLayout ? (
                     isRowStart && (
                       <text
                         x={topLeftSvg.x - 16}
@@ -444,6 +479,14 @@ export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
           </g>
         </svg>
 
+        <ContextMenuOverlay
+          containerRef={containerRef}
+          pos={menuPos}
+          groups={contextMenuGroups}
+          title="Thao tác nhanh trên Phôi 2D CNC"
+          onClose={() => setMenuPos(null)}
+        />
+
         {/* Chú giải gọn góc dưới */}
         <div className="pointer-events-none absolute bottom-2.5 left-3 flex flex-wrap items-center gap-3 rounded-md border border-slate-700/80 bg-slate-900/85 px-2.5 py-1 text-[11px] text-slate-300">
           <span>DXF AC1021 · 1:1 mm</span>
@@ -464,6 +507,8 @@ export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
               <span className="text-yellow-300">MARK: txt.shx 1 nét</span>
             </>
           )}
+          <span className="text-slate-500">|</span>
+          <span className="text-sky-300">Chuột phải / Đúp chuột: Menu nhanh</span>
         </div>
       </div>
     </div>

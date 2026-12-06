@@ -96,9 +96,9 @@ describe('Nâng cấp v1.2 — Chia module chiều L, Dấu chấn V, Khắc MAR
     expect(split2.summary.metrics.droppedBoltHolesCount).toBe(2);
     expect(split2.summary.totalBoltHoles).toBe(whole.summary.totalBoltHoles - 2);
 
-    // Cắt lệch 9 mm so với tim lỗ Ø12 (mép lỗ cách vết cắt = 9 - 6 = 3 mm < 5 mm) -> vẫn tự bỏ!
+    // Cắt lệch 9 mm so với tim lỗ Ø12 (đoạn ống danh nghĩa 959 + 941 -> vị trí cắt 992.5 + 9; mép lỗ cách vết cắt = 9 - 6 = 3 mm < 5 mm) -> vẫn tự bỏ!
     const splitNearEdge = computeBichV(
-      { ...params, moduleSplit: { count: 2, customLengths: [992.5 + 9, 992.5 - 9] } },
+      { ...params, moduleSplit: { count: 2, customLengths: [950 + 9, 950 - 9] } },
       { itemNo: '33' },
     );
     expect(splitNearEdge.summary.metrics.droppedBoltHolesCount).toBe(2);
@@ -225,7 +225,7 @@ describe('Nâng cấp v1.2 — Chia module chiều L, Dấu chấn V, Khắc MAR
           computed: cRing2,
         },
       ],
-      { ...DEFAULT_NESTING_CONFIG, coEdge: true },
+      { ...DEFAULT_NESTING_CONFIG, coEdge: true, laserMarkEnabled: true },
     );
 
     expect(nesting.oversizeAlerts).toHaveLength(0);

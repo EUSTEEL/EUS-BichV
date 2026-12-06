@@ -1,0 +1,261 @@
+import { cleanCoord, createHolePolylineFromSpec } from '../../core/geometry2d';
+import {
+  DEFAULT_ACCESSORY_OVAL_HOLE,
+  formatCleanNumber,
+  formatHoleSpecShort,
+} from '../../core/holeDistribution';
+import type {
+  AccessoryPunchDrawing,
+  ComputeContext,
+  ComputedFlangeResult,
+  Dimension2D,
+  FlatPart2D,
+  FlangeItemMeta,
+  InfoBlockLine,
+  Polyline2D,
+  TaiTreoVParams,
+  ValidationMessage,
+  Vertex2D,
+} from '../../core/types';
+
+export const BULGE_90_CCW = 0.414213562373095; // tan(pi / 8)
+
+export function createDefaultTaiTreoVParams(): TaiTreoVParams {
+  return {
+    L1: 45,
+    L2: 45,
+    W: 40,
+    thickness: 2,
+    kcDinh: null, // Mặc định L1 / 2 = 22.5 mm
+    holesEnabled: true,
+    holeSpec: { ...DEFAULT_ACCESSORY_OVAL_HOLE },
+  };
+}
+
+/**
+ * Tính hình học phôi phẳng Tai treo V chuẩn Lisp `TAITREOV`:
+ * - Đúng 14 đỉnh khép kín CCW vào layer CUT
+ * - 1 đường chấn tại y = L2 kèm 2 vết khấu dấu chấn V (1.0 × 2.0 mm) ở 2 mép trái/phải
+ * - 2 góc đỉnh L1 bo tròn R5 (tự thu W/4 nếu R5 > W/2.5, cung bulge = +0.414213562373095)
+ * - 2 góc đáy đuôi hàn L2 vát 45° 5×5 mm (tự thu W/4 nếu > W/2.5, thu L2/3 nếu > L2 - 1.5)
+ * - Lỗ Oval nằm ngang theo chiều rộng W (bulge = 1)
+ * - Tuyệt đối không khắc số laser MARK (noLaserMark = true)
+ */
+export function computeTaiTreoV(
+  params: TaiTreoVParams,
+  ctx?: ComputeContext,
+): ComputedFlangeResult {
+  const L1 = Math.max(10, params.L1);
+  const L2 = Math.max(10, params.L2);
+  const W = Math.max(12, params.W);
+  const t = params.thickness;
+  const totalH = cleanCoord(L1 + L2);
+  const yBend = L2;
+
+  let R = 5;
+  if (R > W / 2.5) R = W / 4;
+  if (R > L1 - 1.5) R = Math.max(0.5, L1 / 3);
+  R = cleanCoord(R);
+
+  let ch = 5;
+  if (ch > W / 2.5) ch = W / 4;
+  if (ch > L2 - 1.5) ch = Math.max(0.5, L2 / 3);
+  ch = cleanCoord(ch);
+
+  const kcDinh =
+    params.kcDinh !== null && Number.isFinite(params.kcDinh) ? params.kcDinh : cleanCoord(L1 / 2);
+  const holeCenterY = cleanCoord(totalH - kcDinh);
+  const holesEnabled = params.holesEnabled !== false;
+
+  const messages: ValidationMessage[] = [];
+  if (t < 1.5 || t > 5) {
+    messages.push({
+      severity: 'warning',
+      code: 'THICKNESS_RANGE',
+      message: `Độ dày tôn t = ${t} mm nằm ngoài dải tiêu chuẩn xưởng (1.5 – 5 mm).`,
+    });
+  }
+
+  const holeW =
+    params.holeSpec.shape === 'oval' ? params.holeSpec.ovalLength : params.holeSpec.diameter;
+  const holeH =
+    params.holeSpec.shape === 'oval' ? params.holeSpec.ovalWidth : params.holeSpec.diameter;
+
+  if (holesEnabled) {
+    if (holeW >= W - 4) {
+      messages.push({
+        severity: 'error',
+        code: 'HOLE_TOO_WIDE',
+        message: `Chiều dài lỗ (${formatCleanNumber(holeW)} mm) quá sát bề rộng tai W = ${formatCleanNumber(W)} mm.`,
+      });
+    }
+    if (kcDinh - holeH / 2 < 2 || holeCenterY - holeH / 2 < yBend + 1) {
+      messages.push({
+        severity: 'warning',
+        code: 'HOLE_NEAR_EDGE_OR_BEND',
+        message: `Tâm lỗ cách đỉnh ${formatCleanNumber(kcDinh)} mm khá sát mép đỉnh hoặc đường chấn.`,
+      });
+    }
+  }
+
+  // Đúng 14 đỉnh khép kín CCW chuẩn Lisp TAITREOV
+  const notchHalfW = 0.5;
+  const notchDepth = Math.min(2.0, W / 4);
+  const vertices: Vertex2D[] = [
+    { x: ch, y: 0 },
+    { x: cleanCoord(W - ch), y: 0 },
+    { x: W, y: ch },
+    { x: W, y: cleanCoord(yBend - notchHalfW) },
+    { x: cleanCoord(W - notchDepth), y: yBend },
+    { x: W, y: cleanCoord(yBend + notchHalfW) },
+    { x: W, y: cleanCoord(totalH - R), bulge: BULGE_90_CCW },
+    { x: cleanCoord(W - R), y: totalH },
+    { x: R, y: totalH, bulge: BULGE_90_CCW },
+    { x: 0, y: cleanCoord(totalH - R) },
+    { x: 0, y: cleanCoord(yBend + notchHalfW) },
+    { x: cleanCoord(notchDepth), y: yBend },
+    { x: 0, y: cleanCoord(yBend - notchHalfW) },
+    { x: 0, y: ch },
+  ];
+
+  const contour: Polyline2D = {
+    vertices,
+    closed: true,
+    kind: 'outer',
+  };
+
+  // Lỗ Oval nằm ngang theo chiều rộng W (rotationRad = 0)
+  const holes: Polyline2D[] = holesEnabled
+    ? [createHolePolylineFromSpec(cleanCoord(W / 2), holeCenterY, params.holeSpec, 0, 'hole-body')]
+    : [];
+
+  const dims: Dimension2D[] = [
+    {
+      kind: 'linear',
+      p1: { x: 0, y: totalH },
+      p2: { x: W, y: totalH },
+      angle: 0,
+      offset: 12,
+      label: formatCleanNumber(W),
+    },
+    {
+      kind: 'linear',
+      p1: { x: W, y: 0 },
+      p2: { x: W, y: yBend },
+      angle: 90,
+      offset: 10,
+      label: formatCleanNumber(L2),
+    },
+    {
+      kind: 'linear',
+      p1: { x: W, y: yBend },
+      p2: { x: W, y: totalH },
+      angle: 90,
+      offset: 10,
+      label: formatCleanNumber(L1),
+    },
+    {
+      kind: 'linear',
+      p1: { x: W, y: 0 },
+      p2: { x: W, y: totalH },
+      angle: 90,
+      offset: 24,
+      label: formatCleanNumber(totalH),
+    },
+  ];
+
+  const pdfLabel =
+    ctx?.markTagOverride && ctx.markTagOverride.trim().length > 0
+      ? ctx.markTagOverride.trim()
+      : ctx?.itemNo && ctx.itemNo.trim().length > 0
+        ? ctx.itemNo.trim()
+        : String(ctx?.autoIndex ?? 1);
+
+  const part: FlatPart2D = {
+    id: 'tai-treo-v',
+    label: `Tai treo V (${formatCleanNumber(W)}×${formatCleanNumber(totalH)})`,
+    quantity: 1,
+    width: W,
+    height: totalH,
+    contours: [contour],
+    holes,
+    marks: [],
+    noLaserMark: true, // Tuyệt đối không khắc số laser MARK lên Tai treo
+    pdfLabel,
+    pdfLabelPos: { x: cleanCoord(W / 2), y: cleanCoord(L2 / 2) }, // Đặt ở đuôi hàn L2 né hoàn toàn lỗ đột
+    nestingKind: 'accessory-rect',
+    bendGuides: [{ x1: 0, y1: yBend, x2: W, y2: yBend, label: 'Chấn 90°' }],
+    dimensions: dims,
+  };
+
+  const punchDrawing: AccessoryPunchDrawing = {
+    kind: 'accessory',
+    accessoryType: 'tai-treo-v',
+    width: W,
+    totalLength: totalH,
+    segments: [
+      { label: 'L2', length: L2 },
+      { label: 'L1', length: L1 },
+    ],
+    bendYs: [yBend],
+    contour,
+    holesEnabled,
+    holes,
+    holeCenterY,
+    kcDinh,
+    filletR: R,
+    chamferC: ch,
+  };
+
+  const infoLines = (lsx: string, meta: FlangeItemMeta): InfoBlockLine[] => {
+    const lines: InfoBlockLine[] = [];
+    const effectiveLsx = (meta.lsx ?? lsx).trim();
+    if (effectiveLsx.length > 0) {
+      lines.push({ label: 'LSX:', value: effectiveLsx, bold: true, tier: 'hero' });
+    }
+    if (meta.itemNo.trim().length > 0) {
+      lines.push({ label: 'Mục Số:', value: meta.itemNo.trim(), bold: true, tier: 'primary' });
+    }
+    lines.push(
+      { label: 'Loại:', value: `Tai treo V dày ${formatCleanNumber(t)}mm`, bold: true, tier: 'primary' },
+      { label: 'Số lượng:', value: `${meta.quantity}`, bold: true, tier: 'primary' },
+      { label: 'Phôi phẳng:', value: `${formatCleanNumber(W)} × ${formatCleanNumber(totalH)} mm`, bold: true, tier: 'primary' },
+      { label: 'Các đoạn:', value: `L1=${formatCleanNumber(L1)} · L2=${formatCleanNumber(L2)} mm`, tier: 'normal' },
+      { label: 'Bo / Vát:', value: `Bo đỉnh R${formatCleanNumber(R)} · Vát đuôi ${formatCleanNumber(ch)}×${formatCleanNumber(ch)}`, tier: 'normal' },
+      holesEnabled
+        ? {
+            label: 'Lỗ đột:',
+            value: `${formatHoleSpecShort(params.holeSpec)} (cách đỉnh ${formatCleanNumber(kcDinh)} mm)`,
+            tier: 'normal',
+          }
+        : { label: 'Lỗ đột:', value: 'Không đột lỗ', bold: true, tier: 'normal' },
+    );
+    return lines;
+  };
+
+  return {
+    flangeType: 'tai-treo-v',
+    summary: {
+      title: `Tai treo V ${formatCleanNumber(W)}×${formatCleanNumber(L1)}/${formatCleanNumber(L2)} dày ${formatCleanNumber(t)}mm`,
+      primaryDims: `Rộng ${formatCleanNumber(W)} · L1=${formatCleanNumber(L1)} · L2=${formatCleanNumber(L2)} mm`,
+      blankSizeText: `Phôi ${formatCleanNumber(W)} × ${formatCleanNumber(totalH)} mm (R${formatCleanNumber(R)} / C${formatCleanNumber(ch)})`,
+      totalBoltHoles: holes.length,
+      totalRivetHoles: 0,
+      ductLipMm: 0,
+      metrics: {
+        L1,
+        L2,
+        W,
+        totalLength: totalH,
+        kcDinh,
+        filletR: R,
+        chamferC: ch,
+        vertexCount: vertices.length,
+      },
+    },
+    messages,
+    cncParts: [part],
+    punchDrawing,
+    infoLines,
+  };
+}

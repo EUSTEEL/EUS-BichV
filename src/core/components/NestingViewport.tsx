@@ -220,9 +220,30 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
             <RotateCw className="h-3 w-3" />
             {config.smartRotate ? 'Xoay 0°/90°' : 'Xếp 0°'}
           </button>
+
+          {/* Công tắc Khắc số laser MARK (DXF) — MẶC ĐỊNH TẮT, độc lập hoàn toàn với PDF Trải tấm! */}
+          <button
+            type="button"
+            onClick={() =>
+              onChangeConfig({ ...config, laserMarkEnabled: !config.laserMarkEnabled })
+            }
+            title="Công tắc khắc số laser vào layer MARK trong file DXF (mặc định TẮT, chỉ bật khi nhiều V hoặc V chia module; không bao giờ khắc trên Tai treo V/U). Số mục trên PDF luôn hiển thị độc lập."
+            className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-extrabold transition-colors ${
+              config.laserMarkEnabled
+                ? 'border-yellow-400 bg-yellow-500/20 text-yellow-200 shadow-xs'
+                : 'border-slate-700 bg-slate-800 text-slate-400 hover:bg-slate-700 hover:text-slate-200'
+            }`}
+          >
+            <span
+              className={`h-2 w-2 rounded-full ${
+                config.laserMarkEnabled ? 'bg-yellow-400' : 'bg-slate-500'
+              }`}
+            />
+            Khắc MARK (DXF): {config.laserMarkEnabled ? 'BẬT' : 'TẮT'}
+          </button>
         </div>
 
-        {/* Nút xuất Kiểu B (.ZIP từng tấm / 1 tấm / PDF sơ đồ) */}
+        {/* Nút xuất Kiểu B (.ZIP từng tấm / 1 tấm / PDF Trải tấm) */}
         <div className="flex flex-wrap items-center gap-1.5">
           {activeSheet && (
             <button
@@ -232,7 +253,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
               title="Tải file DXF riêng cho tấm đang xem"
             >
               <Download className="h-3 w-3 text-sky-400" />
-              DXF Tấm {activeSheet.sheetIndex}
+              DXF Tấm #{activeSheet.sheetIndex}
             </button>
           )}
           <button
@@ -250,10 +271,10 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
             disabled={totalUsedSheets === 0}
             onClick={onExportNestingPdf}
             className="inline-flex items-center gap-1 rounded-md border border-slate-600 bg-slate-800 px-2.5 py-1 text-[11px] font-bold text-slate-100 hover:bg-slate-700 disabled:opacity-40"
-            title="Xuất PDF A4 ngang sơ đồ trải tấm kèm bảng thống kê chi tiết"
+            title="Xuất PDF A4 ngang phóng to tấm tôn kèm số mục to rõ (độc lập với cờ MARK DXF)"
           >
             <FileText className="h-3 w-3 text-amber-300" />
-            PDF Sơ đồ
+            Xuất PDF
           </button>
         </div>
       </div>
@@ -448,7 +469,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                 fontWeight={700}
                 textAnchor="middle"
               >
-                Tấm {activeSheet.sheetIndex} · {activeSheet.material} t={formatCleanNumber(activeSheet.thickness)}mm ·{' '}
+                Tấm #{activeSheet.sheetIndex}/{nesting.sheets.length} · {activeSheet.material} t={formatCleanNumber(activeSheet.thickness)}mm ·{' '}
                 {formatCleanNumber(sheetL)} × {formatCleanNumber(sheetW)} mm
               </text>
               <text
@@ -466,6 +487,11 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
               {/* 2. Các phôi cắt CNC trên tấm tôn */}
               {activeSheet.placements.map((pl) => {
                 const isHovered = hoveredPart?.uid === pl.uid;
+                const lblPt = mapPt(pl.pdfLabelPos.x, pl.pdfLabelPos.y);
+                const lblFont = Math.max(
+                  14,
+                  Math.min(34, Math.min(pl.placedWidth, pl.placedHeight) * 0.34),
+                );
                 return (
                   <g
                     key={pl.uid}
@@ -496,7 +522,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                       />
                     ))}
 
-                    {/* Layer MARK 1 nét font txt.shx */}
+                    {/* Layer MARK 1 nét font txt.shx (chỉ hiện khi bật công tắc Khắc MARK DXF) */}
                     {showMarks &&
                       pl.marks.map((stroke, mi) => (
                         <path
@@ -504,12 +530,27 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                           d={polylineToSvgPath(stroke, mapPt)}
                           fill="none"
                           stroke="#facc15"
-                          strokeWidth={1.3}
+                          strokeWidth={1.35}
                           strokeLinecap="round"
                           strokeLinejoin="round"
                           vectorEffect="non-scaling-stroke"
                         />
                       ))}
+
+                    {/* Số mục hiển thị PDF (luôn hiện tại vị trí an toàn né lỗ đột, độc lập với MARK DXF) */}
+                    {pl.pdfLabel && (
+                      <text
+                        x={lblPt.x}
+                        y={lblPt.y + lblFont * 0.35}
+                        fill="#fb923c"
+                        fontSize={lblFont}
+                        fontWeight={800}
+                        textAnchor="middle"
+                        className="pointer-events-none select-none"
+                      >
+                        {pl.pdfLabel}
+                      </text>
+                    )}
                   </g>
                 );
               })}
@@ -521,13 +562,14 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
         {hoveredPart && (
           <div className="pointer-events-none absolute right-3 top-3 rounded-lg border border-sky-500/60 bg-slate-900/95 px-3 py-2 text-xs text-slate-100 shadow-xl">
             <div className="font-extrabold text-sky-300">
+              {hoveredPart.sourceLsx ? `LSX ${hoveredPart.sourceLsx} · ` : ''}
               {hoveredPart.sourceItemNo ? `Mục ${hoveredPart.sourceItemNo} · ` : ''}
               {hoveredPart.partLabel}
             </div>
             <div className="mt-0.5 text-[11px] text-slate-300 tabular-nums">
               KT: {formatCleanNumber(hoveredPart.placedWidth)} × {formatCleanNumber(hoveredPart.placedHeight)} mm · Góc{' '}
-              {hoveredPart.rotationDeg}°
-              {hoveredPart.markText ? ` · Khắc MARK: ${hoveredPart.markText}` : ''}
+              {hoveredPart.rotationDeg}° · Nhãn PDF: {hoveredPart.pdfLabel}
+              {hoveredPart.markText ? ` · Khắc DXF: ${hoveredPart.markText}` : ''}
             </div>
           </div>
         )}
@@ -538,10 +580,14 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
           <span className="text-slate-600">·</span>
           <span className="text-white">CUT: phôi + lỗ</span>
           <span className="text-slate-600">·</span>
-          <span className="text-yellow-300">MARK: 1 nét txt.shx</span>
+          <span className="text-orange-300">Số cam: nhãn in PDF</span>
+          <span className="text-slate-600">·</span>
+          <span className={config.laserMarkEnabled ? 'text-yellow-300' : 'text-slate-500'}>
+            MARK DXF: {config.laserMarkEnabled ? 'Đang BẬT' : 'Đang TẮT'}
+          </span>
           <span className="text-slate-600">|</span>
           <span>
-            Tổng LSX {lsx.trim() || '—'}:{' '}
+            Tổng {lsx.trim() ? `LSX ${lsx.trim()}` : 'tất cả'}:{' '}
             <strong className="text-white">
               {totalUsedSheets} tấm · {nesting.totalPartsPlaced} chi tiết · TB {avgUtilAll}%
             </strong>

@@ -1,9 +1,10 @@
 import React, { Component, Suspense, useEffect, useRef } from 'react';
 import { Canvas } from '@react-three/fiber';
 import { Environment, Grid, Lightformer, OrbitControls } from '@react-three/drei';
-import { Box, Check, Eye, EyeOff, RotateCcw, SlidersHorizontal } from 'lucide-react';
+import { Box, Eye, EyeOff, RotateCcw, SlidersHorizontal } from 'lucide-react';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import type { ContextMenuGroup } from '../types';
+import { ContextMenuOverlay } from './ContextMenuOverlay';
 
 class CanvasErrorBoundary extends Component<
   { children: React.ReactNode },
@@ -41,13 +42,15 @@ interface Viewport3DFrameProps {
   onChangeExplode: (val: number) => void;
   ductLipMm?: 0 | 8;
   showLipBadge?: boolean;
+  /** Ẩn nút miệng ống & thanh tách mảnh đối với vật tư phụ (Tai treo V/U) */
+  isAccessory?: boolean;
+  /** Thông báo tự động ẩn ống khi đang bật chia module chiều L */
+  ductAutoHiddenBySplit?: boolean;
   subtitle?: string;
-  /** Menu ngữ cảnh 4 nhóm phong phú khi chuột phải / đúp chuột trái trên 3D */
   contextMenuGroups?: ContextMenuGroup[];
   externalMenuPos?: { x: number; y: number } | null;
   onCloseExternalMenu?: () => void;
   onOpenMenuAt?: (x: number, y: number) => void;
-  /** Bộ đếm kích hoạt đặt lại góc nhìn từ menu chuột phải */
   resetCameraSignal?: number;
   children: React.ReactNode;
 }
@@ -59,6 +62,8 @@ export const Viewport3DFrame: React.FC<Viewport3DFrameProps> = ({
   onChangeExplode,
   ductLipMm = 0,
   showLipBadge = true,
+  isAccessory = false,
+  ductAutoHiddenBySplit = false,
   subtitle,
   contextMenuGroups = [],
   externalMenuPos,
@@ -83,81 +88,69 @@ export const Viewport3DFrame: React.FC<Viewport3DFrameProps> = ({
     }
   }, [resetCameraSignal]);
 
-  useEffect(() => {
-    if (!externalMenuPos) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onCloseExternalMenu?.();
-    };
-    const onDown = () => {
-      onCloseExternalMenu?.();
-    };
-    window.addEventListener('keydown', onKey);
-    window.addEventListener('pointerdown', onDown);
-    return () => {
-      window.removeEventListener('keydown', onKey);
-      window.removeEventListener('pointerdown', onDown);
-    };
-  }, [externalMenuPos, onCloseExternalMenu]);
-
-  // Tính tọa độ bảng Context Menu 2 cột × 2 hàng gọn đẹp trong vùng viewport
-  const menuStyle = (() => {
-    if (!externalMenuPos || !containerRef.current || contextMenuGroups.length === 0) return null;
-    const rect = containerRef.current.getBoundingClientRect();
-    const menuW = Math.min(540, rect.width - 16);
-    const menuH = Math.min(430, rect.height - 16);
-    let left = externalMenuPos.x - rect.left;
-    let top = externalMenuPos.y - rect.top;
-    if (left + menuW > rect.width - 8) left = Math.max(8, rect.width - menuW - 8);
-    if (top + menuH > rect.height - 8) top = Math.max(8, rect.height - menuH - 8);
-    return { left, top, width: menuW, maxHeight: menuH };
-  })();
-
   return (
     <div className="relative flex h-full w-full flex-col bg-[#0f172a]">
       {/* Thanh công cụ 3D */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900/95 px-3 py-2 text-xs text-slate-200">
         <div className="flex flex-wrap items-center gap-3">
-          <button
-            type="button"
-            onClick={() => onToggleDuct(!showDuct)}
-            className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-semibold transition-colors ${
-              showDuct
-                ? 'border-sky-500/60 bg-sky-600/20 text-sky-200 hover:bg-sky-600/30'
-                : 'border-slate-700 bg-slate-800 text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            {showDuct ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
-            Miệng ống 3D: {showDuct ? 'Bật' : 'Tắt'}
-          </button>
+          {!isAccessory && (
+            <>
+              {ductAutoHiddenBySplit ? (
+                <span className="inline-flex items-center gap-1.5 rounded-md border border-amber-500/40 bg-amber-950/50 px-2.5 py-1 text-[11px] font-semibold text-amber-300">
+                  <EyeOff className="h-3.5 w-3.5" />
+                  Đang chia module (tự ẩn miệng ống)
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => onToggleDuct(!showDuct)}
+                  className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-semibold transition-colors ${
+                    showDuct
+                      ? 'border-sky-500/60 bg-sky-600/20 text-sky-200 hover:bg-sky-600/30'
+                      : 'border-slate-700 bg-slate-800 text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {showDuct ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+                  Miệng ống 3D: {showDuct ? 'Bật' : 'Tắt'}
+                </button>
+              )}
 
-          <div className="flex items-center gap-2 rounded-md border border-slate-700/80 bg-slate-800/80 px-2.5 py-1">
-            <SlidersHorizontal className="h-3.5 w-3.5 text-sky-400" />
-            <span className="text-[11px] font-medium text-slate-300">Tách mảnh</span>
-            <input
-              type="range"
-              min={0}
-              max={100}
-              step={1}
-              value={Math.round(explode * 100)}
-              onChange={(e) => onChangeExplode(Number(e.target.value) / 100)}
-              aria-label="Thanh trượt tách mảnh 3D"
-              className="h-1.5 w-28 cursor-pointer accent-sky-500"
-            />
-            <span className="w-8 text-right text-[11px] font-semibold tabular-nums text-sky-300">
-              {Math.round(explode * 100)}%
-            </span>
-          </div>
+              <div className="flex items-center gap-2 rounded-md border border-slate-700/80 bg-slate-800/80 px-2.5 py-1">
+                <SlidersHorizontal className="h-3.5 w-3.5 text-sky-400" />
+                <span className="text-[11px] font-medium text-slate-300">Tách mảnh</span>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={1}
+                  value={Math.round(explode * 100)}
+                  onChange={(e) => onChangeExplode(Number(e.target.value) / 100)}
+                  aria-label="Thanh trượt tách mảnh 3D"
+                  className="h-1.5 w-28 cursor-pointer accent-sky-500"
+                />
+                <span className="w-8 text-right text-[11px] font-semibold tabular-nums text-sky-300">
+                  {Math.round(explode * 100)}%
+                </span>
+              </div>
 
-          {showLipBadge && (
-            <span
-              className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-semibold ${
-                ductLipMm === 8
-                  ? 'border-emerald-500/40 bg-emerald-950/60 text-emerald-300'
-                  : 'border-slate-700 bg-slate-800/80 text-slate-300'
-              }`}
-            >
-              <Box className="h-3 w-3" />
-              Mép miệng ống: {ductLipMm === 8 ? 'Bẻ lật +8 mm' : 'Thẳng +0 mm'}
+              {showLipBadge && !ductAutoHiddenBySplit && (
+                <span
+                  className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-semibold ${
+                    ductLipMm === 8
+                      ? 'border-emerald-500/40 bg-emerald-950/60 text-emerald-300'
+                      : 'border-slate-700 bg-slate-800/80 text-slate-300'
+                  }`}
+                >
+                  <Box className="h-3 w-3" />
+                  Mép miệng ống: {ductLipMm === 8 ? 'Bẻ lật +8 mm' : 'Thẳng +0 mm'}
+                </span>
+              )}
+            </>
+          )}
+          {isAccessory && (
+            <span className="inline-flex items-center gap-1.5 rounded-md border border-sky-500/40 bg-sky-950/50 px-2.5 py-1 text-[11px] font-semibold text-sky-200">
+              <Box className="h-3.5 w-3.5" />
+              Mô phỏng chấn 3D Vật tư phụ
             </span>
           )}
         </div>
@@ -172,7 +165,7 @@ export const Viewport3DFrame: React.FC<Viewport3DFrameProps> = ({
         </button>
       </div>
 
-      {/* Canvas Three.js + hỗ trợ chuột phải (không drag) & đúp chuột trái */}
+      {/* Canvas Three.js + chuột phải / đúp chuột trái */}
       <div
         ref={containerRef}
         className="relative flex-1"
@@ -229,65 +222,13 @@ export const Viewport3DFrame: React.FC<Viewport3DFrameProps> = ({
           </Canvas>
         </CanvasErrorBoundary>
 
-        {/* Context Menu 4 nhóm gọn đẹp */}
-        {menuStyle && contextMenuGroups.length > 0 && (
-          <div
-            style={{
-              left: menuStyle.left,
-              top: menuStyle.top,
-              width: menuStyle.width,
-              maxHeight: menuStyle.maxHeight,
-            }}
-            onPointerDown={(e) => e.stopPropagation()}
-            onContextMenu={(e) => e.preventDefault()}
-            className="absolute z-40 flex flex-col overflow-hidden rounded-xl border border-slate-700 bg-slate-900/95 text-xs text-slate-100 shadow-2xl backdrop-blur-md"
-          >
-            <div className="flex items-center justify-between border-b border-slate-800 bg-slate-950/60 px-3 py-1.5">
-              <span className="text-[10px] font-extrabold uppercase tracking-wider text-sky-400">
-                Thao tác nhanh trên 3D
-              </span>
-              <span className="text-[10px] text-slate-500">ESC để đóng</span>
-            </div>
-            <div className="grid flex-1 grid-cols-1 gap-px overflow-y-auto bg-slate-800/70 sm:grid-cols-2">
-              {contextMenuGroups.map((group) => (
-                <div key={group.id} className="bg-slate-900/95 p-2">
-                  <div className="mb-1 px-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                    {group.title}
-                  </div>
-                  <div className="space-y-0.5">
-                    {group.items.map((item) => (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => {
-                          item.onSelect();
-                          onCloseExternalMenu?.();
-                        }}
-                        className={`flex w-full items-center justify-between gap-1.5 rounded-md px-2 py-1 text-left text-[11.5px] transition-colors hover:bg-sky-700/30 ${
-                          item.active
-                            ? 'bg-sky-900/40 font-bold text-sky-300'
-                            : 'font-medium text-slate-200'
-                        }`}
-                      >
-                        <span className="flex items-center gap-1.5 truncate">
-                          <span className="inline-flex h-3 w-3 shrink-0 items-center justify-center">
-                            {item.active && <Check className="h-3 w-3 text-sky-400" />}
-                          </span>
-                          <span className="truncate">{item.label}</span>
-                        </span>
-                        {item.hint && (
-                          <span className="shrink-0 text-[10px] font-normal text-slate-400">
-                            {item.hint}
-                          </span>
-                        )}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
+        <ContextMenuOverlay
+          containerRef={containerRef}
+          pos={externalMenuPos ?? null}
+          groups={contextMenuGroups}
+          title="Thao tác nhanh trên 3D"
+          onClose={() => onCloseExternalMenu?.()}
+        />
 
         {/* Gợi ý thao tác 3D */}
         <div className="pointer-events-none absolute bottom-2.5 left-3 flex flex-wrap items-center gap-2 rounded-md border border-slate-700/80 bg-slate-900/80 px-2.5 py-1 text-[11px] text-slate-300">
@@ -295,7 +236,7 @@ export const Viewport3DFrame: React.FC<Viewport3DFrameProps> = ({
           <span className="text-slate-600">·</span>
           <span>Kéo phải: Di chuyển</span>
           <span className="text-slate-600">·</span>
-          <span className="text-sky-300">Chuột phải / Đúp chuột: Menu thao tác nhanh</span>
+          <span className="text-sky-300">Chuột phải / Đúp chuột: Menu nhanh</span>
           {subtitle && (
             <>
               <span className="text-slate-600">|</span>

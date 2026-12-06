@@ -5,22 +5,30 @@ import type {
   MarkConfig,
   ModuleSplitConfig,
   Phase1FlangeId,
+  RectFlangeId,
   RectGeometryMode,
   ValidationMessage,
 } from './types';
 
 export interface WingPreset {
   id: string;
+  shortLabel: string;
   label: string;
   wingA: number;
   wingB: number;
 }
 
+/** 3 quy cách chính cho nhóm V Chuẩn (V3 / V4 / V5) */
+export const STANDARD_V_PRESETS: WingPreset[] = [
+  { id: 'V30x30', shortLabel: 'V3 (30×30)', label: 'V30×30', wingA: 30, wingB: 30 },
+  { id: 'V40x40', shortLabel: 'V4 (40×40)', label: 'V40×40', wingA: 40, wingB: 40 },
+  { id: 'V50x50', shortLabel: 'V5 (50×50)', label: 'V50×50', wingA: 50, wingB: 50 },
+];
+
+/** Bộ quy cách mở rộng (dùng cho Bích U & V Tùy chọn) */
 export const WING_PRESETS: WingPreset[] = [
-  { id: 'V30x30', label: 'V30×30', wingA: 30, wingB: 30 },
-  { id: 'V40x40', label: 'V40×40', wingA: 40, wingB: 40 },
-  { id: 'V50x50', label: 'V50×50', wingA: 50, wingB: 50 },
-  { id: 'V80x30', label: 'V80×30', wingA: 30, wingB: 80 },
+  ...STANDARD_V_PRESETS,
+  { id: 'V80x30', shortLabel: 'V8 (80×30)', label: 'V80×30', wingA: 30, wingB: 80 },
 ];
 
 export const THICKNESS_PRESETS = [1.5, 2, 3, 4, 5] as const;
@@ -32,7 +40,7 @@ export const DEFAULT_BEND_NOTCH: BendNotchConfig = {
 };
 
 export const DEFAULT_MARK_CONFIG: MarkConfig = {
-  enabled: null, // Tự động bật khi chia module hoặc trải tấm nhiều mục
+  enabled: null, // Tự động bật khi chia module; trong Trải tấm điều khiển độc lập qua công tắc MARK
   height: null, // Tự động 6/8/10 mm theo bề rộng cánh ôm A
 };
 
@@ -54,19 +62,28 @@ export const ORIENTATION_LABELS: Record<FlangeOrientation, string> = {
   outward: 'Quay Ngoài',
 };
 
+export function isRectFlangeId(id: Phase1FlangeId): id is RectFlangeId {
+  return (
+    id === 'bich-v-vuong' ||
+    id === 'bich-v8' ||
+    id === 'bich-u-vuong' ||
+    id === 'bich-v-tuy-chon'
+  );
+}
+
 export function isV80x30Spec(wingA: number, wingB: number): boolean {
   return wingA === 30 && wingB === 80;
 }
 
 /**
- * Xác định nhóm hình học xưởng cho bích chữ nhật (V & U):
- * - 'inward': Quay Trong (cánh lỗ quay vào trong, phủ bì = L - 3, trừ 2*t trên thanh lọt lòng có ngàm B - t)
- * - 'outward-wrap': Bích V Ống thường Quay Ngoài (trừ V80×30) -> cánh ôm bọc ngoài (L_in = L + 5), vát 45° nửa cánh ôm A/2
- * - 'outward-insert': Bích V EI Quay Ngoài, V80×30, Bích U -> cánh ôm nhét TRONG lòng ống (L_in = L - 3),
- *   KHÔNG vát 45°, 2 thanh lọt lòng vuông trơn W_in, DỒN toàn bộ phần trừ 2*t sang 2 thanh phủ bì (khấu B + t mỗi đầu, cánh ôm còn L_in - 2*t)!
+ * Xác định nhóm hình học xưởng cho bích chữ nhật (V Chuẩn, V8, Bích U, V Tùy chọn):
+ * - 'inward': Quay Trong (phủ bì = L - 3, trừ 2*t trên thanh lọt lòng có ngàm B - t)
+ * - 'outward-wrap': Bích V Ống thường Quay Ngoài (trừ V8/V80×30) -> cánh ôm bọc ngoài (L_in = L + 5), vát 45° nửa cánh ôm A/2
+ * - 'outward-insert': Bích V EI Quay Ngoài, V8 (V80×30), Bích U -> cánh ôm nhét TRONG lòng ống (L_in = L - 3),
+ *   KHÔNG vát 45°, 2 thanh lọt lòng vuông trơn, DỒN toàn bộ phần trừ 2*t sang 2 thanh phủ bì (khấu B + t mỗi đầu)!
  */
 export function getRectGeometryMode(
-  flangeType: 'bich-v-vuong' | 'bich-u-vuong',
+  flangeType: RectFlangeId,
   ductType: DuctType,
   orientation: FlangeOrientation,
   wingA: number,
@@ -75,14 +92,19 @@ export function getRectGeometryMode(
   if (orientation === 'inward') {
     return 'inward';
   }
-  if (flangeType === 'bich-u-vuong' || isV80x30Spec(wingA, wingB) || ductType !== 'normal') {
+  if (
+    flangeType === 'bich-u-vuong' ||
+    flangeType === 'bich-v8' ||
+    isV80x30Spec(wingA, wingB) ||
+    ductType !== 'normal'
+  ) {
     return 'outward-insert';
   }
   return 'outward-wrap';
 }
 
 export function getDefaultAssemblyOffset(
-  flangeType: 'bich-v-vuong' | 'bich-u-vuong',
+  flangeType: RectFlangeId,
   ductType: DuctType,
   orientation: FlangeOrientation,
   wingA: number,
@@ -92,19 +114,27 @@ export function getDefaultAssemblyOffset(
   return mode === 'outward-wrap' ? 5 : -3;
 }
 
+/**
+ * Tim lỗ mặc định từ mép ngoài cánh đột lỗ B:
+ * - Bích V (V Chuẩn / V Tùy chọn) + Quay Ngoài + EI-120:
+ *   + V4 (40×40): 8 mm từ mép ngoài (32 mm từ lòng trong)
+ *   + V5 (50×50): 10 mm từ mép ngoài (40 mm từ lòng trong)
+ * - Các trường hợp khác: chính giữa cánh lỗ floor(B / 2).
+ */
 export function getDefaultHoleEdgeOffset(
-  flangeType: 'bich-v-vuong' | 'bich-u-vuong',
+  flangeType: RectFlangeId,
   wingA: number,
   wingB: number,
   ductType: DuctType,
   orientation: FlangeOrientation,
 ): number {
   if (
-    flangeType === 'bich-v-vuong' &&
+    (flangeType === 'bich-v-vuong' || flangeType === 'bich-v-tuy-chon') &&
     !isV80x30Spec(wingA, wingB) &&
     orientation === 'outward' &&
     ductType === 'EI-120'
   ) {
+    if (wingA === 50 && wingB === 50) return 10;
     return 8;
   }
   return Math.floor(wingB / 2);
@@ -117,7 +147,7 @@ export function getSimulatedDuctLipMm(
   wingA: number,
   wingB: number,
 ): 0 | 8 {
-  if (flangeType !== 'bich-v-vuong') return 0;
+  if (flangeType !== 'bich-v-vuong' && flangeType !== 'bich-v-tuy-chon') return 0;
   if (orientation !== 'outward') return 0;
   if (ductType !== 'normal') return 0;
   if (isV80x30Spec(wingA, wingB)) return 0;
@@ -127,7 +157,168 @@ export function getSimulatedDuctLipMm(
   return isV30 || isV40 || isV50 ? 8 : 0;
 }
 
-/** Tính danh sách chiều dài từng đoạn khi chia Module dọc theo chiều L (tổng luôn khớp tuyệt đối totalSpan) */
+function roundClean(v: number, decimals = 2): number {
+  const f = 10 ** decimals;
+  return Math.round(v * f) / f;
+}
+
+function fmtSigned(v: number): string {
+  const r = roundClean(v, 2);
+  return r >= 0 ? `+${r}` : `${r}`;
+}
+
+export interface ModuleSplitPlan {
+  count: number;
+  isSplit: boolean;
+  /** Chiều dài danh nghĩa từng đoạn ống (mm, tổng = L) */
+  nominalDuctLengths: number[];
+  /** Chiều dài thực tế từng đoạn theo lòng trong L_in (mm, tổng = L_in) */
+  innerLengths: number[];
+  /** Chiều dài thực tế từng đoạn thanh phủ bì theo L_CAD (mm, tổng = L_CAD) */
+  outerLengths: number[];
+  /** Tọa độ X các vết cắt chia module trên khung lắp ghép L_CAD */
+  cutXsOnFrame: number[];
+  /** Ghi chú giải thích phân bổ phần bù (+5 / -3 mm) hiển thị gọn dưới ô chia mảnh */
+  offsetNote: string | null;
+}
+
+/**
+ * Lập phương án chia module dọc theo chiều dài L:
+ * - Chia đều k đoạn (customLengths rỗng): lấy đúng L_in / k (VD 4500 quay ngoài -> 4505 / 2 = 2252.5 mm).
+ * - Chia theo kích thước các đoạn ống không đều (VD 2500 + 2000): phân bổ nửa phần bù (+2.5 / -1.5 mm)
+ *   vào 2 đoạn đầu mút (2 khung chữ C), đoạn giữa giữ nguyên kích thước ống!
+ */
+export function resolveModuleSplitPlan(args: {
+  L: number;
+  L_in: number;
+  L_CAD: number;
+  wingB: number;
+  offsetUsed: number;
+  geometryMode: RectGeometryMode;
+  split?: ModuleSplitConfig;
+}): ModuleSplitPlan {
+  const { L, L_in, L_CAD, wingB: B, offsetUsed, geometryMode, split } = args;
+  const count = Math.max(1, Math.min(12, Math.round(split?.count ?? 1)));
+
+  if (count <= 1 || L_in <= 60) {
+    return {
+      count: 1,
+      isSplit: false,
+      nominalDuctLengths: [L],
+      innerLengths: [L_in],
+      outerLengths: [L_CAD],
+      cutXsOnFrame: [],
+      offsetNote: null,
+    };
+  }
+
+  const custom = split?.customLengths ?? [];
+  const hasCustom = custom.length >= count - 1;
+  const minSeg = 40;
+
+  let nominalDuctLengths: number[] = [];
+  let innerLengths: number[] = [];
+  let offsetNote: string;
+
+  if (!hasCustom) {
+    // Chia đều k mảnh: lấy đúng L_in / k (làm tròn 0.1 mm, đoạn cuối cân chính xác tổng L_in)
+    const nomBase = roundClean(L / count, 1);
+    let nomAcc = 0;
+    for (let i = 0; i < count - 1; i++) {
+      nominalDuctLengths.push(nomBase);
+      nomAcc += nomBase;
+    }
+    nominalDuctLengths.push(roundClean(L - nomAcc, 2));
+
+    // Nếu chia ra .5 chẵn (VD 4505 / 2 = 2252.5) giữ nguyên chính xác!
+    const exactEach = L_in / count;
+    const isExactHalf = Math.abs(exactEach * 2 - Math.round(exactEach * 2)) < 1e-6;
+    const each = isExactHalf ? Math.round(exactEach * 2) / 2 : roundClean(exactEach, 1);
+    let acc = 0;
+    for (let i = 0; i < count - 1; i++) {
+      innerLengths.push(each);
+      acc += each;
+    }
+    innerLengths.push(roundClean(L_in - acc, 2));
+
+    offsetNote = `Chia đều ${count} đoạn từ L lọt lòng ${roundClean(L_in, 1)} mm (ống ${L} ${fmtSigned(offsetUsed)} mm): ${innerLengths.map((v) => `${v}`).join(' + ')} mm.`;
+  } else {
+    // Chia không đều theo kích thước đoạn ống thực tế: phân bổ 1/2 phần bù vào 2 đoạn đầu mút, đoạn giữa giữ nguyên
+    let nomUsed = 0;
+    for (let i = 0; i < count - 1; i++) {
+      const remainMin = (count - 1 - i) * minSeg;
+      const maxAllowed = Math.max(minSeg, L - nomUsed - remainMin);
+      const raw = custom[i];
+      const val =
+        Number.isFinite(raw) && raw > 0
+          ? Math.max(minSeg, Math.min(maxAllowed, raw))
+          : roundClean((L - nomUsed) / (count - i), 1);
+      nominalDuctLengths.push(val);
+      nomUsed += val;
+    }
+    nominalDuctLengths.push(roundClean(L - nomUsed, 2));
+
+    const halfOff = roundClean(offsetUsed / 2, 2);
+    if (geometryMode === 'inward') {
+      // Quay trong: L_CAD = L + offsetUsed, L_in = L_CAD - 2*B -> mỗi đầu mút khung có phủ bì = nom + halfOff, lọt lòng = nom + halfOff - B
+      innerLengths = nominalDuctLengths.map((nom, idx) => {
+        if (idx === 0 || idx === count - 1) {
+          return Math.max(20, roundClean(nom + halfOff - B, 2));
+        }
+        return nom;
+      });
+      const sumIn = innerLengths.reduce((s, v) => s + v, 0);
+      innerLengths[count - 1] = roundClean(innerLengths[count - 1] + (L_in - sumIn), 2);
+    } else {
+      // Quay ngoài: L_in = L + offsetUsed -> 2 đầu mút cộng nửa phần bù (+2.5 hoặc -1.5), đoạn giữa giữ nguyên kích thước ống
+      innerLengths = nominalDuctLengths.map((nom, idx) => {
+        if (idx === 0 || idx === count - 1) {
+          return Math.max(20, roundClean(nom + halfOff, 2));
+        }
+        return nom;
+      });
+      const sumIn = innerLengths.reduce((s, v) => s + v, 0);
+      innerLengths[count - 1] = roundClean(innerLengths[count - 1] + (L_in - sumIn), 2);
+    }
+
+    const endLabel =
+      geometryMode === 'inward'
+        ? `mỗi đầu khung ${fmtSigned(halfOff)} mm`
+        : `phân bổ ${fmtSigned(halfOff)} mm/đầu vào 2 khung C${count > 2 ? ', đoạn giữa giữ nguyên' : ''}`;
+    offsetNote = `Bù ${fmtSigned(offsetUsed)} mm (${endLabel}) → Thực tế L lọt lòng: ${innerLengths
+      .map((v, i) => `Đ${i + 1}=${v}`)
+      .join(' · ')} mm.`;
+  }
+
+  // Chiều dài tương ứng nếu thanh L là thanh phủ bì (L_CAD = L_in + 2*B):
+  // Đoạn 0 cộng +B trái, đoạn giữa giữ nguyên, đoạn cuối cộng +B phải
+  const outerLengths = innerLengths.map((len, idx) => {
+    let out = len;
+    if (idx === 0) out += B;
+    if (idx === count - 1) out += B;
+    return roundClean(out, 2);
+  });
+
+  // Tọa độ X các đường cắt trên khung lắp ghép L_CAD (luôn đồng nhất bất kể hoán đổi phủ bì/lọt lòng!)
+  const cutXsOnFrame: number[] = [];
+  let accFrame = B;
+  for (let i = 0; i < count - 1; i++) {
+    accFrame += innerLengths[i];
+    cutXsOnFrame.push(roundClean(accFrame, 2));
+  }
+
+  return {
+    count,
+    isSplit: true,
+    nominalDuctLengths,
+    innerLengths,
+    outerLengths,
+    cutXsOnFrame,
+    offsetNote,
+  };
+}
+
+/** Giữ lại hàm tương thích cho các module chỉ cần mảng số chia đều đơn giản */
 export function resolveModuleSegmentLengths(
   totalSpan: number,
   split?: ModuleSplitConfig,
@@ -136,28 +327,6 @@ export function resolveModuleSegmentLengths(
   if (count <= 1 || totalSpan <= 60) {
     return [totalSpan];
   }
-
-  const custom = split?.customLengths ?? [];
-  if (custom.length >= count - 1) {
-    const segs: number[] = [];
-    let used = 0;
-    const minSeg = 30;
-    for (let i = 0; i < count - 1; i++) {
-      const remainingMin = (count - 1 - i) * minSeg;
-      const maxAllowed = Math.max(minSeg, totalSpan - used - remainingMin);
-      const raw = custom[i];
-      const val =
-        Number.isFinite(raw) && raw > 0
-          ? Math.max(minSeg, Math.min(maxAllowed, raw))
-          : Math.round(((totalSpan - used) / (count - i)) * 10) / 10;
-      segs.push(val);
-      used += val;
-    }
-    segs.push(Math.round((totalSpan - used) * 1000) / 1000);
-    return segs;
-  }
-
-  // Chia đều mặc định, làm tròn gọn 0.5 mm cho các đoạn đầu và cân chính xác đoạn cuối
   const base = Math.round((totalSpan / count) * 2) / 2;
   const segs: number[] = [];
   let acc = 0;
@@ -184,13 +353,9 @@ export interface RectAssemblyDimensions {
   innerBarBoltSpan: number;
   /** Chiều dài bậc khấu vuông mỗi đầu trên 2 thanh phủ bì (outward-insert = B + t; các nhóm khác = 0) */
   outerInsertNotchLength: number;
-  /** Chiều dài cánh ôm A trên 2 thanh phủ bì:
-   *  - inward / outward-wrap: outerBarSpan
-   *  - outward-insert: outerBarSpan - 2*(B + t) (= L_in - 2*t) */
+  /** Chiều dài cánh ôm A trên 2 thanh phủ bì */
   outerBarWingASpan: number;
-  /** Chiều dài cánh ôm A trên 2 thanh lọt lòng:
-   *  - inward: innerBarFullSpan - 2*t (giữ nguyên trên thanh có ngàm B - t)
-   *  - outward-wrap & outward-insert: innerBarBoltSpan (= W_in, tấm vuông trơn KHÔNG cắt bậc nhỏ t!) */
+  /** Chiều dài cánh ôm A trên 2 thanh lọt lòng (outward-wrap & outward-insert giữ vuông trơn = innerBarBoltSpan) */
   innerBarWingASpan: number;
   /** Chiều rộng ngàm vuông mỗi đầu trên thanh lọt lòng Quay Trong = B - t */
   inwardNotchWidth: number;
@@ -200,7 +365,7 @@ export interface RectAssemblyDimensions {
 }
 
 export function computeRectAssemblyDimensions(input: {
-  flangeType: 'bich-v-vuong' | 'bich-u-vuong';
+  flangeType: RectFlangeId;
   L: number;
   W: number;
   wingA: number;
@@ -261,17 +426,20 @@ export function computeRectAssemblyDimensions(input: {
     W_CAD = W_in + 2 * wingB;
   }
 
+  // v1.3: Mở rộng EI-120 Quay Ngoài cho CẢ V4 (40×40) và V5 (50×50); chỉ khóa/cảnh báo khi chọn V3 (hoặc khác V4/V5)
   if (
-    flangeType === 'bich-v-vuong' &&
+    (flangeType === 'bich-v-vuong' || flangeType === 'bich-v-tuy-chon') &&
     !isV80x30Spec(wingA, wingB) &&
     orientation === 'outward' &&
     ductType === 'EI-120'
   ) {
-    if (wingA !== 40 || wingB !== 40) {
+    const isV4 = wingA === 40 && wingB === 40;
+    const isV5 = wingA === 50 && wingB === 50;
+    if (!isV4 && !isV5) {
       messages.push({
         severity: 'error',
-        code: 'EI120_REQUIRES_V40',
-        message: `LỖI KỸ THUẬT EI-120: Ống EI-120 Quay Ngoài bắt buộc dùng quy cách V40×40 (hiện đang chọn A=${wingA} × B=${wingB}).`,
+        code: 'EI120_REQUIRES_V4_OR_V5',
+        message: `LỖI KỸ THUẬT EI-120: Ống EI-120 Quay Ngoài chỉ hỗ trợ quy cách V4 (40×40) hoặc V5 (50×50) — không dùng A=${wingA} × B=${wingB}.`,
       });
     }
   }
@@ -304,10 +472,6 @@ export function computeRectAssemblyDimensions(input: {
   const innerBarFullSpan = swapOuterBars ? L_CAD : W_CAD;
   const innerBarBoltSpan = innerBarFullSpan - 2 * wingB;
 
-  // DỒN PHẦN TRỪ 2*t SANG TẤM PHỦ BÌ (vốn đã có bậc khấu 2 đầu):
-  // - outward-insert: thanh phủ bì khấu mỗi đầu B + t (cánh ôm còn P_in - 2*t = L_in - 2*t),
-  //   còn 2 thanh lọt lòng giữ nguyên hình chữ nhật vuông trơn W_in!
-  // - inward: thanh phủ bì vuông trơn L_CAD, giữ trừ 2*t trên thanh lọt lòng có ngàm vuông B - t!
   const outerInsertNotchLength = geometryMode === 'outward-insert' ? wingB + t : 0;
   const outerBarWingASpan =
     geometryMode === 'outward-insert'

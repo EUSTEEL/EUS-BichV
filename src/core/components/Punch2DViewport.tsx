@@ -1,18 +1,22 @@
-import React from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { createOvalHolePolyline, polylineToSvgPath } from '../geometry2d';
 import { formatCleanNumber, formatPdfStepDim } from '../holeDistribution';
-import { selectVisibleStepIndices } from '../pdfExporter';
+import { paginatePdfEntries, selectVisibleStepIndices } from '../pdfExporter';
 import type {
+  AccessoryPunchDrawing,
   CircularPunchDrawing,
   ComputedFlangeResult,
+  ContextMenuGroup,
   FlangeItemMeta,
   PdfExportOptions,
   PlacedHole2D,
   RectPunchDrawing,
 } from '../types';
+import { ContextMenuOverlay } from './ContextMenuOverlay';
 
 export interface PunchPreviewEntry {
   id: string;
+  lsx?: string;
   meta: FlangeItemMeta;
   result: ComputedFlangeResult;
 }
@@ -24,6 +28,7 @@ interface Punch2DViewportProps {
   pdfOptions: PdfExportOptions;
   onChangePdfOptions: (next: PdfExportOptions) => void;
   onSelectEntry?: (id: string) => void;
+  contextMenuGroups?: ContextMenuGroup[];
 }
 
 const DimTick: React.FC<{ x: number; y: number }> = ({ x, y }) => (
@@ -404,6 +409,129 @@ const CircularDrawingSvg: React.FC<{ drawing: CircularPunchDrawing; compact: boo
   );
 };
 
+const AccessoryDrawingSvg: React.FC<{ drawing: AccessoryPunchDrawing; compact: boolean }> = ({
+  drawing,
+  compact,
+}) => {
+  const boxW = 720;
+  const boxH = compact ? 310 : 520;
+  const padTop = compact ? 42 : 56;
+  const padBottom = compact ? 26 : 36;
+  const padSide = 140;
+
+  const scale = Math.min(
+    (boxW - 2 * padSide) / Math.max(1, drawing.width),
+    (boxH - padTop - padBottom) / Math.max(1, drawing.totalLength),
+  );
+  const drawW = drawing.width * scale;
+  const drawH = drawing.totalLength * scale;
+  const ox = (boxW - drawW) / 2;
+  const oy = padTop + (boxH - padTop - padBottom - drawH) / 2;
+
+  const mapX = (x: number) => ox + x * scale;
+  const mapY = (y: number) => oy + drawH - y * scale;
+  const dimFont = compact ? 12.5 : 14;
+  const leftDimX = ox - (compact ? 26 : 34);
+  const rightDimX = ox + drawW + (compact ? 44 : 56);
+  const kcDimX = ox + drawW + (compact ? 18 : 22);
+
+  let accY = 0;
+
+  return (
+    <svg viewBox={`0 0 ${boxW} ${boxH}`} className="h-full w-full select-none">
+      {/* Biên phôi */}
+      <path
+        d={polylineToSvgPath(drawing.contour, (x, y) => ({ x: mapX(x), y: mapY(y) }))}
+        fill="#f8fafc"
+        stroke="#0f172a"
+        strokeWidth={2}
+      />
+
+      {/* Đường chấn cam nét đứt */}
+      {drawing.bendYs.map((by, bi) => (
+        <line
+          key={bi}
+          x1={mapX(0)}
+          y1={mapY(by)}
+          x2={mapX(drawing.width)}
+          y2={mapY(by)}
+          stroke="#d97706"
+          strokeWidth={1.4}
+          strokeDasharray="7 4"
+        />
+      ))}
+
+      {/* Lỗ đột */}
+      {drawing.holesEnabled &&
+        drawing.holes.map((h, hi) => (
+          <path
+            key={hi}
+            d={polylineToSvgPath(h, (x, y) => ({ x: mapX(x), y: mapY(y) }))}
+            fill="#ffffff"
+            stroke="#0f172a"
+            strokeWidth={1.6}
+          />
+        ))}
+
+      {/* Dim rộng W ở trên */}
+      <g>
+        <line x1={ox} y1={oy - 3} x2={ox} y2={oy - 26} stroke="#64748b" strokeWidth={0.9} />
+        <line x1={ox + drawW} y1={oy - 3} x2={ox + drawW} y2={oy - 26} stroke="#64748b" strokeWidth={0.9} />
+        <line x1={ox} y1={oy - 20} x2={ox + drawW} y2={oy - 20} stroke="#64748b" strokeWidth={1.1} />
+        <DimTick x={ox} y={oy - 20} />
+        <DimTick x={ox + drawW} y={oy - 20} />
+        <text x={ox + drawW / 2} y={oy - 26} textAnchor="middle" fontSize={dimFont} fontWeight={700} fill="#0f172a">
+          W = {formatCleanNumber(drawing.width)}
+        </text>
+      </g>
+
+      {/* Dim tổng chiều dài bên phải */}
+      <g>
+        <line x1={ox + drawW + 3} y1={oy} x2={rightDimX + 5} y2={oy} stroke="#64748b" strokeWidth={0.9} />
+        <line x1={ox + drawW + 3} y1={oy + drawH} x2={rightDimX + 5} y2={oy + drawH} stroke="#64748b" strokeWidth={0.9} />
+        <line x1={rightDimX} y1={oy} x2={rightDimX} y2={oy + drawH} stroke="#64748b" strokeWidth={1.1} />
+        <DimTick x={rightDimX} y={oy} />
+        <DimTick x={rightDimX} y={oy + drawH} />
+        <text x={rightDimX + 8} y={oy + drawH / 2 + 5} textAnchor="start" fontSize={dimFont} fontWeight={700} fill="#0f172a">
+          {formatCleanNumber(drawing.totalLength)}
+        </text>
+      </g>
+
+      {/* Dim kc_dinh */}
+      {drawing.holesEnabled && drawing.holes.length > 0 && (
+        <g>
+          <line x1={ox + drawW + 3} y1={mapY(drawing.holeCenterY)} x2={kcDimX + 5} y2={mapY(drawing.holeCenterY)} stroke="#0284c7" strokeWidth={0.85} />
+          <line x1={kcDimX} y1={oy} x2={kcDimX} y2={mapY(drawing.holeCenterY)} stroke="#0284c7" strokeWidth={1} />
+          <DimTick x={kcDimX} y={oy} />
+          <DimTick x={kcDimX} y={mapY(drawing.holeCenterY)} />
+          <text x={kcDimX + 6} y={(oy + mapY(drawing.holeCenterY)) / 2 + 4} textAnchor="start" fontSize={dimFont - 1.5} fontWeight={700} fill="#0369a1">
+            {formatCleanNumber(drawing.kcDinh)}
+          </text>
+        </g>
+      )}
+
+      {/* Dim từng đoạn L1 / L2 / L3 bên trái */}
+      {drawing.segments.map((seg, idx) => {
+        const yBot = mapY(accY);
+        const yTop = mapY(accY + seg.length);
+        accY += seg.length;
+        return (
+          <g key={idx}>
+            <line x1={ox - 3} y1={yBot} x2={leftDimX - 4} y2={yBot} stroke="#64748b" strokeWidth={0.85} />
+            <line x1={ox - 3} y1={yTop} x2={leftDimX - 4} y2={yTop} stroke="#64748b" strokeWidth={0.85} />
+            <line x1={leftDimX} y1={yTop} x2={leftDimX} y2={yBot} stroke="#64748b" strokeWidth={1} />
+            <DimTick x={leftDimX} y={yTop} />
+            <DimTick x={leftDimX} y={yBot} />
+            <text x={leftDimX - 8} y={(yTop + yBot) / 2 + 4} textAnchor="end" fontSize={dimFont - 1} fontWeight={700} fill="#0f172a">
+              {seg.label} = {formatCleanNumber(seg.length)}
+            </text>
+          </g>
+        );
+      })}
+    </svg>
+  );
+};
+
 const PreviewSlotCard: React.FC<{
   lsx: string;
   entry: PunchPreviewEntry;
@@ -412,7 +540,8 @@ const PreviewSlotCard: React.FC<{
   roundSymmetricInteger: boolean;
   onClick?: () => void;
 }> = ({ lsx, entry, isActive, compact, roundSymmetricInteger, onClick }) => {
-  const infoLines = entry.result.infoLines(lsx, entry.meta);
+  const effectiveLsx = (entry.lsx ?? entry.meta.lsx ?? lsx).trim();
+  const infoLines = entry.result.infoLines(effectiveLsx, entry.meta);
 
   return (
     <div
@@ -469,8 +598,10 @@ const PreviewSlotCard: React.FC<{
             roundSymmetricInteger={roundSymmetricInteger}
             compact={compact}
           />
-        ) : (
+        ) : entry.result.punchDrawing.kind === 'circular' ? (
           <CircularDrawingSvg drawing={entry.result.punchDrawing} compact={compact} />
+        ) : (
+          <AccessoryDrawingSvg drawing={entry.result.punchDrawing} compact={compact} />
         )}
       </div>
     </div>
@@ -484,17 +615,26 @@ export const Punch2DViewport: React.FC<Punch2DViewportProps> = ({
   pdfOptions,
   onChangePdfOptions,
   onSelectEntry,
+  contextMenuGroups = [],
 }) => {
-  const activeIdx = Math.max(
-    0,
-    entries.findIndex((e) => e.id === activeItemId),
-  );
+  const [menuPos, setMenuPos] = useState<{ x: number; y: number } | null>(null);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+
   const perPage = pdfOptions.itemsPerPage;
-  const pageIndex = Math.floor(activeIdx / perPage);
-  const totalPages = Math.max(1, Math.ceil(entries.length / perPage));
-  const topEntry = entries[pageIndex * perPage] ?? entries[0];
-  const bottomEntry = perPage === 2 ? entries[pageIndex * 2 + 1] ?? null : null;
-  const lsxFooter = lsx.trim().length > 0 ? ` · LSX ${lsx.trim()}` : '';
+  const pages = useMemo(
+    () => paginatePdfEntries(entries, perPage, lsx),
+    [entries, perPage, lsx],
+  );
+  const pageIndex = Math.max(
+    0,
+    pages.findIndex((pg) => pg.some((e) => e.id === activeItemId)),
+  );
+  const totalPages = Math.max(1, pages.length);
+  const curPage = pages[pageIndex] ?? pages[0] ?? [];
+  const topEntry = curPage[0] ?? entries[0];
+  const bottomEntry = perPage === 2 ? curPage[1] ?? null : null;
+  const pageLsx = topEntry ? (topEntry.lsx ?? topEntry.meta.lsx ?? lsx).trim() : lsx.trim();
+  const lsxFooter = pageLsx.length > 0 ? ` · LSX ${pageLsx}` : '';
 
   return (
     <div className="flex h-full w-full flex-col bg-slate-200/80">
@@ -546,12 +686,26 @@ export const Punch2DViewport: React.FC<Punch2DViewportProps> = ({
         </div>
 
         <span className="text-[11px] font-medium text-slate-500">
-          Trang {pageIndex + 1} / {totalPages} · A4 ngang
+          Trang {pageIndex + 1} / {totalPages} · A4 ngang (tự ngắt trang khi đổi LSX)
         </span>
       </div>
 
-      {/* Tờ giấy A4 ngang phản ánh trực tiếp bố cục 1 mục/trang hoặc 2 mục/trang */}
-      <div className="flex flex-1 items-center justify-center overflow-auto p-4">
+      {/* Tờ giấy A4 ngang + Chuột phải / Đúp chuột trái mở Menu nhanh */}
+      <div
+        ref={containerRef}
+        className="relative flex flex-1 items-center justify-center overflow-auto p-4"
+        onContextMenu={(e) => {
+          e.preventDefault();
+          if (contextMenuGroups.length > 0) {
+            setMenuPos({ x: e.clientX, y: e.clientY });
+          }
+        }}
+        onDoubleClick={(e) => {
+          if (contextMenuGroups.length > 0) {
+            setMenuPos({ x: e.clientX, y: e.clientY });
+          }
+        }}
+      >
         <div className="flex aspect-[297/210] w-full max-w-[1040px] flex-col overflow-hidden rounded-sm border border-slate-300 bg-white shadow-lg">
           {perPage === 1 ? (
             topEntry && (
@@ -600,8 +754,8 @@ export const Punch2DViewport: React.FC<Punch2DViewportProps> = ({
                 ) : (
                   <div className="flex flex-1 items-center justify-center bg-slate-50/50 p-4">
                     <div className="rounded-lg border border-dashed border-slate-300 px-6 py-4 text-center text-xs text-slate-400">
-                      Vị trí mục thứ 2 trên cùng trang A4 ngang — thêm mục ở danh sách LSX bên dưới
-                      để lấp đầy trang.
+                      Trang A4 này chỉ chứa mục thuộc cùng số LSX — mục tiếp theo có số LSX khác đã
+                      tự ngắt sang trang mới.
                     </div>
                   </div>
                 )}
@@ -618,6 +772,14 @@ export const Punch2DViewport: React.FC<Punch2DViewportProps> = ({
             </span>
           </div>
         </div>
+
+        <ContextMenuOverlay
+          containerRef={containerRef}
+          pos={menuPos}
+          groups={contextMenuGroups}
+          title="Thao tác nhanh trên Bản vẽ PDF"
+          onClose={() => setMenuPos(null)}
+        />
       </div>
     </div>
   );

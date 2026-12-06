@@ -9,7 +9,7 @@ export const BichVParamForm: React.FC<FlangeParamFormProps<BichVParams>> = ({
 }) => {
   return (
     <RectFlangeParamFields
-      isUFlange={false}
+      variant="v-chuan"
       params={params}
       computed={computed}
       onChange={onChange}

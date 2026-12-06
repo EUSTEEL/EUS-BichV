@@ -157,7 +157,7 @@ describe('Bích V vuông — Mặc định, 3 nhóm hình học, vát A/2, V80×
     expect(innerVerts).toContainEqual({ x: 2, y: 80 });
   });
 
-  it('Case 4: Bích V EI Quay Ngoài (EI-60 & EI-120) — dồn 2*t sang thanh phủ bì, EI-120 bắt buộc V40×40 & tim lỗ 8mm', () => {
+  it('Case 4: Bích V EI Quay Ngoài (EI-60 & EI-120) — mở rộng EI-120 cho cả V4 (8mm) và V5 (10mm), khóa/cảnh báo ở V3', () => {
     const ei120 = createDefaultBichVParams();
     ei120.ductType = 'EI-120';
     ei120.orientation = 'outward';
@@ -165,20 +165,25 @@ describe('Bích V vuông — Mặc định, 3 nhóm hình học, vát A/2, V80×
     ei120.wingB = 40;
     ei120.thickness = 2;
 
-    const okRes = computeBichV(ei120);
-    expect(okRes.summary.metrics.geometryMode).toBe('outward-insert');
-    expect(okRes.summary.metrics.L_in).toBe(997);
-    expect(okRes.summary.metrics.L_CAD).toBe(1077);
-    expect(okRes.summary.metrics.outerInsertNotchLength).toBe(42); // 40 + 2
-    expect(okRes.summary.metrics.outerBarWingALength).toBe(993); // 997 - 2*2
-    expect(okRes.summary.metrics.innerBarWingALength).toBe(497); // tấm vuông trơn W_in
-    expect(okRes.summary.metrics.holeEdgeOffset).toBe(8);
-    expect(okRes.summary.ductLipMm).toBe(0);
-    expect(okRes.messages.some((m) => m.code === 'EI120_REQUIRES_V40')).toBe(false);
+    const okV4 = computeBichV(ei120);
+    expect(okV4.summary.metrics.geometryMode).toBe('outward-insert');
+    expect(okV4.summary.metrics.L_in).toBe(997);
+    expect(okV4.summary.metrics.L_CAD).toBe(1077);
+    expect(okV4.summary.metrics.outerInsertNotchLength).toBe(42); // 40 + 2
+    expect(okV4.summary.metrics.outerBarWingALength).toBe(993); // 997 - 2*2
+    expect(okV4.summary.metrics.innerBarWingALength).toBe(497); // tấm vuông trơn W_in
+    expect(okV4.summary.metrics.holeEdgeOffset).toBe(8); // 32 mm từ lòng trong
+    expect(okV4.summary.ductLipMm).toBe(0);
+    expect(okV4.messages.some((m) => m.code === 'EI120_REQUIRES_V4_OR_V5')).toBe(false);
 
-    // Sai quy cách V50×50 cho EI-120 -> báo lỗi đỏ
-    const badRes = computeBichV({ ...ei120, wingA: 50, wingB: 50 });
-    const err = badRes.messages.find((m) => m.code === 'EI120_REQUIRES_V40');
+    // v1.3: V5 (50×50) hợp lệ cho EI-120 Quay Ngoài với tim lỗ mặc định 10 mm từ mép ngoài (40 mm từ lòng trong)
+    const okV5 = computeBichV({ ...ei120, wingA: 50, wingB: 50 });
+    expect(okV5.summary.metrics.holeEdgeOffset).toBe(10);
+    expect(okV5.messages.some((m) => m.code === 'EI120_REQUIRES_V4_OR_V5')).toBe(false);
+
+    // V3 (30×30) cho EI-120 -> báo lỗi đỏ
+    const badV3 = computeBichV({ ...ei120, wingA: 30, wingB: 30 });
+    const err = badV3.messages.find((m) => m.code === 'EI120_REQUIRES_V4_OR_V5');
     expect(err?.severity).toBe('error');
   });
 

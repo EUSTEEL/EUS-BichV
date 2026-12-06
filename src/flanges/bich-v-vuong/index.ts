@@ -5,9 +5,10 @@ import { BichVScene3D } from './Scene3D';
 
 export const bichVVuongModule: FlangeModule<BichVParams> = {
   id: 'bich-v-vuong',
-  name: 'Bích V vuông',
-  shortName: 'Bích V vuông',
-  description: 'Bích thép góc V 4 thanh (Quay Trong / Quay Ngoài, Ống Thường & EI)',
+  category: 'flange',
+  name: 'Bích V Chuẩn (V3 / V4 / V5)',
+  shortName: 'V Chuẩn',
+  description: 'Bích V tiêu chuẩn V3 (30×30), V4 (40×40), V5 (50×50) — Thường & EI-30..120',
   phase: 1,
   createDefaultParams: createDefaultBichVParams,
   compute: computeBichV,
