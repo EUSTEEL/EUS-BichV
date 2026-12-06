@@ -73,10 +73,12 @@ const RectDrawingSvg: React.FC<{
 }> = ({ drawing, roundSymmetricInteger, compact }) => {
   const boxW = 720;
   const boxH = compact ? 310 : 520;
+  const hasModuleSplit =
+    Boolean(drawing.moduleCutXs && drawing.moduleCutXs.length > 0 && drawing.moduleLengths && drawing.moduleLengths.length > 1);
   const padTop = compact ? 68 : 86;
   const padLeft = compact ? 74 : 86;
   const padRight = compact ? 68 : 74;
-  const padBottom = compact ? 24 : 38;
+  const padBottom = hasModuleSplit ? (compact ? 48 : 66) : compact ? 24 : 38;
 
   const availW = boxW - padLeft - padRight;
   const availH = boxH - padTop - padBottom;
@@ -122,6 +124,54 @@ const RectDrawingSvg: React.FC<{
         stroke="#1e293b"
         strokeWidth={1.4}
       />
+
+      {/* 2b. Đường chia module chiều L (nét đứt màu cam + kích thước từng đoạn phía dưới) */}
+      {hasModuleSplit && drawing.moduleCutXs && drawing.moduleLengths && (
+        <g>
+          {drawing.moduleCutXs.map((cutX, ci) => {
+            const px = mapX(cutX);
+            return (
+              <line
+                key={`mcut-${ci}`}
+                x1={px}
+                y1={oy - 6}
+                x2={px}
+                y2={oy + drawH + 6}
+                stroke="#d97706"
+                strokeWidth={1.5}
+                strokeDasharray="6 4"
+              />
+            );
+          })}
+          {(() => {
+            const dimY = oy + drawH + (compact ? 22 : 28);
+            const segXs = [0, ...drawing.moduleCutXs, drawing.outerW];
+            return drawing.moduleLengths.map((segLen, si) => {
+              const x1 = mapX(segXs[si]);
+              const x2 = mapX(segXs[si + 1]);
+              return (
+                <g key={`mseg-${si}`}>
+                  <line x1={x1} y1={oy + drawH + 3} x2={x1} y2={dimY + 5} stroke="#d97706" strokeWidth={0.85} />
+                  <line x1={x2} y1={oy + drawH + 3} x2={x2} y2={dimY + 5} stroke="#d97706" strokeWidth={0.85} />
+                  <line x1={x1} y1={dimY} x2={x2} y2={dimY} stroke="#d97706" strokeWidth={1.1} />
+                  <line x1={x1 - 3} y1={dimY + 3} x2={x1 + 3} y2={dimY - 3} stroke="#d97706" strokeWidth={1.1} />
+                  <line x1={x2 - 3} y1={dimY + 3} x2={x2 + 3} y2={dimY - 3} stroke="#d97706" strokeWidth={1.1} />
+                  <text
+                    x={(x1 + x2) / 2}
+                    y={dimY + (compact ? 14 : 16)}
+                    textAnchor="middle"
+                    fontSize={stepFont}
+                    fontWeight={700}
+                    fill="#b45309"
+                  >
+                    Đ{si + 1}: {formatCleanNumber(segLen)}
+                  </text>
+                </g>
+              );
+            });
+          })()}
+        </g>
+      )}
 
       {/* 3. Đường tim lỗ & Lỗ thực (chỉ vẽ khi bật lỗ đột) */}
       {drawing.holesEnabled && drawing.holes.length > 0 && (

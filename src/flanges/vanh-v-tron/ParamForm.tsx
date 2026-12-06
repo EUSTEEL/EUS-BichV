@@ -254,6 +254,62 @@ export const VanhVTronParamForm: React.FC<FlangeParamFormProps<VanhVTronParams>>
           </>
         )}
       </section>
+
+      {/* 4. Khắc số phôi 1 nét (Layer MARK) */}
+      <section className="space-y-2 rounded-xl border border-slate-200 bg-white p-3 shadow-2xs">
+        <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+          4. Khắc số phôi (Layer MARK)
+        </h3>
+        <div className="grid grid-cols-3 gap-1">
+          {([
+            { val: null, label: 'Tự động' },
+            { val: true, label: 'Luôn bật' },
+            { val: false, label: 'Tắt' },
+          ] as const).map((opt) => {
+            const cur = params.mark?.enabled ?? null;
+            const active = cur === opt.val;
+            return (
+              <button
+                key={String(opt.val)}
+                type="button"
+                onClick={() =>
+                  onChange({
+                    ...params,
+                    mark: { enabled: opt.val, height: params.mark?.height ?? null },
+                  })
+                }
+                className={`rounded-md border px-2 py-1 text-[11px] font-bold transition-colors ${
+                  active
+                    ? 'border-sky-700 bg-sky-700 text-white'
+                    : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+        {(params.mark?.enabled ?? null) !== false && (
+          <NumberInput
+            label="Chiều cao chữ MARK"
+            value={params.mark?.height ?? null}
+            placeholder="Tự động 6–10"
+            suffix="mm"
+            allowEmpty
+            min={5}
+            max={10}
+            onChange={(v) =>
+              onChange({
+                ...params,
+                mark: {
+                  enabled: params.mark?.enabled ?? null,
+                  height: v !== null ? Math.max(5, Math.min(10, v)) : null,
+                },
+              })
+            }
+          />
+        )}
+      </section>
     </div>
   );
 };

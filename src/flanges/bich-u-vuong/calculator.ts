@@ -1,6 +1,11 @@
 import { createDefaultRectBoltConfig } from '../../core/holeDistribution';
 import { computeRectangularFlange } from '../../core/rectFlangeBase';
-import type { BichUParams, ComputedFlangeResult } from '../../core/types';
+import {
+  DEFAULT_BEND_NOTCH,
+  DEFAULT_MARK_CONFIG,
+  DEFAULT_MODULE_SPLIT,
+} from '../../core/thicknessGeometry';
+import type { BichUParams, ComputeContext, ComputedFlangeResult } from '../../core/types';
 
 export function createDefaultBichUParams(): BichUParams {
   return {
@@ -22,9 +27,12 @@ export function createDefaultBichUParams(): BichUParams {
       diameter: 6,
       maxStep: 100,
     },
+    bendNotch: { ...DEFAULT_BEND_NOTCH },
+    mark: { ...DEFAULT_MARK_CONFIG },
+    moduleSplit: { ...DEFAULT_MODULE_SPLIT },
   };
 }
 
-export function computeBichU(params: BichUParams): ComputedFlangeResult {
-  return computeRectangularFlange('bich-u-vuong', params);
+export function computeBichU(params: BichUParams, ctx?: ComputeContext): ComputedFlangeResult {
+  return computeRectangularFlange('bich-u-vuong', params, ctx);
 }

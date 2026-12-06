@@ -2,6 +2,11 @@ import {
   createDefaultRectBoltConfig,
   DEFAULT_OVAL_HOLE,
 } from '../core/holeDistribution';
+import {
+  DEFAULT_BEND_NOTCH,
+  DEFAULT_MARK_CONFIG,
+  DEFAULT_MODULE_SPLIT,
+} from '../core/thicknessGeometry';
 import type {
   BatchFlangeItem,
   BichUParams,
@@ -160,6 +165,7 @@ export function parseExcelPaste(rawText: string, startItemIndex = 1): ParsedPast
         legoTabWidth: null,
         legoTabDepth: null,
         legoClearance: 0.2,
+        mark: { ...DEFAULT_MARK_CONFIG },
       };
       items.push({
         id: makeItemId(),
@@ -191,6 +197,9 @@ export function parseExcelPaste(rawText: string, startItemIndex = 1): ParsedPast
         diameter: 6,
         maxStep: 100,
       },
+      bendNotch: { ...DEFAULT_BEND_NOTCH },
+      mark: { ...DEFAULT_MARK_CONFIG },
+      moduleSplit: { ...DEFAULT_MODULE_SPLIT },
     };
 
     if (flangeType === 'bich-u-vuong') {

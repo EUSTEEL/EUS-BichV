@@ -17,6 +17,7 @@
     "@react-three/fiber": "^9.8.2",
     "@tarikjabiri/dxf": "^2.10.1",
     "jspdf": "^4.2.1",
+    "jszip": "^3.10.2",
     "lucide-react": "^0.511.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",

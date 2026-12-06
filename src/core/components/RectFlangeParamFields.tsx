@@ -2,15 +2,22 @@ import React from 'react';
 import { ArrowLeftRight, CircleDot, CircleOff, RotateCcw } from 'lucide-react';
 import { HoleSpecEditor } from './HoleSpecEditor';
 import { NumberInput } from './NumberInput';
+import { NumericDraftInput } from './NumericDraftInput';
 import { ThicknessPicker } from './ThicknessPicker';
 import { ValidationBanner } from './ValidationBanner';
+import { formatCleanNumber } from '../holeDistribution';
 import {
+  DEFAULT_BEND_NOTCH,
+  DEFAULT_MARK_CONFIG,
+  DEFAULT_MODULE_SPLIT,
   DUCT_TYPE_LABELS,
   getDefaultAssemblyOffset,
   getDefaultHoleEdgeOffset,
   isV80x30Spec,
+  resolveModuleSegmentLengths,
   WING_PRESETS,
 } from '../thicknessGeometry';
+import { getAutoMarkHeight } from '../txtFontVector';
 import type { BichUParams, BichVParams, ComputedFlangeResult, DuctType } from '../types';
 
 interface RectFlangeParamFieldsProps<T extends BichVParams> {
@@ -48,6 +55,29 @@ export function RectFlangeParamFields<T extends BichVParams>({
   );
 
   const uParams = params as unknown as BichUParams;
+  const bendNotch = params.bendNotch ?? DEFAULT_BEND_NOTCH;
+  const markCfg = params.mark ?? DEFAULT_MARK_CONFIG;
+  const moduleSplit = params.moduleSplit ?? DEFAULT_MODULE_SPLIT;
+  const L_CAD = Number(computed.summary.metrics.L_CAD ?? params.L);
+  const segLengths = resolveModuleSegmentLengths(L_CAD, moduleSplit);
+  const autoMarkH = getAutoMarkHeight(params.wingA);
+
+  const setModuleCount = (nextCount: number) => {
+    const c = Math.max(1, Math.min(12, Math.round(nextCount)));
+    onChange({
+      ...params,
+      moduleSplit: { count: c, customLengths: [] },
+    });
+  };
+
+  const updateCustomSegLength = (idx: number, val: number) => {
+    const nextLens = [...segLengths];
+    nextLens[idx] = val;
+    onChange({
+      ...params,
+      moduleSplit: { count: segLengths.length, customLengths: nextLens.slice(0, -1) },
+    });
+  };
 
   return (
     <div className="space-y-3.5">
@@ -64,7 +94,7 @@ export function RectFlangeParamFields<T extends BichVParams>({
             label="Chiều dài (L)"
             value={params.L}
             min={50}
-            max={6000}
+            max={12000}
             suffix="mm"
             onChange={(v) => v !== null && onChange({ ...params, L: Math.max(50, v) })}
           />
@@ -78,7 +108,7 @@ export function RectFlangeParamFields<T extends BichVParams>({
           />
         </div>
 
-        {/* Chiều quay: luôn đặt Quay Ngoài bên trái, Quay Trong bên phải */}
+        {/* Quay Ngoài bên trái, Quay Trong bên phải */}
         <div className="mt-2.5 grid grid-cols-2 gap-1.5">
           <button
             type="button"
@@ -104,7 +134,6 @@ export function RectFlangeParamFields<T extends BichVParams>({
           </button>
         </div>
 
-        {/* Phân loại ống: Ẩn trên Bích U và khi chọn V80×30 (cánh ôm luôn nhét trong lòng ống) */}
         {!hideDuctTypeSelector && (
           <div className="mt-2.5">
             <span className="mb-1 block text-[11px] font-medium text-slate-600">
@@ -135,7 +164,6 @@ export function RectFlangeParamFields<T extends BichVParams>({
           </div>
         )}
 
-        {/* Bù trừ thủ công & Tim lỗ */}
         <div className="mt-2.5 grid grid-cols-2 gap-2">
           <div>
             <NumberInput
@@ -296,13 +324,12 @@ export function RectFlangeParamFields<T extends BichVParams>({
         />
       </section>
 
-      {/* 3. Lỗ đột & Liên kết đuôi */}
+      {/* 3. Lỗ đột & Liên kết */}
       <section className="space-y-2.5 rounded-xl border border-slate-200 bg-white p-3 shadow-2xs">
         <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
           3. Lỗ đột & Liên kết
         </h3>
 
-        {/* Nút Bật / Tắt lỗ đột cỡ lớn, nổi bật */}
         <button
           type="button"
           onClick={() =>
@@ -328,9 +355,7 @@ export function RectFlangeParamFields<T extends BichVParams>({
                 {params.holes.enabled ? 'ĐỘT LỖ: ĐANG BẬT' : 'KHÔNG ĐỘT LỖ (ĐANG TẮT)'}
               </div>
               <div className="text-[11px] opacity-80">
-                {params.holes.enabled
-                  ? 'Bấm để tắt toàn bộ lỗ trên 3D, DXF & PDF'
-                  : 'Bấm để bật lại lỗ đột'}
+                {params.holes.enabled ? 'Bấm để tắt toàn bộ lỗ' : 'Bấm để bật lại lỗ đột'}
               </div>
             </div>
           </div>
@@ -349,7 +374,6 @@ export function RectFlangeParamFields<T extends BichVParams>({
 
         {params.holes.enabled && (
           <>
-            {/* Chế độ chia lỗ */}
             <div className="grid grid-cols-2 gap-1.5">
               <button
                 type="button"
@@ -420,7 +444,6 @@ export function RectFlangeParamFields<T extends BichVParams>({
               </div>
             )}
 
-            {/* Mặc định: 1 cụm đổi đồng loạt tất cả lỗ; chỉ tách 2 khối khi bật checkbox phụ */}
             {!params.holes.independentCornerHoles ? (
               <HoleSpecEditor
                 title="Quy cách tất cả lỗ đột"
@@ -498,7 +521,6 @@ export function RectFlangeParamFields<T extends BichVParams>({
           </>
         )}
 
-        {/* Liên kết đuôi bích: Hàn / Tán đinh */}
         <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-2.5">
           <div className="mb-2 flex items-center justify-between">
             <span className="text-xs font-semibold text-slate-800">Liên kết</span>
@@ -550,6 +572,190 @@ export function RectFlangeParamFields<T extends BichVParams>({
                 onChange={(v) =>
                   v !== null &&
                   onChange({ ...params, rivet: { ...params.rivet, maxStep: Math.max(30, v) } })
+                }
+              />
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* 4. Chia mảnh (Module chiều L), Dấu chấn V & Khắc số MARK */}
+      <section className="space-y-2.5 rounded-xl border border-slate-200 bg-white p-3 shadow-2xs">
+        <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+          4. Chia mảnh chiều L & Gia công CNC
+        </h3>
+
+        {/* Chia mảnh chiều L (2 thanh cạnh W luôn giữ nguyên) */}
+        <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-2.5">
+          <div className="mb-1.5 flex items-center justify-between">
+            <span className="text-xs font-semibold text-slate-800">Chia mảnh (Module chiều L)</span>
+            <span className="text-[10px] text-slate-500">Tổng {formatCleanNumber(L_CAD)} mm</span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <div className="grid flex-1 grid-cols-4 gap-1">
+              {[
+                { n: 1, label: 'Nguyên (1)' },
+                { n: 2, label: 'Chia 2' },
+                { n: 3, label: 'Chia 3' },
+                { n: 4, label: 'Chia 4' },
+              ].map((opt) => {
+                const active = segLengths.length === opt.n;
+                return (
+                  <button
+                    key={opt.n}
+                    type="button"
+                    onClick={() => setModuleCount(opt.n)}
+                    className={`rounded-md border px-1.5 py-1 text-[11px] font-semibold transition-all ${
+                      active
+                        ? 'border-sky-700 bg-sky-700 text-white'
+                        : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="w-14">
+              <NumericDraftInput
+                value={segLengths.length}
+                min={1}
+                max={12}
+                integer
+                ariaLabel="Số đoạn chia chiều L"
+                onCommit={(v) => v !== null && setModuleCount(v)}
+                className="w-full rounded-md border border-slate-300 bg-white px-2 py-1 text-center text-xs font-bold tabular-nums focus:border-sky-600 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          {segLengths.length > 1 && (
+            <div className="mt-2 space-y-1.5">
+              <div className="grid grid-cols-3 gap-1.5">
+                {segLengths.map((len, idx) => {
+                  const isLast = idx === segLengths.length - 1;
+                  return (
+                    <div key={idx}>
+                      <span className="mb-0.5 block text-[10px] font-medium text-slate-500">
+                        Đoạn {idx + 1} {isLast ? '(tự cân)' : ''}
+                      </span>
+                      {isLast ? (
+                        <div className="rounded border border-slate-200 bg-slate-100 px-2 py-1 text-xs font-bold tabular-nums text-slate-700">
+                          {formatCleanNumber(len, 1)} mm
+                        </div>
+                      ) : (
+                        <NumericDraftInput
+                          value={len}
+                          min={40}
+                          max={Math.max(40, L_CAD - 40)}
+                          ariaLabel={`Chiều dài đoạn ${idx + 1}`}
+                          onCommit={(v) => v !== null && updateCustomSegLength(idx, v)}
+                          className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs font-semibold tabular-nums focus:border-sky-600 focus:outline-none"
+                        />
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+              {moduleSplit.customLengths.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setModuleCount(segLengths.length)}
+                  className="inline-flex items-center gap-1 text-[10px] font-medium text-sky-700 hover:underline"
+                >
+                  <RotateCcw className="h-2.5 w-2.5" /> Chia đều {segLengths.length} đoạn
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Dấu chấn chữ V 1.0 × 2.0 mm */}
+        <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-2.5">
+          <label className="flex cursor-pointer items-center justify-between text-xs">
+            <span className="font-semibold text-slate-800">Dấu chấn V tại đường chấn</span>
+            <input
+              type="checkbox"
+              checked={bendNotch.enabled}
+              onChange={(e) =>
+                onChange({
+                  ...params,
+                  bendNotch: { ...bendNotch, enabled: e.target.checked },
+                })
+              }
+              className="h-4 w-4 accent-sky-700"
+            />
+          </label>
+          {bendNotch.enabled && (
+            <div className="mt-2 grid grid-cols-2 gap-2">
+              <NumberInput
+                label="Rộng miệng V"
+                value={bendNotch.width}
+                min={0.4}
+                max={6}
+                suffix="mm"
+                onChange={(v) =>
+                  v !== null &&
+                  onChange({ ...params, bendNotch: { ...bendNotch, width: Math.max(0.4, v) } })
+                }
+              />
+              <NumberInput
+                label="Sâu mũi V"
+                value={bendNotch.depth}
+                min={0.5}
+                max={8}
+                suffix="mm"
+                onChange={(v) =>
+                  v !== null &&
+                  onChange({ ...params, bendNotch: { ...bendNotch, depth: Math.max(0.5, v) } })
+                }
+              />
+            </div>
+          )}
+        </div>
+
+        {/* Khắc số 1 nét font txt.shx (layer MARK) */}
+        <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-slate-800">Khắc số phôi (MARK)</span>
+            <div className="inline-flex rounded-md border border-slate-300 bg-white p-0.5 text-[10.5px]">
+              {(
+                [
+                  { v: null, label: 'Tự động' },
+                  { v: true, label: 'Bật' },
+                  { v: false, label: 'Tắt' },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={String(opt.v)}
+                  type="button"
+                  onClick={() =>
+                    onChange({ ...params, mark: { ...markCfg, enabled: opt.v } })
+                  }
+                  className={`rounded px-2 py-0.5 font-semibold transition-colors ${
+                    markCfg.enabled === opt.v
+                      ? 'bg-sky-700 text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {markCfg.enabled !== false && (
+            <div className="mt-2">
+              <NumberInput
+                label="Chiều cao số khắc (5–10 mm)"
+                value={markCfg.height}
+                placeholder={`Tự động ${autoMarkH} mm`}
+                min={5}
+                max={10}
+                allowEmpty
+                suffix="mm"
+                onChange={(v) =>
+                  onChange({ ...params, mark: { ...markCfg, height: v } })
                 }
               />
             </div>

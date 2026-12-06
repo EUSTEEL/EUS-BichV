@@ -9,31 +9,64 @@ interface Cnc2DViewportProps {
   computed: ComputedFlangeResult;
   includeDim: boolean;
   onToggleDim: (val: boolean) => void;
+  includeMark?: boolean;
+  onToggleMark?: (val: boolean) => void;
 }
 
 export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
   computed,
   includeDim,
   onToggleDim,
+  includeMark = true,
+  onToggleMark,
 }) => {
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [showBendGuides, setShowBendGuides] = useState(true);
+  const [localShowMarks, setLocalShowMarks] = useState(true);
   const dragging = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(
     null,
   );
 
+  const showMarks = onToggleMark ? includeMark : localShowMarks;
+  const toggleMarks = (val: boolean) => {
+    if (onToggleMark) onToggleMark(val);
+    else setLocalShowMarks(val);
+  };
+
   const layout = useMemo(() => arrangeSingleItemParts(computed), [computed]);
   const isCircular = computed.flangeType === 'vanh-v-tron';
+  const hasAnyMarks = useMemo(
+    () => layout.placedParts.some((p) => (p.part.marks?.length ?? 0) > 0),
+    [layout],
+  );
 
-  // Dành biên trái rộng hơn cho Bích V/U để đặt nhãn thanh gọn gàng, không bao giờ đè lên đường Dim
-  const padLeft = isCircular ? 85 : 185;
-  const padRight = 95;
-  const padTop = 85;
-  const padBottom = 85;
+  // Co giãn cỡ chữ tỷ lệ nhẹ theo kích thước phôi để không bao giờ bị quá nhỏ hoặc đè nhau
+  const baseSpan = Math.max(layout.totalWidth, layout.totalHeight, 360);
+  const dimFont = Math.max(10.5, Math.min(16, baseSpan * 0.0115));
+  const labelFont = Math.max(11.5, Math.min(16.5, baseSpan * 0.0125));
 
-  const vbW = Math.max(320, layout.totalWidth + padLeft + padRight);
-  const vbH = Math.max(200, layout.totalHeight + padTop + padBottom);
+  // Tính biên trái động theo độ dài nhãn dài nhất để tuyệt đối không cắt mất chữ ở lề trái
+  const maxLabelLen = useMemo(() => {
+    if (isCircular) return 10;
+    let mx = 16;
+    for (const p of layout.placedParts) {
+      if (p.offsetX > 1) continue;
+      const txt = `${p.part.label} (${formatCleanNumber(p.part.width)}×${formatCleanNumber(p.part.height)})`;
+      if (txt.length > mx) mx = txt.length;
+    }
+    return mx;
+  }, [layout, isCircular]);
+
+  const padLeft = isCircular
+    ? 95
+    : Math.max(225, Math.ceil(maxLabelLen * labelFont * 0.62 + 38));
+  const padRight = isCircular ? 95 : Math.max(125, Math.ceil(dimFont * 8.5));
+  const padTop = Math.max(92, Math.ceil(dimFont * 6.5));
+  const padBottom = Math.max(92, Math.ceil(dimFont * 6.5));
+
+  const vbW = Math.max(420, layout.totalWidth + padLeft + padRight);
+  const vbH = Math.max(240, layout.totalHeight + padTop + padBottom);
 
   // Chuyển hệ tọa độ CAD (Y hướng lên) sang SVG (Y hướng xuống)
   const mapPt = (x: number, y: number) => ({
@@ -64,7 +97,13 @@ export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
     setZoom((z) => Math.max(0.35, Math.min(8, z * factor)));
   };
 
-  const renderDim = (dim: Dimension2D, dx: number, dy: number, key: string) => {
+  const renderDim = (
+    dim: Dimension2D,
+    dx: number,
+    dy: number,
+    partWidth: number,
+    key: string,
+  ) => {
     const p1 = mapPt(dim.p1.x + dx, dim.p1.y + dy);
     const p2 = mapPt(dim.p2.x + dx, dim.p2.y + dy);
 
@@ -79,7 +118,7 @@ export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
             x={mx}
             y={my - 5}
             fill="#7dd3fc"
-            fontSize={12}
+            fontSize={dimFont}
             fontWeight={600}
             textAnchor="middle"
           >
@@ -90,13 +129,27 @@ export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
     }
 
     const angle = dim.angle ?? 0;
-    const offset = dim.offset ?? 15;
+    const offset = dim.offset ?? 18;
+    const tick = Math.max(2.5, dimFont * 0.22);
+
     if (angle === 0) {
       // Dim ngang: offset dương -> lên trên (Y SVG nhỏ hơn); offset âm -> xuống dưới (Y SVG lớn hơn)
       const yLine = p1.y - offset;
-      const mx = (p1.x + p2.x) / 2;
       const dist = Math.abs(dim.p2.x - dim.p1.x);
-      const labelY = offset >= 0 ? yLine - 4.5 : yLine + 13;
+      const textStr = dim.label ?? formatCleanNumber(dist);
+      const estTextW = textStr.length * dimFont * 0.62;
+      let mx = (p1.x + p2.x) / 2;
+
+      // Tự động dịch chữ sang ngoài nếu đoạn khấu rất hẹp (tránh chạm đường gióng hoặc chữ kề bên)
+      if (dist < estTextW + 4) {
+        if (Math.min(dim.p1.x, dim.p2.x) <= 1) {
+          mx = Math.min(p1.x, p2.x) - estTextW * 0.45 - 4;
+        } else if (Math.max(dim.p1.x, dim.p2.x) >= partWidth - 1) {
+          mx = Math.max(p1.x, p2.x) + estTextW * 0.45 + 4;
+        }
+      }
+
+      const labelY = offset >= 0 ? yLine - dimFont * 0.35 : yLine + dimFont * 1.05;
       return (
         <g key={key} className="pointer-events-none">
           <line
@@ -105,8 +158,8 @@ export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
             x2={p1.x}
             y2={yLine}
             stroke="#38bdf8"
-            strokeWidth={0.8}
-            strokeOpacity={0.65}
+            strokeWidth={0.85}
+            strokeOpacity={0.6}
           />
           <line
             x1={p2.x}
@@ -114,12 +167,23 @@ export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
             x2={p2.x}
             y2={yLine}
             stroke="#38bdf8"
-            strokeWidth={0.8}
-            strokeOpacity={0.65}
+            strokeWidth={0.85}
+            strokeOpacity={0.6}
           />
           <line x1={p1.x} y1={yLine} x2={p2.x} y2={yLine} stroke="#38bdf8" strokeWidth={1.1} />
-          <text x={mx} y={labelY} fill="#7dd3fc" fontSize={11.5} fontWeight={600} textAnchor="middle">
-            {dim.label ?? formatCleanNumber(dist)}
+          <line x1={p1.x - tick} y1={yLine + tick} x2={p1.x + tick} y2={yLine - tick} stroke="#38bdf8" strokeWidth={1.1} />
+          <line x1={p2.x - tick} y1={yLine + tick} x2={p2.x + tick} y2={yLine - tick} stroke="#38bdf8" strokeWidth={1.1} />
+          <rect
+            x={mx - estTextW / 2 - 2}
+            y={labelY - dimFont * 0.88}
+            width={estTextW + 4}
+            height={dimFont * 1.08}
+            rx={2}
+            fill="#111827"
+            fillOpacity={0.85}
+          />
+          <text x={mx} y={labelY} fill="#7dd3fc" fontSize={dimFont} fontWeight={600} textAnchor="middle">
+            {textStr}
           </text>
         </g>
       );
@@ -129,6 +193,9 @@ export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
     const xLine = p1.x + offset;
     const my = (p1.y + p2.y) / 2;
     const dist = Math.abs(dim.p2.y - dim.p1.y);
+    const textStr = dim.label ?? formatCleanNumber(dist);
+    const estTextW = textStr.length * dimFont * 0.62;
+    const textX = xLine + (offset >= 0 ? 5 : -5);
     return (
       <g key={key} className="pointer-events-none">
         <line
@@ -137,8 +204,8 @@ export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
           x2={xLine}
           y2={p1.y}
           stroke="#38bdf8"
-          strokeWidth={0.8}
-          strokeOpacity={0.65}
+          strokeWidth={0.85}
+          strokeOpacity={0.6}
         />
         <line
           x1={p2.x}
@@ -146,19 +213,30 @@ export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
           x2={xLine}
           y2={p2.y}
           stroke="#38bdf8"
-          strokeWidth={0.8}
-          strokeOpacity={0.65}
+          strokeWidth={0.85}
+          strokeOpacity={0.6}
         />
         <line x1={xLine} y1={p1.y} x2={xLine} y2={p2.y} stroke="#38bdf8" strokeWidth={1.1} />
+        <line x1={xLine - tick} y1={p1.y + tick} x2={xLine + tick} y2={p1.y - tick} stroke="#38bdf8" strokeWidth={1.1} />
+        <line x1={xLine - tick} y1={p2.y + tick} x2={xLine + tick} y2={p2.y - tick} stroke="#38bdf8" strokeWidth={1.1} />
+        <rect
+          x={offset >= 0 ? textX - 1.5 : textX - estTextW - 2.5}
+          y={my - dimFont * 0.55}
+          width={estTextW + 4}
+          height={dimFont * 1.1}
+          rx={2}
+          fill="#111827"
+          fillOpacity={0.85}
+        />
         <text
-          x={xLine + (offset >= 0 ? 6 : -6)}
-          y={my + 4}
+          x={textX}
+          y={my + dimFont * 0.35}
           fill="#7dd3fc"
-          fontSize={11.5}
+          fontSize={dimFont}
           fontWeight={600}
           textAnchor={offset >= 0 ? 'start' : 'end'}
         >
-          {dim.label ?? formatCleanNumber(dist)}
+          {textStr}
         </text>
       </g>
     );
@@ -180,6 +258,15 @@ export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
               className="accent-sky-500"
             />
             Layer DIM
+          </label>
+          <label className="inline-flex cursor-pointer items-center gap-1.5 text-yellow-300">
+            <input
+              type="checkbox"
+              checked={showMarks}
+              onChange={(e) => toggleMarks(e.target.checked)}
+              className="accent-yellow-400"
+            />
+            Layer MARK{hasAnyMarks ? '' : ' (đang tắt)'}
           </label>
           {!isCircular && (
             <label className="inline-flex cursor-pointer items-center gap-1.5 text-amber-300/90">
@@ -247,27 +334,30 @@ export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
               const botRightSvg = mapPt(bbox.maxX, bbox.minY);
               const midYSvg = (topLeftSvg.y + botRightSvg.y) / 2;
               const midXSvg = (topLeftSvg.x + botRightSvg.x) / 2;
+              const isRowStart = offsetX <= 1;
 
               return (
                 <g key={`${part.id}-${pIdx}`}>
-                  {/* Nhãn thanh / mảnh — tách biệt hoàn toàn khỏi biên cắt & đường Dim */}
+                  {/* Nhãn thanh / mảnh — tách hẳn sang lề trái riêng, không cắt chữ và không đè đường Dim */}
                   {!isCircular ? (
-                    <text
-                      x={topLeftSvg.x - 14}
-                      y={midYSvg + 4}
-                      fill="#94a3b8"
-                      fontSize={12}
-                      fontWeight={600}
-                      textAnchor="end"
-                    >
-                      {part.label} ({formatCleanNumber(part.width)}×{formatCleanNumber(part.height)})
-                    </text>
+                    isRowStart && (
+                      <text
+                        x={topLeftSvg.x - 16}
+                        y={midYSvg + labelFont * 0.34}
+                        fill="#94a3b8"
+                        fontSize={labelFont}
+                        fontWeight={600}
+                        textAnchor="end"
+                      >
+                        {part.label} ({formatCleanNumber(part.width)}×{formatCleanNumber(part.height)})
+                      </text>
+                    )
                   ) : (
                     <text
                       x={midXSvg}
-                      y={botRightSvg.y + 19}
+                      y={botRightSvg.y + labelFont + 8}
                       fill="#94a3b8"
-                      fontSize={12}
+                      fontSize={labelFont}
                       fontWeight={600}
                       textAnchor="middle"
                     >
@@ -296,7 +386,7 @@ export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
                       );
                     })}
 
-                  {/* Biên cắt CUT */}
+                  {/* Biên cắt CUT (đã bao gồm mũi V dấu chấn 1×2 mm) */}
                   {movedContours.map((poly, ci) => (
                     <path
                       key={`c-${ci}`}
@@ -328,10 +418,25 @@ export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
                     );
                   })}
 
-                  {/* Layer DIM */}
+                  {/* Layer MARK (chữ số 1 nét font txt.shx — LWPOLYLINE hở màu vàng) */}
+                  {showMarks &&
+                    part.marks?.map((stroke, mi) => (
+                      <path
+                        key={`m-${mi}`}
+                        d={polylineToSvgPath(translatePolyline(stroke, offsetX, offsetY), mapPt)}
+                        fill="none"
+                        stroke="#facc15"
+                        strokeWidth={1.45}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        vectorEffect="non-scaling-stroke"
+                      />
+                    ))}
+
+                  {/* Layer DIM (phân tầng tách bạch) */}
                   {includeDim &&
                     part.dimensions.map((dim, di) =>
-                      renderDim(dim, offsetX, offsetY, `d-${pIdx}-${di}`),
+                      renderDim(dim, offsetX, offsetY, part.width, `d-${pIdx}-${di}`),
                     )}
                 </g>
               );
@@ -353,6 +458,12 @@ export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
           <span>
             Chi tiết: <strong className="text-white">{layout.placedParts.length}</strong>
           </span>
+          {hasAnyMarks && (
+            <>
+              <span className="text-slate-500">|</span>
+              <span className="text-yellow-300">MARK: txt.shx 1 nét</span>
+            </>
+          )}
         </div>
       </div>
     </div>

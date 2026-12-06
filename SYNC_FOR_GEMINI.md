@@ -4,24 +4,26 @@
 - **Repository:** `https://github.com/EUSTEEL/EUS-BichV`
 - **Preview URL:** `https://eusteel.github.io/EUS-BichV/preview/`
 - **Đơn vị sử dụng:** Xưởng cơ khí & ống gió EUSTEEL Hải Phòng.
-- **Trạng thái hiện tại:** Đợt 1 bản hoàn thiện v1.1 trên `/preview/` (nhánh `gh-pages`), chưa push `main` chờ duyệt cuối.
+- **Trạng thái hiện tại:** Đợt 1 bản nâng cấp **v1.2** triển khai thử nghiệm trên `/preview/` (nhánh `gh-pages`), chưa push `main` chờ người phụ trách duyệt.
 
 ## Bản đồ Kiến trúc 3 lớp (Import một chiều: `flanges` & `batch` chỉ import từ `core`)
 1. **`src/core/`**:
-   - `types.ts` — Hợp đồng dữ liệu, `RectGeometryMode`, công tắc `holes.enabled` / `independentCornerHoles`, `ContextMenuItem`.
-   - `thicknessGeometry.ts` — 3 nhóm hình học (`inward`, `outward-wrap`, `outward-insert`), `V80×30` (`A=30, B=80`), kiểm tra EI-120, mép ống 3D (`+8/+0 mm`).
+   - `types.ts` — Hợp đồng dữ liệu đầy đủ gồm `BendNotchConfig`, `MarkConfig`, `ModuleSplitConfig`, `ComputeContext`, `ContextMenuGroup`, `NestingSheetConfig`, `NestedSheet`, `NestingResult`.
+   - `thicknessGeometry.ts` — 3 nhóm hình học (`inward`, `outward-wrap`, `outward-insert`) với quy chuẩn v1.2 dồn trừ `2*t` sang thanh phủ bì khấu `B+t` (giữ nguyên thanh lọt lòng vuông trơn), hàm `resolveModuleSegmentLengths`, kiểm tra EI-120, mép ống 3D (`+8/+0 mm`).
+   - `geometry2d.ts` — `applyVBendNotches` (dấu chấn V `1×2 mm` nối liền biên kín `CUT`, bỏ qua góc khấu vuông), `deduplicateCoEdgeContours` (khử trùng cạnh chung Co-Edge cho laser), `rotatePolylineCCW90`, lỗ `LWPOLYLINE` (`bulge = 1`).
+   - `txtFontVector.ts` — Bộ font 1 nét chuẩn AutoCAD `txt.shx` (`0–9`, `-`, `.`, `/`, `A–Z`) xuất `LWPOLYLINE` hở vào layer `MARK` (0 DXF `TEXT`) + `computeSafeMarkXOnWingA` né lỗ tán `< 5 mm`.
    - `holeDistribution.ts` — Chia lỗ Tiêu chuẩn / Custom, xử lý `.5` CNC vs làm tròn PDF, mặc định `Oval 10×14`, lỗ đinh tán.
-   - `rectFlangeBase.ts` — Dựng 4 thanh phôi 2D CNC (vát `A/2` V thường, khấu vuông `B` & thụt `t` cho `EI / V80×30 / Bích U`, gờ `G` chạy suốt thanh phủ bì Bích U) & bản vẽ đột 2D.
-   - `dxfExporter.ts` — Xuất DXF `AC1021` (`$INSUNITS = 4`, đúng 2 layer `CUT` & `DIM`).
-   - `pdfExporter.ts` — Xuất PDF A4 ngang (`Roboto` Unicode offline, `1 mục / trang` & `2 mục / trang`, phóng to `LSX`, ẩn dòng trống, dọn sạch chữ thừa).
-   - `fileNaming.ts` — Chuẩn hóa `V<LSX>-<Muc>-<DDMM>` & `V<LSX>-<DDMM>`, xử lý sạch khi trống `LSX` hoặc `Mục số`.
-   - `components/` — `NumericDraftInput`, `NumberInput`, `ThicknessPicker`, `HoleSpecEditor`, `RectFlangeParamFields`, `RectFlange3DMesh`, `Viewport3DFrame` (menu chuột phải & đúp chuột trái trên 3D), `Cnc2DViewport` (tách nhãn không chồng Dim), `Punch2DViewport` (xem trước trực tiếp 1 mục/trang & 2 mục/trang).
+   - `rectFlangeBase.ts` — Dựng phôi Bích V/U (dồn `2*t`, dấu chấn V, chia module chiều L tự bỏ lỗ `< 5 mm`, khắc `MARK`, Dim phân tầng góc khấu/vát chống đè chữ) & bản vẽ đột 2D kèm đường chia module.
+   - `nestingEngine.ts` — Bộ Trải tấm (Nesting) gom theo `(Vật liệu, Độ dày t)`, nhân bản theo SL, phát hiện vượt khổ tôn + gợi ý số đoạn chia `k`, Co-Edge `0 mm`, Xoay thông minh `0°/90°`, và lồng cung song song `computeArcStackPitchY` (`Arc Nesting`) cho vành tròn.
+   - `dxfExporter.ts` — Xuất DXF `AC1021` (`$INSUNITS = 4`, layer `CUT` / `DIM` / `MARK`) + xuất Nesting Kiểu B `exportNestingSheetToDxf` (layer `SHEET` / `CUT` Co-Edge / `MARK`) & đóng gói `exportNestingToZip` (`jszip`).
+   - `pdfExporter.ts` — Xuất PDF A4 ngang (`Roboto` Unicode offline, `1 mục/trang` & `2 mục/trang`, đường chia module cam) + `exportNestingPdfBlob` (sơ đồ trải tấm & bảng thống kê).
+   - `fileNaming.ts` — Chuẩn hóa tên file lẻ, gộp LSX, `V<LSX>_<t>mm_Tam<n>_<DDMM>.dxf` và `V<LSX>-Nesting-<DDMM>.zip/.pdf`.
+   - `components/` — `NumericDraftInput`, `NumberInput`, `ThicknessPicker`, `HoleSpecEditor`, `RectFlangeParamFields` (mục chia module chiều L, dấu chấn V, MARK), `RectFlange3DMesh` (đồng bộ dồn `2*t` & tách mảnh module), `Viewport3DFrame` (menu chuột phải / đúp chuột 4 nhóm + Reset camera), `Cnc2DViewport` (layer `MARK`, biên trái động chống cắt nhãn, Dim chống đè), `Punch2DViewport` (hiển thị đường chia module), `NestingViewport` (tab chính thứ 4 Trải tấm).
 2. **`src/flanges/`**:
-   - `registry.ts`, `bich-v-vuong/`, `bich-u-vuong/`, `vanh-v-tron/` (mộng Lego hình thang loe `0.80w → 1.20w`, khe `0.2 mm`, đổi toàn bộ `BCD` → `ĐK vòng lỗ`).
+   - `registry.ts`, `bich-v-vuong/`, `bich-u-vuong/`, `vanh-v-tron/` (mộng Lego hình thang loe `0.80w → 1.20w`, khe `0.2 mm`, hỗ trợ `MARK` & `Arc Nesting`).
 3. **`src/batch/`**:
    - `BatchDock.tsx`, `ExcelPasteModal.tsx`, `excelPasteParser.ts`.
 
-## Lộ trình Đợt tiếp theo (Đợt 2)
+## Lộ trình Đợt 2
 - **`bich-v-tyren-ong`:** Bích V gia cường tyren ngoài cho ống gió thẳng.
 - **`bich-v-tyren-cut`:** Bích V gia cường tyren ngoài cho cút chuyển hướng.
-- **Trải phôi xếp tấm theo khổ tôn chọn sẵn để xuất PDF:** Cho phép chọn khổ tôn xưởng (`1200×2400`, `1250×2500`, `1500×3000`, `1500×6000` hoặc nhập tự do), tự động xếp gọn các thanh/mảnh cả LSX lên từng tấm tôn, thống kê số tấm & tỷ lệ sử dụng tôn, xuất bản vẽ PDF xếp tấm trực tiếp cho tổ cắt.

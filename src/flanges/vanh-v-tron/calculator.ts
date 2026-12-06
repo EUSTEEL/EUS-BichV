@@ -9,8 +9,15 @@ import {
   formatCleanNumber,
   formatHoleSpecShort,
 } from '../../core/holeDistribution';
+import { DEFAULT_MARK_CONFIG } from '../../core/thicknessGeometry';
+import {
+  buildTxtMarkPolylines,
+  getAutoMarkHeight,
+  measureTxtMarkWidth,
+} from '../../core/txtFontVector';
 import type {
   CircularPunchDrawing,
+  ComputeContext,
   ComputedFlangeResult,
   Dimension2D,
   FlatPart2D,
@@ -42,6 +49,7 @@ export function createDefaultVanhVTronParams(): VanhVTronParams {
     legoTabWidth: null, // Mặc định W_rim / 3
     legoTabDepth: null, // Mặc định W_rim / 3
     legoClearance: 0.2,
+    mark: { ...DEFAULT_MARK_CONFIG },
   };
 }
 
@@ -306,7 +314,65 @@ function getCircularHoleRotation(spec: HoleSpec, holeAngleRad: number): number {
   return orient === 'radial' ? holeAngleRad : holeAngleRad + Math.PI / 2;
 }
 
-export function computeVanhVTron(params: VanhVTronParams): ComputedFlangeResult {
+/** Tìm góc đặt chữ MARK trên vành tròn sao cho cách xa mọi lỗ bulong nhất (ưu tiên gần đỉnh cung π/2) */
+function buildCircularRimMarks(params: {
+  text: string;
+  height: number;
+  rIn: number;
+  rOut: number;
+  startRad: number;
+  endRad: number;
+  holeAngles: number[];
+}): Polyline2D[] {
+  const { text, height, rIn, rOut, startRad, endRad, holeAngles } = params;
+  const rMid = (rIn + rOut) / 2;
+  const markW = measureTxtMarkWidth(text, height);
+  if (markW <= 0 || rOut - rIn < height + 4) return [];
+
+  const halfAngSpan = (markW / 2 + 4) / Math.max(20, rMid);
+  const fullCircle = endRad - startRad >= TWO_PI - 1e-4;
+  const candStart = fullCircle ? 0 : startRad + Math.max(halfAngSpan, 0.14);
+  const candEnd = fullCircle ? TWO_PI : endRad - Math.max(halfAngSpan, 0.14);
+  if (!fullCircle && candEnd <= candStart) return [];
+
+  const samples = 48;
+  let bestAng = (startRad + endRad) / 2;
+  let bestScore = -Infinity;
+
+  for (let i = 0; i <= samples; i++) {
+    const ang = candStart + ((candEnd - candStart) * i) / samples;
+    let minHoleDist = Infinity;
+    for (const ha of holeAngles) {
+      let diff = Math.abs(normalizeAngle(ang - ha));
+      if (diff > Math.PI) diff = TWO_PI - diff;
+      const arcDist = diff * rMid;
+      if (arcDist < minHoleDist) minHoleDist = arcDist;
+    }
+    // Ưu tiên góc gần đỉnh cung (π/2) khi độ thoáng lỗ tương đương
+    const centerBias = -Math.abs(ang - (startRad + endRad) / 2) * 3;
+    const score = Math.min(minHoleDist, 80) + centerBias;
+    if (score > bestScore) {
+      bestScore = score;
+      bestAng = ang;
+    }
+  }
+
+  // Căn giữa văn bản tại bán kính rMid theo phương tiếp tuyến cung
+  const rot = bestAng - Math.PI / 2;
+  const cos = Math.cos(rot);
+  const sin = Math.sin(rot);
+  const cx = rMid * Math.cos(bestAng);
+  const cy = rMid * Math.sin(bestAng);
+  const ox = cx - (markW / 2) * cos + (height / 2) * sin;
+  const oy = cy - (markW / 2) * sin - (height / 2) * cos;
+
+  return buildTxtMarkPolylines(text, ox, oy, height, rot);
+}
+
+export function computeVanhVTron(
+  params: VanhVTronParams,
+  ctx?: ComputeContext,
+): ComputedFlangeResult {
   const dIn = Math.max(40, params.dIn);
   const rimWidth = Math.max(12, params.rimWidth);
   const dOut = dIn + 2 * rimWidth;
@@ -317,6 +383,22 @@ export function computeVanhVTron(params: VanhVTronParams): ComputedFlangeResult 
   const rBcd = bcd / 2;
   const t = params.thickness;
   const holesEnabled = params.holesEnabled !== false;
+
+  const markCfg = params.mark ?? DEFAULT_MARK_CONFIG;
+  const markEnabled =
+    markCfg.enabled === true
+      ? true
+      : markCfg.enabled === false
+        ? false
+        : Boolean(ctx?.forceMark);
+  const markHeight =
+    markCfg.height !== null && Number.isFinite(markCfg.height)
+      ? Math.max(5, Math.min(10, markCfg.height))
+      : getAutoMarkHeight(rimWidth);
+  const baseMarkTag =
+    ctx?.itemNo && ctx.itemNo.trim().length > 0
+      ? ctx.itemNo.trim()
+      : String(ctx?.autoIndex ?? 1);
 
   const suggestedHoles = suggestCircularHoleCount(bcd);
   const rawHoleCount =
@@ -423,6 +505,18 @@ export function computeVanhVTron(params: VanhVTronParams): ComputedFlangeResult 
       },
     ];
 
+    const fullMarks = markEnabled
+      ? buildCircularRimMarks({
+          text: baseMarkTag,
+          height: markHeight,
+          rIn,
+          rOut,
+          startRad: 0,
+          endRad: TWO_PI,
+          holeAngles,
+        })
+      : [];
+
     cncParts = [
       {
         id: 'ring-full',
@@ -432,6 +526,10 @@ export function computeVanhVTron(params: VanhVTronParams): ComputedFlangeResult 
         height: dOut,
         contours: [outerCircle, innerCircle],
         holes: cncHoles,
+        marks: fullMarks,
+        markText: markEnabled ? baseMarkTag : undefined,
+        nestingKind: 'circular-full',
+        arcMeta: { rIn, rOut, deltaRad: TWO_PI, rimWidth },
         dimensions: dims,
       },
     ];
@@ -507,10 +605,12 @@ export function computeVanhVTron(params: VanhVTronParams): ComputedFlangeResult 
       });
 
       const segHoles: Polyline2D[] = [];
+      const segHoleCncAngles: number[] = [];
       for (const phi of holeAngles) {
         const rel = normalizeAngle(phi - startRad);
         if (rel > 1e-6 && rel < delta - 1e-6) {
           const cncPhi = startRad + rel + rotShift;
+          segHoleCncAngles.push(cncPhi);
           const hx = cleanCoord(rBcd * Math.cos(cncPhi));
           const hy = cleanCoord(rBcd * Math.sin(cncPhi));
           const rot = getCircularHoleRotation(params.holeSpec, cncPhi);
@@ -544,6 +644,19 @@ export function computeVanhVTron(params: VanhVTronParams): ComputedFlangeResult 
             ]
           : [];
 
+      const segMarkTag = allSegmentsIdentical ? baseMarkTag : `${baseMarkTag}-${m + 1}`;
+      const segMarks = markEnabled
+        ? buildCircularRimMarks({
+            text: segMarkTag,
+            height: markHeight,
+            rIn,
+            rOut,
+            startRad: cncStart,
+            endRad: cncEnd,
+            holeAngles: segHoleCncAngles,
+          })
+        : [];
+
       const holeTag = holesEnabled ? ` · ${segHoles.length} lỗ` : '';
       cncParts.push({
         id: `ring-seg-${m + 1}`,
@@ -553,6 +666,10 @@ export function computeVanhVTron(params: VanhVTronParams): ComputedFlangeResult 
         height: partH,
         contours: [cncPoly],
         holes: segHoles,
+        marks: segMarks,
+        markText: markEnabled ? segMarkTag : undefined,
+        nestingKind: 'circular-arc',
+        arcMeta: { rIn, rOut, deltaRad: delta, rimWidth },
         dimensions: segDims,
       });
     }

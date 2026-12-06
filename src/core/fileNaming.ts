@@ -1,12 +1,16 @@
 /**
- * Chuẩn hóa tên file xuất DXF / PDF theo quy ước xưởng EUSTEEL Hải Phòng:
+ * Chuẩn hóa tên file xuất DXF / PDF / ZIP theo quy ước xưởng EUSTEEL Hải Phòng:
  * - Xuất lẻ 1 mục: V<soLSX>-<soMuc>-<DDMM>.dxf / .pdf (VD: V10016-33-0512.pdf)
  * - Xuất gộp cả LSX: V<soLSX>-<DDMM>.dxf / .pdf (VD: V10016-0512.pdf)
- * - Cho phép để trống LSX hoặc Mục số: tự động loại bỏ phần trống, không dính dấu '-' thừa.
+ * - Xuất trải tấm Kiểu B:
+ *   + File ZIP: V<soLSX>-Nesting-<DDMM>.zip
+ *   + File DXF từng tấm: V<soLSX>_<t>mm_Tam<n>_<DDMM>.dxf
+ *   + File PDF sơ đồ trải tấm: V<soLSX>-Nesting-<DDMM>.pdf
+ * - Cho phép để trống LSX hoặc Mục số: tự động loại bỏ phần trống, không dính dấu '-'/'_' thừa.
  */
 
 function sanitizeOptionalToken(raw: string): string {
-  return raw.trim().replace(/[^a-zA-Z0-9_.-]+/g, '').replace(/^-+|-+$/g, '');
+  return raw.trim().replace(/[^a-zA-Z0-9_.-]+/g, '').replace(/^[-_]+|[-_]+$/g, '');
 }
 
 export function formatDateDDMM(date: Date = new Date()): string {
@@ -49,7 +53,31 @@ export function buildBatchExportFilename(
   return cleanLsx ? `V${cleanLsx}-${ddmm}.${ext}` : `V-${ddmm}.${ext}`;
 }
 
-/** Tải xuống Blob trên trình duyệt */
+/** Tên file DXF riêng cho 1 tấm tôn trong gói Nesting Kiểu B: V<LSX>_<t>mm_Tam<n>_<DDMM>.dxf */
+export function buildNestingSheetDxfFilename(
+  lsx: string,
+  thickness: number,
+  sheetNumber: number,
+  date: Date = new Date(),
+): string {
+  const cleanLsx = sanitizeOptionalToken(lsx);
+  const ddmm = formatDateDDMM(date);
+  const thk = String(Number(thickness.toFixed(2))).replace('.', 'p');
+  const prefix = cleanLsx ? `V${cleanLsx}` : 'V';
+  return `${prefix}_${thk}mm_Tam${sheetNumber}_${ddmm}.dxf`;
+}
+
+/** Tên file ZIP hoặc PDF cho bộ Trải tấm Nesting */
+export function buildNestingArchiveFilename(
+  lsx: string,
+  ext: 'zip' | 'pdf',
+  date: Date = new Date(),
+): string {
+  const cleanLsx = sanitizeOptionalToken(lsx);
+  const ddmm = formatDateDDMM(date);
+  return cleanLsx ? `V${cleanLsx}-Nesting-${ddmm}.${ext}` : `V-Nesting-${ddmm}.${ext}`;
+}
+
 export function triggerFileDownload(content: Blob | string, filename: string, mimeType: string): void {
   const blob = content instanceof Blob ? content : new Blob([content], { type: mimeType });
   const url = URL.createObjectURL(blob);

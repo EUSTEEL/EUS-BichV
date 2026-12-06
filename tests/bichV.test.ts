@@ -89,7 +89,14 @@ describe('Bích V vuông — Mặc định, 3 nhóm hình học, vát A/2, V80×
     expect(res.summary.metrics.L_CAD).toBe(1085);
     expect(res.summary.metrics.W_CAD).toBe(585);
     expect(res.cncParts[2].width).toBe(505);
-    expect(res.cncParts[2].contours[0].vertices).toHaveLength(4);
+    // Thanh lọt lòng vuông trơn 505×80 + 2 dấu chấn V mặc định (mỗi bên 3 đỉnh) = 10 đỉnh
+    expect(res.cncParts[2].contours[0].vertices).toHaveLength(10);
+    // Khi tắt dấu chấn V -> đúng 4 đỉnh chữ nhật trơn
+    const resNoNotch = computeBichV({
+      ...customParams,
+      bendNotch: { enabled: false, width: 1, depth: 2 },
+    });
+    expect(resNoNotch.cncParts[2].contours[0].vertices).toHaveLength(4);
 
     if (res.punchDrawing.kind === 'rect') {
       expect(res.punchDrawing.topSteps[0]).toBeCloseTo(72.5, 6);
@@ -99,7 +106,7 @@ describe('Bích V vuông — Mặc định, 3 nhóm hình học, vát A/2, V80×
     }
   });
 
-  it('Case 3: V80×30 có A=30, B=80 — cánh ôm nhét trong lòng ống, KHÔNG vát 45°', () => {
+  it('Case 3: V80×30 (A=30, B=80) — dồn trừ 2*t sang thanh phủ bì (khấu B+t), giữ nguyên thanh lọt lòng vuông trơn W_in', () => {
     const preset8030 = WING_PRESETS.find((w) => w.id === 'V80x30');
     expect(preset8030?.wingA).toBe(30);
     expect(preset8030?.wingB).toBe(80);
@@ -109,7 +116,7 @@ describe('Bích V vuông — Mặc định, 3 nhóm hình học, vát A/2, V80×
     params.W = 500;
     params.wingA = 30;
     params.wingB = 80;
-    params.thickness = 2;
+    params.thickness = 5;
     params.orientation = 'outward';
 
     const res = computeBichV(params);
@@ -122,30 +129,35 @@ describe('Bích V vuông — Mặc định, 3 nhóm hình học, vát A/2, V80×
     expect(m.W_in).toBe(497); // W - 3
     expect(m.L_CAD).toBe(1157); // 997 + 2*80
     expect(m.W_CAD).toBe(657); // 497 + 2*80
-    expect(m.outerBarWingALength).toBe(997); // khấu vuông bỏ mỗi đầu B=80
-    expect(m.innerBarWingALength).toBe(493); // W_in - 2*t = 497 - 4
+    // Dồn toàn bộ 2*t sang thanh phủ bì: khấu mỗi đầu B + t = 85 -> cánh ôm còn 997 - 10 = 987
+    expect(m.outerInsertNotchLength).toBe(85);
+    expect(m.outerBarWingALength).toBe(987);
+    // Thanh lọt lòng là tấm vuông trơn W_in = 497 (không cắt bậc nhỏ t!)
+    expect(m.innerBarWingALength).toBe(497);
     expect(res.summary.ductLipMm).toBe(0);
 
-    // Kiểm tra thanh phủ bì khấu vuông 8 đỉnh (không vát chéo 45°)
+    // Thanh phủ bì khấu vuông mỗi đầu 85 × 30 (góc bậc khấu đã tự định vị đường chấn nên KHÔNG khoét thêm dấu V ở y=80 -> đúng 8 đỉnh)
     const outerVerts = res.cncParts[0].contours[0].vertices;
     expect(outerVerts).toHaveLength(8);
     expect(outerVerts).toContainEqual({ x: 1157, y: 80 });
-    expect(outerVerts).toContainEqual({ x: 1077, y: 80 }); // 1157 - 80
-    expect(outerVerts).toContainEqual({ x: 1077, y: 110 });
-    expect(outerVerts).toContainEqual({ x: 80, y: 110 });
-    expect(outerVerts).toContainEqual({ x: 80, y: 80 });
+    expect(outerVerts).toContainEqual({ x: 1072, y: 80 }); // 1157 - 85
+    expect(outerVerts).toContainEqual({ x: 1072, y: 110 });
+    expect(outerVerts).toContainEqual({ x: 85, y: 110 });
+    expect(outerVerts).toContainEqual({ x: 85, y: 80 });
 
-    // Kiểm tra thanh lọt lòng cánh ôm thụt vào t=2 mỗi đầu
+    // Thanh lọt lòng vuông trơn 497 × 110 có 2 dấu chấn V 1×2mm tại y=80 ở 2 mép đứng (4 + 6 = 10 đỉnh)
     const innerVerts = res.cncParts[2].contours[0].vertices;
-    expect(innerVerts).toHaveLength(8);
-    expect(innerVerts).toContainEqual({ x: 497, y: 80 });
-    expect(innerVerts).toContainEqual({ x: 495, y: 80 }); // 497 - 2
-    expect(innerVerts).toContainEqual({ x: 495, y: 110 });
-    expect(innerVerts).toContainEqual({ x: 2, y: 110 });
+    expect(innerVerts).toHaveLength(10);
+    expect(innerVerts).toContainEqual({ x: 0, y: 0 });
+    expect(innerVerts).toContainEqual({ x: 497, y: 0 });
+    expect(innerVerts).toContainEqual({ x: 497, y: 110 });
+    expect(innerVerts).toContainEqual({ x: 0, y: 110 });
+    // Mũi V nhọn hướng vào trong phôi tại y = 80 (rộng 1 mm, sâu 2 mm)
+    expect(innerVerts).toContainEqual({ x: 495, y: 80 });
     expect(innerVerts).toContainEqual({ x: 2, y: 80 });
   });
 
-  it('Case 4: Bích V EI Quay Ngoài (EI-60 & EI-120) — cánh ôm nhét trong lòng ống, EI-120 bắt buộc V40×40 & tim lỗ 8mm', () => {
+  it('Case 4: Bích V EI Quay Ngoài (EI-60 & EI-120) — dồn 2*t sang thanh phủ bì, EI-120 bắt buộc V40×40 & tim lỗ 8mm', () => {
     const ei120 = createDefaultBichVParams();
     ei120.ductType = 'EI-120';
     ei120.orientation = 'outward';
@@ -157,8 +169,9 @@ describe('Bích V vuông — Mặc định, 3 nhóm hình học, vát A/2, V80×
     expect(okRes.summary.metrics.geometryMode).toBe('outward-insert');
     expect(okRes.summary.metrics.L_in).toBe(997);
     expect(okRes.summary.metrics.L_CAD).toBe(1077);
-    expect(okRes.summary.metrics.outerBarWingALength).toBe(997);
-    expect(okRes.summary.metrics.innerBarWingALength).toBe(493); // 497 - 2*2
+    expect(okRes.summary.metrics.outerInsertNotchLength).toBe(42); // 40 + 2
+    expect(okRes.summary.metrics.outerBarWingALength).toBe(993); // 997 - 2*2
+    expect(okRes.summary.metrics.innerBarWingALength).toBe(497); // tấm vuông trơn W_in
     expect(okRes.summary.metrics.holeEdgeOffset).toBe(8);
     expect(okRes.summary.ductLipMm).toBe(0);
     expect(okRes.messages.some((m) => m.code === 'EI120_REQUIRES_V40')).toBe(false);

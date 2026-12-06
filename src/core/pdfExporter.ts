@@ -6,6 +6,8 @@ import type {
   CircularPunchDrawing,
   ComputedFlangeResult,
   FlangeItemMeta,
+  NestedSheet,
+  NestingResult,
   PdfExportOptions,
   PlacedHole2D,
   RectPunchDrawing,
@@ -13,9 +15,6 @@ import type {
 
 const FONT_NAME = 'RobotoVN';
 
-/**
- * Chọn các chỉ số bước lỗ hiển thị ở 2 đầu cạnh (để trống đoạn giữa cho bản vẽ thoáng).
- */
 export function selectVisibleStepIndices(totalSteps: number, maxPerEnd = 3): number[] {
   if (totalSteps <= 0) return [];
   if (totalSteps <= 3) {
@@ -59,6 +58,7 @@ function drawHorizontalDim(
   yDim: number,
   text: string,
   fontSize: number,
+  labelBelow = false,
 ): void {
   const dir1 = yDim < yRef1 ? -1 : 1;
   const dir2 = yDim < yRef2 ? -1 : 1;
@@ -74,7 +74,9 @@ function drawHorizontalDim(
   doc.setFont(FONT_NAME, 'bold');
   doc.setFontSize(fontSize);
   doc.setTextColor(15, 23, 42);
-  doc.text(text, (x1 + x2) / 2, yDim - 1.1, { align: 'center' });
+  doc.text(text, (x1 + x2) / 2, labelBelow ? yDim + fontSize * 0.36 + 0.8 : yDim - 1.1, {
+    align: 'center',
+  });
 }
 
 function drawVerticalDim(
@@ -174,10 +176,11 @@ function drawRectFlangeInSlot(
   options: PdfExportOptions,
   compact: boolean,
 ): void {
+  const hasModules = Boolean(drawing.moduleCutXs && drawing.moduleCutXs.length > 0);
   const padTop = compact ? 15 : 22;
   const padLeft = compact ? 16 : 22;
   const padRight = compact ? 14 : 18;
-  const padBottom = compact ? 7 : 10;
+  const padBottom = hasModules ? (compact ? 11 : 16) : compact ? 7 : 10;
 
   const availW = Math.max(20, boxW - padLeft - padRight);
   const availH = Math.max(20, boxH - padTop - padBottom);
@@ -206,7 +209,39 @@ function drawRectFlangeInSlot(
   doc.setLineWidth(0.28);
   doc.rect(ox + insetB, oy + insetB, drawing.innerW * scale, drawing.innerH * scale, 'S');
 
-  // 3. Đường tim lỗ & hình dạng lỗ thực (chỉ vẽ khi bật lỗ đột)
+  // 3. Đường cắt chia Module chiều L (nét đứt đỏ cam nổi bật + Dim từng đoạn bên dưới)
+  if (hasModules && drawing.moduleCutXs && drawing.moduleLengths) {
+    doc.setDrawColor(217, 119, 6); // amber-600
+    doc.setLineWidth(0.32);
+    doc.setLineDashPattern([2.5, 1.5], 0);
+    for (const cutX of drawing.moduleCutXs) {
+      const px = mapX(cutX);
+      doc.line(px, oy - 1.5, px, oy + drawH + 1.5);
+    }
+    doc.setLineDashPattern([], 0);
+
+    // Dim chiều dài từng đoạn module phía dưới khung bích
+    const modDimY = oy + drawH + (compact ? 5.2 : 7.5);
+    let cursorX = 0;
+    for (const segL of drawing.moduleLengths) {
+      const x1 = mapX(cursorX);
+      const x2 = mapX(cursorX + segL);
+      drawHorizontalDim(
+        doc,
+        x1,
+        x2,
+        oy + drawH,
+        oy + drawH,
+        modDimY,
+        formatCleanNumber(segL, 1),
+        dimFontStep,
+        true,
+      );
+      cursorX += segL;
+    }
+  }
+
+  // 4. Đường tim lỗ & hình dạng lỗ thực
   if (drawing.holesEnabled && drawing.holes.length > 0) {
     const insetHole = drawing.holeEdgeOffset * scale;
     doc.setDrawColor(100, 116, 139);
@@ -226,7 +261,7 @@ function drawRectFlangeInSlot(
     }
   }
 
-  // 4. 4 Dim tổng
+  // 5. 4 Dim tổng
   const stepDimY = oy - (compact ? 5.5 : 8);
   const topTotalDimY =
     drawing.holesEnabled && drawing.topSteps.length > 0
@@ -281,7 +316,7 @@ function drawRectFlangeInSlot(
     'right',
   );
 
-  // 5. Dim tim lỗ góc & bước lỗ (chỉ vẽ khi bật lỗ đột)
+  // 6. Dim tim lỗ góc & bước lỗ
   if (drawing.holesEnabled) {
     const leftStepX = ox - (compact ? 6 : 8);
     if (drawing.leftHoleYs.length > 0) {
@@ -351,7 +386,7 @@ function drawRectFlangeInSlot(
     }
   }
 
-  if (drawing.rivetSummary) {
+  if (drawing.rivetSummary && !hasModules) {
     doc.setFont(FONT_NAME, 'normal');
     doc.setFontSize(compact ? 6.3 : 7.5);
     doc.setTextColor(71, 85, 105);
@@ -386,14 +421,12 @@ function drawCircularFlangeInSlot(
   const rIn = (drawing.dIn / 2) * scale;
   const rBcd = (drawing.bcd / 2) * scale;
 
-  // Trục tâm chữ thập
   doc.setDrawColor(148, 163, 184);
   doc.setLineWidth(0.15);
   doc.setLineDashPattern([3, 1.5, 0.5, 1.5], 0);
   doc.line(cx - rOut - 4, cy, cx + rOut + 4, cy);
   doc.line(cx, cy - rOut - 4, cx, cy + rOut + 4);
 
-  // Đường kính vòng lỗ (chỉ vẽ khi bật lỗ đột)
   if (drawing.holesEnabled && drawing.holeCount > 0) {
     doc.setDrawColor(2, 132, 199);
     doc.setLineWidth(0.2);
@@ -401,7 +434,6 @@ function drawCircularFlangeInSlot(
   }
   doc.setLineDashPattern([], 0);
 
-  // Biên các mảnh vành + khớp nối Lego hình thang loe
   doc.setDrawColor(15, 23, 42);
   doc.setLineWidth(0.4);
   for (const poly of drawing.assembledContours) {
@@ -419,7 +451,6 @@ function drawCircularFlangeInSlot(
     }
   }
 
-  // Lỗ thực
   if (drawing.holesEnabled) {
     for (const h of drawing.holes) {
       drawPdfHole(doc, h, mapX, mapY, scale);
@@ -428,7 +459,6 @@ function drawCircularFlangeInSlot(
 
   const dimFont = compact ? 7.2 : 8.8;
 
-  // Dim D_out phía trên
   drawHorizontalDim(
     doc,
     cx - rOut,
@@ -440,7 +470,6 @@ function drawCircularFlangeInSlot(
     dimFont,
   );
 
-  // Dim D_in bên trong
   drawHorizontalDim(
     doc,
     cx - rIn,
@@ -452,7 +481,6 @@ function drawCircularFlangeInSlot(
     dimFont,
   );
 
-  // Dim ĐK vòng lỗ phía dưới (khi bật lỗ)
   if (drawing.holesEnabled && drawing.holeCount > 0) {
     drawHorizontalDim(
       doc,
@@ -466,7 +494,6 @@ function drawCircularFlangeInSlot(
     );
   }
 
-  // Ghi chú ngắn gọn góc dưới phải
   doc.setFont(FONT_NAME, 'normal');
   doc.setFontSize(compact ? 6.5 : 7.8);
   doc.setTextColor(51, 65, 85);
@@ -495,19 +522,16 @@ function drawItemSlot(
   options: PdfExportOptions,
   compact: boolean,
 ): void {
-  // Khung ngoài mỗi mục
   doc.setDrawColor(203, 213, 225);
   doc.setLineWidth(0.3);
   doc.setLineDashPattern([], 0);
   doc.rect(slotX, slotY, slotW, slotH, 'S');
 
-  // Cột trái: Khối thông tin
   const infoW = compact ? 76 : 86;
   doc.setDrawColor(226, 232, 240);
   doc.setLineWidth(0.2);
   doc.line(slotX + infoW, slotY, slotX + infoW, slotY + slotH);
 
-  // Thanh tiêu đề nhỏ EUSTEEL
   const headerH = compact ? 7 : 9.5;
   doc.setFillColor(241, 245, 249);
   doc.rect(slotX + 0.2, slotY + 0.2, infoW - 0.4, headerH, 'F');
@@ -527,15 +551,14 @@ function drawItemSlot(
     let stepY: number;
 
     if (tier === 'hero') {
-      // LSX phóng to và in đậm nổi bật nhất
       fontSize = compact ? 11.5 : 15.5;
       stepY = compact ? 8.2 : 12.2;
     } else if (tier === 'primary') {
       fontSize = compact ? 8.5 : 11.2;
-      stepY = compact ? 6.7 : 9.8;
+      stepY = compact ? 6.5 : 9.5;
     } else {
-      fontSize = compact ? 7.3 : 9.2;
-      stepY = compact ? 6.0 : 8.5;
+      fontSize = compact ? 7.2 : 9.0;
+      stepY = compact ? 5.8 : 8.2;
     }
 
     doc.setFont(FONT_NAME, 'bold');
@@ -557,7 +580,6 @@ function drawItemSlot(
     textY += stepY;
   }
 
-  // Cột phải: Bản vẽ kỹ thuật vector thuần
   const drawX = slotX + infoW + 2;
   const drawY = slotY + 2;
   const drawW = slotW - infoW - 4;
@@ -575,9 +597,6 @@ export interface PdfExportItemEntry {
   result: ComputedFlangeResult;
 }
 
-/**
- * Tạo tài liệu PDF A4 khổ ngang (297 × 210 mm), vector thuần, hỗ trợ đầy đủ dấu tiếng Việt offline.
- */
 export function buildFlangePdfDocument(
   lsx: string,
   entries: PdfExportItemEntry[],
@@ -601,7 +620,7 @@ export function buildFlangePdfDocument(
   if (entries.length === 0) {
     doc.setFont(FONT_NAME, 'bold');
     doc.setFontSize(14);
-    doc.text('Không có mục nào trong LSX để xuất PDF.', 20, 30);
+    doc.text('Không có mục nào để xuất PDF.', 20, 30);
     return doc;
   }
 
@@ -641,7 +660,6 @@ export function buildFlangePdfDocument(
         true,
       );
 
-      // Đường cắt nét đứt mảnh chia đôi 2 mục trên trang A4
       const midY = marginY + slotH + 2;
       doc.setDrawColor(148, 163, 184);
       doc.setLineWidth(0.22);
@@ -681,8 +699,7 @@ export function exportPdfToBlob(
   entries: PdfExportItemEntry[],
   options: PdfExportOptions,
 ): Blob {
-  const doc = buildFlangePdfDocument(lsx, entries, options);
-  return doc.output('blob');
+  return buildFlangePdfDocument(lsx, entries, options).output('blob');
 }
 
 export function exportPdfToArrayBuffer(
@@ -690,6 +707,220 @@ export function exportPdfToArrayBuffer(
   entries: PdfExportItemEntry[],
   options: PdfExportOptions,
 ): ArrayBuffer {
-  const doc = buildFlangePdfDocument(lsx, entries, options);
-  return doc.output('arraybuffer');
+  return buildFlangePdfDocument(lsx, entries, options).output('arraybuffer');
+}
+
+// ============================================================================
+// XUẤT PDF SƠ ĐỒ TRẢI TẤM (NESTING) KHỔ A4 NGANG IN KÈM LSX CHO TỔ CẮT
+// ============================================================================
+
+function drawNestingSheetPage(
+  doc: jsPDF,
+  lsx: string,
+  sheet: NestedSheet,
+  nesting: NestingResult,
+  pageIdx: number,
+  totalPages: number,
+): void {
+  const pageW = 297;
+  const pageH = 210;
+  const mx = 10;
+  const my = 10;
+
+  // Khung tiêu đề đầu trang
+  doc.setFillColor(241, 245, 249);
+  doc.setDrawColor(203, 213, 225);
+  doc.setLineWidth(0.3);
+  doc.rect(mx, my, pageW - 2 * mx, 18, 'FD');
+
+  doc.setFont(FONT_NAME, 'bold');
+  doc.setFontSize(12);
+  doc.setTextColor(3, 105, 161);
+  const titleLsx = lsx.trim() ? `LSX ${lsx.trim()} — ` : '';
+  doc.text(
+    `EUSTEEL HẢI PHÒNG · ${titleLsx}SƠ ĐỒ TRẢI TẤM #${sheet.sheetIndex}/${nesting.sheets.length}`,
+    mx + 4,
+    my + 7,
+  );
+
+  doc.setFont(FONT_NAME, 'normal');
+  doc.setFontSize(9);
+  doc.setTextColor(30, 41, 59);
+  const modeStr = `${nesting.config.coEdge ? 'Cắt liền đường (Co-Edge 0mm)' : `Khe ${nesting.config.gap}mm`} · Lề ${nesting.config.margin}mm · ${nesting.config.smartRotate ? 'Xoay 0°/90°' : 'Xếp thẳng 0°'}`;
+  doc.text(
+    `Vật liệu: ${sheet.material} dày ${formatCleanNumber(sheet.thickness)} mm  |  Khổ tôn: ${formatCleanNumber(sheet.sheetWidth)} × ${formatCleanNumber(sheet.sheetLength)} mm  |  ${modeStr}`,
+    mx + 4,
+    my + 14,
+  );
+
+  doc.setFont(FONT_NAME, 'bold');
+  doc.setFontSize(11);
+  doc.setTextColor(15, 118, 110);
+  doc.text(
+    `Tận dụng: ${sheet.utilizationPct}% (${sheet.placements.length} phôi)`,
+    pageW - mx - 4,
+    my + 10.5,
+    { align: 'right' },
+  );
+
+  // Vùng vẽ sơ đồ tấm tôn vector 1:1 tỷ lệ chuẩn
+  const drawBoxX = mx;
+  const drawBoxY = my + 24;
+  const drawBoxW = pageW - 2 * mx;
+  const drawBoxH = 136;
+
+  const pad = 10;
+  const scale = Math.min(
+    (drawBoxW - 2 * pad) / Math.max(1, sheet.sheetLength),
+    (drawBoxH - 2 * pad) / Math.max(1, sheet.sheetWidth),
+  );
+  const sw = sheet.sheetLength * scale;
+  const sh = sheet.sheetWidth * scale;
+  const ox = drawBoxX + (drawBoxW - sw) / 2;
+  const oy = drawBoxY + (drawBoxH - sh) / 2;
+
+  const mapX = (x: number) => ox + x * scale;
+  const mapY = (y: number) => oy + sh - y * scale; // Y hướng lên
+
+  // Khung tấm tôn (SHEET)
+  doc.setFillColor(248, 250, 252);
+  doc.setDrawColor(22, 163, 74); // emerald-600
+  doc.setLineWidth(0.45);
+  doc.rect(ox, oy, sw, sh, 'FD');
+
+  // Dim khổ tấm tôn
+  drawHorizontalDim(
+    doc,
+    ox,
+    ox + sw,
+    oy,
+    oy,
+    oy - 4.5,
+    `${formatCleanNumber(sheet.sheetLength)} mm`,
+    8,
+  );
+  drawVerticalDim(
+    doc,
+    oy,
+    oy + sh,
+    ox,
+    ox,
+    ox - 4.5,
+    `${formatCleanNumber(sheet.sheetWidth)}`,
+    8,
+    'left',
+  );
+
+  // Vẽ từng phôi + lỗ + mã MARK trên tấm
+  for (const pl of sheet.placements) {
+    doc.setDrawColor(15, 23, 42);
+    doc.setLineWidth(0.28);
+    for (const poly of pl.contours) {
+      const pts = samplePolylinePoints(poly, 12);
+      if (pts.length >= 3) {
+        const start = pts[0];
+        const deltas: Array<[number, number]> = [];
+        for (let i = 1; i < pts.length; i++) {
+          deltas.push([
+            mapX(pts[i].x) - mapX(pts[i - 1].x),
+            mapY(pts[i].y) - mapY(pts[i - 1].y),
+          ]);
+        }
+        doc.setFillColor(224, 242, 254);
+        doc.lines(deltas, mapX(start.x), mapY(start.y), [1, 1], 'FD', true);
+      }
+    }
+
+    // Lỗ
+    doc.setDrawColor(71, 85, 105);
+    doc.setLineWidth(0.15);
+    for (const h of pl.holes) {
+      const pts = samplePolylinePoints(h, 8);
+      if (pts.length >= 3) {
+        const start = pts[0];
+        const deltas: Array<[number, number]> = [];
+        for (let i = 1; i < pts.length; i++) {
+          deltas.push([
+            mapX(pts[i].x) - mapX(pts[i - 1].x),
+            mapY(pts[i].y) - mapY(pts[i - 1].y),
+          ]);
+        }
+        doc.lines(deltas, mapX(start.x), mapY(start.y), [1, 1], 'S', true);
+      }
+    }
+
+    // Nhãn mã phôi gọn ở giữa phôi
+    const cx = mapX(pl.x + pl.placedWidth / 2);
+    const cy = mapY(pl.y + pl.placedHeight / 2);
+    const shortTag = pl.markText || (pl.sourceItemNo ? `M${pl.sourceItemNo}` : '');
+    if (shortTag && pl.placedWidth * scale > 7 && pl.placedHeight * scale > 3.5) {
+      doc.setFont(FONT_NAME, 'bold');
+      doc.setFontSize(Math.min(7, Math.max(4.5, pl.placedHeight * scale * 0.45)));
+      doc.setTextColor(180, 83, 9);
+      doc.text(shortTag, cx, cy + 1.2, { align: 'center' });
+    }
+  }
+
+  // Bảng tổng hợp phôi trên tấm này ở chân trang
+  const sumY = drawBoxY + drawBoxH + 4;
+  doc.setDrawColor(203, 213, 225);
+  doc.setLineWidth(0.25);
+  doc.rect(mx, sumY, pageW - 2 * mx, 28, 'S');
+
+  const counts = new Map<string, number>();
+  for (const pl of sheet.placements) {
+    const k = `${pl.sourceItemNo ? `Mục ${pl.sourceItemNo}` : 'Mục'} · ${pl.partLabel} (${formatCleanNumber(pl.placedWidth, 0)}×${formatCleanNumber(pl.placedHeight, 0)})`;
+    counts.set(k, (counts.get(k) ?? 0) + 1);
+  }
+
+  doc.setFont(FONT_NAME, 'bold');
+  doc.setFontSize(8);
+  doc.setTextColor(15, 23, 42);
+  doc.text('Chi tiết phôi trên tấm:', mx + 3, sumY + 5);
+
+  doc.setFont(FONT_NAME, 'normal');
+  doc.setFontSize(7.4);
+  doc.setTextColor(51, 65, 85);
+  const summaryPairs = Array.from(counts.entries());
+  const cols = 3;
+  const colW = (pageW - 2 * mx - 6) / cols;
+  summaryPairs.slice(0, 12).forEach(([label, qty], idx) => {
+    const c = idx % cols;
+    const r = Math.floor(idx / cols);
+    doc.text(`• ${label}: ×${qty}`, mx + 3 + c * colW, sumY + 10.5 + r * 4.6);
+  });
+
+  // Tổng hợp nhóm độ dày toàn LSX ở dòng dưới cùng
+  doc.setFont(FONT_NAME, 'normal');
+  doc.setFontSize(7);
+  doc.setTextColor(100, 116, 139);
+  const grpLine = nesting.groupSummaries
+    .map((g) => `t=${formatCleanNumber(g.thickness)}mm: ${g.sheetCount} tấm (${g.avgUtilizationPct}%)`)
+    .join('  |  ');
+  doc.text(`Tổng hợp LSX: ${grpLine}`, mx, pageH - 3.5);
+  doc.text(`Trang ${pageIdx + 1} / ${totalPages}`, pageW - mx, pageH - 3.5, { align: 'right' });
+}
+
+export function exportNestingPdfBlob(lsx: string, nesting: NestingResult): Blob {
+  const doc = new jsPDF({
+    orientation: 'landscape',
+    unit: 'mm',
+    format: 'a4',
+    compress: true,
+  });
+  registerVietnameseFont(doc);
+
+  if (nesting.sheets.length === 0) {
+    doc.setFont(FONT_NAME, 'bold');
+    doc.setFontSize(13);
+    doc.text('Chưa có tấm tôn nào được xếp (kiểm tra cảnh báo vượt khổ tôn).', 20, 30);
+    return doc.output('blob');
+  }
+
+  nesting.sheets.forEach((sheet, idx) => {
+    if (idx > 0) doc.addPage('a4', 'landscape');
+    drawNestingSheetPage(doc, lsx, sheet, nesting, idx, nesting.sheets.length);
+  });
+
+  return doc.output('blob');
 }
