@@ -2,8 +2,11 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Archive,
+  ChevronDown,
+  ChevronUp,
   Download,
   FileText,
+  Filter,
   Layers,
   Maximize2,
   RotateCw,
@@ -16,14 +19,28 @@ import { polylineToSvgPath } from '../geometry2d';
 import { formatCleanNumber } from '../holeDistribution';
 import { SHEET_SIZE_PRESETS } from '../nestingEngine';
 import type {
+  BatchFlangeItem,
+  ContextTargetKind,
   NestedPartPlacement,
   NestedSheet,
+  NestingPackDirection,
   NestingResult,
   NestingSheetConfig,
   OversizePartAlert,
+  Phase1FlangeId,
   SheetSizePreset,
 } from '../types';
 import { NumericDraftInput } from './NumericDraftInput';
+
+const SHORT_TYPE_LABEL: Record<Phase1FlangeId, string> = {
+  'bich-v-vuong': 'V Chuẩn',
+  'bich-v8': 'V8',
+  'bich-u-vuong': 'Bích U',
+  'vanh-v-tron': 'Vành Tròn',
+  'bich-v-tuy-chon': 'V Tự Chọn',
+  'tai-treo-v': 'Tai V',
+  'tai-treo-u': 'Tai U',
+};
 
 interface NestingViewportProps {
   lsx: string;
@@ -31,6 +48,14 @@ interface NestingViewportProps {
   sheetPresets?: SheetSizePreset[];
   onChangeConfig: (next: NestingSheetConfig) => void;
   nesting: NestingResult;
+  scope: 'single' | 'batch';
+  onChangeScope: (scope: 'single' | 'batch') => void;
+  batchItems: BatchFlangeItem[];
+  defaultLsx: string;
+  selectedBatchIds: string[];
+  onChangeSelectedBatchIds: (ids: string[]) => void;
+  fitSignal?: number;
+  onContextMenuTarget?: (clientX: number, clientY: number, target: ContextTargetKind) => void;
   onAutoSplitOversize: (alert: OversizePartAlert) => void;
   onDownloadSheetDxf: (sheet: NestedSheet) => void;
   onDownloadAllZip: () => void;
@@ -43,6 +68,14 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
   sheetPresets = SHEET_SIZE_PRESETS,
   onChangeConfig,
   nesting,
+  scope,
+  onChangeScope,
+  batchItems,
+  defaultLsx,
+  selectedBatchIds,
+  onChangeSelectedBatchIds,
+  fitSignal = 0,
+  onContextMenuTarget,
   onAutoSplitOversize,
   onDownloadSheetDxf,
   onDownloadAllZip,
@@ -50,18 +83,62 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
 }) => {
   const [selectedSheetIdx, setSelectedSheetIdx] = useState(0);
   const [showMarks, setShowMarks] = useState(true);
+  const [selectorExpanded, setSelectorExpanded] = useState(true);
+  const [filterLsx, setFilterLsx] = useState<string>('ALL');
+  const [filterThickness, setFilterThickness] = useState<string>('ALL');
   const [hoveredPart, setHoveredPart] = useState<NestedPartPlacement | null>(null);
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
-  const dragging = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(
-    null,
-  );
+  const dragging = useRef<{
+    startX: number;
+    startY: number;
+    origX: number;
+    origY: number;
+    pointerId: number;
+    captured: boolean;
+  } | null>(null);
+
+  useEffect(() => {
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
+  }, [fitSignal]);
 
   useEffect(() => {
     if (selectedSheetIdx >= nesting.sheets.length) {
       setSelectedSheetIdx(0);
     }
   }, [nesting.sheets.length, selectedSheetIdx]);
+
+  const uniqueLsxList = useMemo(() => {
+    const s = new Set<string>();
+    batchItems.forEach((it) => {
+      const code = (it.meta.lsx ?? defaultLsx).trim();
+      if (code) s.add(code);
+    });
+    return Array.from(s);
+  }, [batchItems, defaultLsx]);
+
+  const uniqueThicknessList = useMemo(() => {
+    const s = new Set<number>();
+    batchItems.forEach((it) => s.add(it.params.thickness));
+    return Array.from(s).sort((a, b) => a - b);
+  }, [batchItems]);
+
+  const filteredBatchItems = useMemo(
+    () =>
+      batchItems.filter((it) => {
+        const code = (it.meta.lsx ?? defaultLsx).trim();
+        if (filterLsx !== 'ALL') {
+          if (filterLsx === '__EMPTY__' && code !== '') return false;
+          if (filterLsx !== '__EMPTY__' && code !== filterLsx) return false;
+        }
+        if (filterThickness !== 'ALL') {
+          if (Math.abs(it.params.thickness - Number(filterThickness)) > 1e-6) return false;
+        }
+        return true;
+      }),
+    [batchItems, defaultLsx, filterLsx, filterThickness],
+  );
 
   const activeSheet: NestedSheet | null = nesting.sheets[selectedSheetIdx] ?? nesting.sheets[0] ?? null;
 
@@ -80,16 +157,35 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
   });
 
   const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
-    dragging.current = { startX: e.clientX, startY: e.clientY, origX: pan.x, origY: pan.y };
-    (e.currentTarget as SVGSVGElement).setPointerCapture(e.pointerId);
+    if (e.button !== 0 && e.button !== 1) return;
+    dragging.current = {
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: pan.x,
+      origY: pan.y,
+      pointerId: e.pointerId,
+      captured: false,
+    };
   };
 
   const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
     if (!dragging.current) return;
-    setPan({
-      x: dragging.current.origX + (e.clientX - dragging.current.startX),
-      y: dragging.current.origY + (e.clientY - dragging.current.startY),
-    });
+    const dx = e.clientX - dragging.current.startX;
+    const dy = e.clientY - dragging.current.startY;
+    if (!dragging.current.captured && Math.hypot(dx, dy) >= 4) {
+      dragging.current.captured = true;
+      try {
+        (e.currentTarget as SVGSVGElement).setPointerCapture(dragging.current.pointerId);
+      } catch {
+        // Bỏ qua nếu trình duyệt không hỗ trợ capture
+      }
+    }
+    if (dragging.current.captured) {
+      setPan({
+        x: dragging.current.origX + dx,
+        y: dragging.current.origY + dy,
+      });
+    }
   };
 
   const handlePointerUp = () => {
@@ -115,6 +211,32 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
       {/* Thanh cấu hình khổ tôn + công cụ xuất Kiểu B */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900/95 px-3 py-2 text-xs">
         <div className="flex flex-wrap items-center gap-2">
+          {/* Phạm vi Trải tấm: 1 mục hiện tại | Hàng loạt (Bảng LSX) */}
+          <div className="inline-flex items-center rounded-lg border border-slate-700 bg-slate-950 p-0.5">
+            <button
+              type="button"
+              onClick={() => onChangeScope('single')}
+              className={`rounded-md px-2.5 py-1 text-[11px] font-extrabold transition-colors ${
+                scope === 'single'
+                  ? 'bg-emerald-600 text-white shadow-xs'
+                  : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+              }`}
+            >
+              1 mục hiện tại
+            </button>
+            <button
+              type="button"
+              onClick={() => onChangeScope('batch')}
+              className={`rounded-md px-2.5 py-1 text-[11px] font-extrabold transition-colors ${
+                scope === 'batch'
+                  ? 'bg-emerald-600 text-white shadow-xs'
+                  : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+              }`}
+            >
+              Hàng loạt (Bảng LSX · {batchItems.length})
+            </button>
+          </div>
+
           {/* Preset khổ tôn */}
           <div className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800/80 p-0.5">
             {sheetPresets.map((preset) => {
@@ -194,6 +316,33 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
             />
           </div>
 
+          {/* Hướng xếp: Trái -> Phải | Dưới -> Lên */}
+          <div className="inline-flex items-center rounded-md border border-slate-700 bg-slate-800/80 p-0.5">
+            {(
+              [
+                { id: 'left-to-right', lbl: 'Trái → Phải', title: 'Xếp hàng ngang từ trái sang phải' },
+                { id: 'bottom-to-top', lbl: 'Dưới → Lên', title: 'Xếp cột đứng từ dưới lên trên (chừa phần dư bên phải)' },
+              ] as { id: NestingPackDirection; lbl: string; title: string }[]
+            ).map((dir) => {
+              const active = (config.packDirection ?? 'left-to-right') === dir.id;
+              return (
+                <button
+                  key={dir.id}
+                  type="button"
+                  title={dir.title}
+                  onClick={() => onChangeConfig({ ...config, packDirection: dir.id })}
+                  className={`rounded px-2 py-1 text-[11px] font-bold transition-colors ${
+                    active
+                      ? 'bg-indigo-600 text-white'
+                      : 'text-slate-300 hover:bg-slate-700 hover:text-white'
+                  }`}
+                >
+                  {dir.lbl}
+                </button>
+              );
+            })}
+          </div>
+
           {/* Co-Edge 0 mm */}
           <button
             type="button"
@@ -246,17 +395,17 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
           </button>
         </div>
 
-        {/* Nút xuất Kiểu B (.ZIP từng tấm / 1 tấm / PDF Trải tấm) */}
+        {/* Nút xuất Kiểu B (Mở xem trước DXF từng tấm / .ZIP / PDF Trải tấm) */}
         <div className="flex flex-wrap items-center gap-1.5">
           {activeSheet && (
             <button
               type="button"
               onClick={() => onDownloadSheetDxf(activeSheet)}
               className="inline-flex items-center gap-1 rounded-md border border-slate-600 bg-slate-800 px-2.5 py-1 text-[11px] font-bold text-slate-100 hover:bg-slate-700"
-              title="Tải file DXF riêng cho tấm đang xem"
+              title="Xem trước DXF chuẩn Bodor & tải cho tấm đang xem"
             >
               <Download className="h-3 w-3 text-sky-400" />
-              DXF Tấm #{activeSheet.sheetIndex}
+              Xem & Tải DXF Tấm #{activeSheet.sheetIndex}
             </button>
           )}
           <button
@@ -264,23 +413,162 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
             disabled={totalUsedSheets === 0}
             onClick={onDownloadAllZip}
             className="inline-flex items-center gap-1 rounded-md bg-sky-600 px-2.5 py-1 text-[11px] font-bold text-white shadow-xs hover:bg-sky-500 disabled:opacity-40"
-            title="Tải file .ZIP chứa từng file DXF riêng cho mỗi tấm tôn (Kiểu B chuẩn máy Bodor)"
+            title="Xem trước tất cả tấm & tải file .ZIP chứa DXF từng tấm tôn"
           >
             <Archive className="h-3.5 w-3.5" />
-            Tải .ZIP ({totalUsedSheets} tấm)
+            Xem & Tải .ZIP ({totalUsedSheets} tấm)
           </button>
           <button
             type="button"
             disabled={totalUsedSheets === 0}
             onClick={onExportNestingPdf}
             className="inline-flex items-center gap-1 rounded-md border border-slate-600 bg-slate-800 px-2.5 py-1 text-[11px] font-bold text-slate-100 hover:bg-slate-700 disabled:opacity-40"
-            title="Xuất PDF A4 ngang phóng to tấm tôn kèm số mục to rõ (độc lập với cờ MARK DXF)"
+            title="Xem trước bản vẽ Trải tấm PDF A4 Đen-Trắng & tải file"
           >
             <FileText className="h-3 w-3 text-amber-300" />
-            Xuất PDF
+            Xem & Xuất PDF
           </button>
         </div>
       </div>
+
+      {/* Bộ lọc chọn mục khi Trải tấm Hàng loạt (Bảng LSX) */}
+      {scope === 'batch' && (
+        <div className="border-b border-slate-800 bg-slate-900/80 px-3 py-1.5 text-[11px]">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setSelectorExpanded((v) => !v)}
+                className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2 py-0.5 font-bold text-emerald-300 hover:bg-slate-700"
+              >
+                <Filter className="h-3 w-3" />
+                <span>
+                  Chọn mục Trải tấm ({selectedBatchIds.length}/{batchItems.length})
+                </span>
+                {selectorExpanded ? (
+                  <ChevronUp className="h-3 w-3" />
+                ) : (
+                  <ChevronDown className="h-3 w-3" />
+                )}
+              </button>
+
+              {batchItems.length > 0 && (
+                <>
+                  <select
+                    value={filterLsx}
+                    onChange={(e) => setFilterLsx(e.target.value)}
+                    aria-label="Lọc theo LSX"
+                    className="rounded border border-slate-700 bg-slate-800 px-2 py-0.5 text-[11px] font-semibold text-slate-200 focus:outline-none"
+                  >
+                    <option value="ALL">Tất cả LSX</option>
+                    {uniqueLsxList.map((code) => (
+                      <option key={code} value={code}>
+                        LSX {code}
+                      </option>
+                    ))}
+                    <option value="__EMPTY__">(Không LSX)</option>
+                  </select>
+
+                  <select
+                    value={filterThickness}
+                    onChange={(e) => setFilterThickness(e.target.value)}
+                    aria-label="Lọc theo độ dày t"
+                    className="rounded border border-slate-700 bg-slate-800 px-2 py-0.5 text-[11px] font-semibold text-slate-200 focus:outline-none"
+                  >
+                    <option value="ALL">Tất cả độ dày t</option>
+                    {uniqueThicknessList.map((thk) => (
+                      <option key={thk} value={String(thk)}>
+                        t = {formatCleanNumber(thk)} mm
+                      </option>
+                    ))}
+                  </select>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = new Set(selectedBatchIds);
+                      filteredBatchItems.forEach((it) => next.add(it.id));
+                      onChangeSelectedBatchIds(Array.from(next));
+                    }}
+                    className="rounded border border-sky-600/50 bg-sky-950/60 px-2 py-0.5 font-semibold text-sky-300 hover:bg-sky-900"
+                  >
+                    Chọn tất cả đang lọc ({filteredBatchItems.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const removeSet = new Set(filteredBatchItems.map((it) => it.id));
+                      onChangeSelectedBatchIds(selectedBatchIds.filter((id) => !removeSet.has(id)));
+                    }}
+                    className="rounded border border-slate-700 bg-slate-800 px-2 py-0.5 font-semibold text-slate-300 hover:bg-slate-700"
+                  >
+                    Bỏ chọn đang lọc
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+
+          {selectorExpanded && (
+            <div className="mt-1.5 flex max-h-24 flex-wrap gap-1.5 overflow-y-auto pt-0.5">
+              {batchItems.length === 0 ? (
+                <div className="rounded border border-amber-500/40 bg-amber-950/40 px-2.5 py-1 text-[11px] text-amber-200">
+                  Bảng LSX đang trống — hãy chuyển sang <strong>"1 mục hiện tại"</strong> hoặc bấm{' '}
+                  <strong>"+ Thêm vào Bảng LSX"</strong> trên thanh thông số.
+                </div>
+              ) : filteredBatchItems.length === 0 ? (
+                <div className="text-[11px] text-slate-400">
+                  Không có mục nào khớp bộ lọc LSX / độ dày hiện tại.
+                </div>
+              ) : (
+                filteredBatchItems.map((it) => {
+                  const checked = selectedBatchIds.includes(it.id);
+                  const code = (it.meta.lsx ?? defaultLsx).trim();
+                  const dimText =
+                    'L' in it.params
+                      ? `${formatCleanNumber(it.params.L)}×${formatCleanNumber(it.params.W)}`
+                      : 'dIn' in it.params
+                        ? `Ø${formatCleanNumber(it.params.dIn)}`
+                        : `L1=${formatCleanNumber(it.params.L1)}`;
+                  return (
+                    <label
+                      key={it.id}
+                      className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2 py-0.5 text-[10.5px] font-semibold transition-colors ${
+                        checked
+                          ? 'border-emerald-500/70 bg-emerald-950/60 text-emerald-100'
+                          : 'border-slate-700 bg-slate-800/70 text-slate-400 hover:border-slate-600'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={(e) => {
+                          if (e.target.checked) {
+                            onChangeSelectedBatchIds([...selectedBatchIds, it.id]);
+                          } else {
+                            onChangeSelectedBatchIds(
+                              selectedBatchIds.filter((id) => id !== it.id),
+                            );
+                          }
+                        }}
+                        className="accent-emerald-500"
+                      />
+                      {code && <span className="font-mono text-sky-300">{code}</span>}
+                      {it.meta.itemNo && <span className="text-amber-300">#{it.meta.itemNo}</span>}
+                      <span>{SHORT_TYPE_LABEL[it.flangeType]}</span>
+                      <span className="text-slate-300 tabular-nums">{dimText}</span>
+                      <span className="text-slate-400 tabular-nums">
+                        t{formatCleanNumber(it.params.thickness)}
+                      </span>
+                      <span className="text-emerald-300 tabular-nums">×{it.meta.quantity}</span>
+                    </label>
+                  );
+                })
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Cảnh báo đỏ phôi vượt khổ tôn + nút 1-click Tự chia chiều L */}
       {nesting.oversizeAlerts.length > 0 && (
@@ -415,7 +703,13 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
       </div>
 
       {/* Vùng vẽ tấm tôn tương tác */}
-      <div className="relative flex-1 overflow-hidden">
+      <div
+        className="relative flex-1 overflow-hidden"
+        onContextMenu={(e) => {
+          e.preventDefault();
+          onContextMenuTarget?.(e.clientX, e.clientY, 'nesting');
+        }}
+      >
         {!activeSheet ? (
           <div className="flex h-full flex-col items-center justify-center p-6 text-center text-slate-400">
             <p className="text-sm font-bold text-slate-200">Chưa có phôi nào vừa khổ tôn hiện tại</p>
@@ -432,6 +726,11 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
             onPointerUp={handlePointerUp}
             onPointerCancel={handlePointerUp}
             onWheel={handleWheel}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              onContextMenuTarget?.(e.clientX, e.clientY, 'nesting');
+            }}
           >
             <g
               transform={`translate(${vbW / 2 + pan.x}, ${vbH / 2 + pan.y}) scale(${zoom}) translate(${-vbW / 2}, ${-vbH / 2})`}

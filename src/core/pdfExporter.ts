@@ -63,7 +63,7 @@ function drawHorizontalDim(
 ): void {
   const dir1 = yDim < yRef1 ? -1 : 1;
   const dir2 = yDim < yRef2 ? -1 : 1;
-  doc.setDrawColor(100, 116, 139);
+  doc.setDrawColor(0, 0, 0);
   doc.setLineWidth(0.18);
   doc.setLineDashPattern([], 0);
   doc.line(x1, yRef1 + dir1 * 0.8, x1, yDim + dir1 * 1.4);
@@ -74,7 +74,7 @@ function drawHorizontalDim(
 
   doc.setFont(FONT_NAME, 'bold');
   doc.setFontSize(fontSize);
-  doc.setTextColor(15, 23, 42);
+  doc.setTextColor(0, 0, 0);
   doc.text(text, (x1 + x2) / 2, labelBelow ? yDim + fontSize * 0.36 + 0.8 : yDim - 1.1, {
     align: 'center',
   });
@@ -93,7 +93,7 @@ function drawVerticalDim(
 ): void {
   const dir1 = xDim < xRef1 ? -1 : 1;
   const dir2 = xDim < xRef2 ? -1 : 1;
-  doc.setDrawColor(100, 116, 139);
+  doc.setDrawColor(0, 0, 0);
   doc.setLineWidth(0.18);
   doc.setLineDashPattern([], 0);
   doc.line(xRef1 + dir1 * 0.8, y1, xDim + dir1 * 1.4, y1);
@@ -104,7 +104,7 @@ function drawVerticalDim(
 
   doc.setFont(FONT_NAME, 'bold');
   doc.setFontSize(fontSize);
-  doc.setTextColor(15, 23, 42);
+  doc.setTextColor(0, 0, 0);
   const my = (y1 + y2) / 2 + fontSize * 0.12;
   if (labelSide === 'left') {
     doc.text(text, xDim - 1.6, my, { align: 'right' });
@@ -122,28 +122,25 @@ function drawPdfHole(
 ): void {
   const px = toPaperX(hole.cx);
   const py = toPaperY(hole.cy);
-  const isCorner = hole.role === 'corner';
 
-  doc.setDrawColor(isCorner ? 3 : 15, isCorner ? 105 : 23, isCorner ? 161 : 42);
-  doc.setLineWidth(0.28);
+  doc.setDrawColor(0, 0, 0);
+  doc.setLineWidth(0.22);
   doc.setLineDashPattern([], 0);
 
   if (hole.spec.shape === 'round') {
-    const r = Math.max(0.65, (hole.spec.diameter / 2) * scale);
+    const r = Math.max(0.05, (hole.spec.diameter / 2) * scale);
     doc.circle(px, py, r, 'S');
-    doc.setDrawColor(148, 163, 184);
-    doc.setLineWidth(0.12);
-    const cr = r + 0.6;
+    doc.setDrawColor(0, 0, 0);
+    doc.setLineWidth(0.1);
+    const cr = r + Math.max(0.4, r * 0.35);
     doc.line(px - cr, py, px + cr, py);
     doc.line(px, py - cr, px, py + cr);
   } else {
-    const minW = Math.max(hole.spec.ovalWidth, 1.3 / scale);
-    const minL = Math.max(hole.spec.ovalLength, minW);
     const ovalPoly = createOvalHolePolyline(
       hole.cx,
       hole.cy,
-      minW,
-      minL,
+      hole.spec.ovalWidth,
+      hole.spec.ovalLength,
       hole.rotationRad,
       'hole-body',
     );
@@ -159,9 +156,10 @@ function drawPdfHole(
       }
       doc.lines(deltas, toPaperX(start.x), toPaperY(start.y), [1, 1], 'S', true);
     }
-    const cr = Math.max(0.9, (minW / 2) * scale + 0.5);
-    doc.setDrawColor(148, 163, 184);
-    doc.setLineWidth(0.12);
+    const rPaper = (hole.spec.ovalWidth / 2) * scale;
+    const cr = rPaper + Math.max(0.4, rPaper * 0.35);
+    doc.setDrawColor(0, 0, 0);
+    doc.setLineWidth(0.1);
     doc.line(px - cr, py, px + cr, py);
     doc.line(px, py - cr, px, py + cr);
   }
@@ -178,9 +176,15 @@ function drawRectFlangeInSlot(
   compact: boolean,
 ): void {
   const hasModules = Boolean(drawing.moduleCutXs && drawing.moduleCutXs.length > 0);
+  const hasModulesW = Boolean(
+    drawing.moduleCutYs &&
+      drawing.moduleCutYs.length > 0 &&
+      drawing.moduleLengthsW &&
+      drawing.moduleLengthsW.length > 0,
+  );
   const padTop = compact ? 15 : 22;
   const padLeft = compact ? 16 : 22;
-  const padRight = compact ? 14 : 18;
+  const padRight = hasModulesW ? (compact ? 22 : 28) : compact ? 14 : 18;
   const padBottom = hasModules ? (compact ? 11 : 16) : compact ? 7 : 10;
 
   const availW = Math.max(20, boxW - padLeft - padRight);
@@ -198,22 +202,35 @@ function drawRectFlangeInSlot(
   const dimFontMain = compact ? 7.5 : 9;
   const dimFontStep = compact ? 6.2 : 7.5;
 
-  // 1. Nét phủ bì
-  doc.setDrawColor(15, 23, 42);
-  doc.setLineWidth(0.42);
+  // 1. Nét phủ bì đen 100%
+  doc.setDrawColor(0, 0, 0);
+  doc.setLineWidth(0.45);
   doc.setLineDashPattern([], 0);
   doc.rect(ox, oy, drawW, drawH, 'S');
 
-  // 2. Nét lọt lòng
+  // 2. Nét lọt lòng & 4 đường ghép thanh tại 4 góc theo Cạnh phủ ('L' | 'W')
   const insetB = drawing.wingB * scale;
-  doc.setDrawColor(30, 41, 59);
-  doc.setLineWidth(0.28);
+  doc.setDrawColor(0, 0, 0);
+  doc.setLineWidth(0.3);
   doc.rect(ox + insetB, oy + insetB, drawing.innerW * scale, drawing.innerH * scale, 'S');
 
-  // 3. Đường cắt chia Module chiều L (nét đứt đỏ cam nổi bật + Dim từng đoạn bên dưới)
+  const outerAxis = drawing.outerBarAxis ?? 'L';
+  if (outerAxis === 'L') {
+    doc.line(ox, oy + insetB, ox + insetB, oy + insetB);
+    doc.line(ox + drawW - insetB, oy + insetB, ox + drawW, oy + insetB);
+    doc.line(ox, oy + drawH - insetB, ox + insetB, oy + drawH - insetB);
+    doc.line(ox + drawW - insetB, oy + drawH - insetB, ox + drawW, oy + drawH - insetB);
+  } else {
+    doc.line(ox + insetB, oy, ox + insetB, oy + insetB);
+    doc.line(ox + drawW - insetB, oy, ox + drawW - insetB, oy + insetB);
+    doc.line(ox + insetB, oy + drawH - insetB, ox + insetB, oy + drawH);
+    doc.line(ox + drawW - insetB, oy + drawH - insetB, ox + drawW - insetB, oy + drawH);
+  }
+
+  // 3. Đường cắt chia Module chiều L (nét đứt đen + Dim từng đoạn bên dưới)
   if (hasModules && drawing.moduleCutXs && drawing.moduleLengths) {
-    doc.setDrawColor(217, 119, 6); // amber-600
-    doc.setLineWidth(0.32);
+    doc.setDrawColor(0, 0, 0);
+    doc.setLineWidth(0.28);
     doc.setLineDashPattern([2.5, 1.5], 0);
     for (const cutX of drawing.moduleCutXs) {
       const px = mapX(cutX);
@@ -221,7 +238,6 @@ function drawRectFlangeInSlot(
     }
     doc.setLineDashPattern([], 0);
 
-    // Dim chiều dài từng đoạn module phía dưới khung bích
     const modDimY = oy + drawH + (compact ? 5.2 : 7.5);
     let cursorX = 0;
     for (const segL of drawing.moduleLengths) {
@@ -242,11 +258,42 @@ function drawRectFlangeInSlot(
     }
   }
 
-  // 4. Đường tim lỗ & hình dạng lỗ thực
+  // 3b. Đường cắt chia Module chiều W (V Tự Chọn chia W)
+  if (hasModulesW && drawing.moduleCutYs && drawing.moduleLengthsW) {
+    doc.setDrawColor(0, 0, 0);
+    doc.setLineWidth(0.28);
+    doc.setLineDashPattern([2.5, 1.5], 0);
+    for (const cutY of drawing.moduleCutYs) {
+      const py = mapY(cutY);
+      doc.line(ox - 1.5, py, ox + drawW + 1.5, py);
+    }
+    doc.setLineDashPattern([], 0);
+
+    const modDimX = ox + drawW + (compact ? 6 : 8.5);
+    let cursorY = 0;
+    for (const segW of drawing.moduleLengthsW) {
+      const y1 = mapY(cursorY);
+      const y2 = mapY(cursorY + segW);
+      drawVerticalDim(
+        doc,
+        y1,
+        y2,
+        ox + drawW,
+        ox + drawW,
+        modDimX,
+        formatCleanNumber(segW, 1),
+        dimFontStep,
+        'right',
+      );
+      cursorY += segW;
+    }
+  }
+
+  // 4. Đường tim lỗ & hình dạng lỗ thực 1:1 mm
   if (drawing.holesEnabled && drawing.holes.length > 0) {
     const insetHole = drawing.holeEdgeOffset * scale;
-    doc.setDrawColor(100, 116, 139);
-    doc.setLineWidth(0.16);
+    doc.setDrawColor(0, 0, 0);
+    doc.setLineWidth(0.14);
     doc.setLineDashPattern([2.5, 1.2, 0.5, 1.2], 0);
     doc.rect(
       ox + insetHole,
@@ -280,13 +327,14 @@ function drawRectFlangeInSlot(
     dimFontMain,
   );
 
+  const rightTotalDimX = ox + drawW + (hasModulesW ? (compact ? 14 : 18.5) : compact ? 6.5 : 9);
   drawVerticalDim(
     doc,
     oy,
     oy + drawH,
     ox + drawW,
     ox + drawW,
-    ox + drawW + (compact ? 6.5 : 9),
+    rightTotalDimX,
     formatCleanNumber(drawing.outerH),
     dimFontMain,
     'right',
@@ -390,7 +438,7 @@ function drawRectFlangeInSlot(
   if (drawing.rivetSummary && !hasModules) {
     doc.setFont(FONT_NAME, 'normal');
     doc.setFontSize(compact ? 6.3 : 7.5);
-    doc.setTextColor(71, 85, 105);
+    doc.setTextColor(0, 0, 0);
     doc.text(drawing.rivetSummary, ox, boxY + boxH - 2);
   }
 }
@@ -422,21 +470,21 @@ function drawCircularFlangeInSlot(
   const rIn = (drawing.dIn / 2) * scale;
   const rBcd = (drawing.bcd / 2) * scale;
 
-  doc.setDrawColor(148, 163, 184);
-  doc.setLineWidth(0.15);
+  doc.setDrawColor(0, 0, 0);
+  doc.setLineWidth(0.14);
   doc.setLineDashPattern([3, 1.5, 0.5, 1.5], 0);
   doc.line(cx - rOut - 4, cy, cx + rOut + 4, cy);
   doc.line(cx, cy - rOut - 4, cx, cy + rOut + 4);
 
   if (drawing.holesEnabled && drawing.holeCount > 0) {
-    doc.setDrawColor(2, 132, 199);
-    doc.setLineWidth(0.2);
+    doc.setDrawColor(0, 0, 0);
+    doc.setLineWidth(0.18);
     doc.circle(cx, cy, rBcd, 'S');
   }
   doc.setLineDashPattern([], 0);
 
-  doc.setDrawColor(15, 23, 42);
-  doc.setLineWidth(0.4);
+  doc.setDrawColor(0, 0, 0);
+  doc.setLineWidth(0.45);
   for (const poly of drawing.assembledContours) {
     const pts = samplePolylinePoints(poly, 24);
     if (pts.length >= 3) {
@@ -497,7 +545,7 @@ function drawCircularFlangeInSlot(
 
   doc.setFont(FONT_NAME, 'normal');
   doc.setFontSize(compact ? 6.5 : 7.8);
-  doc.setTextColor(51, 65, 85);
+  doc.setTextColor(0, 0, 0);
   const segText =
     drawing.segments === 1
       ? 'Nguyên vành'
@@ -534,7 +582,7 @@ function drawAccessoryInSlot(
   const mapX = (x: number) => ox + x * scale;
   const mapY = (y: number) => oy + drawH - y * scale;
 
-  // Biên phôi (kèm bo R5, vát 5×5, dấu chấn V)
+  // Biên phôi đen 100% trên nền trắng
   const pts = samplePolylinePoints(drawing.contour, 14);
   if (pts.length >= 3) {
     const start = pts[0];
@@ -545,27 +593,27 @@ function drawAccessoryInSlot(
         mapY(pts[i].y) - mapY(pts[i - 1].y),
       ]);
     }
-    doc.setFillColor(248, 250, 252);
-    doc.setDrawColor(15, 23, 42);
+    doc.setFillColor(255, 255, 255);
+    doc.setDrawColor(0, 0, 0);
     doc.setLineWidth(0.45);
     doc.setLineDashPattern([], 0);
     doc.lines(deltas, mapX(start.x), mapY(start.y), [1, 1], 'FD', true);
   }
 
-  // Đường chấn nét đứt màu cam
-  doc.setDrawColor(217, 119, 6);
-  doc.setLineWidth(0.32);
+  // Đường chấn nét đứt đen
+  doc.setDrawColor(0, 0, 0);
+  doc.setLineWidth(0.28);
   doc.setLineDashPattern([2.5, 1.8], 0);
   for (const by of drawing.bendYs) {
     doc.line(mapX(0), mapY(by), mapX(drawing.width), mapY(by));
   }
   doc.setLineDashPattern([], 0);
 
-  // Lỗ đột
+  // Lỗ đột 0.22 mm đen
   if (drawing.holesEnabled) {
     doc.setFillColor(255, 255, 255);
-    doc.setDrawColor(15, 23, 42);
-    doc.setLineWidth(0.38);
+    doc.setDrawColor(0, 0, 0);
+    doc.setLineWidth(0.22);
     for (const h of drawing.holes) {
       const hpts = samplePolylinePoints(h, 12);
       if (hpts.length >= 3) {
@@ -583,7 +631,6 @@ function drawAccessoryInSlot(
   }
 
   const dimFont = compact ? 7.2 : 8.5;
-  // Dim bề rộng W ở trên
   drawHorizontalDim(
     doc,
     ox,
@@ -594,7 +641,6 @@ function drawAccessoryInSlot(
     `W = ${formatCleanNumber(drawing.width)}`,
     dimFont,
   );
-  // Dim tổng chiều dài bên phải
   drawVerticalDim(
     doc,
     oy,
@@ -607,7 +653,6 @@ function drawAccessoryInSlot(
     'right',
   );
 
-  // Dim từng đoạn L3 / L2 / L1 bên trái
   let accY = 0;
   const segDimX = ox - (compact ? 7 : 9);
   for (const seg of drawing.segments) {
@@ -627,7 +672,6 @@ function drawAccessoryInSlot(
     accY += seg.length;
   }
 
-  // Dim kc_dinh bên phải gần phôi
   if (drawing.holesEnabled && drawing.holes.length > 0) {
     drawVerticalDim(
       doc,
@@ -655,22 +699,26 @@ function drawItemSlot(
   options: PdfExportOptions,
   compact: boolean,
 ): void {
-  doc.setDrawColor(203, 213, 225);
-  doc.setLineWidth(0.3);
+  doc.setDrawColor(0, 0, 0);
+  doc.setLineWidth(0.32);
   doc.setLineDashPattern([], 0);
   doc.rect(slotX, slotY, slotW, slotH, 'S');
 
   const infoW = compact ? 76 : 86;
-  doc.setDrawColor(226, 232, 240);
-  doc.setLineWidth(0.2);
+  doc.setDrawColor(0, 0, 0);
+  doc.setLineWidth(0.24);
   doc.line(slotX + infoW, slotY, slotX + infoW, slotY + slotH);
 
   const headerH = compact ? 7 : 9.5;
-  doc.setFillColor(241, 245, 249);
+  doc.setFillColor(255, 255, 255);
   doc.rect(slotX + 0.2, slotY + 0.2, infoW - 0.4, headerH, 'F');
+  doc.setDrawColor(0, 0, 0);
+  doc.setLineWidth(0.2);
+  doc.line(slotX, slotY + headerH, slotX + infoW, slotY + headerH);
+
   doc.setFont(FONT_NAME, 'bold');
   doc.setFontSize(compact ? 7.2 : 8.8);
-  doc.setTextColor(3, 105, 161);
+  doc.setTextColor(0, 0, 0);
   doc.text('EUSTEEL HẢI PHÒNG — BẢN VẼ ĐỘT', slotX + 3, slotY + (compact ? 4.9 : 6.4));
 
   const effectiveLsx = (meta.lsx ?? lsx).trim();
@@ -697,16 +745,12 @@ function drawItemSlot(
 
     doc.setFont(FONT_NAME, 'bold');
     doc.setFontSize(fontSize);
-    doc.setTextColor(
-      tier === 'hero' ? 3 : tier === 'primary' ? 15 : 71,
-      tier === 'hero' ? 105 : tier === 'primary' ? 23 : 85,
-      tier === 'hero' ? 161 : tier === 'primary' ? 42 : 105,
-    );
+    doc.setTextColor(0, 0, 0);
     doc.text(line.label, slotX + 3.5, textY);
 
     const labelW = doc.getTextWidth(line.label) + 1.8;
     doc.setFont(FONT_NAME, tier === 'normal' && !line.bold ? 'normal' : 'bold');
-    doc.setTextColor(15, 23, 42);
+    doc.setTextColor(0, 0, 0);
     const maxValW = infoW - labelW - 5;
     const clipped = doc.splitTextToSize(line.value, Math.max(20, maxValW));
     doc.text(clipped[0] ?? line.value, slotX + 3.5 + labelW, textY);
@@ -838,7 +882,7 @@ export function buildFlangePdfDocument(
       );
 
       const midY = marginY + slotH + 2;
-      doc.setDrawColor(148, 163, 184);
+      doc.setDrawColor(0, 0, 0);
       doc.setLineWidth(0.22);
       doc.setLineDashPattern([3, 2], 0);
       doc.line(marginX, midY, pageW - marginX, midY);
@@ -863,7 +907,7 @@ export function buildFlangePdfDocument(
 
     doc.setFont(FONT_NAME, 'normal');
     doc.setFontSize(7);
-    doc.setTextColor(100, 116, 139);
+    doc.setTextColor(0, 0, 0);
     doc.text(`EUS-BichV · EUSTEEL Hải Phòng${lsxFooter}`, marginX, pageH - 2.5);
     doc.text(`Trang ${p + 1} / ${totalPages}`, pageW - marginX, pageH - 2.5, { align: 'right' });
   });
@@ -888,7 +932,7 @@ export function exportPdfToArrayBuffer(
 }
 
 // ============================================================================
-// XUẤT PDF TRẢI TẤM (NESTING) KHỔ A4 NGANG — v1.3 PHÓNG TO TỐI ĐA, KHÔNG BẢNG THỪA
+// XUẤT PDF TRẢI TẤM (NESTING) KHỔ A4 NGANG — 100% ĐEN TRẮNG (#000000 / #FFFFFF)
 // ============================================================================
 
 function drawNestingSheetPage(
@@ -919,15 +963,15 @@ function drawNestingSheetPage(
           ? `LSX ${lsx.trim()} — `
           : '';
 
-  // 1. Tiêu đề gọn sạch — BỎ hoàn toàn cụm "SƠ ĐỒ TRẢI TẤM", chỉ ghi "Tấm #n/N"
-  doc.setFillColor(241, 245, 249);
-  doc.setDrawColor(203, 213, 225);
-  doc.setLineWidth(0.3);
+  // 1. Tiêu đề gọn sạch — 100% Đen Trắng
+  doc.setFillColor(255, 255, 255);
+  doc.setDrawColor(0, 0, 0);
+  doc.setLineWidth(0.35);
   doc.rect(mx, my, pageW - 2 * mx, 15, 'FD');
 
   doc.setFont(FONT_NAME, 'bold');
   doc.setFontSize(12);
-  doc.setTextColor(3, 105, 161);
+  doc.setTextColor(0, 0, 0);
   doc.text(
     `EUSTEEL HẢI PHÒNG · ${effectiveLsxHeader}Tấm #${sheet.sheetIndex}/${nesting.sheets.length}`,
     mx + 4,
@@ -936,8 +980,9 @@ function drawNestingSheetPage(
 
   doc.setFont(FONT_NAME, 'normal');
   doc.setFontSize(8.5);
-  doc.setTextColor(30, 41, 59);
-  const modeStr = `${nesting.config.coEdge ? 'Co-Edge 0mm' : `Khe ${nesting.config.gap}mm`} · Lề ${nesting.config.margin}mm · ${nesting.config.smartRotate ? 'Xoay 0°/90°' : 'Xếp 0°'}`;
+  doc.setTextColor(0, 0, 0);
+  const dirStr = nesting.config.packDirection === 'bottom-to-top' ? 'Dưới→Lên' : 'Trái→Phải';
+  const modeStr = `${nesting.config.coEdge ? 'Co-Edge 0mm' : `Khe ${nesting.config.gap}mm`} · Lề ${nesting.config.margin}mm · ${dirStr} · ${nesting.config.smartRotate ? 'Xoay 0°/90°' : 'Xếp 0°'}`;
   doc.text(
     `Tôn dày ${formatCleanNumber(sheet.thickness)} mm  |  Khổ tôn: ${formatCleanNumber(sheet.sheetWidth)} × ${formatCleanNumber(sheet.sheetLength)} mm  |  ${modeStr}`,
     mx + 4,
@@ -946,7 +991,7 @@ function drawNestingSheetPage(
 
   doc.setFont(FONT_NAME, 'bold');
   doc.setFontSize(11);
-  doc.setTextColor(15, 118, 110);
+  doc.setTextColor(0, 0, 0);
   doc.text(
     `Tận dụng: ${sheet.utilizationPct}% (${sheet.placements.length} phôi)`,
     pageW - mx - 4,
@@ -954,7 +999,7 @@ function drawNestingSheetPage(
     { align: 'right' },
   );
 
-  // 2. Vùng vẽ tấm tôn phóng to TỐI ĐA (đã xóa hoàn toàn bảng "Chi tiết phôi trên tấm" thừa ở dưới!)
+  // 2. Vùng vẽ tấm tôn phóng to TỐI ĐA
   const drawBoxX = mx;
   const drawBoxY = my + 19;
   const drawBoxW = pageW - 2 * mx;
@@ -976,9 +1021,9 @@ function drawNestingSheetPage(
   const mapX = (x: number) => ox + x * scale;
   const mapY = (y: number) => oy + sh - y * scale;
 
-  // Khung tấm tôn (SHEET)
-  doc.setFillColor(248, 250, 252);
-  doc.setDrawColor(22, 163, 74);
+  // Khung tấm tôn (SHEET) — Nền trắng nét đen 0.5mm
+  doc.setFillColor(255, 255, 255);
+  doc.setDrawColor(0, 0, 0);
   doc.setLineWidth(0.5);
   doc.rect(ox, oy, sw, sh, 'FD');
 
@@ -1005,10 +1050,10 @@ function drawNestingSheetPage(
     'left',
   );
 
-  // 3. Vẽ từng phôi + lỗ + SỐ MỤC IN ĐẬM TO RÕ ĐỘC LẬP HOÀN TOÀN VỚI CỜ MARK DXF!
+  // 3. Vẽ từng phôi + lỗ + SỐ MỤC ĐEN ĐẬM (100% B&W)
   for (const pl of sheet.placements) {
-    doc.setDrawColor(15, 23, 42);
-    doc.setLineWidth(0.28);
+    doc.setDrawColor(0, 0, 0);
+    doc.setLineWidth(0.3);
     for (const poly of pl.contours) {
       const pts = samplePolylinePoints(poly, 12);
       if (pts.length >= 3) {
@@ -1020,14 +1065,14 @@ function drawNestingSheetPage(
             mapY(pts[i].y) - mapY(pts[i - 1].y),
           ]);
         }
-        doc.setFillColor(224, 242, 254);
+        doc.setFillColor(255, 255, 255);
         doc.lines(deltas, mapX(start.x), mapY(start.y), [1, 1], 'FD', true);
       }
     }
 
     // Lỗ đột
-    doc.setDrawColor(71, 85, 105);
-    doc.setLineWidth(0.15);
+    doc.setDrawColor(0, 0, 0);
+    doc.setLineWidth(0.18);
     for (const h of pl.holes) {
       const pts = samplePolylinePoints(h, 8);
       if (pts.length >= 3) {
@@ -1044,20 +1089,18 @@ function drawNestingSheetPage(
       }
     }
 
-    // Số mục in đậm, rõ nét tại vị trí an toàn tránh đè lỗ đột (`pl.pdfLabelPos`) — luôn hiện dù tắt MARK!
+    // Số mục in đậm, rõ nét (#000000 trên nền đệm #FFFFFF)
     const labelStr = pl.pdfLabel.trim();
     if (labelStr.length > 0) {
       const lx = mapX(pl.pdfLabelPos.x);
       const ly = mapY(pl.pdfLabelPos.y);
       const minSideMmPdf = Math.min(pl.placedWidth, pl.placedHeight) * scale;
-      // Cỡ chữ to hơn, đậm, rõ nét dễ đọc trên tờ A4 in xưởng
       const fontSize = Math.min(11, Math.max(6.2, minSideMmPdf * 0.72));
       doc.setFont(FONT_NAME, 'bold');
       doc.setFontSize(fontSize);
       const txtW = doc.getTextWidth(labelStr);
       const txtH = fontSize * 0.36;
 
-      // Đệm nền trắng mỏng giúp chữ nổi bật sắc nét trên nét vẽ mà không bao giờ lẫn lỗ đột
       doc.setFillColor(255, 255, 255);
       doc.roundedRect(
         lx - txtW / 2 - 0.9,
@@ -1068,15 +1111,15 @@ function drawNestingSheetPage(
         0.7,
         'F',
       );
-      doc.setTextColor(154, 52, 18); // cam đậm nổi bật cả khi in màu lẫn in đen trắng
+      doc.setTextColor(0, 0, 0);
       doc.text(labelStr, lx, ly + txtH * 0.36, { align: 'center' });
     }
   }
 
-  // Chân trang gọn 1 dòng
+  // Chân trang gọn 1 dòng đen 100%
   doc.setFont(FONT_NAME, 'normal');
   doc.setFontSize(7.5);
-  doc.setTextColor(100, 116, 139);
+  doc.setTextColor(0, 0, 0);
   const grpLine = nesting.groupSummaries
     .map((g) => `t=${formatCleanNumber(g.thickness)}mm: ${g.sheetCount} tấm (${g.avgUtilizationPct}%)`)
     .join('  |  ');

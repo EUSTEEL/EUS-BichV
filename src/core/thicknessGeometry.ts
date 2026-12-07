@@ -4,6 +4,7 @@ import type {
   FlangeOrientation,
   MarkConfig,
   ModuleSplitConfig,
+  OuterBarMode,
   Phase1FlangeId,
   RectFlangeId,
   RectGeometryMode,
@@ -368,6 +369,85 @@ export interface RectAssemblyDimensions {
   messages: ValidationMessage[];
 }
 
+export interface ResolvedOuterBarAxis {
+  outerIsL: boolean;
+  swapOuterBars: boolean;
+  resolvedSide: 'long' | 'short';
+  reason: 'manual' | 'split' | 'threshold' | 'default';
+}
+
+/**
+ * Xác định cạnh nào đóng vai trò Cạnh phủ (bọc 2 đầu góc ngoài):
+ * - 'long' / 'short': theo lựa chọn thủ công của người dùng.
+ * - 'auto':
+ *   + Ưu tiên 1 (Chia module): chia cạnh nào thì cạnh còn lại là Cạnh phủ
+ *     (chia L -> W phủ; riêng V Tự Chọn chia W -> L phủ).
+ *   + Ưu tiên 2 (Nguyên thanh mốc 500–2000 mm): nếu cạnh dài > 2000 mm VÀ cạnh ngắn > 500 mm
+ *     -> tự đổi sang Cạnh ngắn phủ; ngược lại -> Cạnh dài phủ.
+ */
+export function resolveEffectiveOuterBarAxis(args: {
+  L: number;
+  W: number;
+  outerBarMode?: OuterBarMode;
+  swapOuterBars?: boolean;
+  splitCountL?: number;
+  splitCountW?: number;
+  longThreshold?: number;
+  shortThreshold?: number;
+}): ResolvedOuterBarAxis {
+  const {
+    L,
+    W,
+    outerBarMode,
+    swapOuterBars,
+    splitCountL = 1,
+    splitCountW = 1,
+    longThreshold = 2000,
+    shortThreshold = 500,
+  } = args;
+
+  const lIsLonger = L >= W;
+  const longDim = Math.max(L, W);
+  const shortDim = Math.min(L, W);
+
+  let outerIsL: boolean;
+  let reason: ResolvedOuterBarAxis['reason'];
+
+  if (outerBarMode === 'long') {
+    outerIsL = lIsLonger;
+    reason = 'manual';
+  } else if (outerBarMode === 'short') {
+    outerIsL = !lIsLonger;
+    reason = 'manual';
+  } else if (swapOuterBars === true) {
+    outerIsL = false;
+    reason = 'manual';
+  } else {
+    const splitL = splitCountL > 1;
+    const splitW = splitCountW > 1;
+    if (splitL && !splitW) {
+      outerIsL = false;
+      reason = 'split';
+    } else if (splitW && !splitL) {
+      outerIsL = true;
+      reason = 'split';
+    } else if (longDim > longThreshold && shortDim > shortThreshold) {
+      outerIsL = !lIsLonger;
+      reason = 'threshold';
+    } else {
+      outerIsL = lIsLonger;
+      reason = 'default';
+    }
+  }
+
+  return {
+    outerIsL,
+    swapOuterBars: !outerIsL,
+    resolvedSide: outerIsL === lIsLonger ? 'long' : 'short',
+    reason,
+  };
+}
+
 export function computeRectAssemblyDimensions(input: {
   flangeType: RectFlangeId;
   L: number;
@@ -475,7 +555,7 @@ export function computeRectAssemblyDimensions(input: {
     messages.push({
       severity: 'error',
       code: 'INNER_TOO_SMALL',
-      message: `Kích thước lọt lòng (${L_in} × ${W_in} mm) quá nhỏ so với cánh đột lỗ B = ${wingB} mm.`,
+      message: `Kích thước cạnh lọt lòng (${L_in} × ${W_in} mm) quá nhỏ so với cánh đột lỗ B = ${wingB} mm.`,
     });
   }
 

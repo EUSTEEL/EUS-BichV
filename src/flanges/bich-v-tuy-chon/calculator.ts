@@ -19,6 +19,7 @@ export function createDefaultBichVTuyChonParams(): BichVParams {
     orientation: 'outward',
     customOffset: null,
     holeEdgeOffset: null,
+    outerBarMode: 'auto',
     swapOuterBars: false,
     holes: createDefaultRectBoltConfig(),
     rivet: {
@@ -28,7 +29,7 @@ export function createDefaultBichVTuyChonParams(): BichVParams {
     },
     bendNotch: { ...DEFAULT_BEND_NOTCH },
     mark: { ...DEFAULT_MARK_CONFIG },
-    moduleSplit: { ...DEFAULT_MODULE_SPLIT },
+    moduleSplit: { ...DEFAULT_MODULE_SPLIT, countW: 1, customLengthsW: [] },
   };
 }
 

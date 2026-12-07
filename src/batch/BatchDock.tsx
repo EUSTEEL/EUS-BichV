@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, Copy, FileSpreadsheet, Plus, Trash2 } from 'lucide-react';
+import { ChevronDown, Copy, FileSpreadsheet, Plus, Sparkles, Trash2 } from 'lucide-react';
 import type {
   BatchFlangeItem,
   BichUParams,
@@ -14,9 +14,11 @@ import { ExcelPasteModal } from './ExcelPasteModal';
 interface BatchDockProps {
   lsx: string;
   items: BatchFlangeItem[];
-  activeId: string;
+  activeId: string | null;
+  draftItem: BatchFlangeItem;
   defaultAddType?: Phase1FlangeId;
   onSelect: (id: string) => void;
+  onSelectDraft: () => void;
   onAdd: (type: Phase1FlangeId) => void;
   onDuplicate: (id: string) => void;
   onDelete: (id: string) => void;
@@ -59,13 +61,16 @@ function getShortTypeTag(item: BatchFlangeItem): string {
 
 /**
  * Dải tab mỏng (~34px) dưới đáy màn hình phong cách Layout Tabs AutoCAD.
+ * v2.1: Khởi tạo trắng (0 mục) với chip "Bản nháp" luôn sẵn sàng và cho phép xóa sạch mục cuối.
  */
 export const BatchDock: React.FC<BatchDockProps> = ({
   lsx,
   items,
   activeId,
+  draftItem,
   defaultAddType = 'bich-v-vuong',
   onSelect,
+  onSelectDraft,
   onAdd,
   onDuplicate,
   onDelete,
@@ -96,14 +101,39 @@ export const BatchDock: React.FC<BatchDockProps> = ({
   }, [items, lsx]);
 
   const multiLsx = distinctLsxs > 1;
+  const isDraftActive = activeId === null || !items.some((it) => it.id === activeId);
 
   return (
     <>
       <div className="flex h-[34px] shrink-0 items-center justify-between gap-2 border-t border-slate-700/80 bg-[#151A21] px-2 text-[11px] text-slate-300 select-none">
-        {/* Danh sách các tab mục cuộn ngang */}
+        {/* Danh sách tab Bản nháp + các mục LSX cuộn ngang */}
         <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto">
+          {/* Chip Bản nháp */}
+          <button
+            type="button"
+            onClick={onSelectDraft}
+            className={`flex h-[27px] shrink-0 items-center gap-1.5 rounded-t border-x border-t px-2.5 transition-colors ${
+              isDraftActive
+                ? 'border-slate-600 border-t-emerald-400 bg-[#1E242B] font-extrabold text-emerald-200'
+                : 'border-transparent bg-slate-800/40 font-semibold text-slate-400 hover:bg-slate-800 hover:text-emerald-200'
+            }`}
+            title="Chuyển về bản nháp đang thiết kế (chưa lưu vào Bảng LSX)"
+          >
+            <Sparkles className="h-3 w-3 text-emerald-400" />
+            <span>Bản nháp</span>
+            <span className="text-[10px] font-semibold text-emerald-300/90">
+              {getShortTypeTag(draftItem)}
+            </span>
+          </button>
+
+          {items.length === 0 && (
+            <span className="mx-1.5 shrink-0 rounded border border-slate-700/70 bg-slate-900/60 px-2 py-0.5 text-[10.5px] text-slate-400">
+              0 mục trong LSX (đang ở Bản nháp)
+            </span>
+          )}
+
           {items.map((item, idx) => {
-            const active = item.id === activeId;
+            const active = !isDraftActive && item.id === activeId;
             const itemLsx = (item.meta.lsx ?? lsx).trim();
             const titleText = item.meta.itemNo.trim()
               ? `Mục ${item.meta.itemNo.trim()}`
@@ -148,19 +178,17 @@ export const BatchDock: React.FC<BatchDockProps> = ({
                   >
                     <Copy className="h-2.5 w-2.5" />
                   </button>
-                  {items.length > 1 && (
-                    <button
-                      type="button"
-                      title="Xóa mục"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onDelete(item.id);
-                      }}
-                      className="rounded p-0.5 text-slate-400 hover:bg-red-900/70 hover:text-red-300"
-                    >
-                      <Trash2 className="h-2.5 w-2.5" />
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    title="Xóa mục"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onDelete(item.id);
+                    }}
+                    className="rounded p-0.5 text-slate-400 hover:bg-red-900/70 hover:text-red-300"
+                  >
+                    <Trash2 className="h-2.5 w-2.5" />
+                  </button>
                 </span>
               </div>
             );

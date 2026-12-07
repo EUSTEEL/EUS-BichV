@@ -5,17 +5,19 @@ export const EXCEL_TEMPLATE_HEADERS = [
   'LSX',
   'Mục',
   'Loại',
-  'L / D trong / L1',
-  'W / Rộng vành / W tai',
+  'L / D / L1',
+  'W / Vành / W',
   'Quy cách',
-  'Dày (mm)',
+  't',
   'Hệ ống',
-  'Chiều quay',
+  'Quay',
   'SL',
-  'Lỗ đột',
+  'Lỗ',
   'Chia lỗ',
+  'Lỗ ĐB',
+  'Cạnh phủ',
   'Liên kết',
-  'Chia L',
+  'Chia mảnh',
   'Ghi chú',
 ] as const;
 
@@ -33,8 +35,10 @@ export const EXCEL_TEMPLATE_SAMPLE_ROWS: Array<Array<string | number>> = [
     2,
     'Oval D8 (10x14)',
     'Tiêu chuẩn',
+    '—',
+    'Tự động',
     'Hàn',
-    1,
+    'Nguyên',
     'Bích V4 tiêu chuẩn',
   ],
   [
@@ -50,8 +54,10 @@ export const EXCEL_TEMPLATE_SAMPLE_ROWS: Array<Array<string | number>> = [
     2,
     'Oval D10 (11x15)',
     'Tiêu chuẩn',
+    '—',
+    'Tự động',
     'Hàn',
-    1,
+    'Nguyên',
     'EI-120 V5 (mép 10mm)',
   ],
   [
@@ -66,9 +72,11 @@ export const EXCEL_TEMPLATE_SAMPLE_ROWS: Array<Array<string | number>> = [
     'Ngoài',
     2,
     'Oval D8 (10x14)',
+    'Tiêu chuẩn',
     '1 lỗ giữa',
+    'Tự động',
     'Hàn',
-    1,
+    'Nguyên',
     'Cánh 80x30 nhét trong',
   ],
   [
@@ -84,8 +92,10 @@ export const EXCEL_TEMPLATE_SAMPLE_ROWS: Array<Array<string | number>> = [
     2,
     'Oval D8 (10x14)',
     'Tiêu chuẩn',
+    'Bỏ 4 góc',
+    'Tự động',
     'Hàn',
-    1,
+    'Nguyên',
     'Gờ 10mm hở 4 góc',
   ],
   [
@@ -102,7 +112,9 @@ export const EXCEL_TEMPLATE_SAMPLE_ROWS: Array<Array<string | number>> = [
     'Oval D8 (10x14)',
     '—',
     '—',
-    1,
+    '—',
+    '—',
+    '3 mảnh',
     'Khớp Lego 3 mảnh',
   ],
   [
@@ -118,8 +130,10 @@ export const EXCEL_TEMPLATE_SAMPLE_ROWS: Array<Array<string | number>> = [
     1,
     'Oval D8 (10x14)',
     'Tiêu chuẩn',
+    'Lỗ góc riêng',
+    'Ngắn phủ',
     'Tán đinh',
-    2,
+    'L:2 W:1',
     'Chia 2 module chiều L',
   ],
   [
@@ -136,7 +150,9 @@ export const EXCEL_TEMPLATE_SAMPLE_ROWS: Array<Array<string | number>> = [
     'Oval D10 (11x15)',
     '—',
     '—',
-    1,
+    '—',
+    '—',
+    '—',
     'Không khắc MARK',
   ],
   [
@@ -153,7 +169,9 @@ export const EXCEL_TEMPLATE_SAMPLE_ROWS: Array<Array<string | number>> = [
     'Oval D10 (11x15)',
     '—',
     '—',
-    1,
+    '—',
+    '—',
+    '—',
     'Tai treo chữ U',
   ],
 ];
@@ -163,20 +181,24 @@ const GUIDE_ROWS: Array<Array<string>> = [
   ['LSX', 'Số lệnh sản xuất (VD: 10016, 10018)', 'Có thể gom nhiều LSX trong 1 bảng; PDF tự ngắt trang theo LSX'],
   ['Mục', 'Số mục (VD: 1, 2, 33)', 'Có thể để trống'],
   ['Loại', 'V Chuẩn | V8 | Bích U | Vành Tròn | V Tự Chọn | Tai V | Tai U', 'Hỗ trợ cả tên đầy đủ hoặc viết tắt: V, V8, U, Tròn, Tai treo V, Tai treo U'],
-  ['L / D trong / L1', 'Số (mm)', 'Bích vuông: chiều L; Vành tròn: D trong; Tai treo: phần lỗ L1'],
+  ['L / D / L1', 'Số (mm)', 'Bích vuông: chiều L; Vành tròn: D trong; Tai treo: phần lỗ L1'],
   ['W / Rộng vành / W tai', 'Số (mm)', 'Bích vuông: chiều W; Vành tròn: rộng vành; Tai treo: rộng tai W'],
   ['Quy cách', 'V30x30 / V40x40 / V50x50 / V80x30 / U40x40x10 / 3 mảnh / L2=45 / L2=40 L3=45', 'Với Bích U có thể thêm chữ "kín" (VD: U40x40x10 kín)'],
-  ['Dày (mm)', '1.5 | 2 | 2.5 | 3 | 4 | 5...', 'Trải tấm tự gom nhóm duy nhất theo Độ dày tôn t'],
+  ['t', '1.5 | 2 | 2.5 | 3 | 4 | 5...', 'Trải tấm tự gom nhóm duy nhất theo Độ dày tôn t'],
   ['Hệ ống', 'Thường | EI-30 | EI-45 | EI-60 | EI-120', 'Áp dụng cho V Chuẩn & V Tự Chọn (EI-120 hỗ trợ V4 và V5)'],
-  ['Chiều quay', 'Ngoài | Trong', 'Áp dụng cho nhóm Bích vuông'],
-  ['Lỗ đột', 'Không đột | Oval D8 (10x14) | Oval D10 (11x15) | Oval D12 (13x17) | Tròn Ø10 | Tròn Ø12', 'Bảng lỗ theo Cài đặt chung toàn App'],
-  ['Chia lỗ', 'Tiêu chuẩn | Theo yêu cầu | 1 lỗ giữa', 'Áp dụng cho nhóm Bích vuông'],
+  ['Quay', 'Ngoài | Trong', 'Áp dụng cho nhóm Bích vuông'],
+  ['SL', 'Số nguyên >= 1', 'Số lượng bộ cần gia công'],
+  ['Lỗ', 'Không đột | Oval D8 (10x14) | Oval D10 (11x15) | Oval D12 (13x17) | Tròn Ø10 | Tròn Ø12', 'Bảng lỗ theo Cài đặt chung toàn App'],
+  ['Chia lỗ', 'Tiêu chuẩn | Theo yêu cầu | YC 150/40-100', 'Khi chọn Theo yêu cầu có thể kèm Bước/Min-Max hoặc nhập trực tiếp trên web'],
+  ['Lỗ ĐB', '— | Bỏ 4 góc | 1 lỗ giữa | Lỗ góc riêng', 'Có thể kết hợp bằng dấu phẩy (VD: "Bỏ 4 góc" hoặc "Lỗ góc riêng")'],
+  ['Cạnh phủ', 'Tự động | Dài phủ | Ngắn phủ', 'Tự động ưu tiên 1 theo chiều không chia mảnh, ưu tiên 2 theo ngưỡng Cài đặt'],
   ['Liên kết', 'Hàn | Tán đinh', 'Áp dụng cho nhóm Bích vuông'],
-  ['Chia L', '1 | 2 | 3 | 4', 'Khi >= 2 tự đặt thanh L là thanh lọt lòng (L_in)'],
+  ['Chia mảnh', 'Nguyên | Chia 2 | Chia 3 | L:2 W:2 | 3 mảnh', 'Bích vuông chia L (và W ở V Tự Chọn); Vành tròn chia 1..4 mảnh Lego'],
+  ['Ghi chú', 'Văn bản tự do', 'Hiển thị trên bảng LSX'],
 ];
 
 /**
- * Tạo workbook Excel mẫu (.xlsx) chuẩn Bảng LSX v2.0 (15 cột).
+ * Tạo workbook Excel mẫu (.xlsx) chuẩn Bảng LSX v2.1 (17 cột).
  */
 export function buildExcelTemplateWorkbook(): XLSX.WorkBook {
   const wb = XLSX.utils.book_new();
@@ -187,26 +209,28 @@ export function buildExcelTemplateWorkbook(): XLSX.WorkBook {
   ];
   const wsData = XLSX.utils.aoa_to_sheet(sheetData);
   wsData['!cols'] = [
-    { wch: 10 },
-    { wch: 7 },
-    { wch: 13 },
-    { wch: 16 },
-    { wch: 18 },
-    { wch: 15 },
-    { wch: 10 },
-    { wch: 10 },
-    { wch: 11 },
-    { wch: 7 },
-    { wch: 18 },
-    { wch: 13 },
-    { wch: 11 },
-    { wch: 8 },
-    { wch: 24 },
+    { wch: 10 }, // LSX
+    { wch: 7 },  // Mục
+    { wch: 13 }, // Loại
+    { wch: 12 }, // L / D / L1
+    { wch: 13 }, // W / Vành / W
+    { wch: 15 }, // Quy cách
+    { wch: 7 },  // t
+    { wch: 10 }, // Hệ ống
+    { wch: 10 }, // Quay
+    { wch: 7 },  // SL
+    { wch: 18 }, // Lỗ
+    { wch: 14 }, // Chia lỗ
+    { wch: 15 }, // Lỗ ĐB
+    { wch: 12 }, // Cạnh phủ
+    { wch: 11 }, // Liên kết
+    { wch: 12 }, // Chia mảnh
+    { wch: 24 }, // Ghi chú
   ];
   XLSX.utils.book_append_sheet(wb, wsData, 'Danh sach LSX');
 
   const wsGuide = XLSX.utils.aoa_to_sheet(GUIDE_ROWS);
-  wsGuide['!cols'] = [{ wch: 22 }, { wch: 62 }, { wch: 52 }];
+  wsGuide['!cols'] = [{ wch: 22 }, { wch: 62 }, { wch: 56 }];
   XLSX.utils.book_append_sheet(wb, wsGuide, 'Huong dan');
 
   return wb;

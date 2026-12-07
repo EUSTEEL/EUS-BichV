@@ -17,6 +17,7 @@ import type {
   FlangeOrientation,
   HoleMode,
   HoleSpec,
+  OuterBarMode,
   Phase1FlangeId,
   TaiTreoUParams,
   TaiTreoVParams,
@@ -56,6 +57,7 @@ function looksLikeFlangeType(raw: string): boolean {
     n.includes('lego') ||
     n.includes('tai') ||
     n.includes('tuy chon') ||
+    n.includes('tu chon') ||
     n.includes('chuan')
   );
 }
@@ -167,8 +169,109 @@ function parseHoleCol(
 function parseHoleMode(raw: string | undefined): HoleMode {
   const n = normalizeStr(raw ?? '');
   if (n.includes('giua') || n.includes('center') || n === '1') return 'center-one';
-  if (n.includes('yeu cau') || n.includes('custom') || n.includes('tyc')) return 'custom';
+  if (n.includes('yeu cau') || n.includes('custom') || n.includes('tyc') || n.startsWith('yc')) {
+    return 'custom';
+  }
   return 'standard';
+}
+
+function parseCustomHoleParams(raw: string | undefined): {
+  customStep: number | null;
+  edgeMin: number | null;
+  edgeMax: number | null;
+} {
+  if (!raw) return { customStep: null, edgeMin: null, edgeMax: null };
+  const nums = raw.match(/\d+(?:\.\d+)?/g)?.map(Number) ?? [];
+  if (nums.length >= 3) {
+    const eMin = Math.max(0, nums[1]);
+    const eMax = Math.max(eMin, nums[2]);
+    return { customStep: Math.max(20, nums[0]), edgeMin: eMin, edgeMax: eMax };
+  }
+  if (nums.length === 1) {
+    return { customStep: Math.max(20, nums[0]), edgeMin: null, edgeMax: null };
+  }
+  return { customStep: null, edgeMin: null, edgeMax: null };
+}
+
+function parseOuterBarMode(raw: string | undefined): OuterBarMode {
+  const n = normalizeStr(raw ?? '');
+  if (n.includes('ngan') || n.includes('short') || n.includes('w phu')) return 'short';
+  if (n.includes('dai') || n.includes('long') || n.includes('l phu')) return 'long';
+  return 'auto';
+}
+
+function parseSpecialHoleFlags(
+  holeModeCol: string | undefined,
+  specialCol: string | undefined,
+): {
+  centerOne: boolean;
+  skipCornerHoles: boolean;
+  independentCornerHoles: boolean;
+} {
+  const nm = normalizeStr(holeModeCol ?? '');
+  const ns = normalizeStr(specialCol ?? '');
+  const centerOne =
+    nm.includes('giua') ||
+    nm.includes('center') ||
+    nm === '1' ||
+    ns.includes('giua') ||
+    ns.includes('center');
+  const skipCornerHoles =
+    (ns.includes('bo') && ns.includes('goc')) || ns.includes('skip');
+  const independentCornerHoles =
+    ns.includes('rieng') || ns.includes('khac') || ns.includes('independent');
+  return { centerOne, skipCornerHoles, independentCornerHoles };
+}
+
+function parseModuleSplitCol(raw: string | undefined): { count: number; countW: number } {
+  if (!raw) return { count: 1, countW: 1 };
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed === '—' || trimmed === '-') return { count: 1, countW: 1 };
+  const n = normalizeStr(trimmed);
+  if (n.includes('nguyen')) return { count: 1, countW: 1 };
+
+  const matchL = trimmed.match(/L\s*[:=]?\s*(\d+)/i);
+  const matchW = trimmed.match(/W\s*[:=]?\s*(\d+)/i);
+  if (matchL || matchW) {
+    return {
+      count: Math.max(1, Math.min(8, matchL ? Number(matchL[1]) : 1)),
+      countW: Math.max(1, Math.min(8, matchW ? Number(matchW[1]) : 1)),
+    };
+  }
+  const pair = trimmed.match(/(\d+)\s*[x×*]\s*(\d+)/i);
+  if (pair) {
+    return {
+      count: Math.max(1, Math.min(8, Number(pair[1]))),
+      countW: Math.max(1, Math.min(8, Number(pair[2]))),
+    };
+  }
+  const singleNum = trimmed.match(/(\d+)/);
+  if (singleNum) {
+    return {
+      count: Math.max(1, Math.min(8, Number(singleNum[1]))),
+      countW: 1,
+    };
+  }
+  return { count: 1, countW: 1 };
+}
+
+function looksLikeConnectionCol(raw: string | undefined): boolean {
+  const n = normalizeStr(raw ?? '');
+  return n.includes('han') || n.includes('tan') || n.includes('rivet') || n.includes('weld');
+}
+
+function looksLikeSpecialOrOuterCol(col7: string | undefined, col8: string | undefined): boolean {
+  const n7 = normalizeStr(col7 ?? '');
+  const n8 = normalizeStr(col8 ?? '');
+  return (
+    n7.includes('goc') ||
+    n7.includes('giua') ||
+    n7.includes('rieng') ||
+    n8.includes('tu dong') ||
+    n8.includes('dai') ||
+    n8.includes('ngan') ||
+    n8.includes('phu')
+  );
 }
 
 function parseNum(raw: string | undefined, fallback: number): number {
@@ -181,8 +284,9 @@ function parseNum(raw: string | undefined, fallback: number): number {
 
 /**
  * Phân tích dữ liệu dán hàng loạt từ Excel / Google Sheets (TAB / `;` / `,`).
- * Tự nhận diện cả mẫu mới 16 cột (có cột `LSX` ở đầu, khớp file `.xlsx` mẫu)
- * lẫn mẫu rút gọn 9 cột cũ (`Mục | Loại | L | W | ...`) cho đủ 7 loại sản phẩm.
+ * Hỗ trợ:
+ * - Mẫu mới v2.1 (17 cột có `Lỗ ĐB`, `Cạnh phủ`, `Chia mảnh`, `Ghi chú`)
+ * - Mẫu 15 cột v2.0 & mẫu rút gọn 9 cột cũ cho đủ 7 loại sản phẩm.
  */
 export function parseExcelPaste(
   rawText: string,
@@ -197,6 +301,7 @@ export function parseExcelPaste(
   const items: BatchFlangeItem[] = [];
   const errors: string[] = [];
   let headerHasLsx: boolean | null = null;
+  let headerFormat: 'v21-17' | 'v20-15' | null = null;
 
   lines.forEach((line, lineIdx) => {
     const cols = line.includes('\t')
@@ -220,6 +325,16 @@ export function parseExcelPaste(
         headerHasLsx = true;
       } else {
         headerHasLsx = false;
+      }
+      const normJoined = normalizeStr(cols.join(' '));
+      if (
+        normJoined.includes('lo db') ||
+        normJoined.includes('canh phu') ||
+        normJoined.includes('chia manh')
+      ) {
+        headerFormat = 'v21-17';
+      } else {
+        headerFormat = 'v20-15';
       }
       return;
     }
@@ -263,14 +378,32 @@ export function parseExcelPaste(
     const qtyCol = cols[restOffset + 4];
     const holeCol = cols[restOffset + 5];
     const holeModeCol = cols[restOffset + 6];
-    const connCol = cols[restOffset + 7];
-    const splitLCol = cols[restOffset + 8];
+
+    const col7 = cols[restOffset + 7];
+    const col8 = cols[restOffset + 8];
     const col9 = cols[restOffset + 9];
     const col10 = cols[restOffset + 10];
-    const col9Norm = normalizeStr(col9 ?? '');
-    const isLegacyMat =
-      col9Norm.includes('ton') || col9Norm.includes('inox') || col9Norm.includes('thep');
-    const rawNote = isLegacyMat ? col10 : col9;
+    const col11 = cols[restOffset + 11];
+
+    const isV21 =
+      headerFormat === 'v21-17' ||
+      (headerFormat === null &&
+        (looksLikeSpecialOrOuterCol(col7, col8) ||
+          looksLikeConnectionCol(col9) ||
+          cols.length >= restOffset + 12));
+
+    const specialHoleCol = isV21 ? col7 : undefined;
+    const outerBarCol = isV21 ? col8 : undefined;
+    const connCol = isV21 ? col9 : col7;
+    const splitCol = isV21 ? col10 : col8;
+
+    let rawNote = isV21 ? col11 : col9;
+    if (!isV21) {
+      const col9Norm = normalizeStr(col9 ?? '');
+      const isLegacyMat =
+        col9Norm.includes('ton') || col9Norm.includes('inox') || col9Norm.includes('thep');
+      rawNote = isLegacyMat ? col10 : col9;
+    }
 
     const flangeType = parseFlangeType(typeRaw, specCol);
     const thickness = Math.max(1, parseNum(thicknessCol, 2));
@@ -328,7 +461,8 @@ export function parseExcelPaste(
     }
 
     if (flangeType === 'vanh-v-tron') {
-      const segNum = parseNum(specCol, 3);
+      const hasSpecSeg = /\d/.test(specCol);
+      const segNum = parseNum(hasSpecSeg ? specCol : splitCol, 3);
       const segments: 1 | 2 | 3 | 4 =
         segNum === 1 ? 1 : segNum === 2 ? 2 : segNum === 4 ? 4 : 3;
       const holeParsed = parseHoleCol(holeCol, DEFAULT_OVAL_HOLE);
@@ -360,13 +494,25 @@ export function parseExcelPaste(
     const orientation = parseOrientation(orientCol);
 
     const holeParsed = parseHoleCol(holeCol, DEFAULT_OVAL_HOLE);
-    const holeMode = parseHoleMode(holeModeCol);
+    const baseHoleMode = parseHoleMode(holeModeCol);
+    const specialFlags = parseSpecialHoleFlags(holeModeCol, specialHoleCol);
+    const holeMode: HoleMode = specialFlags.centerOne ? 'center-one' : baseHoleMode;
+    const customHoleNums =
+      holeMode === 'custom'
+        ? parseCustomHoleParams(holeModeCol)
+        : { customStep: null, edgeMin: null, edgeMax: null };
+    const outerBarMode = parseOuterBarMode(outerBarCol);
     const isRivet = normalizeStr(connCol ?? '').includes('tan');
-    const splitCount = Math.max(1, Math.min(8, Math.round(parseNum(splitLCol, 1))));
+    const splitParsed = parseModuleSplitCol(splitCol);
 
     const holesCfg = createDefaultRectBoltConfig();
     holesCfg.enabled = holeParsed.enabled;
     holesCfg.mode = holeMode;
+    holesCfg.customStep = customHoleNums.customStep;
+    holesCfg.edgeMin = customHoleNums.edgeMin;
+    holesCfg.edgeMax = customHoleNums.edgeMax;
+    holesCfg.skipCornerHoles = specialFlags.skipCornerHoles;
+    holesCfg.independentCornerHoles = specialFlags.independentCornerHoles;
     holesCfg.bodyHole = { ...holeParsed.spec };
     holesCfg.cornerHole = { ...holeParsed.spec };
 
@@ -380,8 +526,8 @@ export function parseExcelPaste(
       orientation,
       customOffset: null,
       holeEdgeOffset: null,
-      // Mặc định tự đặt L là thanh lọt lòng (swapOuterBars = true) khi chia module L >= 2
-      swapOuterBars: splitCount >= 2,
+      swapOuterBars: false,
+      outerBarMode,
       holes: holesCfg,
       rivet: {
         mode: isRivet ? 'rivet' : 'weld',
@@ -392,8 +538,10 @@ export function parseExcelPaste(
       mark: { ...DEFAULT_MARK_CONFIG },
       moduleSplit: {
         ...DEFAULT_MODULE_SPLIT,
-        count: splitCount,
+        count: splitParsed.count,
         customLengths: [],
+        countW: flangeType === 'bich-v-tuy-chon' ? splitParsed.countW : 1,
+        customLengthsW: [],
       },
     };
 
@@ -412,11 +560,11 @@ export function parseExcelPaste(
   return { items, errors };
 }
 
-export const SAMPLE_EXCEL_TSV = `LSX\tMục\tLoại\tL / D trong / L1\tW / Rộng vành / W tai\tQuy cách\tDày (mm)\tHệ ống\tChiều quay\tSL\tLỗ đột\tChia lỗ\tLiên kết\tChia L
-10016\t1\tV Chuẩn\t1000\t500\tV40x40\t2\tThường\tNgoài\t2\tOval D8 (10x14)\tTiêu chuẩn\tHàn\t1
-10016\t2\tV Chuẩn\t1200\t600\tV50x50\t2\tEI-120\tNgoài\t2\tOval D10 (11x15)\tTiêu chuẩn\tHàn\t1
-10016\t3\tV8\t1000\t500\tV80x30\t3\t—\tNgoài\t2\tOval D8 (10x14)\t1 lỗ giữa\tHàn\t1
-10016\t4\tBích U\t800\t400\tU40x40x10\t2\t—\tNgoài\t2\tOval D8 (10x14)\tTiêu chuẩn\tHàn\t1
-10018\t1\tVành tròn\t500\t40\t3 mảnh\t2\t—\t—\t2\tOval D8 (10x14)\t—\t—\t1
-10018\t2\tTai treo V\t45\t40\tL2=45\t2\t—\t—\t20\tOval D10 (11x15)\t—\t—\t1
-10018\t3\tTai treo U\t45\t40\tL2=40 L3=45\t2\t—\t—\t10\tOval D10 (11x15)\t—\t—\t1`;
+export const SAMPLE_EXCEL_TSV = `LSX\tMục\tLoại\tL / D / L1\tW / Vành / W\tQuy cách\tt\tHệ ống\tQuay\tSL\tLỗ\tChia lỗ\tLỗ ĐB\tCạnh phủ\tLiên kết\tChia mảnh\tGhi chú
+10016\t1\tV Chuẩn\t1000\t500\tV40x40\t2\tThường\tNgoài\t2\tOval D8 (10x14)\tTiêu chuẩn\t—\tTự động\tHàn\tNguyên\tBích V4 tiêu chuẩn
+10016\t2\tV Tự Chọn\t4500\t600\tV35x45\t2\tThường\tNgoài\t1\tOval D8 (10x14)\tTiêu chuẩn\tLỗ góc riêng\tNgắn phủ\tTán đinh\tL:2 W:1\tChia 2 module L
+10016\t3\tV8\t1000\t500\tV80x30\t3\t—\tNgoài\t2\tOval D8 (10x14)\tTiêu chuẩn\t1 lỗ giữa\tTự động\tHàn\tNguyên\tCánh 80x30
+10016\t4\tBích U\t800\t400\tU40x40x10\t2\t—\tNgoài\t2\tOval D8 (10x14)\tTiêu chuẩn\tBỏ 4 góc\tTự động\tHàn\tNguyên\tGờ 10mm hở 4 góc
+10018\t1\tVành tròn\t500\t40\t3 mảnh\t2\t—\t—\t2\tOval D8 (10x14)\t—\t—\t—\t—\t3 mảnh\tKhớp Lego 3 mảnh
+10018\t2\tTai treo V\t45\t40\tL2=45\t2\t—\t—\t20\tOval D10 (11x15)\t—\t—\t—\t—\t—\tKhông khắc MARK
+10018\t3\tTai treo U\t45\t40\tL2=40 L3=45\t2\t—\t—\t10\tOval D10 (11x15)\t—\t—\t—\t—\t—\tTai treo chữ U`;

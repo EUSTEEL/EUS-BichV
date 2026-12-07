@@ -18,11 +18,78 @@ import type {
   ComputedFlangeResult,
   Dimension2D,
   DxfExportOptions,
+  DxfLayerColors,
   FlatPart2D,
   NestedSheet,
   NestingResult,
   Polyline2D,
 } from './types';
+
+export const DEFAULT_DXF_COLORS: DxfLayerColors = {
+  cut: 2, // Vàng (AutoCAD ACI 2 — Bodor Thinker 3.0 Ô 1 Big Graph)
+  mark: 1, // Đỏ (AutoCAD ACI 1 — khắc chữ MARK 1 nét)
+  sheet: 8, // Xám (AutoCAD ACI 8 — khung tấm tôn SHEET)
+};
+
+export interface AciColorPreset {
+  aci: number;
+  label: string;
+  hex: string;
+}
+
+export const ACI_COLOR_PRESETS: AciColorPreset[] = [
+  { aci: 2, label: 'ACI 2 · Vàng (Bodor Ô 1 — Big Graph)', hex: '#FFE600' },
+  { aci: 1, label: 'ACI 1 · Đỏ', hex: '#FF3B30' },
+  { aci: 3, label: 'ACI 3 · Xanh lá', hex: '#00E676' },
+  { aci: 4, label: 'ACI 4 · Cyan (Xanh ngọc)', hex: '#00E5FF' },
+  { aci: 5, label: 'ACI 5 · Xanh dương', hex: '#3B82F6' },
+  { aci: 6, label: 'ACI 6 · Tím hồng (Magenta)', hex: '#FF40FF' },
+  { aci: 7, label: 'ACI 7 · Trắng', hex: '#FFFFFF' },
+  { aci: 8, label: 'ACI 8 · Xám (Khung tấm)', hex: '#9CA3AF' },
+];
+
+export const ACI_COLOR_MAP: Record<number, string> = Object.fromEntries(
+  ACI_COLOR_PRESETS.map((p) => [p.aci, p.hex]),
+);
+
+export function aciToCssHex(aci: number, fallback = '#FFE600'): string {
+  return ACI_COLOR_MAP[aci] ?? fallback;
+}
+
+export function resolveDxfColors(colors?: Partial<DxfLayerColors>): DxfLayerColors {
+  const clampAci = (val: unknown, fb: number): number => {
+    const n = Number(val);
+    return Number.isFinite(n) && n >= 1 && n <= 255 ? Math.round(n) : fb;
+  };
+  return {
+    cut: clampAci(colors?.cut, DEFAULT_DXF_COLORS.cut),
+    mark: clampAci(colors?.mark, DEFAULT_DXF_COLORS.mark),
+    sheet: clampAci(colors?.sheet, DEFAULT_DXF_COLORS.sheet),
+  };
+}
+
+export interface DxfPreviewSheet {
+  id: string;
+  title: string;
+  subtitle?: string;
+  filename: string;
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+  width: number;
+  height: number;
+  cutContours: Polyline2D[];
+  cutHoles: Polyline2D[];
+  markPolylines: Polyline2D[];
+  dimensions: Dimension2D[];
+  sheetBox?: { width: number; height: number };
+  removedCoEdgeOverlaps: number;
+  partCount: number;
+  coEdge: boolean;
+  includeDim: boolean;
+  includeMark: boolean;
+}
 
 export interface PlacedCncPart {
   part: FlatPart2D;
@@ -233,7 +300,13 @@ function addDimensionEntity(
   });
 }
 
-function emitMarkPolylines(dxf: DxfWriter, marks: Polyline2D[], dx = 0, dy = 0): void {
+function emitMarkPolylines(
+  dxf: DxfWriter,
+  marks: Polyline2D[],
+  dx = 0,
+  dy = 0,
+  colorNumber = DEFAULT_DXF_COLORS.mark,
+): void {
   if (marks.length === 0) return;
   dxf.setCurrentLayerName('MARK');
   for (const stroke of marks) {
@@ -243,13 +316,66 @@ function emitMarkPolylines(dxf: DxfWriter, marks: Polyline2D[], dx = 0, dy = 0):
     dxf.addLWPolyline(toDxfVertices(moved), {
       flags: LWPolylineFlags.None,
       layerName: 'MARK',
+      colorNumber,
     });
   }
 }
 
+function extractSheetCutPolylines(
+  sheet: NestedSheet,
+  coEdge: boolean,
+): {
+  cutContours: Polyline2D[];
+  cutHoles: Polyline2D[];
+  removedCoEdgeOverlaps: number;
+} {
+  const cutContours: Polyline2D[] = [];
+  const cutHoles: Polyline2D[] = [];
+  let removedCoEdgeOverlaps = 0;
+
+  if (coEdge) {
+    const coEdgeContours: Polyline2D[] = [];
+    const regularContours: Polyline2D[] = [];
+
+    for (const pl of sheet.placements) {
+      if (pl.coEdgeEligible) {
+        coEdgeContours.push(...pl.contours);
+      } else {
+        regularContours.push(...pl.contours);
+      }
+    }
+
+    const dedup = deduplicateCoEdgeContours(coEdgeContours);
+    removedCoEdgeOverlaps = dedup.removedOverlapCount;
+
+    for (const seg of dedup.dedupSegments) {
+      cutContours.push({
+        closed: false,
+        kind: 'outer',
+        vertices: [
+          { x: seg.x1, y: seg.y1 },
+          { x: seg.x2, y: seg.y2 },
+        ],
+      });
+    }
+    cutContours.push(...dedup.curvedContours, ...regularContours);
+  } else {
+    for (const pl of sheet.placements) {
+      cutContours.push(...pl.contours);
+    }
+  }
+
+  for (const pl of sheet.placements) {
+    cutHoles.push(...pl.holes);
+  }
+
+  return { cutContours, cutHoles, removedCoEdgeOverlaps };
+}
+
 /**
  * Tạo nội dung file `.DXF` chuẩn AC1021 cho 1 mục hoặc gộp LSX:
- * - `CUT`: chỉ `LWPOLYLINE` khép kín biên phôi (có sẵn dấu chấn V 1×2 mm) + lỗ (`bulge = 1`).
+ * - `CUT`: chỉ `LWPOLYLINE` khép kín biên phôi (có sẵn dấu chấn V 1×2 mm) + lỗ (`bulge = 1`),
+ *   gán màu ACI mặc định 2 (Vàng — Bodor Thinker 3.0 Ô 1 Big Graph) cả ở Layer lẫn từng Entity.
  * - `DIM`: chỉ `DIMENSION` gốc AutoCAD (bật/tắt qua `options.includeDim`).
  * - `MARK`: chỉ xuất khi phôi có nét khắc số 1 nét `txt.shx` (`LWPOLYLINE` hở, không dùng TEXT).
  */
@@ -259,18 +385,19 @@ export function buildDxfFromLayout(
 ): string {
   const dxf = new DxfWriter();
   configureStandardDxfHeader(dxf);
+  const aci = resolveDxfColors(options.colors);
 
   const hasMarks =
     options.includeMark !== false &&
     layout.placedParts.some((p) => (p.part.marks?.length ?? 0) > 0);
 
-  dxf.addLayer('CUT', Colors.White, 'Continuous');
+  dxf.addLayer('CUT', aci.cut, 'Continuous');
   dxf.addLayer('DIM', Colors.Cyan, 'Continuous');
   if (hasMarks) {
-    dxf.addLayer('MARK', Colors.Yellow, 'Continuous');
+    dxf.addLayer('MARK', aci.mark, 'Continuous');
   }
 
-  // 1. Layer CUT
+  // 1. Layer CUT (cùng màu ACI trên mọi entity LWPOLYLINE để Bodor Thinker nhận đúng layer)
   dxf.setCurrentLayerName('CUT');
   for (const placed of layout.placedParts) {
     const { part, offsetX, offsetY } = placed;
@@ -279,6 +406,7 @@ export function buildDxfFromLayout(
       dxf.addLWPolyline(toDxfVertices(moved), {
         flags: moved.closed ? LWPolylineFlags.Closed : LWPolylineFlags.None,
         layerName: 'CUT',
+        colorNumber: aci.cut,
       });
     }
     for (const hole of part.holes) {
@@ -286,6 +414,7 @@ export function buildDxfFromLayout(
       dxf.addLWPolyline(toDxfVertices(moved), {
         flags: LWPolylineFlags.Closed,
         layerName: 'CUT',
+        colorNumber: aci.cut,
       });
     }
   }
@@ -294,7 +423,7 @@ export function buildDxfFromLayout(
   if (hasMarks) {
     for (const placed of layout.placedParts) {
       if (placed.part.marks && placed.part.marks.length > 0) {
-        emitMarkPolylines(dxf, placed.part.marks, placed.offsetX, placed.offsetY);
+        emitMarkPolylines(dxf, placed.part.marks, placed.offsetX, placed.offsetY, aci.mark);
       }
     }
   }
@@ -330,26 +459,149 @@ export function exportBatchToDxf(
 }
 
 /**
+ * Tạo dữ liệu xem trước tương đồng 1:1 với nội dung DXF sẽ xuất (cho DxfPreviewModal).
+ */
+export function buildLayoutDxfPreviewData(
+  layout: ArrangedCncLayout,
+  id: string,
+  title: string,
+  filename: string,
+  options: DxfExportOptions = { includeDim: true, includeMark: true },
+  subtitle?: string,
+): DxfPreviewSheet {
+  const cutContours: Polyline2D[] = [];
+  const cutHoles: Polyline2D[] = [];
+  const markPolylines: Polyline2D[] = [];
+  const dimensions: Dimension2D[] = [];
+  const includeMark = options.includeMark !== false;
+  const includeDim = options.includeDim;
+
+  for (const placed of layout.placedParts) {
+    const { part, offsetX, offsetY } = placed;
+    for (const contour of part.contours) {
+      cutContours.push(translatePolyline(contour, offsetX, offsetY));
+    }
+    for (const hole of part.holes) {
+      cutHoles.push(translatePolyline(hole, offsetX, offsetY));
+    }
+    if (includeMark && part.marks) {
+      for (const stroke of part.marks) {
+        markPolylines.push(translatePolyline(stroke, offsetX, offsetY));
+      }
+    }
+    if (includeDim) {
+      for (const dim of part.dimensions) {
+        dimensions.push({
+          ...dim,
+          p1: { x: dim.p1.x + offsetX, y: dim.p1.y + offsetY },
+          p2: { x: dim.p2.x + offsetX, y: dim.p2.y + offsetY },
+        });
+      }
+    }
+  }
+
+  const bbox = computePolylinesBBox([...cutContours, ...cutHoles, ...markPolylines]);
+  const width = Math.max(10, bbox.maxX - bbox.minX);
+  const height = Math.max(10, bbox.maxY - bbox.minY);
+
+  return {
+    id,
+    title,
+    subtitle,
+    filename,
+    minX: Number.isFinite(bbox.minX) ? bbox.minX : 0,
+    minY: Number.isFinite(bbox.minY) ? bbox.minY : 0,
+    maxX: Number.isFinite(bbox.maxX) ? bbox.maxX : width,
+    maxY: Number.isFinite(bbox.maxY) ? bbox.maxY : height,
+    width,
+    height,
+    cutContours,
+    cutHoles,
+    markPolylines,
+    dimensions,
+    removedCoEdgeOverlaps: 0,
+    partCount: layout.placedParts.length,
+    coEdge: false,
+    includeDim,
+    includeMark,
+  };
+}
+
+/**
+ * Tạo dữ liệu xem trước DXF cho 1 tấm tôn Trải tấm (hiển thị khung SHEET, cạnh Co-Edge, lỗ & MARK).
+ */
+export function buildNestingSheetDxfPreviewData(
+  lsx: string,
+  sheet: NestedSheet,
+  coEdge = false,
+  date: Date = new Date(),
+): DxfPreviewSheet {
+  const { cutContours, cutHoles, removedCoEdgeOverlaps } = extractSheetCutPolylines(sheet, coEdge);
+  const markPolylines: Polyline2D[] = [];
+  for (const pl of sheet.placements) {
+    if (pl.marks.length > 0) {
+      markPolylines.push(...pl.marks);
+    }
+  }
+  const filename = buildNestingSheetDxfFilename(lsx, sheet.thickness, sheet.sheetIndex, date);
+
+  return {
+    id: `nesting-sheet-${sheet.sheetIndex}`,
+    title: `Tấm #${sheet.sheetIndex} · t=${sheet.thickness}mm`,
+    subtitle: `${sheet.sheetLength}×${sheet.sheetWidth} mm · ${sheet.placements.length} chi tiết · Hiệu suất ${sheet.utilizationPct}%`,
+    filename,
+    minX: 0,
+    minY: 0,
+    maxX: sheet.sheetLength,
+    maxY: sheet.sheetWidth,
+    width: sheet.sheetLength,
+    height: sheet.sheetWidth,
+    cutContours,
+    cutHoles,
+    markPolylines,
+    dimensions: [],
+    sheetBox: { width: sheet.sheetLength, height: sheet.sheetWidth },
+    removedCoEdgeOverlaps,
+    partCount: sheet.placements.length,
+    coEdge,
+    includeDim: false,
+    includeMark: markPolylines.length > 0,
+  };
+}
+
+export function buildNestingDxfPreviewSheets(
+  lsx: string,
+  nesting: NestingResult,
+  date: Date = new Date(),
+): DxfPreviewSheet[] {
+  return nesting.sheets.map((sheet) =>
+    buildNestingSheetDxfPreviewData(lsx, sheet, nesting.config.coEdge, date),
+  );
+}
+
+/**
  * Xuất 1 file `.DXF` chuẩn `AC1021` cho ĐÚNG 1 TẤM TÔN (Kiểu B — chuẩn máy cắt laser Bodor):
  * - Layer `SHEET`: khung biên tấm tôn `(0,0) -> (sheetLength, sheetWidth)` (KHÔNG nằm trong `CUT`).
  * - Layer `CUT`:
+ *   + Màu ACI mặc định `2` (Vàng — Bodor Thinker Ô 1 Big Graph) trên cả Layer & từng Entity.
  *   + Khi `coEdge = false`: biên phôi `LWPOLYLINE` khép kín + toàn bộ lỗ `LWPOLYLINE` (`bulge = 1`).
- *   + Khi `coEdge = true`: tự động tách và khử trùng mọi đoạn biên thẳng tiếp giáp chung giữa 2 thanh kề nhau
- *     (đầu cắt laser chỉ chạy 1 lần duy nhất, tuyệt đối không cắt lặp 2 lần!), giữ nguyên lỗ `LWPOLYLINE` `bulge = 1`.
+ *   + Khi `coEdge = true`: tự động tách và khử trùng mọi đoạn biên thẳng tiếp giáp chung giữa 2 thanh kề nhau.
  * - Layer `MARK`: số thứ tự / mã mục 1 nét font `txt.shx` (`LWPOLYLINE` hở).
  */
 export function exportNestingSheetToDxf(
   sheet: NestedSheet,
   coEdge = false,
+  colors?: Partial<DxfLayerColors>,
 ): { dxfText: string; removedCoEdgeOverlaps: number } {
   const dxf = new DxfWriter();
   configureStandardDxfHeader(dxf);
+  const aci = resolveDxfColors(colors);
 
   const hasMarks = sheet.placements.some((p) => p.marks.length > 0);
-  dxf.addLayer('SHEET', Colors.Green, 'Continuous');
-  dxf.addLayer('CUT', Colors.White, 'Continuous');
+  dxf.addLayer('SHEET', aci.sheet, 'Continuous');
+  dxf.addLayer('CUT', aci.cut, 'Continuous');
   if (hasMarks) {
-    dxf.addLayer('MARK', Colors.Yellow, 'Continuous');
+    dxf.addLayer('MARK', aci.mark, 'Continuous');
   }
 
   // 1. Khung tấm tôn trên layer SHEET (tuyệt đối không vào layer CUT)
@@ -361,68 +613,38 @@ export function exportNestingSheetToDxf(
       { point: point2d(sheet.sheetLength, sheet.sheetWidth) },
       { point: point2d(0, sheet.sheetWidth) },
     ],
-    { flags: LWPolylineFlags.Closed, layerName: 'SHEET' },
+    {
+      flags: LWPolylineFlags.Closed,
+      layerName: 'SHEET',
+      colorNumber: aci.sheet,
+    },
   );
 
-  // 2. Biên cắt & lỗ trên layer CUT
+  // 2. Biên cắt & lỗ trên layer CUT (màu ACI 2 — Vàng mặc định)
   dxf.setCurrentLayerName('CUT');
-  let removedCoEdgeOverlaps = 0;
+  const { cutContours, cutHoles, removedCoEdgeOverlaps } = extractSheetCutPolylines(sheet, coEdge);
 
-  if (coEdge) {
-    const coEdgeContours: Polyline2D[] = [];
-    const regularContours: Polyline2D[] = [];
-
-    for (const pl of sheet.placements) {
-      if (pl.coEdgeEligible) {
-        coEdgeContours.push(...pl.contours);
-      } else {
-        regularContours.push(...pl.contours);
-      }
-    }
-
-    const dedup = deduplicateCoEdgeContours(coEdgeContours);
-    removedCoEdgeOverlaps = dedup.removedOverlapCount;
-
-    // Xuất từng đoạn thẳng đã khử trùng 100% (chỉ cắt 1 lần trên cạnh chung)
-    for (const seg of dedup.dedupSegments) {
-      dxf.addLWPolyline(
-        [{ point: point2d(seg.x1, seg.y1) }, { point: point2d(seg.x2, seg.y2) }],
-        { flags: LWPolylineFlags.None, layerName: 'CUT' },
-      );
-    }
-
-    // Các đa tuyến có cung tròn (vành tròn) giữ nguyên khép kín
-    for (const poly of [...dedup.curvedContours, ...regularContours]) {
-      dxf.addLWPolyline(toDxfVertices(poly), {
-        flags: poly.closed ? LWPolylineFlags.Closed : LWPolylineFlags.None,
-        layerName: 'CUT',
-      });
-    }
-  } else {
-    for (const pl of sheet.placements) {
-      for (const poly of pl.contours) {
-        dxf.addLWPolyline(toDxfVertices(poly), {
-          flags: poly.closed ? LWPolylineFlags.Closed : LWPolylineFlags.None,
-          layerName: 'CUT',
-        });
-      }
-    }
+  for (const poly of cutContours) {
+    dxf.addLWPolyline(toDxfVertices(poly), {
+      flags: poly.closed ? LWPolylineFlags.Closed : LWPolylineFlags.None,
+      layerName: 'CUT',
+      colorNumber: aci.cut,
+    });
   }
 
   // Mọi lỗ cắt CNC trên tấm đều xuất là LWPOLYLINE khép kín (bulge = 1)
-  for (const pl of sheet.placements) {
-    for (const hole of pl.holes) {
-      dxf.addLWPolyline(toDxfVertices(hole), {
-        flags: LWPolylineFlags.Closed,
-        layerName: 'CUT',
-      });
-    }
+  for (const hole of cutHoles) {
+    dxf.addLWPolyline(toDxfVertices(hole), {
+      flags: LWPolylineFlags.Closed,
+      layerName: 'CUT',
+      colorNumber: aci.cut,
+    });
   }
 
   // 3. Khắc số 1 nét trên layer MARK
   if (hasMarks) {
     for (const pl of sheet.placements) {
-      emitMarkPolylines(dxf, pl.marks);
+      emitMarkPolylines(dxf, pl.marks, 0, 0, aci.mark);
     }
   }
 
@@ -439,6 +661,7 @@ export async function exportNestingToZip(
   lsx: string,
   nesting: NestingResult,
   date: Date = new Date(),
+  colors?: Partial<DxfLayerColors>,
 ): Promise<{
   zipBlob: Blob;
   zipUint8Array: Uint8Array;
@@ -449,7 +672,7 @@ export async function exportNestingToZip(
 
   for (const sheet of nesting.sheets) {
     const filename = buildNestingSheetDxfFilename(lsx, sheet.thickness, sheet.sheetIndex, date);
-    const { dxfText } = exportNestingSheetToDxf(sheet, nesting.config.coEdge);
+    const { dxfText } = exportNestingSheetToDxf(sheet, nesting.config.coEdge, colors);
     zip.file(filename, dxfText);
     fileNames.push(filename);
   }

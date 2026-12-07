@@ -7,6 +7,8 @@ import type {
   CircularPunchDrawing,
   ComputedFlangeResult,
   FlangeItemMeta,
+  NestedSheet,
+  NestingResult,
   PdfExportOptions,
   PlacedHole2D,
   RectPunchDrawing,
@@ -29,7 +31,15 @@ interface Punch2DViewportProps {
 }
 
 const DimTick: React.FC<{ x: number; y: number }> = ({ x, y }) => (
-  <line x1={x - 3} y1={y + 3} x2={x + 3} y2={y - 3} stroke="#64748b" strokeWidth={1.1} />
+  <line
+    x1={x - 3}
+    y1={y + 3}
+    x2={x + 3}
+    y2={y - 3}
+    stroke="#000000"
+    strokeWidth={1}
+    vectorEffect="non-scaling-stroke"
+  />
 );
 
 const SvgHole: React.FC<{
@@ -40,30 +50,81 @@ const SvgHole: React.FC<{
 }> = ({ hole, mapX, mapY, scale }) => {
   const px = mapX(hole.cx);
   const py = mapY(hole.cy);
-  const stroke = hole.role === 'corner' ? '#0369a1' : '#0f172a';
 
   if (hole.spec.shape === 'round') {
-    const r = Math.max(2.6, (hole.spec.diameter / 2) * scale);
-    const cr = r + 2.4;
+    const r = Math.max(0.2, (hole.spec.diameter / 2) * scale);
+    const cr = r + Math.max(1.5, r * 0.45);
     return (
       <g>
-        <circle cx={px} cy={py} r={r} fill="#ffffff" stroke={stroke} strokeWidth={1.4} />
-        <line x1={px - cr} y1={py} x2={px + cr} y2={py} stroke="#94a3b8" strokeWidth={0.7} />
-        <line x1={px} y1={py - cr} x2={px} y2={py + cr} stroke="#94a3b8" strokeWidth={0.7} />
+        <circle
+          cx={px}
+          cy={py}
+          r={r}
+          fill="#ffffff"
+          stroke="#000000"
+          strokeWidth={1.1}
+          vectorEffect="non-scaling-stroke"
+        />
+        <line
+          x1={px - cr}
+          y1={py}
+          x2={px + cr}
+          y2={py}
+          stroke="#000000"
+          strokeWidth={0.65}
+          vectorEffect="non-scaling-stroke"
+        />
+        <line
+          x1={px}
+          y1={py - cr}
+          x2={px}
+          y2={py + cr}
+          stroke="#000000"
+          strokeWidth={0.65}
+          vectorEffect="non-scaling-stroke"
+        />
       </g>
     );
   }
 
-  const minW = Math.max(hole.spec.ovalWidth, 5.2 / scale);
-  const minL = Math.max(hole.spec.ovalLength, minW);
-  const poly = createOvalHolePolyline(hole.cx, hole.cy, minW, minL, hole.rotationRad, 'hole-body');
+  const poly = createOvalHolePolyline(
+    hole.cx,
+    hole.cy,
+    hole.spec.ovalWidth,
+    hole.spec.ovalLength,
+    hole.rotationRad,
+    'hole-body',
+  );
   const d = polylineToSvgPath(poly, (x, y) => ({ x: mapX(x), y: mapY(y) }));
-  const cr = Math.max(3.5, (minW / 2) * scale + 2.2);
+  const rx = (hole.spec.ovalWidth / 2) * scale;
+  const cr = rx + Math.max(1.5, rx * 0.45);
   return (
     <g>
-      <path d={d} fill="#ffffff" stroke={stroke} strokeWidth={1.4} />
-      <line x1={px - cr} y1={py} x2={px + cr} y2={py} stroke="#94a3b8" strokeWidth={0.7} />
-      <line x1={px} y1={py - cr} x2={px} y2={py + cr} stroke="#94a3b8" strokeWidth={0.7} />
+      <path
+        d={d}
+        fill="#ffffff"
+        stroke="#000000"
+        strokeWidth={1.1}
+        vectorEffect="non-scaling-stroke"
+      />
+      <line
+        x1={px - cr}
+        y1={py}
+        x2={px + cr}
+        y2={py}
+        stroke="#000000"
+        strokeWidth={0.65}
+        vectorEffect="non-scaling-stroke"
+      />
+      <line
+        x1={px}
+        y1={py - cr}
+        x2={px}
+        y2={py + cr}
+        stroke="#000000"
+        strokeWidth={0.65}
+        vectorEffect="non-scaling-stroke"
+      />
     </g>
   );
 };
@@ -75,11 +136,21 @@ const RectDrawingSvg: React.FC<{
 }> = ({ drawing, roundSymmetricInteger, compact }) => {
   const boxW = 720;
   const boxH = compact ? 310 : 520;
-  const hasModuleSplit =
-    Boolean(drawing.moduleCutXs && drawing.moduleCutXs.length > 0 && drawing.moduleLengths && drawing.moduleLengths.length > 1);
+  const hasModuleSplit = Boolean(
+    drawing.moduleCutXs &&
+      drawing.moduleCutXs.length > 0 &&
+      drawing.moduleLengths &&
+      drawing.moduleLengths.length > 1,
+  );
+  const hasModuleSplitW = Boolean(
+    drawing.moduleCutYs &&
+      drawing.moduleCutYs.length > 0 &&
+      drawing.moduleLengthsW &&
+      drawing.moduleLengthsW.length > 1,
+  );
   const padTop = compact ? 68 : 86;
   const padLeft = compact ? 74 : 86;
-  const padRight = compact ? 68 : 74;
+  const padRight = hasModuleSplitW ? (compact ? 105 : 120) : compact ? 68 : 74;
   const padBottom = hasModuleSplit ? (compact ? 48 : 66) : compact ? 24 : 38;
 
   const availW = boxW - padLeft - padRight;
@@ -96,13 +167,14 @@ const RectDrawingSvg: React.FC<{
 
   const insetB = drawing.wingB * scale;
   const insetHole = drawing.holeEdgeOffset * scale;
+  const outerAxis = drawing.outerBarAxis ?? 'L';
 
   const stepDimY = oy - (compact ? 22 : 26);
   const totalTopY =
     drawing.holesEnabled && drawing.topSteps.length > 0
       ? oy - (compact ? 48 : 58)
       : oy - (compact ? 26 : 34);
-  const totalRightX = ox + drawW + (compact ? 26 : 34);
+  const totalRightX = ox + drawW + (hasModuleSplitW ? (compact ? 62 : 76) : compact ? 26 : 34);
   const leftDimX = ox - (compact ? 24 : 28);
   const innerHorizY = oy + drawH - insetB - Math.max(18, drawH * 0.16);
   const innerVertX = ox + insetB + Math.max(24, drawW * 0.14);
@@ -113,21 +185,56 @@ const RectDrawingSvg: React.FC<{
   const stepFont = compact ? 11.5 : 12.5;
 
   return (
-    <svg viewBox={`0 0 ${boxW} ${boxH}`} className="h-full w-full select-none">
-      {/* 1. Phủ bì */}
-      <rect x={ox} y={oy} width={drawW} height={drawH} fill="#f8fafc" stroke="#0f172a" strokeWidth={2} />
-      {/* 2. Lọt lòng */}
+    <svg viewBox={`0 0 ${boxW} ${boxH}`} className="h-full w-full select-none bg-white">
+      {/* 1. Phủ bì (#000000 trên nền #FFFFFF) */}
+      <rect
+        x={ox}
+        y={oy}
+        width={drawW}
+        height={drawH}
+        fill="#ffffff"
+        stroke="#000000"
+        strokeWidth={1.7}
+        vectorEffect="non-scaling-stroke"
+      />
+      {/* 2. Lọt lòng & 4 đường ghép thanh theo Cạnh phủ ('L' | 'W') */}
       <rect
         x={ox + insetB}
         y={oy + insetB}
         width={drawing.innerW * scale}
         height={drawing.innerH * scale}
         fill="#ffffff"
-        stroke="#1e293b"
-        strokeWidth={1.4}
+        stroke="#000000"
+        strokeWidth={1.15}
+        vectorEffect="non-scaling-stroke"
       />
+      {outerAxis === 'L' ? (
+        <g stroke="#000000" strokeWidth={1.15} vectorEffect="non-scaling-stroke">
+          <line x1={ox} y1={oy + insetB} x2={ox + insetB} y2={oy + insetB} />
+          <line x1={ox + drawW - insetB} y1={oy + insetB} x2={ox + drawW} y2={oy + insetB} />
+          <line x1={ox} y1={oy + drawH - insetB} x2={ox + insetB} y2={oy + drawH - insetB} />
+          <line
+            x1={ox + drawW - insetB}
+            y1={oy + drawH - insetB}
+            x2={ox + drawW}
+            y2={oy + drawH - insetB}
+          />
+        </g>
+      ) : (
+        <g stroke="#000000" strokeWidth={1.15} vectorEffect="non-scaling-stroke">
+          <line x1={ox + insetB} y1={oy} x2={ox + insetB} y2={oy + insetB} />
+          <line x1={ox + drawW - insetB} y1={oy} x2={ox + drawW - insetB} y2={oy + insetB} />
+          <line x1={ox + insetB} y1={oy + drawH - insetB} x2={ox + insetB} y2={oy + drawH} />
+          <line
+            x1={ox + drawW - insetB}
+            y1={oy + drawH - insetB}
+            x2={ox + drawW - insetB}
+            y2={oy + drawH}
+          />
+        </g>
+      )}
 
-      {/* 2b. Đường chia module chiều L (nét đứt màu cam + kích thước từng đoạn phía dưới) */}
+      {/* 2b. Đường chia module chiều L */}
       {hasModuleSplit && drawing.moduleCutXs && drawing.moduleLengths && (
         <g>
           {drawing.moduleCutXs.map((cutX, ci) => {
@@ -139,9 +246,10 @@ const RectDrawingSvg: React.FC<{
                 y1={oy - 6}
                 x2={px}
                 y2={oy + drawH + 6}
-                stroke="#d97706"
-                strokeWidth={1.5}
+                stroke="#000000"
+                strokeWidth={1.2}
                 strokeDasharray="6 4"
+                vectorEffect="non-scaling-stroke"
               />
             );
           })}
@@ -153,18 +261,18 @@ const RectDrawingSvg: React.FC<{
               const x2 = mapX(segXs[si + 1]);
               return (
                 <g key={`mseg-${si}`}>
-                  <line x1={x1} y1={oy + drawH + 3} x2={x1} y2={dimY + 5} stroke="#d97706" strokeWidth={0.85} />
-                  <line x1={x2} y1={oy + drawH + 3} x2={x2} y2={dimY + 5} stroke="#d97706" strokeWidth={0.85} />
-                  <line x1={x1} y1={dimY} x2={x2} y2={dimY} stroke="#d97706" strokeWidth={1.1} />
-                  <line x1={x1 - 3} y1={dimY + 3} x2={x1 + 3} y2={dimY - 3} stroke="#d97706" strokeWidth={1.1} />
-                  <line x1={x2 - 3} y1={dimY + 3} x2={x2 + 3} y2={dimY - 3} stroke="#d97706" strokeWidth={1.1} />
+                  <line x1={x1} y1={oy + drawH + 3} x2={x1} y2={dimY + 5} stroke="#000000" strokeWidth={0.85} />
+                  <line x1={x2} y1={oy + drawH + 3} x2={x2} y2={dimY + 5} stroke="#000000" strokeWidth={0.85} />
+                  <line x1={x1} y1={dimY} x2={x2} y2={dimY} stroke="#000000" strokeWidth={1.0} />
+                  <DimTick x={x1} y={dimY} />
+                  <DimTick x={x2} y={dimY} />
                   <text
                     x={(x1 + x2) / 2}
                     y={dimY + (compact ? 14 : 16)}
                     textAnchor="middle"
                     fontSize={stepFont}
                     fontWeight={700}
-                    fill="#b45309"
+                    fill="#000000"
                   >
                     Đ{si + 1}: {formatCleanNumber(segLen)}
                   </text>
@@ -175,7 +283,56 @@ const RectDrawingSvg: React.FC<{
         </g>
       )}
 
-      {/* 3. Đường tim lỗ & Lỗ thực (chỉ vẽ khi bật lỗ đột) */}
+      {/* 2c. Đường chia module chiều W */}
+      {hasModuleSplitW && drawing.moduleCutYs && drawing.moduleLengthsW && (
+        <g>
+          {drawing.moduleCutYs.map((cutY, ci) => {
+            const py = mapY(cutY);
+            return (
+              <line
+                key={`mcutw-${ci}`}
+                x1={ox - 6}
+                y1={py}
+                x2={ox + drawW + 6}
+                y2={py}
+                stroke="#000000"
+                strokeWidth={1.2}
+                strokeDasharray="6 4"
+                vectorEffect="non-scaling-stroke"
+              />
+            );
+          })}
+          {(() => {
+            const dimX = ox + drawW + (compact ? 22 : 28);
+            const segYs = [0, ...drawing.moduleCutYs, drawing.outerH];
+            return drawing.moduleLengthsW.map((segLen, si) => {
+              const y1 = mapY(segYs[si]);
+              const y2 = mapY(segYs[si + 1]);
+              return (
+                <g key={`msegw-${si}`}>
+                  <line x1={ox + drawW + 3} y1={y1} x2={dimX + 5} y2={y1} stroke="#000000" strokeWidth={0.85} />
+                  <line x1={ox + drawW + 3} y1={y2} x2={dimX + 5} y2={y2} stroke="#000000" strokeWidth={0.85} />
+                  <line x1={dimX} y1={y1} x2={dimX} y2={y2} stroke="#000000" strokeWidth={1.0} />
+                  <DimTick x={dimX} y={y1} />
+                  <DimTick x={dimX} y={y2} />
+                  <text
+                    x={dimX + 7}
+                    y={(y1 + y2) / 2 + 4}
+                    textAnchor="start"
+                    fontSize={stepFont}
+                    fontWeight={700}
+                    fill="#000000"
+                  >
+                    {formatCleanNumber(segLen)}
+                  </text>
+                </g>
+              );
+            });
+          })()}
+        </g>
+      )}
+
+      {/* 3. Đường tim lỗ & Lỗ thực 1:1 mm */}
       {drawing.holesEnabled && drawing.holes.length > 0 && (
         <>
           <rect
@@ -184,9 +341,10 @@ const RectDrawingSvg: React.FC<{
             width={Math.max(0, drawW - 2 * insetHole)}
             height={Math.max(0, drawH - 2 * insetHole)}
             fill="none"
-            stroke="#64748b"
-            strokeWidth={0.9}
+            stroke="#000000"
+            strokeWidth={0.75}
             strokeDasharray="10 4 2 4"
+            vectorEffect="non-scaling-stroke"
           />
           {drawing.holes.map((h, i) => (
             <SvgHole key={i} hole={h} mapX={mapX} mapY={mapY} scale={scale} />
@@ -196,59 +354,59 @@ const RectDrawingSvg: React.FC<{
 
       {/* 4. Dim tổng phủ bì trên */}
       <g>
-        <line x1={ox} y1={oy - 3} x2={ox} y2={totalTopY - 5} stroke="#64748b" strokeWidth={0.9} />
-        <line x1={ox + drawW} y1={oy - 3} x2={ox + drawW} y2={totalTopY - 5} stroke="#64748b" strokeWidth={0.9} />
-        <line x1={ox} y1={totalTopY} x2={ox + drawW} y2={totalTopY} stroke="#64748b" strokeWidth={1.1} />
+        <line x1={ox} y1={oy - 3} x2={ox} y2={totalTopY - 5} stroke="#000000" strokeWidth={0.85} />
+        <line x1={ox + drawW} y1={oy - 3} x2={ox + drawW} y2={totalTopY - 5} stroke="#000000" strokeWidth={0.85} />
+        <line x1={ox} y1={totalTopY} x2={ox + drawW} y2={totalTopY} stroke="#000000" strokeWidth={1} />
         <DimTick x={ox} y={totalTopY} />
         <DimTick x={ox + drawW} y={totalTopY} />
-        <text x={ox + drawW / 2} y={totalTopY - 6} textAnchor="middle" fontSize={mainFont} fontWeight={700} fill="#0f172a">
+        <text x={ox + drawW / 2} y={totalTopY - 6} textAnchor="middle" fontSize={mainFont} fontWeight={700} fill="#000000">
           {formatCleanNumber(drawing.outerW)}
         </text>
       </g>
 
       {/* 5. Dim tổng phủ bì phải */}
       <g>
-        <line x1={ox + drawW + 3} y1={oy} x2={totalRightX + 5} y2={oy} stroke="#64748b" strokeWidth={0.9} />
-        <line x1={ox + drawW + 3} y1={oy + drawH} x2={totalRightX + 5} y2={oy + drawH} stroke="#64748b" strokeWidth={0.9} />
-        <line x1={totalRightX} y1={oy} x2={totalRightX} y2={oy + drawH} stroke="#64748b" strokeWidth={1.1} />
+        <line x1={ox + drawW + 3} y1={oy} x2={totalRightX + 5} y2={oy} stroke="#000000" strokeWidth={0.85} />
+        <line x1={ox + drawW + 3} y1={oy + drawH} x2={totalRightX + 5} y2={oy + drawH} stroke="#000000" strokeWidth={0.85} />
+        <line x1={totalRightX} y1={oy} x2={totalRightX} y2={oy + drawH} stroke="#000000" strokeWidth={1} />
         <DimTick x={totalRightX} y={oy} />
         <DimTick x={totalRightX} y={oy + drawH} />
-        <text x={totalRightX + 8} y={oy + drawH / 2 + 5} textAnchor="start" fontSize={mainFont} fontWeight={700} fill="#0f172a">
+        <text x={totalRightX + 8} y={oy + drawH / 2 + 5} textAnchor="start" fontSize={mainFont} fontWeight={700} fill="#000000">
           {formatCleanNumber(drawing.outerH)}
         </text>
       </g>
 
       {/* 6. Dim lọt lòng ngang */}
       <g>
-        <line x1={ox + insetB} y1={innerHorizY} x2={ox + drawW - insetB} y2={innerHorizY} stroke="#475569" strokeWidth={1} strokeDasharray="4 3" />
+        <line x1={ox + insetB} y1={innerHorizY} x2={ox + drawW - insetB} y2={innerHorizY} stroke="#000000" strokeWidth={0.9} strokeDasharray="4 3" />
         <DimTick x={ox + insetB} y={innerHorizY} />
         <DimTick x={ox + drawW - insetB} y={innerHorizY} />
-        <text x={ox + drawW / 2} y={innerHorizY - 6} textAnchor="middle" fontSize={mainFont - 1} fontWeight={700} fill="#0369a1">
+        <text x={ox + drawW / 2} y={innerHorizY - 6} textAnchor="middle" fontSize={mainFont - 1} fontWeight={700} fill="#000000">
           {formatCleanNumber(drawing.innerW)}
         </text>
       </g>
 
       {/* 7. Dim lọt lòng dọc */}
       <g>
-        <line x1={innerVertX} y1={oy + insetB} x2={innerVertX} y2={oy + drawH - insetB} stroke="#475569" strokeWidth={1} strokeDasharray="4 3" />
+        <line x1={innerVertX} y1={oy + insetB} x2={innerVertX} y2={oy + drawH - insetB} stroke="#000000" strokeWidth={0.9} strokeDasharray="4 3" />
         <DimTick x={innerVertX} y={oy + insetB} />
         <DimTick x={innerVertX} y={oy + drawH - insetB} />
-        <text x={innerVertX + 8} y={oy + drawH / 2 + 5} textAnchor="start" fontSize={mainFont - 1} fontWeight={700} fill="#0369a1">
+        <text x={innerVertX + 8} y={oy + drawH / 2 + 5} textAnchor="start" fontSize={mainFont - 1} fontWeight={700} fill="#000000">
           {formatCleanNumber(drawing.innerH)}
         </text>
       </g>
 
-      {/* 8. Dim tim lỗ góc & bước lỗ (chỉ hiện khi bật lỗ đột) */}
+      {/* 8. Dim tim lỗ góc & bước lỗ */}
       {drawing.holesEnabled && (
         <>
           {drawing.leftHoleYs.length > 0 && (
             <g>
-              <line x1={ox - 3} y1={oy} x2={leftDimX - 4} y2={oy} stroke="#64748b" strokeWidth={0.8} />
-              <line x1={mapX(drawing.holeEdgeOffset) - 3} y1={mapY(drawing.leftHoleYs[0])} x2={leftDimX - 4} y2={mapY(drawing.leftHoleYs[0])} stroke="#64748b" strokeWidth={0.8} />
-              <line x1={leftDimX} y1={oy} x2={leftDimX} y2={mapY(drawing.leftHoleYs[0])} stroke="#64748b" strokeWidth={1} />
+              <line x1={ox - 3} y1={oy} x2={leftDimX - 4} y2={oy} stroke="#000000" strokeWidth={0.8} />
+              <line x1={mapX(drawing.holeEdgeOffset) - 3} y1={mapY(drawing.leftHoleYs[0])} x2={leftDimX - 4} y2={mapY(drawing.leftHoleYs[0])} stroke="#000000" strokeWidth={0.8} />
+              <line x1={leftDimX} y1={oy} x2={leftDimX} y2={mapY(drawing.leftHoleYs[0])} stroke="#000000" strokeWidth={0.95} />
               <DimTick x={leftDimX} y={oy} />
               <DimTick x={leftDimX} y={mapY(drawing.leftHoleYs[0])} />
-              <text x={leftDimX - 7} y={(oy + mapY(drawing.leftHoleYs[0])) / 2 + 4} textAnchor="end" fontSize={stepFont} fontWeight={700} fill="#0369a1">
+              <text x={leftDimX - 7} y={(oy + mapY(drawing.leftHoleYs[0])) / 2 + 4} textAnchor="end" fontSize={stepFont} fontWeight={700} fill="#000000">
                 {formatCleanNumber(drawing.leftHoleYs[0])}
               </text>
 
@@ -257,12 +415,12 @@ const RectDrawingSvg: React.FC<{
                 const pyLast = mapY(lastY);
                 return (
                   <>
-                    <line x1={mapX(drawing.holeEdgeOffset) - 3} y1={pyLast} x2={leftDimX - 4} y2={pyLast} stroke="#64748b" strokeWidth={0.8} />
-                    <line x1={ox - 3} y1={oy + drawH} x2={leftDimX - 4} y2={oy + drawH} stroke="#64748b" strokeWidth={0.8} />
-                    <line x1={leftDimX} y1={pyLast} x2={leftDimX} y2={oy + drawH} stroke="#64748b" strokeWidth={1} />
+                    <line x1={mapX(drawing.holeEdgeOffset) - 3} y1={pyLast} x2={leftDimX - 4} y2={pyLast} stroke="#000000" strokeWidth={0.8} />
+                    <line x1={ox - 3} y1={oy + drawH} x2={leftDimX - 4} y2={oy + drawH} stroke="#000000" strokeWidth={0.8} />
+                    <line x1={leftDimX} y1={pyLast} x2={leftDimX} y2={oy + drawH} stroke="#000000" strokeWidth={0.95} />
                     <DimTick x={leftDimX} y={pyLast} />
                     <DimTick x={leftDimX} y={oy + drawH} />
-                    <text x={leftDimX - 7} y={(pyLast + oy + drawH) / 2 + 4} textAnchor="end" fontSize={stepFont} fontWeight={700} fill="#0369a1">
+                    <text x={leftDimX - 7} y={(pyLast + oy + drawH) / 2 + 4} textAnchor="end" fontSize={stepFont} fontWeight={700} fill="#000000">
                       {formatCleanNumber(drawing.outerH - lastY)}
                     </text>
                   </>
@@ -278,12 +436,12 @@ const RectDrawingSvg: React.FC<{
             const label = formatPdfStepDim(drawing.topSteps[idx], roundSymmetricInteger);
             return (
               <g key={`ts-${idx}`}>
-                <line x1={x1} y1={mapY(drawing.holeEdgeOffset) - 4} x2={x1} y2={stepDimY - 4} stroke="#94a3b8" strokeWidth={0.8} strokeDasharray="3 2" />
-                <line x1={x2} y1={mapY(drawing.holeEdgeOffset) - 4} x2={x2} y2={stepDimY - 4} stroke="#94a3b8" strokeWidth={0.8} strokeDasharray="3 2" />
-                <line x1={x1} y1={stepDimY} x2={x2} y2={stepDimY} stroke="#64748b" strokeWidth={1} />
+                <line x1={x1} y1={mapY(drawing.holeEdgeOffset) - 4} x2={x1} y2={stepDimY - 4} stroke="#000000" strokeWidth={0.75} strokeDasharray="3 2" />
+                <line x1={x2} y1={mapY(drawing.holeEdgeOffset) - 4} x2={x2} y2={stepDimY - 4} stroke="#000000" strokeWidth={0.75} strokeDasharray="3 2" />
+                <line x1={x1} y1={stepDimY} x2={x2} y2={stepDimY} stroke="#000000" strokeWidth={0.95} />
                 <DimTick x={x1} y={stepDimY} />
                 <DimTick x={x2} y={stepDimY} />
-                <text x={(x1 + x2) / 2} y={stepDimY - 5} textAnchor="middle" fontSize={stepFont} fontWeight={700} fill="#0f172a">
+                <text x={(x1 + x2) / 2} y={stepDimY - 5} textAnchor="middle" fontSize={stepFont} fontWeight={700} fill="#000000">
                   {label}
                 </text>
               </g>
@@ -297,12 +455,12 @@ const RectDrawingSvg: React.FC<{
             const label = formatPdfStepDim(drawing.leftSteps[idx], roundSymmetricInteger);
             return (
               <g key={`ls-${idx}`}>
-                <line x1={mapX(drawing.holeEdgeOffset) - 4} y1={y1} x2={leftDimX - 4} y2={y1} stroke="#94a3b8" strokeWidth={0.8} strokeDasharray="3 2" />
-                <line x1={mapX(drawing.holeEdgeOffset) - 4} y1={y2} x2={leftDimX - 4} y2={y2} stroke="#94a3b8" strokeWidth={0.8} strokeDasharray="3 2" />
-                <line x1={leftDimX} y1={y1} x2={leftDimX} y2={y2} stroke="#64748b" strokeWidth={1} />
+                <line x1={mapX(drawing.holeEdgeOffset) - 4} y1={y1} x2={leftDimX - 4} y2={y1} stroke="#000000" strokeWidth={0.75} strokeDasharray="3 2" />
+                <line x1={mapX(drawing.holeEdgeOffset) - 4} y1={y2} x2={leftDimX - 4} y2={y2} stroke="#000000" strokeWidth={0.75} strokeDasharray="3 2" />
+                <line x1={leftDimX} y1={y1} x2={leftDimX} y2={y2} stroke="#000000" strokeWidth={0.95} />
                 <DimTick x={leftDimX} y={y1} />
                 <DimTick x={leftDimX} y={y2} />
-                <text x={leftDimX - 7} y={(y1 + y2) / 2 + 4} textAnchor="end" fontSize={stepFont} fontWeight={700} fill="#0f172a">
+                <text x={leftDimX - 7} y={(y1 + y2) / 2 + 4} textAnchor="end" fontSize={stepFont} fontWeight={700} fill="#000000">
                   {label}
                 </text>
               </g>
@@ -311,8 +469,8 @@ const RectDrawingSvg: React.FC<{
         </>
       )}
 
-      {drawing.rivetSummary && (
-        <text x={ox} y={boxH - 6} fontSize={compact ? 11 : 12} fill="#475569">
+      {drawing.rivetSummary && !hasModuleSplit && (
+        <text x={ox} y={boxH - 6} fontSize={compact ? 11 : 12} fill="#000000">
           {drawing.rivetSummary}
         </text>
       )}
@@ -343,24 +501,24 @@ const CircularDrawingSvg: React.FC<{ drawing: CircularPunchDrawing; compact: boo
   const dimFont = compact ? 12.5 : 14;
 
   return (
-    <svg viewBox={`0 0 ${boxW} ${boxH}`} className="h-full w-full select-none">
-      <line x1={cx - rOut - 18} y1={cy} x2={cx + rOut + 18} y2={cy} stroke="#cbd5e1" strokeWidth={1} strokeDasharray="10 4 2 4" />
-      <line x1={cx} y1={cy - rOut - 18} x2={cx} y2={cy + rOut + 18} stroke="#cbd5e1" strokeWidth={1} strokeDasharray="10 4 2 4" />
+    <svg viewBox={`0 0 ${boxW} ${boxH}`} className="h-full w-full select-none bg-white">
+      <line x1={cx - rOut - 18} y1={cy} x2={cx + rOut + 18} y2={cy} stroke="#000000" strokeWidth={0.75} strokeDasharray="10 4 2 4" />
+      <line x1={cx} y1={cy - rOut - 18} x2={cx} y2={cy + rOut + 18} stroke="#000000" strokeWidth={0.75} strokeDasharray="10 4 2 4" />
 
       {drawing.assembledContours.map((poly, idx) => (
         <path
           key={idx}
           d={polylineToSvgPath(poly, (x, y) => ({ x: mapX(x), y: mapY(y) }))}
-          fill={drawing.segments === 1 ? (idx === 0 ? '#f1f5f9' : '#ffffff') : idx % 2 === 0 ? '#f1f5f9' : '#e2e8f0'}
-          fillOpacity={drawing.segments === 1 ? 1 : 0.78}
-          stroke="#0f172a"
-          strokeWidth={1.8}
+          fill="#ffffff"
+          stroke="#000000"
+          strokeWidth={1.65}
+          vectorEffect="non-scaling-stroke"
         />
       ))}
 
       {drawing.holesEnabled && drawing.holeCount > 0 && (
         <>
-          <circle cx={cx} cy={cy} r={rBcd} fill="none" stroke="#0284c7" strokeWidth={1.1} strokeDasharray="9 4 2 4" />
+          <circle cx={cx} cy={cy} r={rBcd} fill="none" stroke="#000000" strokeWidth={0.85} strokeDasharray="9 4 2 4" />
           {drawing.holes.map((h, i) => (
             <SvgHole key={i} hole={h} mapX={mapX} mapY={mapY} scale={scale} />
           ))}
@@ -369,35 +527,34 @@ const CircularDrawingSvg: React.FC<{ drawing: CircularPunchDrawing; compact: boo
 
       {/* Dim D_out */}
       <g>
-        <line x1={cx - rOut} y1={cy} x2={cx - rOut} y2={cy - rOut - 24} stroke="#94a3b8" strokeWidth={0.8} strokeDasharray="3 2" />
-        <line x1={cx + rOut} y1={cy} x2={cx + rOut} y2={cy - rOut - 24} stroke="#94a3b8" strokeWidth={0.8} strokeDasharray="3 2" />
-        <line x1={cx - rOut} y1={cy - rOut - 18} x2={cx + rOut} y2={cy - rOut - 18} stroke="#475569" strokeWidth={1.1} />
+        <line x1={cx - rOut} y1={cy} x2={cx - rOut} y2={cy - rOut - 24} stroke="#000000" strokeWidth={0.75} strokeDasharray="3 2" />
+        <line x1={cx + rOut} y1={cy} x2={cx + rOut} y2={cy - rOut - 24} stroke="#000000" strokeWidth={0.75} strokeDasharray="3 2" />
+        <line x1={cx - rOut} y1={cy - rOut - 18} x2={cx + rOut} y2={cy - rOut - 18} stroke="#000000" strokeWidth={1} />
         <DimTick x={cx - rOut} y={cy - rOut - 18} />
         <DimTick x={cx + rOut} y={cy - rOut - 18} />
-        <text x={cx} y={cy - rOut - 24} textAnchor="middle" fontSize={dimFont} fontWeight={700} fill="#0f172a">
+        <text x={cx} y={cy - rOut - 24} textAnchor="middle" fontSize={dimFont} fontWeight={700} fill="#000000">
           Ø{formatCleanNumber(drawing.dOut)}
         </text>
       </g>
 
       {/* Dim D_in */}
       <g>
-        <line x1={cx - rIn} y1={cy + 20} x2={cx + rIn} y2={cy + 20} stroke="#0369a1" strokeWidth={1.1} strokeDasharray="4 3" />
+        <line x1={cx - rIn} y1={cy + 20} x2={cx + rIn} y2={cy + 20} stroke="#000000" strokeWidth={0.95} strokeDasharray="4 3" />
         <DimTick x={cx - rIn} y={cy + 20} />
         <DimTick x={cx + rIn} y={cy + 20} />
-        <text x={cx} y={cy + 14} textAnchor="middle" fontSize={dimFont - 0.5} fontWeight={700} fill="#0369a1">
+        <text x={cx} y={cy + 14} textAnchor="middle" fontSize={dimFont - 0.5} fontWeight={700} fill="#000000">
           Ø{formatCleanNumber(drawing.dIn)}
         </text>
       </g>
 
-      {/* Dim Đường kính vòng lỗ (chỉ hiện khi bật lỗ đột) */}
       {drawing.holesEnabled && drawing.holeCount > 0 && (
         <g>
-          <line x1={cx - rBcd} y1={cy} x2={cx - rBcd} y2={cy + rOut + 22} stroke="#94a3b8" strokeWidth={0.8} strokeDasharray="3 2" />
-          <line x1={cx + rBcd} y1={cy} x2={cx + rBcd} y2={cy + rOut + 22} stroke="#94a3b8" strokeWidth={0.8} strokeDasharray="3 2" />
-          <line x1={cx - rBcd} y1={cy + rOut + 16} x2={cx + rBcd} y2={cy + rOut + 16} stroke="#0284c7" strokeWidth={1.1} />
+          <line x1={cx - rBcd} y1={cy} x2={cx - rBcd} y2={cy + rOut + 22} stroke="#000000" strokeWidth={0.75} strokeDasharray="3 2" />
+          <line x1={cx + rBcd} y1={cy} x2={cx + rBcd} y2={cy + rOut + 22} stroke="#000000" strokeWidth={0.75} strokeDasharray="3 2" />
+          <line x1={cx - rBcd} y1={cy + rOut + 16} x2={cx + rBcd} y2={cy + rOut + 16} stroke="#000000" strokeWidth={1} />
           <DimTick x={cx - rBcd} y={cy + rOut + 16} />
           <DimTick x={cx + rBcd} y={cy + rOut + 16} />
-          <text x={cx} y={cy + rOut + 32} textAnchor="middle" fontSize={dimFont - 0.5} fontWeight={700} fill="#0284c7">
+          <text x={cx} y={cy + rOut + 32} textAnchor="middle" fontSize={dimFont - 0.5} fontWeight={700} fill="#000000">
             ĐK vòng lỗ Ø{formatCleanNumber(drawing.bcd)} · {drawing.holeCount} lỗ × {formatCleanNumber(drawing.holeStepDeg, 1)}°
           </text>
         </g>
@@ -435,16 +592,15 @@ const AccessoryDrawingSvg: React.FC<{ drawing: AccessoryPunchDrawing; compact: b
   let accY = 0;
 
   return (
-    <svg viewBox={`0 0 ${boxW} ${boxH}`} className="h-full w-full select-none">
-      {/* Biên phôi */}
+    <svg viewBox={`0 0 ${boxW} ${boxH}`} className="h-full w-full select-none bg-white">
       <path
         d={polylineToSvgPath(drawing.contour, (x, y) => ({ x: mapX(x), y: mapY(y) }))}
-        fill="#f8fafc"
-        stroke="#0f172a"
-        strokeWidth={2}
+        fill="#ffffff"
+        stroke="#000000"
+        strokeWidth={1.7}
+        vectorEffect="non-scaling-stroke"
       />
 
-      {/* Đường chấn cam nét đứt */}
       {drawing.bendYs.map((by, bi) => (
         <line
           key={bi}
@@ -452,80 +608,250 @@ const AccessoryDrawingSvg: React.FC<{ drawing: AccessoryPunchDrawing; compact: b
           y1={mapY(by)}
           x2={mapX(drawing.width)}
           y2={mapY(by)}
-          stroke="#d97706"
-          strokeWidth={1.4}
+          stroke="#000000"
+          strokeWidth={1.1}
           strokeDasharray="7 4"
         />
       ))}
 
-      {/* Lỗ đột */}
       {drawing.holesEnabled &&
         drawing.holes.map((h, hi) => (
           <path
             key={hi}
             d={polylineToSvgPath(h, (x, y) => ({ x: mapX(x), y: mapY(y) }))}
             fill="#ffffff"
-            stroke="#0f172a"
-            strokeWidth={1.6}
+            stroke="#000000"
+            strokeWidth={1.1}
+            vectorEffect="non-scaling-stroke"
           />
         ))}
 
-      {/* Dim rộng W ở trên */}
       <g>
-        <line x1={ox} y1={oy - 3} x2={ox} y2={oy - 26} stroke="#64748b" strokeWidth={0.9} />
-        <line x1={ox + drawW} y1={oy - 3} x2={ox + drawW} y2={oy - 26} stroke="#64748b" strokeWidth={0.9} />
-        <line x1={ox} y1={oy - 20} x2={ox + drawW} y2={oy - 20} stroke="#64748b" strokeWidth={1.1} />
+        <line x1={ox} y1={oy - 3} x2={ox} y2={oy - 26} stroke="#000000" strokeWidth={0.85} />
+        <line x1={ox + drawW} y1={oy - 3} x2={ox + drawW} y2={oy - 26} stroke="#000000" strokeWidth={0.85} />
+        <line x1={ox} y1={oy - 20} x2={ox + drawW} y2={oy - 20} stroke="#000000" strokeWidth={1} />
         <DimTick x={ox} y={oy - 20} />
         <DimTick x={ox + drawW} y={oy - 20} />
-        <text x={ox + drawW / 2} y={oy - 26} textAnchor="middle" fontSize={dimFont} fontWeight={700} fill="#0f172a">
+        <text x={ox + drawW / 2} y={oy - 26} textAnchor="middle" fontSize={dimFont} fontWeight={700} fill="#000000">
           W = {formatCleanNumber(drawing.width)}
         </text>
       </g>
 
-      {/* Dim tổng chiều dài bên phải */}
       <g>
-        <line x1={ox + drawW + 3} y1={oy} x2={rightDimX + 5} y2={oy} stroke="#64748b" strokeWidth={0.9} />
-        <line x1={ox + drawW + 3} y1={oy + drawH} x2={rightDimX + 5} y2={oy + drawH} stroke="#64748b" strokeWidth={0.9} />
-        <line x1={rightDimX} y1={oy} x2={rightDimX} y2={oy + drawH} stroke="#64748b" strokeWidth={1.1} />
+        <line x1={ox + drawW + 3} y1={oy} x2={rightDimX + 5} y2={oy} stroke="#000000" strokeWidth={0.85} />
+        <line x1={ox + drawW + 3} y1={oy + drawH} x2={rightDimX + 5} y2={oy + drawH} stroke="#000000" strokeWidth={0.85} />
+        <line x1={rightDimX} y1={oy} x2={rightDimX} y2={oy + drawH} stroke="#000000" strokeWidth={1} />
         <DimTick x={rightDimX} y={oy} />
         <DimTick x={rightDimX} y={oy + drawH} />
-        <text x={rightDimX + 8} y={oy + drawH / 2 + 5} textAnchor="start" fontSize={dimFont} fontWeight={700} fill="#0f172a">
+        <text x={rightDimX + 8} y={oy + drawH / 2 + 5} textAnchor="start" fontSize={dimFont} fontWeight={700} fill="#000000">
           {formatCleanNumber(drawing.totalLength)}
         </text>
       </g>
 
-      {/* Dim kc_dinh */}
       {drawing.holesEnabled && drawing.holes.length > 0 && (
         <g>
-          <line x1={ox + drawW + 3} y1={mapY(drawing.holeCenterY)} x2={kcDimX + 5} y2={mapY(drawing.holeCenterY)} stroke="#0284c7" strokeWidth={0.85} />
-          <line x1={kcDimX} y1={oy} x2={kcDimX} y2={mapY(drawing.holeCenterY)} stroke="#0284c7" strokeWidth={1} />
+          <line x1={ox + drawW + 3} y1={mapY(drawing.holeCenterY)} x2={kcDimX + 5} y2={mapY(drawing.holeCenterY)} stroke="#000000" strokeWidth={0.8} />
+          <line x1={kcDimX} y1={oy} x2={kcDimX} y2={mapY(drawing.holeCenterY)} stroke="#000000" strokeWidth={0.95} />
           <DimTick x={kcDimX} y={oy} />
           <DimTick x={kcDimX} y={mapY(drawing.holeCenterY)} />
-          <text x={kcDimX + 6} y={(oy + mapY(drawing.holeCenterY)) / 2 + 4} textAnchor="start" fontSize={dimFont - 1.5} fontWeight={700} fill="#0369a1">
+          <text x={kcDimX + 6} y={(oy + mapY(drawing.holeCenterY)) / 2 + 4} textAnchor="start" fontSize={dimFont - 1.5} fontWeight={700} fill="#000000">
             {formatCleanNumber(drawing.kcDinh)}
           </text>
         </g>
       )}
 
-      {/* Dim từng đoạn L1 / L2 / L3 bên trái */}
       {drawing.segments.map((seg, idx) => {
         const yBot = mapY(accY);
         const yTop = mapY(accY + seg.length);
         accY += seg.length;
         return (
           <g key={idx}>
-            <line x1={ox - 3} y1={yBot} x2={leftDimX - 4} y2={yBot} stroke="#64748b" strokeWidth={0.85} />
-            <line x1={ox - 3} y1={yTop} x2={leftDimX - 4} y2={yTop} stroke="#64748b" strokeWidth={0.85} />
-            <line x1={leftDimX} y1={yTop} x2={leftDimX} y2={yBot} stroke="#64748b" strokeWidth={1} />
+            <line x1={ox - 3} y1={yBot} x2={leftDimX - 4} y2={yBot} stroke="#000000" strokeWidth={0.8} />
+            <line x1={ox - 3} y1={yTop} x2={leftDimX - 4} y2={yTop} stroke="#000000" strokeWidth={0.8} />
+            <line x1={leftDimX} y1={yTop} x2={leftDimX} y2={yBot} stroke="#000000" strokeWidth={0.95} />
             <DimTick x={leftDimX} y={yTop} />
             <DimTick x={leftDimX} y={yBot} />
-            <text x={leftDimX - 8} y={(yTop + yBot) / 2 + 4} textAnchor="end" fontSize={dimFont - 1} fontWeight={700} fill="#0f172a">
+            <text x={leftDimX - 8} y={(yTop + yBot) / 2 + 4} textAnchor="end" fontSize={dimFont - 1} fontWeight={700} fill="#000000">
               {seg.label} = {formatCleanNumber(seg.length)}
             </text>
           </g>
         );
       })}
     </svg>
+  );
+};
+
+/** Bản xem trước Trải tấm PDF A4 ngang 100% đen trắng (#000000 trên #FFFFFF) */
+export const NestingSheetBwSvg: React.FC<{
+  lsx: string;
+  sheet: NestedSheet;
+  nesting: NestingResult;
+}> = ({ lsx, sheet, nesting }) => {
+  const sheetLsxSet = new Set<string>();
+  for (const pl of sheet.placements) {
+    if (pl.sourceLsx.trim()) sheetLsxSet.add(pl.sourceLsx.trim());
+  }
+  const sheetLsxs = Array.from(sheetLsxSet);
+  const effectiveLsxHeader =
+    sheetLsxs.length === 1
+      ? `LSX ${sheetLsxs[0]} — `
+      : sheetLsxs.length > 1
+        ? `LSX ${sheetLsxs.join(', ')} — `
+        : lsx.trim()
+          ? `LSX ${lsx.trim()} — `
+          : '';
+
+  const dirStr = nesting.config.packDirection === 'bottom-to-top' ? 'Dưới→Lên' : 'Trái→Phải';
+  const modeStr = `${nesting.config.coEdge ? 'Co-Edge 0mm' : `Khe ${nesting.config.gap}mm`} · Lề ${nesting.config.margin}mm · ${dirStr} · ${nesting.config.smartRotate ? 'Xoay 0°/90°' : 'Xếp 0°'}`;
+
+  const vbW = 1040;
+  const vbH = 600;
+  const padL = 56;
+  const padR = 24;
+  const padT = 36;
+  const padB = 18;
+  const scale = Math.min(
+    (vbW - padL - padR) / Math.max(1, sheet.sheetLength),
+    (vbH - padT - padB) / Math.max(1, sheet.sheetWidth),
+  );
+  const sw = sheet.sheetLength * scale;
+  const sh = sheet.sheetWidth * scale;
+  const ox = padL + (vbW - padL - padR - sw) / 2;
+  const oy = padT + (vbH - padT - padB - sh) / 2;
+  const mapX = (x: number) => ox + x * scale;
+  const mapY = (y: number) => oy + sh - y * scale;
+
+  const grpLine = nesting.groupSummaries
+    .map((g) => `t=${formatCleanNumber(g.thickness)}mm: ${g.sheetCount} tấm (${g.avgUtilizationPct}%)`)
+    .join('  |  ');
+
+  return (
+    <div className="flex flex-1 flex-col bg-white p-3 text-black">
+      {/* Header B&W */}
+      <div className="flex items-center justify-between border border-black bg-white px-3.5 py-2">
+        <div>
+          <div className="text-sm font-extrabold text-black">
+            EUSTEEL HẢI PHÒNG · {effectiveLsxHeader}Tấm #{sheet.sheetIndex}/{nesting.sheets.length}
+          </div>
+          <div className="text-[11px] text-black">
+            Tôn dày {formatCleanNumber(sheet.thickness)} mm | Khổ tôn:{' '}
+            {formatCleanNumber(sheet.sheetWidth)} × {formatCleanNumber(sheet.sheetLength)} mm |{' '}
+            {modeStr}
+          </div>
+        </div>
+        <div className="text-sm font-extrabold text-black">
+          Tận dụng: {sheet.utilizationPct}% ({sheet.placements.length} phôi)
+        </div>
+      </div>
+
+      {/* Vùng vẽ tấm tôn đen trắng 100% */}
+      <div className="min-h-0 flex-1 py-1">
+        <svg viewBox={`0 0 ${vbW} ${vbH}`} className="h-full w-full select-none bg-white">
+          <rect
+            x={ox}
+            y={oy}
+            width={sw}
+            height={sh}
+            fill="#ffffff"
+            stroke="#000000"
+            strokeWidth={1.8}
+            vectorEffect="non-scaling-stroke"
+          />
+
+          {/* Dim khổ tấm */}
+          <line x1={ox} y1={oy} x2={ox} y2={oy - 22} stroke="#000000" strokeWidth={0.85} />
+          <line x1={ox + sw} y1={oy} x2={ox + sw} y2={oy - 22} stroke="#000000" strokeWidth={0.85} />
+          <line x1={ox} y1={oy - 16} x2={ox + sw} y2={oy - 16} stroke="#000000" strokeWidth={1} />
+          <DimTick x={ox} y={oy - 16} />
+          <DimTick x={ox + sw} y={oy - 16} />
+          <text x={ox + sw / 2} y={oy - 21} textAnchor="middle" fontSize={14} fontWeight={700} fill="#000000">
+            {formatCleanNumber(sheet.sheetLength)} mm
+          </text>
+
+          <line x1={ox} y1={oy} x2={ox - 22} y2={oy} stroke="#000000" strokeWidth={0.85} />
+          <line x1={ox} y1={oy + sh} x2={ox - 22} y2={oy + sh} stroke="#000000" strokeWidth={0.85} />
+          <line x1={ox - 16} y1={oy} x2={ox - 16} y2={oy + sh} stroke="#000000" strokeWidth={1} />
+          <DimTick x={ox - 16} y={oy} />
+          <DimTick x={ox - 16} y={oy + sh} />
+          <text
+            x={ox - 22}
+            y={oy + sh / 2}
+            textAnchor="middle"
+            fontSize={13}
+            fontWeight={700}
+            fill="#000000"
+            transform={`rotate(-90 ${ox - 22} ${oy + sh / 2})`}
+          >
+            {formatCleanNumber(sheet.sheetWidth)}
+          </text>
+
+          {sheet.placements.map((pl) => {
+            const labelStr = pl.pdfLabel.trim();
+            const lx = mapX(pl.pdfLabelPos.x);
+            const ly = mapY(pl.pdfLabelPos.y);
+            const minSidePx = Math.min(pl.placedWidth, pl.placedHeight) * scale;
+            const fontSize = Math.min(18, Math.max(9.5, minSidePx * 0.48));
+            const approxW = labelStr.length * fontSize * 0.62 + 6;
+            const approxH = fontSize + 4;
+
+            return (
+              <g key={pl.uid}>
+                {pl.contours.map((poly, ci) => (
+                  <path
+                    key={ci}
+                    d={polylineToSvgPath(poly, (x, y) => ({ x: mapX(x), y: mapY(y) }))}
+                    fill="#ffffff"
+                    stroke="#000000"
+                    strokeWidth={1.15}
+                    vectorEffect="non-scaling-stroke"
+                  />
+                ))}
+                {pl.holes.map((h, hi) => (
+                  <path
+                    key={hi}
+                    d={polylineToSvgPath(h, (x, y) => ({ x: mapX(x), y: mapY(y) }))}
+                    fill="#ffffff"
+                    stroke="#000000"
+                    strokeWidth={0.8}
+                    vectorEffect="non-scaling-stroke"
+                  />
+                ))}
+                {labelStr.length > 0 && (
+                  <g>
+                    <rect
+                      x={lx - approxW / 2}
+                      y={ly - approxH / 2}
+                      width={approxW}
+                      height={approxH}
+                      rx={2}
+                      fill="#ffffff"
+                    />
+                    <text
+                      x={lx}
+                      y={ly + fontSize * 0.35}
+                      textAnchor="middle"
+                      fontSize={fontSize}
+                      fontWeight={800}
+                      fill="#000000"
+                    >
+                      {labelStr}
+                    </text>
+                  </g>
+                )}
+              </g>
+            );
+          })}
+        </svg>
+      </div>
+
+      {/* Footer B&W */}
+      <div className="flex items-center justify-between border-t border-black pt-1 text-[10.5px] text-black">
+        <span>EUS-BichV · Tổng hợp: {grpLine}</span>
+        <span>
+          Tấm {sheet.sheetIndex} / {nesting.sheets.length}
+        </span>
+      </div>
+    </div>
   );
 };
 
@@ -543,14 +869,14 @@ export const PreviewSlotCard: React.FC<{
   return (
     <div
       onClick={onClick}
-      className={`grid flex-1 grid-cols-[30%_70%] overflow-hidden transition-colors ${
+      className={`grid flex-1 grid-cols-[30%_70%] overflow-hidden bg-white text-black transition-colors ${
         onClick ? 'cursor-pointer' : ''
-      } ${isActive && compact ? 'bg-sky-50/20 ring-1 ring-inset ring-sky-400/60' : ''}`}
+      } ${isActive && compact ? 'ring-1 ring-inset ring-black' : ''}`}
     >
-      {/* Khối thông tin bên trái */}
-      <div className="flex flex-col border-r border-slate-200 bg-slate-50/40">
+      {/* Khối thông tin bên trái — 100% Đen trắng */}
+      <div className="flex flex-col border-r border-black bg-white">
         <div
-          className={`border-b border-slate-200 bg-slate-100 font-bold tracking-wide text-sky-800 ${
+          className={`border-b border-black bg-white font-bold tracking-wide text-black ${
             compact ? 'px-3 py-1 text-[10px]' : 'px-4 py-2 text-[11px]'
           }`}
         >
@@ -562,33 +888,27 @@ export const PreviewSlotCard: React.FC<{
             const rowCls =
               tier === 'hero'
                 ? compact
-                  ? 'text-[15px] font-black text-sky-900 leading-tight'
-                  : 'text-xl font-black text-sky-900 leading-tight'
+                  ? 'text-[15px] font-black text-black leading-tight'
+                  : 'text-xl font-black text-black leading-tight'
                 : tier === 'primary'
                   ? compact
-                    ? 'text-[11.5px] font-bold text-slate-900 leading-snug'
-                    : 'text-sm font-bold text-slate-900 leading-snug'
+                    ? 'text-[11.5px] font-bold text-black leading-snug'
+                    : 'text-sm font-bold text-black leading-snug'
                   : compact
-                    ? 'text-[10.5px] text-slate-700 leading-snug'
-                    : 'text-xs text-slate-700 leading-snug';
+                    ? 'text-[10.5px] text-black leading-snug'
+                    : 'text-xs text-black leading-snug';
             return (
               <div key={i} className={`flex items-baseline gap-1.5 ${rowCls}`}>
-                <span
-                  className={`shrink-0 font-bold ${
-                    tier === 'hero' ? 'text-sky-700' : 'text-slate-600'
-                  }`}
-                >
-                  {line.label}
-                </span>
-                <span className="break-words">{line.value}</span>
+                <span className="shrink-0 font-bold text-black">{line.label}</span>
+                <span className="break-words text-black">{line.value}</span>
               </div>
             );
           })}
         </div>
       </div>
 
-      {/* Bản vẽ kỹ thuật bên phải */}
-      <div className={`flex items-center justify-center ${compact ? 'p-1' : 'p-2'}`}>
+      {/* Bản vẽ kỹ thuật bên phải — 100% Đen trắng */}
+      <div className={`flex items-center justify-center bg-white ${compact ? 'p-1' : 'p-2'}`}>
         {entry.result.punchDrawing.kind === 'rect' ? (
           <RectDrawingSvg
             drawing={entry.result.punchDrawing}
@@ -685,7 +1005,7 @@ export const Punch2DViewport: React.FC<Punch2DViewportProps> = ({
 
       {/* Tờ giấy A4 ngang */}
       <div className="relative flex flex-1 items-center justify-center overflow-auto p-4">
-        <div className="flex aspect-[297/210] w-full max-w-[1040px] flex-col overflow-hidden rounded-sm border border-slate-300 bg-white shadow-lg">
+        <div className="flex aspect-[297/210] w-full max-w-[1040px] flex-col overflow-hidden rounded-sm border border-black bg-white shadow-lg">
           {perPage === 1 ? (
             topEntry && (
               <PreviewSlotCard
@@ -713,8 +1033,8 @@ export const Punch2DViewport: React.FC<Punch2DViewportProps> = ({
               </div>
 
               {/* Đường cắt nét đứt mảnh chia 2 mục trên cùng trang A4 */}
-              <div className="relative flex h-0 items-center justify-center border-t border-dashed border-slate-400">
-                <span className="rounded bg-white px-2 text-[9px] font-semibold uppercase tracking-wider text-slate-400">
+              <div className="relative flex h-0 items-center justify-center border-t border-dashed border-black">
+                <span className="bg-white px-2 text-[9px] font-semibold uppercase tracking-wider text-black">
                   Đường cắt chia 2 mục / trang A4
                 </span>
               </div>
@@ -731,8 +1051,8 @@ export const Punch2DViewport: React.FC<Punch2DViewportProps> = ({
                     onClick={() => onSelectEntry?.(bottomEntry.id)}
                   />
                 ) : (
-                  <div className="flex flex-1 items-center justify-center bg-slate-50/50 p-4">
-                    <div className="rounded-lg border border-dashed border-slate-300 px-6 py-4 text-center text-xs text-slate-400">
+                  <div className="flex flex-1 items-center justify-center bg-white p-4">
+                    <div className="rounded-lg border border-dashed border-black px-6 py-4 text-center text-xs text-black">
                       Trang A4 này chỉ chứa mục thuộc cùng số LSX — mục tiếp theo có số LSX khác đã
                       tự ngắt sang trang mới.
                     </div>
@@ -742,7 +1062,7 @@ export const Punch2DViewport: React.FC<Punch2DViewportProps> = ({
             </div>
           )}
 
-          <div className="flex items-center justify-between border-t border-slate-200 bg-slate-50 px-4 py-1 text-[10px] text-slate-500">
+          <div className="flex items-center justify-between border-t border-black bg-white px-4 py-1 text-[10px] text-black">
             <span>
               EUS-BichV · EUSTEEL Hải Phòng{lsxFooter}
             </span>

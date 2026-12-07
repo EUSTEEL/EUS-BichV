@@ -164,9 +164,11 @@ export function RectFlangeParamFields<T extends BichVParams>({
   const bodyHole = params.holes.bodyHole;
   const holeModeLabel =
     params.holes.mode === 'center-one'
-      ? '1 lỗ giữa'
+      ? 'Lỗ chính giữa'
       : params.holes.mode === 'custom'
-        ? `Bước ${params.holes.customStep}`
+        ? params.holes.customStep
+          ? `Bước ${params.holes.customStep}`
+          : 'Theo yêu cầu'
         : 'Tiêu chuẩn';
   const rivetSummaryBadge =
     params.rivet.mode === 'weld' ? 'Hàn' : `Tán Ø${formatCleanNumber(params.rivet.diameter)}`;
@@ -175,8 +177,8 @@ export function RectFlangeParamFields<T extends BichVParams>({
     : `Tắt lỗ · ${rivetSummaryBadge}`;
 
   const fabAccordionSummary = splitPlan.isSplit
-    ? `Chia ${splitPlan.count} đoạn L (${params.swapOuterBars ? 'L lọt lòng' : 'L phủ bì'})`
-    : `${bendNotch.enabled ? `Dấu V ${formatCleanNumber(bendNotch.width)}×${formatCleanNumber(bendNotch.depth)}` : 'Tắt dấu V'}${params.swapOuterBars ? ' · Đảo thanh' : ''}`;
+    ? `Chia ${splitPlan.count} đoạn L (${params.swapOuterBars ? 'L lọt lòng' : 'L cạnh phủ'})`
+    : `${bendNotch.enabled ? `Dấu V ${formatCleanNumber(bendNotch.width)}×${formatCleanNumber(bendNotch.depth)}` : 'Tắt dấu V'}${params.swapOuterBars ? ' · Cạnh ngắn phủ' : ''}`;
 
   return (
     <div className="space-y-2.5">
@@ -546,11 +548,12 @@ export function RectFlangeParamFields<T extends BichVParams>({
                       min={15}
                       max={400}
                       suffix="mm"
+                      allowEmpty
+                      placeholder="Nhập..."
                       onChange={(v) =>
-                        v !== null &&
                         onChange({
                           ...params,
-                          holes: { ...params.holes, customStep: Math.max(15, v) },
+                          holes: { ...params.holes, customStep: v === null ? null : Math.max(15, v) },
                         })
                       }
                     />
@@ -560,9 +563,13 @@ export function RectFlangeParamFields<T extends BichVParams>({
                       min={5}
                       max={300}
                       suffix="mm"
+                      allowEmpty
+                      placeholder="Nhập..."
                       onChange={(v) =>
-                        v !== null &&
-                        onChange({ ...params, holes: { ...params.holes, edgeMin: Math.max(5, v) } })
+                        onChange({
+                          ...params,
+                          holes: { ...params.holes, edgeMin: v === null ? null : Math.max(5, v) },
+                        })
                       }
                     />
                     <NumberInput
@@ -571,11 +578,12 @@ export function RectFlangeParamFields<T extends BichVParams>({
                       min={10}
                       max={400}
                       suffix="mm"
+                      allowEmpty
+                      placeholder="Nhập..."
                       onChange={(v) =>
-                        v !== null &&
                         onChange({
                           ...params,
-                          holes: { ...params.holes, edgeMax: Math.max(10, v) },
+                          holes: { ...params.holes, edgeMax: v === null ? null : Math.max(10, v) },
                         })
                       }
                     />
@@ -840,7 +848,7 @@ export function RectFlangeParamFields<T extends BichVParams>({
               )}
             </div>
 
-            {/* Đảo phủ bì / lọt lòng */}
+            {/* Đảo Cạnh phủ / Cạnh lọt lòng */}
             <button
               type="button"
               onClick={() => onChange({ ...params, swapOuterBars: !params.swapOuterBars })}
@@ -851,7 +859,9 @@ export function RectFlangeParamFields<T extends BichVParams>({
                 Ghép 4 thanh:
               </span>
               <strong className="text-sky-800">
-                {params.swapOuterBars ? '2 Ngắn phủ bì – 2 Dài lọt lòng' : '2 Dài phủ bì – 2 Ngắn lọt lòng'}
+                {params.swapOuterBars
+                  ? '2 Ngắn cạnh phủ – 2 Dài lọt lòng'
+                  : '2 Dài cạnh phủ – 2 Ngắn lọt lòng'}
               </strong>
             </button>
 

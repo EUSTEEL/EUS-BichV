@@ -3,6 +3,8 @@ import {
   AlertTriangle,
   Box,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Download,
   FileText,
   Layers,
@@ -13,6 +15,7 @@ import { BatchDock } from './batch/BatchDock';
 import { BatchTableViewport } from './batch/BatchTableViewport';
 import { Cad2DViewport } from './core/components/Cad2DViewport';
 import { Cnc2DViewport } from './core/components/Cnc2DViewport';
+import { DxfPreviewModal, type DxfPreviewMode } from './core/components/DxfPreviewModal';
 import { GlobalSettingsModal } from './core/components/GlobalSettingsModal';
 import { NestingViewport } from './core/components/NestingViewport';
 import { PdfPreviewModal } from './core/components/PdfPreviewModal';
@@ -20,6 +23,10 @@ import { SmartContextMenu } from './core/components/SmartContextMenu';
 import { TopParamRibbon } from './core/components/TopParamRibbon';
 import { Viewport3DFrame } from './core/components/Viewport3DFrame';
 import {
+  arrangeSingleItemParts,
+  buildLayoutDxfPreviewData,
+  buildNestingDxfPreviewSheets,
+  type DxfPreviewSheet,
   exportBatchToDxf,
   exportNestingSheetToDxf,
   exportNestingToZip,
@@ -39,7 +46,7 @@ import {
 } from './core/globalSettings';
 import { computeNestingLayout, resolveNestingTagMap } from './core/nestingEngine';
 import { exportNestingPdfBlob, exportPdfToBlob } from './core/pdfExporter';
-import { isRectFlangeId } from './core/thicknessGeometry';
+import { DEFAULT_MARK_CONFIG, isRectFlangeId } from './core/thicknessGeometry';
 import type {
   AnyFlangeParams,
   BatchFlangeItem,
@@ -47,6 +54,7 @@ import type {
   ContextTargetKind,
   DxfExportOptions,
   GlobalSettings,
+  MultiViewCount,
   NestedSheet,
   NestingSheetConfig,
   OversizePartAlert,
@@ -56,6 +64,7 @@ import type {
   SmartContextMenuState,
   TaiTreoUParams,
   TaiTreoVParams,
+  VanhVTronParams,
   ViewportTab,
 } from './core/types';
 import {
@@ -68,53 +77,64 @@ function makeUid(): string {
   return `fl-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 }
 
-function createInitialBatch(settings: GlobalSettings): BatchFlangeItem[] {
-  const defaultType = settings.defaults.productType;
-  const fallbackPool: Phase1FlangeId[] = [
-    'bich-v-vuong',
-    'bich-u-vuong',
-    'vanh-v-tron',
-    'tai-treo-v',
-  ];
-  const types: Phase1FlangeId[] = [defaultType];
-  for (const t of fallbackPool) {
-    if (!types.includes(t) && types.length < 4) {
-      types.push(t);
-    }
-  }
+export function createEmptyInitialBatch(): BatchFlangeItem[] {
+  return [];
+}
 
-  const itemNos = ['33', '34', '35', '36'];
-  return types.map((t, idx) => {
-    const mod = getFlangeModule(t);
-    return {
-      id: idx === 0 ? 'init-1' : `init-${idx + 1}`,
-      flangeType: t,
-      meta: {
-        lsx: '10016',
-        itemNo: itemNos[idx] ?? String(idx + 1),
-        quantity: t === 'tai-treo-v' || t === 'tai-treo-u' ? 10 : idx === 0 ? 1 : 2,
-      },
-      params: buildDefaultParamsWithSettings(t, mod.createDefaultParams(), settings),
-    };
-  });
+function createDraftItemFromSettings(
+  settings: GlobalSettings,
+  defaultLsx = '',
+  type?: Phase1FlangeId,
+): BatchFlangeItem {
+  const targetType = type ?? settings.defaults.productType;
+  const mod = getFlangeModule(targetType);
+  return {
+    id: 'draft-active',
+    flangeType: targetType,
+    meta: {
+      lsx: defaultLsx,
+      itemNo: '',
+      quantity: targetType === 'tai-treo-v' || targetType === 'tai-treo-u' ? 10 : 1,
+    },
+    params: buildDefaultParamsWithSettings(targetType, mod.createDefaultParams(), settings),
+  };
 }
 
 export const App: React.FC = () => {
   const [globalSettings, setGlobalSettings] = useState<GlobalSettings>(() => loadGlobalSettings());
-  const [lsx, setLsx] = useState('10016');
-  const [items, setItems] = useState<BatchFlangeItem[]>(() => createInitialBatch(globalSettings));
-  const [activeId, setActiveId] = useState<string>('init-1');
+  const [lsx, setLsx] = useState('');
+  const [items, setItems] = useState<BatchFlangeItem[]>(() => createEmptyInitialBatch());
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [draftItem, setDraftItem] = useState<BatchFlangeItem>(() =>
+    createDraftItemFromSettings(globalSettings, ''),
+  );
 
-  // UI v2.0 mặc định mở vào Không gian bản vẽ CAD 2D AutoCAD Model Space
+  // UI v2.1 mặc định mở vào Không gian bản vẽ CAD 2D AutoCAD Model Space
   const [viewportTab, setViewportTab] = useState<ViewportTab>('cad');
+  const [multiViewCount, setMultiViewCount] = useState<MultiViewCount>(1);
+  const [multiViewPage, setMultiViewPage] = useState(0);
   const [openPopover, setOpenPopover] = useState<RibbonPopoverId>(null);
   const [smartMenu, setSmartMenu] = useState<SmartContextMenuState | null>(null);
   const [fitSignal, setFitSignal] = useState(0);
 
-  // Modals & Dropdowns
-  const [pdfModalOpen, setPdfModalOpen] = useState(false);
+  // Modals xem trước & Cài đặt (bắt buộc xem trước trước khi xuất PDF/DXF)
+  const [pdfModalState, setPdfModalState] = useState<{
+    open: boolean;
+    mode: 'punch' | 'nesting';
+    initialSheetIndex: number;
+  }>({ open: false, mode: 'punch', initialSheetIndex: 0 });
+  const [dxfPreviewState, setDxfPreviewState] = useState<{
+    open: boolean;
+    mode: DxfPreviewMode;
+    initialSheetIndex: number;
+  }>({ open: false, mode: 'single', initialSheetIndex: 0 });
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   const [dxfMenuOpen, setDxfMenuOpen] = useState(false);
+
+  // Trải tấm Nesting (mặc định 1 mục hiện tại khi khởi tạo trắng)
+  const [nestingScope, setNestingScope] = useState<'single' | 'batch'>('single');
+  const [selectedNestingIds, setSelectedNestingIds] = useState<string[]>([]);
+  const seenNestingIdsRef = useRef<Set<string>>(new Set());
 
   // Điều khiển 3D & Xuất file
   const [showDuct3D, setShowDuct3D] = useState(true);
@@ -136,6 +156,18 @@ export const App: React.FC = () => {
   const viewportStageRef = useRef<HTMLDivElement | null>(null);
   const last3DMeshHitRef = useRef<{ ts: number; target: ContextTargetKind } | null>(null);
   const dxfSplitRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const currentSet = new Set(items.map((it) => it.id));
+    const newlyAdded = items
+      .filter((it) => !seenNestingIdsRef.current.has(it.id))
+      .map((it) => it.id);
+    seenNestingIdsRef.current = currentSet;
+    setSelectedNestingIds((prev) => {
+      const kept = prev.filter((id) => currentSet.has(id));
+      return newlyAdded.length > 0 ? [...kept, ...newlyAdded] : kept;
+    });
+  }, [items]);
 
   useEffect(() => {
     if (!dxfMenuOpen) return;
@@ -162,11 +194,12 @@ export const App: React.FC = () => {
     }, 3500);
   };
 
-  const activeItem = useMemo(
-    () => items.find((it) => it.id === activeId) ?? items[0],
+  const savedActiveItem = useMemo(
+    () => (activeId ? items.find((it) => it.id === activeId) ?? null : null),
     [items, activeId],
   );
-
+  const isDraft = savedActiveItem === null;
+  const activeItem = savedActiveItem ?? draftItem;
   const activeItemLsx = (activeItem.meta.lsx ?? lsx).trim();
 
   const activeModule = useMemo(
@@ -183,15 +216,16 @@ export const App: React.FC = () => {
     const list = Array.from(set);
     if (list.length === 1) return list[0];
     if (list.length > 1) return list.slice(0, 3).join('-');
-    return lsx.trim();
-  }, [items, lsx]);
+    return activeItemLsx || lsx.trim();
+  }, [items, lsx, activeItemLsx]);
 
-  // Tính toán tất cả mục kèm LSX + Cài đặt chung
+  // Tính toán tất cả mục trong Bảng LSX kèm LSX + Cài đặt chung
   const computedEntries = useMemo(
     () =>
       items.map((it, idx) => {
         const itemLsx = (it.meta.lsx ?? lsx).trim();
         return {
+          item: it,
           id: it.id,
           lsx: itemLsx,
           meta: { ...it.meta, lsx: itemLsx },
@@ -218,17 +252,82 @@ export const App: React.FC = () => {
     [computedEntries, activeItem, activeItemLsx, activeModule, globalSettings],
   );
 
+  const activeEntry = useMemo(
+    () => ({
+      item: activeItem,
+      id: activeItem.id,
+      lsx: activeItemLsx,
+      meta: { ...activeItem.meta, lsx: activeItemLsx },
+      result: activeComputed,
+    }),
+    [activeItem, activeItemLsx, activeComputed],
+  );
+
+  // Chia khung hiển thị 1 / 2 / 4 đồng bộ cho CAD | Phôi 2D | 3D
+  const viewEntries = useMemo(
+    () => (items.length > 0 ? computedEntries : [activeEntry]),
+    [items.length, computedEntries, activeEntry],
+  );
+  const totalMultiPages = Math.max(1, Math.ceil(viewEntries.length / multiViewCount));
+  const safeMultiPage = Math.min(multiViewPage, totalMultiPages - 1);
+
+  useEffect(() => {
+    if (multiViewPage !== safeMultiPage) {
+      setMultiViewPage(safeMultiPage);
+    }
+  }, [multiViewPage, safeMultiPage]);
+
+  const visibleEntries = useMemo(
+    () =>
+      viewEntries.slice(
+        safeMultiPage * multiViewCount,
+        safeMultiPage * multiViewCount + multiViewCount,
+      ),
+    [viewEntries, safeMultiPage, multiViewCount],
+  );
+
+  const effectiveDxfOptions = useMemo<DxfExportOptions>(
+    () => ({
+      ...dxfOptions,
+      colors: globalSettings.output.dxfColors,
+    }),
+    [dxfOptions, globalSettings.output.dxfColors],
+  );
+
+  // Phạm vi Trải tấm: 1 mục hiện tại | Hàng loạt (Bảng LSX đã lọc)
+  const nestingSourceItems = useMemo(() => {
+    if (nestingScope === 'single' || items.length === 0) {
+      return [activeItem];
+    }
+    return items.filter((it) => selectedNestingIds.includes(it.id));
+  }, [nestingScope, items, activeItem, selectedNestingIds]);
+
+  const nestingLsxLabel = useMemo(() => {
+    if (nestingScope === 'single' || items.length === 0) {
+      return activeItemLsx || lsx.trim();
+    }
+    const set = new Set<string>();
+    nestingSourceItems.forEach((it) => {
+      const code = (it.meta.lsx ?? lsx).trim();
+      if (code) set.add(code);
+    });
+    const list = Array.from(set);
+    if (list.length === 1) return list[0];
+    if (list.length > 1) return list.slice(0, 3).join('-');
+    return batchLsxLabel;
+  }, [nestingScope, items.length, activeItemLsx, lsx, nestingSourceItems, batchLsxLabel]);
+
   // Tính toán Trải tấm (Nesting) gom nhóm duy nhất theo độ dày tôn (t)
   const nestingResult = useMemo(() => {
     const tagMap = resolveNestingTagMap(
-      items.map((it) => ({
+      nestingSourceItems.map((it) => ({
         id: it.id,
         lsx: (it.meta.lsx ?? lsx).trim(),
         itemNo: it.meta.itemNo,
       })),
     );
 
-    const nestingInputs = items.map((it, idx) => {
+    const nestingInputs = nestingSourceItems.map((it, idx) => {
       const itemLsx = (it.meta.lsx ?? lsx).trim();
       const mod = getFlangeModule(it.flangeType);
       const computed = mod.compute(it.params, {
@@ -242,8 +341,9 @@ export const App: React.FC = () => {
       const metrics = computed.summary.metrics;
       let totalLengthL: number | undefined;
       if (isRectFlangeId(it.flangeType)) {
-        const p = it.params as BichVParams;
-        const val = p.swapOuterBars ? metrics.L_in : metrics.L_CAD;
+        const obAxis =
+          computed.punchDrawing.kind === 'rect' ? computed.punchDrawing.outerBarAxis : 'L';
+        const val = obAxis === 'W' ? metrics.W_CAD : metrics.L_CAD;
         if (typeof val === 'number') totalLengthL = val;
       }
       return {
@@ -258,7 +358,7 @@ export const App: React.FC = () => {
       };
     });
     return computeNestingLayout(nestingInputs, nestingConfig);
-  }, [items, lsx, nestingConfig, globalSettings]);
+  }, [nestingSourceItems, lsx, nestingConfig, globalSettings]);
 
   const createDefaultParamsForType = (type: Phase1FlangeId): AnyFlangeParams => {
     const base = getFlangeModule(type).createDefaultParams();
@@ -266,20 +366,28 @@ export const App: React.FC = () => {
   };
 
   const updateActiveParams = (nextParams: AnyFlangeParams) => {
-    setItems((prev) =>
-      prev.map((it) => (it.id === activeItem.id ? { ...it, params: nextParams } : it)),
-    );
+    if (isDraft) {
+      setDraftItem((prev) => ({ ...prev, params: nextParams }));
+    } else {
+      setItems((prev) =>
+        prev.map((it) => (it.id === activeItem.id ? { ...it, params: nextParams } : it)),
+      );
+    }
   };
 
   const updateActiveMeta = (patch: Partial<BatchFlangeItem['meta']>) => {
     if (patch.lsx !== undefined) {
       setLsx(patch.lsx);
     }
-    setItems((prev) =>
-      prev.map((it) =>
-        it.id === activeItem.id ? { ...it, meta: { ...it.meta, ...patch } } : it,
-      ),
-    );
+    if (isDraft) {
+      setDraftItem((prev) => ({ ...prev, meta: { ...prev.meta, ...patch } }));
+    } else {
+      setItems((prev) =>
+        prev.map((it) =>
+          it.id === activeItem.id ? { ...it, meta: { ...it.meta, ...patch } } : it,
+        ),
+      );
+    }
   };
 
   const switchActiveFlangeType = (nextType: Phase1FlangeId) => {
@@ -312,11 +420,49 @@ export const App: React.FC = () => {
       newTai.thickness = oldTai.thickness;
     }
 
-    setItems((prev) =>
-      prev.map((it) =>
-        it.id === activeItem.id ? { ...it, flangeType: nextType, params: fresh } : it,
-      ),
+    if (isDraft) {
+      setDraftItem((prev) => ({ ...prev, flangeType: nextType, params: fresh }));
+    } else {
+      setItems((prev) =>
+        prev.map((it) =>
+          it.id === activeItem.id ? { ...it, flangeType: nextType, params: fresh } : it,
+        ),
+      );
+    }
+  };
+
+  const handleCommitToBatch = () => {
+    if (isDraft) {
+      const committed: BatchFlangeItem = {
+        id: makeUid(),
+        flangeType: draftItem.flangeType,
+        meta: {
+          ...draftItem.meta,
+          lsx: (draftItem.meta.lsx ?? lsx).trim(),
+        },
+        params: structuredClone(draftItem.params),
+      };
+      setItems((prev) => [...prev, committed]);
+      setActiveId(committed.id);
+      notify(`Đã thêm vào Bảng LSX (${items.length + 1} mục).`);
+    } else {
+      notify(
+        `Đã lưu thay đổi ${activeItem.meta.itemNo.trim() ? `Mục ${activeItem.meta.itemNo.trim()}` : 'mục hiện tại'}.`,
+      );
+    }
+  };
+
+  const handleStartNewDraft = () => {
+    setDraftItem(
+      createDraftItemFromSettings(globalSettings, lsx.trim(), activeItem.flangeType),
     );
+    setActiveId(null);
+    setOpenPopover(null);
+    setSmartMenu(null);
+    if (viewportTab === 'table') {
+      setViewportTab('cad');
+    }
+    notify('Sẵn sàng thiết kế mục mới trong Bản nháp.');
   };
 
   const handleAddItem = (type: Phase1FlangeId) => {
@@ -365,11 +511,10 @@ export const App: React.FC = () => {
   };
 
   const handleDeleteItem = (id: string) => {
-    if (items.length <= 1) return;
     const remaining = items.filter((it) => it.id !== id);
     setItems(remaining);
     if (activeId === id) {
-      setActiveId(remaining[0].id);
+      setActiveId(remaining[0]?.id ?? null);
     }
   };
 
@@ -391,37 +536,99 @@ export const App: React.FC = () => {
 
   const handleAutoSplitOversize = (alert: OversizePartAlert) => {
     if (!isRectFlangeId(alert.flangeType)) return;
-    setItems((prev) =>
-      prev.map((it) => {
-        if (it.id !== alert.itemId) return it;
-        const p = it.params as BichVParams;
-        return {
-          ...it,
-          params: {
-            ...p,
-            swapOuterBars: true,
-            moduleSplit: {
-              count: alert.recommendedSplits,
-              customLengths: [],
-            },
-          },
-        };
-      }),
-    );
+    const patchParams = (p: BichVParams): BichVParams => ({
+      ...p,
+      outerBarMode: 'auto',
+      swapOuterBars: false,
+      moduleSplit: {
+        count: alert.recommendedSplits,
+        customLengths: [],
+        countW: p.moduleSplit?.countW ?? 1,
+        customLengthsW: p.moduleSplit?.customLengthsW ?? [],
+      },
+    });
+    if (alert.itemId === draftItem.id || (isDraft && items.length === 0)) {
+      setDraftItem((prev) => ({ ...prev, params: patchParams(prev.params as BichVParams) }));
+    } else {
+      setItems((prev) =>
+        prev.map((it) =>
+          it.id === alert.itemId
+            ? { ...it, params: patchParams(it.params as BichVParams) }
+            : it,
+        ),
+      );
+    }
     notify(
-      `Đã tự chia ${alert.itemNo ? `Mục ${alert.itemNo}` : alert.partLabel} thành ${alert.recommendedSplits} đoạn theo chiều L (L lọt lòng).`,
+      `Đã tự chia ${alert.itemNo ? `Mục ${alert.itemNo}` : alert.partLabel} thành ${alert.recommendedSplits} đoạn theo chiều L.`,
     );
   };
 
-  // === XUẤT DXF / PDF / NESTING ===
-  const handleExportSingleDxf = () => {
-    const dxfContent = exportSingleItemToDxf(activeComputed, dxfOptions);
-    const filename = buildSingleExportFilename(activeItemLsx, activeItem.meta.itemNo, 'dxf');
-    triggerFileDownload(dxfContent, filename, 'application/dxf');
-    notify(`Đã xuất phôi CNC: ${filename}`);
+  // === MỞ CỬA SỔ XEM TRƯỚC PDF & DXF (BẮT BUỘC XEM TRƯỚC TRƯỚC KHI TẢI) ===
+  const openPdfPreview = (mode: 'punch' | 'nesting' = 'punch', initialSheetIndex = 0) => {
+    setOpenPopover(null);
+    setSmartMenu(null);
+    setDxfMenuOpen(false);
+    setPdfModalState({ open: true, mode, initialSheetIndex });
   };
 
-  const handleExportSinglePdf = () => {
+  const openDxfPreview = (mode: DxfPreviewMode, initialSheetIndex = 0) => {
+    setOpenPopover(null);
+    setSmartMenu(null);
+    setDxfMenuOpen(false);
+    if (mode === 'batch' && items.length === 0) {
+      notify('Bảng LSX đang trống — hãy thêm mục trước khi xem DXF cả danh sách.');
+      return;
+    }
+    setDxfPreviewState({ open: true, mode, initialSheetIndex });
+  };
+
+  const dxfPreviewSheets = useMemo<DxfPreviewSheet[]>(() => {
+    if (!dxfPreviewState.open) return [];
+    if (dxfPreviewState.mode === 'single') {
+      const fn = buildSingleExportFilename(activeItemLsx, activeItem.meta.itemNo, 'dxf');
+      const title = activeItem.meta.itemNo.trim()
+        ? `Mục ${activeItem.meta.itemNo.trim()} — ${activeItem.flangeType}`
+        : `Bản nháp — ${activeComputed.summary.title}`;
+      return [
+        buildLayoutDxfPreviewData(
+          arrangeSingleItemParts(activeComputed),
+          activeItem.id,
+          title,
+          fn,
+          effectiveDxfOptions,
+          `${activeItemLsx ? `LSX ${activeItemLsx} · ` : ''}${activeComputed.summary.primaryDims}`,
+        ),
+      ];
+    }
+    if (dxfPreviewState.mode === 'batch') {
+      return computedEntries.map((e, idx) => {
+        const fn = buildSingleExportFilename(e.lsx, e.meta.itemNo, 'dxf');
+        const label = e.meta.itemNo.trim() ? `Mục ${e.meta.itemNo.trim()}` : `#${idx + 1}`;
+        return buildLayoutDxfPreviewData(
+          arrangeSingleItemParts(e.result),
+          e.id,
+          `${e.lsx ? `LSX ${e.lsx} · ` : ''}${label}`,
+          fn,
+          effectiveDxfOptions,
+          e.result.summary.primaryDims,
+        );
+      });
+    }
+    return buildNestingDxfPreviewSheets(nestingLsxLabel, nestingResult);
+  }, [
+    dxfPreviewState.open,
+    dxfPreviewState.mode,
+    activeItem,
+    activeItemLsx,
+    activeComputed,
+    effectiveDxfOptions,
+    computedEntries,
+    nestingLsxLabel,
+    nestingResult,
+  ]);
+
+  // === THỰC THI TẢI FILE TỪ CỬA SỔ XEM TRƯỚC ===
+  const executeDownloadSinglePdf = () => {
     const blob = exportPdfToBlob(
       activeItemLsx,
       [{ lsx: activeItemLsx, meta: activeItem.meta, result: activeComputed }],
@@ -432,17 +639,8 @@ export const App: React.FC = () => {
     notify(`Đã xuất bản vẽ đột PDF: ${filename}`);
   };
 
-  const handleExportBatchDxf = () => {
-    const dxfContent = exportBatchToDxf(
-      computedEntries.map((e) => ({ itemNo: e.meta.itemNo, result: e.result })),
-      dxfOptions,
-    );
-    const filename = buildBatchExportFilename(batchLsxLabel, 'dxf');
-    triggerFileDownload(dxfContent, filename, 'application/dxf');
-    notify(`Đã xuất DXF gộp (${items.length} mục): ${filename}`);
-  };
-
-  const handleExportBatchPdf = () => {
+  const executeDownloadBatchPdf = () => {
+    if (computedEntries.length === 0) return;
     const blob = exportPdfToBlob(
       batchLsxLabel,
       computedEntries.map((e) => ({ lsx: e.lsx, meta: e.meta, result: e.result })),
@@ -450,15 +648,44 @@ export const App: React.FC = () => {
     );
     const filename = buildBatchExportFilename(batchLsxLabel, 'pdf');
     triggerFileDownload(blob, filename, 'application/pdf');
-    notify(`Đã xuất PDF gộp (${items.length} mục, ${pdfOptions.itemsPerPage} mục/trang): ${filename}`);
+    notify(
+      `Đã xuất PDF gộp (${items.length} mục, ${pdfOptions.itemsPerPage} mục/trang): ${filename}`,
+    );
   };
 
-  const handleDownloadNestingSheetDxf = (sheet: NestedSheet) => {
+  const executeDownloadNestingPdf = () => {
+    if (nestingResult.sheets.length === 0) return;
+    const blob = exportNestingPdfBlob(nestingLsxLabel, nestingResult);
+    const filename = buildNestingArchiveFilename(nestingLsxLabel, 'pdf');
+    triggerFileDownload(blob, filename, 'application/pdf');
+    notify(`Đã xuất PDF Trải tấm (${nestingResult.sheets.length} tấm): ${filename}`);
+  };
+
+  const executeDownloadDxfAt = (sheetIndex: number) => {
+    if (dxfPreviewState.mode === 'single') {
+      const dxfContent = exportSingleItemToDxf(activeComputed, effectiveDxfOptions);
+      const filename = buildSingleExportFilename(activeItemLsx, activeItem.meta.itemNo, 'dxf');
+      triggerFileDownload(dxfContent, filename, 'application/dxf');
+      notify(`Đã xuất phôi CNC Bodor: ${filename}`);
+      return;
+    }
+    if (dxfPreviewState.mode === 'batch') {
+      const entry = computedEntries[sheetIndex] ?? computedEntries[0];
+      if (!entry) return;
+      const dxfContent = exportSingleItemToDxf(entry.result, effectiveDxfOptions);
+      const filename = buildSingleExportFilename(entry.lsx, entry.meta.itemNo, 'dxf');
+      triggerFileDownload(dxfContent, filename, 'application/dxf');
+      notify(`Đã xuất phôi CNC mục: ${filename}`);
+      return;
+    }
+    const sheet = nestingResult.sheets[sheetIndex] ?? nestingResult.sheets[0];
+    if (!sheet) return;
     const { dxfText, removedCoEdgeOverlaps } = exportNestingSheetToDxf(
       sheet,
       nestingConfig.coEdge,
+      globalSettings.output.dxfColors,
     );
-    const filename = buildNestingSheetDxfFilename(batchLsxLabel, sheet.thickness, sheet.sheetIndex);
+    const filename = buildNestingSheetDxfFilename(nestingLsxLabel, sheet.thickness, sheet.sheetIndex);
     triggerFileDownload(dxfText, filename, 'application/dxf');
     const coNote =
       nestingConfig.coEdge && removedCoEdgeOverlaps > 0
@@ -467,20 +694,28 @@ export const App: React.FC = () => {
     notify(`Đã xuất DXF Tấm ${sheet.sheetIndex}: ${filename}${coNote}`);
   };
 
-  const handleDownloadNestingZip = async () => {
+  const executeDownloadAllDxf = async () => {
+    if (dxfPreviewState.mode === 'batch') {
+      if (computedEntries.length === 0) return;
+      const dxfContent = exportBatchToDxf(
+        computedEntries.map((e) => ({ itemNo: e.meta.itemNo, result: e.result })),
+        effectiveDxfOptions,
+      );
+      const filename = buildBatchExportFilename(batchLsxLabel, 'dxf');
+      triggerFileDownload(dxfContent, filename, 'application/dxf');
+      notify(`Đã xuất DXF gộp (${items.length} mục): ${filename}`);
+      return;
+    }
     if (nestingResult.sheets.length === 0) return;
-    const { zipBlob, fileNames } = await exportNestingToZip(batchLsxLabel, nestingResult);
-    const filename = buildNestingArchiveFilename(batchLsxLabel, 'zip');
+    const { zipBlob, fileNames } = await exportNestingToZip(
+      nestingLsxLabel,
+      nestingResult,
+      undefined,
+      globalSettings.output.dxfColors,
+    );
+    const filename = buildNestingArchiveFilename(nestingLsxLabel, 'zip');
     triggerFileDownload(zipBlob, filename, 'application/zip');
     notify(`Đã xuất gói ZIP Trải tấm (${fileNames.length} file DXF): ${filename}`);
-  };
-
-  const handleExportNestingPdf = () => {
-    if (nestingResult.sheets.length === 0) return;
-    const blob = exportNestingPdfBlob(batchLsxLabel, nestingResult);
-    const filename = buildNestingArchiveFilename(batchLsxLabel, 'pdf');
-    triggerFileDownload(blob, filename, 'application/pdf');
-    notify(`Đã xuất PDF Trải tấm (${nestingResult.sheets.length} tấm): ${filename}`);
   };
 
   const handleSaveGlobalSettings = (next: GlobalSettings) => {
@@ -513,20 +748,106 @@ export const App: React.FC = () => {
     setViewportTab(tab);
   };
 
+  // Trạng thái Layer MARK thực tế trong Phôi 2D
   const isActiveAccessory =
     activeItem.flangeType === 'tai-treo-v' || activeItem.flangeType === 'tai-treo-u';
+  const activeMarkEnabled = useMemo(() => {
+    if (isActiveAccessory) return false;
+    const p = activeItem.params as BichVParams | VanhVTronParams;
+    if (p.mark?.enabled === true) return true;
+    if (p.mark?.enabled === false) return false;
+    return activeComputed.cncParts.some((pt) => (pt.marks?.length ?? 0) > 0);
+  }, [isActiveAccessory, activeItem.params, activeComputed.cncParts]);
+
+  const toggleActiveMark = (nextVal: boolean) => {
+    if (isActiveAccessory) return;
+    setDxfOptions((prev) => ({ ...prev, includeMark: nextVal }));
+    if (isRectFlangeId(activeItem.flangeType)) {
+      const p = activeItem.params as BichVParams;
+      updateActiveParams({
+        ...p,
+        mark: { ...(p.mark ?? DEFAULT_MARK_CONFIG), enabled: nextVal },
+      });
+    } else if (activeItem.flangeType === 'vanh-v-tron') {
+      const p = activeItem.params as VanhVTronParams;
+      updateActiveParams({
+        ...p,
+        mark: { ...(p.mark ?? DEFAULT_MARK_CONFIG), enabled: nextVal },
+      });
+    }
+  };
+
   const ductAutoHiddenBySplit =
     isRectFlangeId(activeItem.flangeType) &&
     ((activeItem.params as BichVParams).moduleSplit?.count ?? 1) >= 2;
   const showParamRibbon =
     viewportTab === 'cad' || viewportTab === 'cnc2d' || viewportTab === '3d';
 
-  const ActiveScene3D = activeModule.Scene3D;
+  const multiViewControlSlot = (
+    <div className="flex items-center gap-1 rounded-lg border border-slate-700/80 bg-slate-900/90 p-0.5 text-[10.5px] shadow-md backdrop-blur">
+      {([1, 2, 4] as MultiViewCount[]).map((cnt) => (
+        <button
+          key={cnt}
+          type="button"
+          onClick={() => setMultiViewCount(cnt)}
+          title={`Hiển thị ${cnt} khung nhìn đồng bộ`}
+          className={`rounded px-2 py-0.5 font-extrabold transition-colors ${
+            multiViewCount === cnt
+              ? 'bg-sky-600 text-white'
+              : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+          }`}
+        >
+          {cnt}
+        </button>
+      ))}
+      {multiViewCount > 1 && totalMultiPages > 1 && (
+        <div className="ml-0.5 flex items-center gap-0.5 border-l border-slate-700 pl-1">
+          <button
+            type="button"
+            disabled={safeMultiPage === 0}
+            onClick={() => setMultiViewPage((p) => Math.max(0, p - 1))}
+            className="rounded p-0.5 text-slate-300 hover:bg-slate-800 disabled:opacity-35"
+            title="Trang khung trước"
+          >
+            <ChevronLeft className="h-3.5 w-3.5" />
+          </button>
+          <span className="px-1 font-mono text-[10px] font-bold text-slate-200 tabular-nums">
+            {safeMultiPage + 1}/{totalMultiPages}
+          </span>
+          <button
+            type="button"
+            disabled={safeMultiPage >= totalMultiPages - 1}
+            onClick={() => setMultiViewPage((p) => Math.min(totalMultiPages - 1, p + 1))}
+            className="rounded p-0.5 text-slate-300 hover:bg-slate-800 disabled:opacity-35"
+            title="Trang khung sau"
+          >
+            <ChevronRight className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+
+  const renderActiveScene3D = (entryItem: BatchFlangeItem, entryComputed: typeof activeComputed) => {
+    const SceneComp = getFlangeModule(entryItem.flangeType).Scene3D;
+    return (
+      <SceneComp
+        params={entryItem.params}
+        computed={entryComputed}
+        showDuct={showDuct3D}
+        explode={explode3D}
+        onQuickInteract={(_x, _y, target) =>
+          setOpenPopover(target === 'hole' ? 'holes' : 'spec')
+        }
+        onMeshContextMenu={handle3DMeshContextMenu}
+      />
+    );
+  };
 
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#1E242B] text-slate-100">
-      {/* === HÀNG 1: THANH CÔNG CỤ CHÍNH TỪ TRÁI SANG PHẢI === */}
-      <header className="z-30 flex min-h-[42px] shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-700/80 bg-[#151A21] px-2.5 py-1 text-xs">
+      {/* === HÀNG 1: THANH CÔNG CỤ CHÍNH — SẢN PHẨM (TRÁI) · CAD/PHÔI 2D/3D (CHÍNH GIỮA) · XUẤT FILE (PHẢI) === */}
+      <header className="z-30 flex min-h-[44px] shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-700/80 bg-[#151A21] px-2.5 py-1 text-xs">
         {/* BÊN TRÁI: Thương hiệu + 2 nhóm sản phẩm */}
         <div className="flex flex-wrap items-center gap-1.5">
           <div className="flex items-center gap-1.5 pr-1">
@@ -538,7 +859,6 @@ export const App: React.FC = () => {
 
           <div className="h-5 w-px bg-slate-700/80" />
 
-          {/* Nhóm 1: Hệ Bích */}
           <div className="flex flex-wrap items-center gap-0.5 rounded-md border border-slate-700/80 bg-slate-900/80 p-0.5">
             {FLANGE_CATEGORY_MODULES.map((mod) => {
               const active =
@@ -565,7 +885,6 @@ export const App: React.FC = () => {
 
           <div className="h-5 w-px bg-slate-700/80" />
 
-          {/* Nhóm 2: Tai treo V/U */}
           <div className="flex items-center gap-0.5 rounded-md border border-slate-700/80 bg-slate-900/80 p-0.5">
             {ACCESSORY_CATEGORY_MODULES.map((mod) => {
               const active =
@@ -591,14 +910,36 @@ export const App: React.FC = () => {
           </div>
         </div>
 
-        {/* BÊN PHẢI: Bảng LSX | Trải tấm | CAD/Phôi 2D/3D | PDF | DXF | Cài đặt */}
+        {/* CHÍNH GIỮA (CỠ LỚN NỔI BẬT): CAD | Phôi 2D | 3D */}
+        <div className="inline-flex items-center rounded-lg border border-sky-500/40 bg-slate-900/95 p-0.5 shadow-md">
+          {(
+            [
+              { id: 'cad', label: 'CAD' },
+              { id: 'cnc2d', label: 'Phôi 2D' },
+              { id: '3d', label: '3D' },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => handleSwitchWorkspaceTab(tab.id)}
+              className={`inline-flex items-center gap-1.5 rounded-md px-4 py-1.5 text-xs font-extrabold tracking-wide transition-colors ${
+                viewportTab === tab.id
+                  ? 'bg-sky-600 text-white shadow-sm'
+                  : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+              }`}
+            >
+              {tab.id === '3d' && <Box className="h-3.5 w-3.5" />}
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        {/* BÊN PHẢI: Bảng LSX | Trải tấm | PDF | DXF | Cài đặt */}
         <div className="flex flex-wrap items-center gap-1.5">
-          {/* Bảng LSX */}
           <button
             type="button"
-            onClick={() =>
-              handleSwitchWorkspaceTab(viewportTab === 'table' ? 'cad' : 'table')
-            }
+            onClick={() => handleSwitchWorkspaceTab(viewportTab === 'table' ? 'cad' : 'table')}
             className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-bold transition-colors ${
               viewportTab === 'table'
                 ? 'border-sky-400 bg-sky-600 text-white'
@@ -609,7 +950,6 @@ export const App: React.FC = () => {
             <span>Bảng LSX ({items.length})</span>
           </button>
 
-          {/* Trải tấm */}
           <button
             type="button"
             onClick={() =>
@@ -636,56 +976,25 @@ export const App: React.FC = () => {
 
           <div className="h-5 w-px bg-slate-700/80" />
 
-          {/* Chế độ hiển thị: CAD | Phôi 2D | 3D */}
-          <div className="inline-flex rounded-md border border-slate-700 bg-slate-900 p-0.5">
-            {(
-              [
-                { id: 'cad', label: 'CAD' },
-                { id: 'cnc2d', label: 'Phôi 2D' },
-                { id: '3d', label: '3D' },
-              ] as const
-            ).map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => handleSwitchWorkspaceTab(tab.id)}
-                className={`inline-flex items-center gap-1 rounded px-2.5 py-1 text-[11px] font-bold transition-colors ${
-                  viewportTab === tab.id
-                    ? 'bg-sky-600 text-white shadow-sm'
-                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                }`}
-              >
-                {tab.id === '3d' && <Box className="h-3 w-3" />}
-                {tab.label}
-              </button>
-            ))}
-          </div>
-
-          <div className="h-5 w-px bg-slate-700/80" />
-
-          {/* Nút PDF mở Modal xem trước A4 */}
+          {/* Nút PDF mở Modal xem trước A4 Đen-Trắng */}
           <button
             type="button"
-            onClick={() => {
-              setOpenPopover(null);
-              setSmartMenu(null);
-              setPdfModalOpen(true);
-            }}
+            onClick={() => openPdfPreview(viewportTab === 'nesting' ? 'nesting' : 'punch', 0)}
             className="inline-flex items-center gap-1 rounded-md border border-slate-600 bg-slate-800 px-2.5 py-1 text-[11px] font-bold text-sky-300 hover:bg-slate-700 hover:text-white"
-            title="Xem trước bản vẽ PDF A4 ngang & tải file"
+            title="Mở cửa sổ xem trước PDF A4 ngang Đen-Trắng & tải file"
           >
             <FileText className="h-3.5 w-3.5" />
             <span>PDF</span>
           </button>
 
-          {/* Nút Split DXF */}
+          {/* Nút Split DXF (luôn mở DxfPreviewModal chuẩn Bodor Thinker trước khi tải) */}
           <div ref={dxfSplitRef} className="relative inline-flex items-center">
             <div className="inline-flex overflow-hidden rounded-md bg-emerald-600 shadow-sm">
               <button
                 type="button"
-                onClick={handleExportSingleDxf}
+                onClick={() => openDxfPreview('single', 0)}
                 className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-500"
-                title="Tải nhanh DXF AC1021 mục đang chọn"
+                title="Xem trước DXF AC1021 chuẩn Bodor Thinker (màu Vàng ACI 2) & tải file"
               >
                 <Download className="h-3.5 w-3.5" />
                 <span>DXF</span>
@@ -694,41 +1003,35 @@ export const App: React.FC = () => {
                 type="button"
                 onClick={() => setDxfMenuOpen((v) => !v)}
                 className="border-l border-emerald-500/80 px-1.5 py-1 text-white hover:bg-emerald-500"
-                title="Tùy chọn xuất DXF"
+                title="Tùy chọn xem & xuất DXF"
               >
                 <ChevronDown className="h-3 w-3" />
               </button>
             </div>
 
             {dxfMenuOpen && (
-              <div className="absolute right-0 top-8 z-50 w-48 overflow-hidden rounded-lg border border-slate-700 bg-slate-900 py-1 shadow-2xl">
+              <div className="absolute right-0 top-8 z-50 w-56 overflow-hidden rounded-lg border border-slate-700 bg-slate-900 py-1 shadow-2xl">
                 <button
                   type="button"
-                  onClick={() => {
-                    setDxfMenuOpen(false);
-                    handleExportSingleDxf();
-                  }}
+                  onClick={() => openDxfPreview('single', 0)}
                   className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-[11.5px] font-semibold text-slate-200 hover:bg-slate-800 hover:text-white"
                 >
                   <Download className="h-3.5 w-3.5 text-emerald-400" />
-                  <span>Xuất DXF mục này</span>
+                  <span>Xem trước & Xuất DXF mục này</span>
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    setDxfMenuOpen(false);
-                    handleExportBatchDxf();
-                  }}
-                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-[11.5px] font-semibold text-slate-200 hover:bg-slate-800 hover:text-white"
+                  disabled={items.length === 0}
+                  onClick={() => openDxfPreview('batch', 0)}
+                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-[11.5px] font-semibold text-slate-200 hover:bg-slate-800 hover:text-white disabled:opacity-40"
                 >
                   <Download className="h-3.5 w-3.5 text-sky-400" />
-                  <span>Xuất DXF cả LSX ({items.length})</span>
+                  <span>Xem trước & Xuất DXF cả LSX ({items.length})</span>
                 </button>
               </div>
             )}
           </div>
 
-          {/* Nút Cài đặt */}
           <button
             type="button"
             onClick={() => {
@@ -745,17 +1048,20 @@ export const App: React.FC = () => {
         </div>
       </header>
 
-      {/* === HÀNG 2: DẢI THÔNG SỐ KỸ THUẬT L → R & 3 POPOVER === */}
+      {/* === HÀNG 2: DẢI THÔNG SỐ KỸ THUẬT L → R & CÁC POPOVER === */}
       {showParamRibbon && (
         <TopParamRibbon
           lsx={lsx}
           activeItem={activeItem}
           computed={activeComputed}
           globalSettings={globalSettings}
+          isDraft={isDraft}
           openPopover={openPopover}
           onChangePopover={setOpenPopover}
           onUpdateParams={updateActiveParams}
           onUpdateMeta={updateActiveMeta}
+          onCommitToBatch={handleCommitToBatch}
+          onStartNewDraft={handleStartNewDraft}
         />
       )}
 
@@ -764,78 +1070,207 @@ export const App: React.FC = () => {
         ref={viewportStageRef}
         className="relative min-h-0 flex-1 overflow-hidden bg-[#1E242B]"
       >
-        {viewportTab === 'cad' && (
-          <Cad2DViewport
-            lsx={activeItemLsx}
-            activeItem={activeItem}
-            computed={activeComputed}
-            roundSymmetricInteger={pdfOptions.roundSymmetricInteger}
-            fitSignal={fitSignal}
-            onUpdateParams={updateActiveParams}
-            onContextMenuTarget={openSmartContextMenu}
-            onOpenPopover={(pop) => setOpenPopover(pop)}
-          />
+        {showParamRibbon && multiViewCount === 1 && (
+          <>
+            {viewportTab === 'cad' && (
+              <Cad2DViewport
+                lsx={activeItemLsx}
+                activeItem={activeItem}
+                computed={activeComputed}
+                roundSymmetricInteger={pdfOptions.roundSymmetricInteger}
+                fitSignal={fitSignal}
+                multiViewSlot={multiViewControlSlot}
+                onUpdateParams={updateActiveParams}
+                onContextMenuTarget={openSmartContextMenu}
+                onOpenPopover={(pop) => setOpenPopover(pop)}
+              />
+            )}
+
+            {viewportTab === 'cnc2d' && (
+              <Cnc2DViewport
+                computed={activeComputed}
+                includeDim={dxfOptions.includeDim}
+                onToggleDim={(includeDim) => setDxfOptions({ ...dxfOptions, includeDim })}
+                markEnabled={activeMarkEnabled}
+                markDisabled={isActiveAccessory}
+                onToggleMark={toggleActiveMark}
+                fitSignal={fitSignal}
+                multiViewSlot={multiViewControlSlot}
+                onContextMenuTarget={openSmartContextMenu}
+                onOpenPopover={(pop) => setOpenPopover(pop)}
+              />
+            )}
+
+            {viewportTab === '3d' && (
+              <Viewport3DFrame
+                showDuct={showDuct3D}
+                onToggleDuct={setShowDuct3D}
+                explode={explode3D}
+                onChangeExplode={setExplode3D}
+                ductLipMm={activeComputed.summary.ductLipMm}
+                showLipBadge={isRectFlangeId(activeItem.flangeType)}
+                isAccessory={isActiveAccessory}
+                ductAutoHiddenBySplit={ductAutoHiddenBySplit}
+                subtitle={activeComputed.summary.primaryDims}
+                lastMeshHitRef={last3DMeshHitRef}
+                multiViewSlot={multiViewControlSlot}
+                onContextMenuTarget={openSmartContextMenu}
+                resetCameraSignal={fitSignal}
+              >
+                {renderActiveScene3D(activeItem, activeComputed)}
+              </Viewport3DFrame>
+            )}
+          </>
         )}
 
-        {viewportTab === 'cnc2d' && (
-          <Cnc2DViewport
-            computed={activeComputed}
-            includeDim={dxfOptions.includeDim}
-            onToggleDim={(includeDim) => setDxfOptions({ ...dxfOptions, includeDim })}
-            includeMark={dxfOptions.includeMark !== false}
-            onToggleMark={(includeMark) => setDxfOptions({ ...dxfOptions, includeMark })}
-            fitSignal={fitSignal}
-            onContextMenuTarget={openSmartContextMenu}
-            onOpenPopover={(pop) => setOpenPopover(pop)}
-          />
-        )}
-
-        {viewportTab === '3d' && (
-          <Viewport3DFrame
-            showDuct={showDuct3D}
-            onToggleDuct={setShowDuct3D}
-            explode={explode3D}
-            onChangeExplode={setExplode3D}
-            ductLipMm={activeComputed.summary.ductLipMm}
-            showLipBadge={isRectFlangeId(activeItem.flangeType)}
-            isAccessory={isActiveAccessory}
-            ductAutoHiddenBySplit={ductAutoHiddenBySplit}
-            subtitle={activeComputed.summary.primaryDims}
-            lastMeshHitRef={last3DMeshHitRef}
-            onContextMenuTarget={openSmartContextMenu}
-            resetCameraSignal={fitSignal}
-          >
-            <ActiveScene3D
-              params={activeItem.params}
-              computed={activeComputed}
-              showDuct={showDuct3D}
-              explode={explode3D}
-              onQuickInteract={(_x, _y, target) =>
-                setOpenPopover(target === 'hole' ? 'holes' : 'spec')
-              }
-              onMeshContextMenu={handle3DMeshContextMenu}
-            />
-          </Viewport3DFrame>
+        {/* Chế độ Đa khung nhìn 2 hoặc 4 đồng bộ cho CAD | Phôi 2D | 3D */}
+        {showParamRibbon && multiViewCount > 1 && (
+          <div className="relative h-full w-full overflow-hidden bg-[#151A21] p-1.5">
+            <div className="pointer-events-auto absolute right-4 top-3 z-30">
+              {multiViewControlSlot}
+            </div>
+            <div
+              className={`grid h-full w-full gap-1.5 ${
+                multiViewCount === 2 ? 'grid-cols-2 grid-rows-1' : 'grid-cols-2 grid-rows-2'
+              }`}
+            >
+              {visibleEntries.map((entry) => {
+                const isSelectedTile = entry.item.id === activeItem.id;
+                const tileTitle = `${entry.lsx ? `LSX ${entry.lsx} · ` : ''}${
+                  entry.meta.itemNo.trim() ? `Mục ${entry.meta.itemNo.trim()}` : 'Bản nháp'
+                } · SL ${entry.meta.quantity}`;
+                return (
+                  <div
+                    key={entry.id}
+                    onPointerDown={() => {
+                      if (!isDraft || items.some((x) => x.id === entry.item.id)) {
+                        if (items.some((x) => x.id === entry.item.id)) {
+                          setActiveId(entry.item.id);
+                        }
+                      }
+                    }}
+                    className={`relative min-h-0 overflow-hidden rounded-lg border transition-colors ${
+                      isSelectedTile
+                        ? 'border-sky-400 ring-1 ring-sky-400/50'
+                        : 'border-slate-700/80 hover:border-slate-500'
+                    }`}
+                  >
+                    <div className="pointer-events-none absolute left-2 top-1.5 z-20 rounded bg-slate-950/85 px-2 py-0.5 text-[10px] font-bold text-sky-300 shadow">
+                      {tileTitle}
+                    </div>
+                    {viewportTab === 'cad' && (
+                      <Cad2DViewport
+                        lsx={entry.lsx}
+                        activeItem={entry.item}
+                        computed={entry.result}
+                        roundSymmetricInteger={pdfOptions.roundSymmetricInteger}
+                        fitSignal={fitSignal}
+                        compactTile
+                        onUpdateParams={(next) => {
+                          if (items.some((x) => x.id === entry.item.id)) {
+                            setItems((prev) =>
+                              prev.map((it) => (it.id === entry.item.id ? { ...it, params: next } : it)),
+                            );
+                          } else {
+                            updateActiveParams(next);
+                          }
+                        }}
+                        onContextMenuTarget={(cx, cy, t) => {
+                          if (items.some((x) => x.id === entry.item.id)) {
+                            setActiveId(entry.item.id);
+                          }
+                          openSmartContextMenu(cx, cy, t);
+                        }}
+                        onOpenPopover={(pop) => setOpenPopover(pop)}
+                      />
+                    )}
+                    {viewportTab === 'cnc2d' && (
+                      <Cnc2DViewport
+                        computed={entry.result}
+                        includeDim={dxfOptions.includeDim}
+                        onToggleDim={(v) => setDxfOptions({ ...dxfOptions, includeDim: v })}
+                        markEnabled={activeMarkEnabled}
+                        markDisabled={
+                          entry.item.flangeType === 'tai-treo-v' ||
+                          entry.item.flangeType === 'tai-treo-u'
+                        }
+                        onToggleMark={toggleActiveMark}
+                        fitSignal={fitSignal}
+                        compactTile
+                        onContextMenuTarget={(cx, cy, t) => {
+                          if (items.some((x) => x.id === entry.item.id)) {
+                            setActiveId(entry.item.id);
+                          }
+                          openSmartContextMenu(cx, cy, t);
+                        }}
+                        onOpenPopover={(pop) => setOpenPopover(pop)}
+                      />
+                    )}
+                    {viewportTab === '3d' && (
+                      <Viewport3DFrame
+                        showDuct={showDuct3D}
+                        onToggleDuct={setShowDuct3D}
+                        explode={explode3D}
+                        onChangeExplode={setExplode3D}
+                        ductLipMm={entry.result.summary.ductLipMm}
+                        showLipBadge={isRectFlangeId(entry.item.flangeType)}
+                        isAccessory={
+                          entry.item.flangeType === 'tai-treo-v' ||
+                          entry.item.flangeType === 'tai-treo-u'
+                        }
+                        ductAutoHiddenBySplit={
+                          isRectFlangeId(entry.item.flangeType) &&
+                          ((entry.item.params as BichVParams).moduleSplit?.count ?? 1) >= 2
+                        }
+                        subtitle={entry.result.summary.primaryDims}
+                        compactTile
+                        lastMeshHitRef={last3DMeshHitRef}
+                        onContextMenuTarget={(cx, cy, t) => {
+                          if (items.some((x) => x.id === entry.item.id)) {
+                            setActiveId(entry.item.id);
+                          }
+                          openSmartContextMenu(cx, cy, t);
+                        }}
+                        resetCameraSignal={fitSignal}
+                      >
+                        {renderActiveScene3D(entry.item, entry.result)}
+                      </Viewport3DFrame>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
         )}
 
         {viewportTab === 'nesting' && (
           <NestingViewport
-            lsx={batchLsxLabel}
+            lsx={nestingLsxLabel}
             config={nestingConfig}
             sheetPresets={globalSettings.output.sheetPresets}
             onChangeConfig={setNestingConfig}
             nesting={nestingResult}
+            scope={nestingScope}
+            onChangeScope={setNestingScope}
+            batchItems={items}
+            defaultLsx={lsx}
+            selectedBatchIds={selectedNestingIds}
+            onChangeSelectedBatchIds={setSelectedNestingIds}
+            fitSignal={fitSignal}
+            onContextMenuTarget={openSmartContextMenu}
             onAutoSplitOversize={handleAutoSplitOversize}
-            onDownloadSheetDxf={handleDownloadNestingSheetDxf}
-            onDownloadAllZip={handleDownloadNestingZip}
-            onExportNestingPdf={handleExportNestingPdf}
+            onDownloadSheetDxf={(sheet: NestedSheet) =>
+              openDxfPreview('nesting-sheet', Math.max(0, sheet.sheetIndex - 1))
+            }
+            onDownloadAllZip={() => openDxfPreview('nesting-zip', 0)}
+            onExportNestingPdf={() => openPdfPreview('nesting', 0)}
           />
         )}
 
         {viewportTab === 'table' && (
           <BatchTableViewport
             items={items}
-            activeId={activeItem.id}
+            activeId={isDraft ? null : activeItem.id}
             defaultLsx={lsx}
             globalSettings={globalSettings}
             createDefaultParamsForType={createDefaultParamsForType}
@@ -848,43 +1283,59 @@ export const App: React.FC = () => {
             onDuplicate={handleDuplicateItem}
             onDelete={handleDeleteItem}
             onBulkImport={handleBulkImport}
-            onExportBatchDxf={handleExportBatchDxf}
-            onExportBatchPdf={handleExportBatchPdf}
+            onExportBatchDxf={() => openDxfPreview('batch', 0)}
+            onExportBatchPdf={() => openPdfPreview('punch', 0)}
+            onStartNewDraft={handleStartNewDraft}
             onNotify={notify}
           />
         )}
 
-        {/* Menu chuột phải thông minh phân biệt Đột / Thân / Nền */}
-        {showParamRibbon && (
+        {/* Menu chuột phải thông minh (hoạt động cả CAD/Phôi 2D/3D & Nesting) */}
+        {(showParamRibbon || viewportTab === 'nesting') && (
           <SmartContextMenu
             menu={smartMenu}
             containerRef={viewportStageRef}
             activeItem={activeItem}
             viewportTab={viewportTab}
             globalSettings={globalSettings}
+            multiViewCount={multiViewCount}
+            onChangeMultiView={setMultiViewCount}
+            nestingConfig={nestingConfig}
+            onChangeNestingConfig={setNestingConfig}
+            onPreviewNestingSheetDxf={() => openDxfPreview('nesting-sheet', 0)}
+            onPreviewNestingZip={() => openDxfPreview('nesting-zip', 0)}
+            onPreviewNestingPdf={() => openPdfPreview('nesting', 0)}
             onUpdateParams={updateActiveParams}
             onSwitchType={switchActiveFlangeType}
             onFit={() => setFitSignal((s) => s + 1)}
             onSwitchViewport={(tab) => handleSwitchWorkspaceTab(tab)}
             onOpenPopover={(pop) => setOpenPopover(pop)}
-            onOpenPdfPreview={() => setPdfModalOpen(true)}
-            onExportSingleDxf={handleExportSingleDxf}
-            onDuplicateActive={() => handleDuplicateItem(activeItem.id)}
+            onOpenPdfPreview={() => openPdfPreview('punch', 0)}
+            onExportSingleDxf={() => openDxfPreview('single', 0)}
+            onDuplicateActive={() => {
+              if (isDraft) handleCommitToBatch();
+              else handleDuplicateItem(activeItem.id);
+            }}
             onOpenSettings={() => setSettingsModalOpen(true)}
             onClose={() => setSmartMenu(null)}
           />
         )}
       </main>
 
-      {/* === THANH ĐÁY DẢI TAB MỤC ĐƠN HÀNG (~34px) === */}
+      {/* === THANH ĐÁY DẢI TAB MỤC ĐƠN HÀNG === */}
       {viewportTab !== 'table' && (
         <BatchDock
           lsx={lsx}
           items={items}
-          activeId={activeItem.id}
+          activeId={isDraft ? null : activeItem.id}
+          draftItem={draftItem}
           defaultAddType={globalSettings.defaults.productType}
           onSelect={(id) => {
             setActiveId(id);
+            setSmartMenu(null);
+          }}
+          onSelectDraft={() => {
+            setActiveId(null);
             setSmartMenu(null);
           }}
           onAdd={handleAddItem}
@@ -894,18 +1345,53 @@ export const App: React.FC = () => {
         />
       )}
 
-      {/* === MODAL XEM TRƯỚC PDF A4 NGANG === */}
+      {/* === MODAL XEM TRƯỚC PDF A4 NGANG ĐEN-TRẮNG (ĐỘT XƯỞNG & TRẢI TẤM) === */}
       <PdfPreviewModal
-        open={pdfModalOpen}
-        lsx={batchLsxLabel}
+        open={pdfModalState.open}
+        mode={pdfModalState.mode}
+        lsx={pdfModalState.mode === 'nesting' ? nestingLsxLabel : batchLsxLabel}
         activeItemId={activeItem.id}
-        entries={computedEntries}
+        entries={items.length > 0 ? computedEntries : [activeEntry]}
+        canDownloadBatch={items.length > 0}
         pdfOptions={pdfOptions}
         onChangePdfOptions={setPdfOptions}
-        onSelectEntry={setActiveId}
-        onDownloadSinglePdf={handleExportSinglePdf}
-        onDownloadBatchPdf={handleExportBatchPdf}
-        onClose={() => setPdfModalOpen(false)}
+        onSelectEntry={(id) => {
+          if (items.some((it) => it.id === id)) setActiveId(id);
+        }}
+        nesting={nestingResult}
+        initialSheetIndex={pdfModalState.initialSheetIndex}
+        onDownloadSinglePdf={executeDownloadSinglePdf}
+        onDownloadBatchPdf={executeDownloadBatchPdf}
+        onDownloadNestingPdf={executeDownloadNestingPdf}
+        onClose={() => setPdfModalState((prev) => ({ ...prev, open: false }))}
+      />
+
+      {/* === MODAL XEM TRƯỚC DXF AC1021 CHUẨN BODOR THINKER 3.0 === */}
+      <DxfPreviewModal
+        open={dxfPreviewState.open}
+        mode={dxfPreviewState.mode}
+        sheets={dxfPreviewSheets}
+        initialSheetIndex={dxfPreviewState.initialSheetIndex}
+        dxfColors={globalSettings.output.dxfColors}
+        includeDim={dxfOptions.includeDim}
+        onToggleDim={(v) => setDxfOptions((prev) => ({ ...prev, includeDim: v }))}
+        includeMark={dxfPreviewState.mode.startsWith('nesting') ? nestingConfig.laserMarkEnabled : dxfOptions.includeMark !== false}
+        onToggleMark={(v) => {
+          if (dxfPreviewState.mode.startsWith('nesting')) {
+            setNestingConfig((prev) => ({ ...prev, laserMarkEnabled: v }));
+          } else {
+            toggleActiveMark(v);
+          }
+        }}
+        onDownloadCurrent={executeDownloadDxfAt}
+        onDownloadAll={
+          dxfPreviewState.mode === 'batch' ||
+          dxfPreviewState.mode === 'nesting-zip' ||
+          (dxfPreviewState.mode === 'nesting-sheet' && nestingResult.sheets.length > 1)
+            ? executeDownloadAllDxf
+            : undefined
+        }
+        onClose={() => setDxfPreviewState((prev) => ({ ...prev, open: false }))}
       />
 
       {/* === MODAL CÀI ĐẶT CHUNG === */}

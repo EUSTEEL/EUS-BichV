@@ -12,6 +12,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
+import { ACI_COLOR_PRESETS, aciToCssHex, DEFAULT_DXF_COLORS } from '../dxfExporter';
 import { triggerFileDownload } from '../fileNaming';
 import {
   createDefaultGlobalSettings,
@@ -23,8 +24,10 @@ import {
 import type {
   BoltSizeCode,
   DuctType,
+  DxfLayerColors,
   GlobalSettings,
   HoleMode,
+  NestingPackDirection,
   Phase1FlangeId,
 } from '../types';
 import { NumericDraftInput } from './NumericDraftInput';
@@ -539,48 +542,12 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
                     className={inputCls}
                   />
                 </div>
-                <div>
-                  <label className={labelCls}>Bước mặc định Theo yêu cầu (mm)</label>
-                  <NumericDraftInput
-                    value={draft.holes.customStep}
-                    min={20}
-                    max={500}
-                    onCommit={(v) => v !== null && updateHoles({ customStep: v })}
-                    className={inputCls}
-                  />
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <label className={labelCls}>Mép min (mm)</label>
-                    <NumericDraftInput
-                      value={draft.holes.customEdgeMin}
-                      min={0}
-                      max={300}
-                      onCommit={(v) =>
-                        v !== null &&
-                        updateHoles({
-                          customEdgeMin: v,
-                          customEdgeMax: Math.max(v, draft.holes.customEdgeMax),
-                        })
-                      }
-                      className={inputCls}
-                    />
-                  </div>
-                  <div>
-                    <label className={labelCls}>Mép max (mm)</label>
-                    <NumericDraftInput
-                      value={draft.holes.customEdgeMax}
-                      min={draft.holes.customEdgeMin}
-                      max={400}
-                      onCommit={(v) =>
-                        v !== null &&
-                        updateHoles({
-                          customEdgeMax: Math.max(draft.holes.customEdgeMin, v),
-                        })
-                      }
-                      className={inputCls}
-                    />
-                  </div>
+                <div className="sm:col-span-2 flex items-center rounded-lg border border-sky-500/30 bg-sky-950/30 px-3 py-2 text-[11px] text-sky-200">
+                  <span>
+                    <strong className="text-sky-300">Chế độ Theo yêu cầu:</strong> Bước lỗ và
+                    Mép min/max để trống mặc định, người dùng tự nhập trực tiếp theo từng mục hàng
+                    trên thanh công cụ.
+                  </span>
                 </div>
                 <div>
                   <label className={labelCls}>Đường kính lỗ Đinh tán D (mm)</label>
@@ -678,6 +645,44 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
                       min={0}
                       max={2}
                       onCommit={(v) => v !== null && updateGeometry({ legoClearance: v })}
+                      className={inputCls}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Ngưỡng tự động chọn Cạnh ngắn phủ */}
+              <div className="rounded-lg border border-indigo-500/30 bg-slate-950/60 p-3">
+                <div className="mb-1 text-xs font-bold text-indigo-300">
+                  Ngưỡng tự động chọn Cạnh ngắn phủ
+                </div>
+                <p className="mb-2.5 text-[11px] text-slate-400">
+                  Ưu tiên 1: Nếu chia mảnh 1 chiều (L hoặc W), chiều không chia sẽ phủ. Ưu tiên 2: Khi
+                  chưa chia (hoặc chia 2 chiều), nếu chiều dài vượt ngưỡng 1 và chiều ngắn vượt ngưỡng 2 thì
+                  tự động chọn cạnh ngắn phủ.
+                </p>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className={labelCls}>Ngưỡng chiều dài L &gt; (mm)</label>
+                    <NumericDraftInput
+                      value={draft.geometry.autoShortOuterLongThreshold ?? 2000}
+                      min={500}
+                      max={10000}
+                      onCommit={(v) =>
+                        v !== null && updateGeometry({ autoShortOuterLongThreshold: v })
+                      }
+                      className={inputCls}
+                    />
+                  </div>
+                  <div>
+                    <label className={labelCls}>Ngưỡng chiều ngắn W &gt; (mm)</label>
+                    <NumericDraftInput
+                      value={draft.geometry.autoShortOuterShortThreshold ?? 500}
+                      min={100}
+                      max={5000}
+                      onCommit={(v) =>
+                        v !== null && updateGeometry({ autoShortOuterShortThreshold: v })
+                      }
                       className={inputCls}
                     />
                   </div>
@@ -1024,6 +1029,37 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
                   />
                   Cho phép xoay linh hoạt phôi (90°/180°)
                 </label>
+                <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-2 rounded border border-slate-800 bg-slate-900/70 px-3 py-2">
+                  <div>
+                    <div className="text-[11px] font-bold text-slate-200">
+                      Hướng xếp phôi mặc định
+                    </div>
+                    <div className="text-[10px] text-slate-400">
+                      Chọn xếp theo hàng ngang (Trái → Phải) hoặc xếp cột đứng (Dưới → Lên)
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {(
+                      [
+                        { id: 'left-to-right', lbl: 'Trái → Phải' },
+                        { id: 'bottom-to-top', lbl: 'Dưới → Lên' },
+                      ] as { id: NestingPackDirection; lbl: string }[]
+                    ).map((dir) => (
+                      <button
+                        key={dir.id}
+                        type="button"
+                        onClick={() => updateOutput({ nestingPackDirection: dir.id })}
+                        className={`rounded border px-2.5 py-1 text-[11px] font-bold ${
+                          (draft.output.nestingPackDirection ?? 'left-to-right') === dir.id
+                            ? 'border-sky-400 bg-sky-600 text-white'
+                            : 'border-slate-700 bg-slate-800 text-slate-300'
+                        }`}
+                      >
+                        {dir.lbl}
+                      </button>
+                    ))}
+                  </div>
+                </div>
               </div>
 
               {/* Khắc Laser MARK & PDF */}
@@ -1130,6 +1166,79 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
                     />
                     Làm tròn bước lỗ đối xứng (72.5 → 72 - 72)
                   </label>
+                </div>
+              </div>
+
+              {/* Bảng màu Layer DXF (Bodor Thinker 3.0) */}
+              <div className="space-y-2.5 rounded-lg border border-yellow-500/30 bg-slate-950/60 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-bold text-yellow-300">
+                      Bảng màu Layer DXF (Bodor Thinker 3.0)
+                    </div>
+                    <div className="text-[11px] text-slate-400">
+                      Mặc định đường cắt Layer <code className="text-yellow-300">CUT</code> dùng
+                      màu Vàng ACI 2 — Ô 1 Big Graph để nạp thẳng Bodor không cắt nhầm khung tôn.
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => updateOutput({ dxfColors: { ...DEFAULT_DXF_COLORS } })}
+                    className="rounded border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] font-semibold text-slate-200 hover:bg-slate-700"
+                  >
+                    Đặt lại màu Bodor mặc định
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  {(
+                    [
+                      {
+                        key: 'cut',
+                        label: 'Layer CUT (Đường cắt CNC)',
+                      },
+                      {
+                        key: 'mark',
+                        label: 'Layer MARK (Khắc laser)',
+                      },
+                      {
+                        key: 'sheet',
+                        label: 'Layer SHEET (Khung khổ tôn)',
+                      },
+                    ] as const
+                  ).map(({ key, label }) => {
+                    const colors: DxfLayerColors = draft.output.dxfColors ?? DEFAULT_DXF_COLORS;
+                    const aciValue = colors[key];
+                    return (
+                      <div key={key} className="rounded border border-slate-800 bg-slate-900/70 p-2">
+                        <label className={labelCls}>{label}</label>
+                        <div className="flex items-center gap-2">
+                          <span
+                            className="inline-block h-5 w-5 shrink-0 rounded border border-white/30"
+                            style={{ backgroundColor: aciToCssHex(aciValue) }}
+                            title={`ACI ${aciValue}`}
+                          />
+                          <select
+                            value={aciValue}
+                            onChange={(e) =>
+                              updateOutput({
+                                dxfColors: {
+                                  ...colors,
+                                  [key]: Number(e.target.value),
+                                },
+                              })
+                            }
+                            className={inputCls}
+                          >
+                            {ACI_COLOR_PRESETS.map((p) => (
+                              <option key={p.aci} value={p.aci}>
+                                {p.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             </div>

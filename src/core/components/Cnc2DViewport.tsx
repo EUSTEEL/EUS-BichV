@@ -14,9 +14,12 @@ interface Cnc2DViewportProps {
   computed: ComputedFlangeResult;
   includeDim: boolean;
   onToggleDim: (val: boolean) => void;
-  includeMark?: boolean;
+  markEnabled?: boolean;
+  markDisabled?: boolean;
   onToggleMark?: (val: boolean) => void;
   fitSignal?: number;
+  compactTile?: boolean;
+  multiViewSlot?: React.ReactNode;
   onContextMenuTarget?: (clientX: number, clientY: number, target: ContextTargetKind) => void;
   onOpenPopover?: (popover: RibbonPopoverId) => void;
 }
@@ -25,9 +28,12 @@ export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
   computed,
   includeDim,
   onToggleDim,
-  includeMark = true,
+  markEnabled = false,
+  markDisabled = false,
   onToggleMark,
   fitSignal = 0,
+  compactTile = false,
+  multiViewSlot,
   onContextMenuTarget,
   onOpenPopover,
 }) => {
@@ -37,9 +43,14 @@ export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
   const [localShowMarks, setLocalShowMarks] = useState(true);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const rightDownPos = useRef<{ x: number; y: number } | null>(null);
-  const dragging = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(
-    null,
-  );
+  const dragging = useRef<{
+    startX: number;
+    startY: number;
+    origX: number;
+    origY: number;
+    pointerId: number;
+    captured: boolean;
+  } | null>(null);
 
   useEffect(() => {
     if (fitSignal > 0) {
@@ -48,8 +59,9 @@ export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
     }
   }, [fitSignal]);
 
-  const showMarks = onToggleMark ? includeMark : localShowMarks;
+  const showMarks = onToggleMark ? markEnabled : localShowMarks;
   const toggleMarks = (val: boolean) => {
+    if (markDisabled) return;
     if (onToggleMark) onToggleMark(val);
     else setLocalShowMarks(val);
   };
@@ -107,19 +119,46 @@ export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
       rightDownPos.current = { x: e.clientX, y: e.clientY };
       return;
     }
-    dragging.current = { startX: e.clientX, startY: e.clientY, origX: pan.x, origY: pan.y };
-    (e.currentTarget as SVGSVGElement).setPointerCapture(e.pointerId);
+    if (e.button !== 0) return;
+    dragging.current = {
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: pan.x,
+      origY: pan.y,
+      pointerId: e.pointerId,
+      captured: false,
+    };
   };
 
   const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
-    if (!dragging.current) return;
-    setPan({
-      x: dragging.current.origX + (e.clientX - dragging.current.startX),
-      y: dragging.current.origY + (e.clientY - dragging.current.startY),
-    });
+    const d = dragging.current;
+    if (!d) return;
+    const dx = e.clientX - d.startX;
+    const dy = e.clientY - d.startY;
+    if (!d.captured && Math.hypot(dx, dy) >= 4) {
+      d.captured = true;
+      try {
+        e.currentTarget.setPointerCapture(d.pointerId);
+      } catch {
+        // Ignore
+      }
+    }
+    if (d.captured) {
+      setPan({ x: d.origX + dx, y: d.origY + dy });
+    }
   };
 
-  const handlePointerUp = () => {
+  const handlePointerUp = (e: React.PointerEvent<SVGSVGElement>) => {
+    const d = dragging.current;
+    if (d?.captured) {
+      try {
+        if (e.currentTarget.hasPointerCapture(d.pointerId)) {
+          e.currentTarget.releasePointerCapture(d.pointerId);
+        }
+      } catch {
+        // Ignore
+      }
+    }
     dragging.current = null;
   };
 
@@ -277,7 +316,11 @@ export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
   return (
     <div className="relative flex h-full w-full flex-col bg-[#111827]">
       {/* Thanh điều khiển góc trên */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900/90 px-3 py-2 text-xs text-slate-200">
+      <div
+        className={`flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900/90 text-xs text-slate-200 ${
+          compactTile ? 'px-2 py-1 pl-28' : 'px-3 py-2'
+        }`}
+      >
         <div className="flex flex-wrap items-center gap-3">
           <span className="inline-flex items-center gap-1.5 font-semibold text-white">
             <span className="h-2.5 w-2.5 rounded-full bg-white" /> Layer CUT
@@ -291,14 +334,26 @@ export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
             />
             Layer DIM
           </label>
-          <label className="inline-flex cursor-pointer items-center gap-1.5 text-yellow-300">
+          <label
+            className={`inline-flex items-center gap-1.5 ${
+              markDisabled
+                ? 'cursor-not-allowed text-slate-500'
+                : 'cursor-pointer text-yellow-300'
+            }`}
+            title={
+              markDisabled
+                ? 'Tai treo V/U không khắc laser MARK'
+                : 'Bật/tắt khắc chữ số 1 nét txt.shx vào layer MARK trong Phôi 2D & DXF'
+            }
+          >
             <input
               type="checkbox"
-              checked={showMarks}
+              disabled={markDisabled}
+              checked={!markDisabled && showMarks}
               onChange={(e) => toggleMarks(e.target.checked)}
               className="accent-yellow-400"
             />
-            Layer MARK{hasAnyMarks ? '' : ' (đang tắt)'}
+            Layer MARK{markDisabled ? ' (không áp dụng)' : hasAnyMarks ? '' : ' (đang tắt)'}
           </label>
           {!isCircular && (
             <label className="inline-flex cursor-pointer items-center gap-1.5 text-amber-300/90">
@@ -313,7 +368,8 @@ export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
           )}
         </div>
 
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1.5">
+          {multiViewSlot}
           <button
             type="button"
             onClick={() => setZoom((z) => Math.min(8, z * 1.25))}
@@ -516,28 +572,23 @@ export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
         </svg>
 
         {/* Chú giải gọn góc dưới */}
-        <div className="pointer-events-none absolute bottom-2.5 left-3 flex flex-wrap items-center gap-3 rounded-md border border-slate-700/80 bg-slate-900/85 px-2.5 py-1 text-[11px] text-slate-300">
-          <span>DXF AC1021 · 1:1 mm</span>
-          <span className="text-slate-500">|</span>
-          <span>
-            Bao tổng:{' '}
-            <strong className="text-white">
-              {formatCleanNumber(layout.totalWidth)} × {formatCleanNumber(layout.totalHeight)} mm
-            </strong>
-          </span>
-          <span className="text-slate-500">|</span>
-          <span>
-            Chi tiết: <strong className="text-white">{layout.placedParts.length}</strong>
-          </span>
-          {hasAnyMarks && (
-            <>
-              <span className="text-slate-500">|</span>
-              <span className="text-yellow-300">MARK: txt.shx 1 nét</span>
-            </>
-          )}
-          <span className="text-slate-500">|</span>
-          <span className="text-sky-300">Chuột phải / Đúp chuột: Menu nhanh</span>
-        </div>
+        {!compactTile && (
+          <div className="pointer-events-none absolute bottom-2.5 left-3 flex flex-wrap items-center gap-3 rounded-md border border-slate-700/80 bg-slate-900/85 px-2.5 py-1 text-[11px] text-slate-300">
+            <span>DXF AC1021 · 1:1 mm</span>
+            <span className="text-slate-500">|</span>
+            <span>
+              Chi tiết: <strong className="text-white">{layout.placedParts.length}</strong>
+            </span>
+            {hasAnyMarks && (
+              <>
+                <span className="text-slate-500">|</span>
+                <span className="text-yellow-300">MARK: txt.shx 1 nét</span>
+              </>
+            )}
+            <span className="text-slate-500">|</span>
+            <span className="text-sky-300">Đúp chuột: Sửa · Chuột phải: Menu</span>
+          </div>
+        )}
       </div>
     </div>
   );

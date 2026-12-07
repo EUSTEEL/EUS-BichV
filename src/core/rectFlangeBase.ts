@@ -20,6 +20,7 @@ import {
   getSimulatedDuctLipMm,
   isV80x30Spec,
   ORIENTATION_LABELS,
+  resolveEffectiveOuterBarAxis,
   resolveModuleSplitPlan,
 } from './thicknessGeometry';
 import {
@@ -433,11 +434,27 @@ export function computeRectangularFlange(
   const lipG = isU ? Math.max(0, (params as BichUParams).lipG) : 0;
   const closedCorners = isU ? Boolean((params as BichUParams).closedCorners) : false;
 
-  const { L, W, thickness: t, orientation, swapOuterBars } = params;
+  const { L, W, thickness: t, orientation } = params;
   const A = isV8 ? 30 : params.wingA;
   const B = isV8 ? 80 : params.wingB;
   const ductType = isV8 || isU ? 'normal' : params.ductType;
   const isV80x30 = isV8 || (!isU && isV80x30Spec(A, B));
+
+  const splitCountL = Math.max(1, Math.round(params.moduleSplit?.count ?? 1));
+  const splitCountW =
+    flangeType === 'bich-v-tuy-chon' ? Math.max(1, Math.round(params.moduleSplit?.countW ?? 1)) : 1;
+
+  const outerAxis = resolveEffectiveOuterBarAxis({
+    L,
+    W,
+    outerBarMode: params.outerBarMode,
+    swapOuterBars: params.swapOuterBars,
+    splitCountL,
+    splitCountW,
+    longThreshold: ctx?.settings?.geometry.autoShortOuterLongThreshold ?? 2000,
+    shortThreshold: ctx?.settings?.geometry.autoShortOuterShortThreshold ?? 500,
+  });
+  const effectiveSwap = outerAxis.swapOuterBars;
 
   const bendNotch: BendNotchConfig = {
     enabled: params.bendNotch?.enabled ?? DEFAULT_BEND_NOTCH.enabled,
@@ -456,7 +473,7 @@ export function computeRectangularFlange(
     orientation,
     customOffset: params.customOffset,
     holeEdgeOffset: params.holeEdgeOffset,
-    swapOuterBars,
+    swapOuterBars: effectiveSwap,
     settingsOffsets: ctx?.settings
       ? {
           outwardWrapOffset: ctx.settings.geometry.outwardWrapOffset,
@@ -478,20 +495,39 @@ export function computeRectangularFlange(
   }
 
   // =========================================================================
-  // 1. PHƯƠNG ÁN CHIA MODULE THEO CHIỀU L (xử lý sạch cả L lọt lòng & L phủ bì!)
+  // 1. PHƯƠNG ÁN CHIA MODULE THEO CHIỀU L & W (W mở cho V Tự Chọn)
   // =========================================================================
-  const splitPlan = resolveModuleSplitPlan({
+  const splitPlanL = resolveModuleSplitPlan({
     L,
     L_in: dims.L_in,
     L_CAD: dims.L_CAD,
     wingB: B,
     offsetUsed: dims.offsetUsed,
     geometryMode: mode,
-    split: params.moduleSplit,
+    split: {
+      count: splitCountL,
+      customLengths: params.moduleSplit?.customLengths ?? [],
+    },
   });
-  const isSplitL = splitPlan.isSplit;
-  const moduleCutXs = splitPlan.cutXsOnFrame;
-  const activeSplitLengthsL = swapOuterBars ? splitPlan.innerLengths : splitPlan.outerLengths;
+  const splitPlanW = resolveModuleSplitPlan({
+    L: W,
+    L_in: dims.W_in,
+    L_CAD: dims.W_CAD,
+    wingB: B,
+    offsetUsed: dims.offsetUsed,
+    geometryMode: mode,
+    split: {
+      count: splitCountW,
+      customLengths: params.moduleSplit?.customLengthsW ?? [],
+    },
+  });
+  const isSplitL = splitPlanL.isSplit;
+  const isSplitW = splitPlanW.isSplit;
+  const isAnySplit = isSplitL || isSplitW;
+  const moduleCutXs = splitPlanL.cutXsOnFrame;
+  const moduleCutYs = splitPlanW.cutXsOnFrame;
+  const activeSplitLengthsL = effectiveSwap ? splitPlanL.innerLengths : splitPlanL.outerLengths;
+  const activeSplitLengthsW = effectiveSwap ? splitPlanW.outerLengths : splitPlanW.innerLengths;
 
   // Tách bạch nhãn hiển thị PDF (`basePdfTag`) với cờ khắc laser DXF `MARK` (`markEnabled`)
   const rawBaseTag =
@@ -507,13 +543,13 @@ export function computeRectangularFlange(
       ? ctx.forceMark
       : markCfg.enabled !== null
         ? markCfg.enabled
-        : isSplitL;
+        : isAnySplit;
   const markHeight = Math.max(5, Math.min(10, markCfg.height ?? getAutoMarkHeight(A)));
   const markPreferredOffset = ctx?.settings?.output.markEdgeOffset ?? 25;
   const standardMaxStep = ctx?.settings?.holes.standardMaxStep ?? 150;
 
   // =========================================================================
-  // 2. PHÂN BỐ LỖ ĐỘT (tự động bỏ lỗ cách vết cắt chia module < 5 mm!)
+  // 2. PHÂN BỐ LỖ ĐỘT (tự động bỏ lỗ cách vết cắt chia module < 5 mm ở cả L & W)
   // =========================================================================
   const rawDistL = computeEdgeHoleDistribution({
     K_CAD: dims.L_CAD,
@@ -523,7 +559,7 @@ export function computeRectangularFlange(
     axisLabel: 'L',
     standardMaxStep,
   });
-  const distW = computeEdgeHoleDistribution({
+  const rawDistW = computeEdgeHoleDistribution({
     K_CAD: dims.W_CAD,
     wingB: B,
     holeEdgeOffset: dims.holeEdgeOffset,
@@ -531,7 +567,7 @@ export function computeRectangularFlange(
     axisLabel: 'W',
     standardMaxStep,
   });
-  messages.push(...rawDistL.warnings, ...distW.warnings);
+  messages.push(...rawDistL.warnings, ...rawDistW.warnings);
 
   const cornerSpec = getEffectiveCornerHoleSpec(params.holes);
   const bodySpec = params.holes.bodyHole;
@@ -539,9 +575,8 @@ export function computeRectangularFlange(
   const bodyHalfX = holeHalfExtentAlongBar(bodySpec);
 
   let droppedBoltHolesPerEdgeL = 0;
-  // Khi swapOuterBars = true, 4 lỗ góc nằm trên 2 thanh ngắn W (phủ bì) -> không bị cắt khi chia chiều L!
   const filteredCornerL =
-    isSplitL && !swapOuterBars
+    isSplitL && !effectiveSwap
       ? rawDistL.cornerPositions.filter((cx) => {
           if (isNearModuleCut(cx, cornerHalfX, moduleCutXs, 5)) {
             droppedBoltHolesPerEdgeL++;
@@ -567,11 +602,46 @@ export function computeRectangularFlange(
     filteredStepsL.push(filteredAllL[i + 1] - filteredAllL[i]);
   }
 
+  let droppedBoltHolesPerEdgeW = 0;
+  const filteredCornerW =
+    isSplitW && effectiveSwap
+      ? rawDistW.cornerPositions.filter((cy) => {
+          if (isNearModuleCut(cy, cornerHalfX, moduleCutYs, 5)) {
+            droppedBoltHolesPerEdgeW++;
+            return false;
+          }
+          return true;
+        })
+      : rawDistW.cornerPositions;
+
+  const filteredBodyW = isSplitW
+    ? rawDistW.bodyPositions.filter((cy) => {
+        if (isNearModuleCut(cy, bodyHalfX, moduleCutYs, 5)) {
+          droppedBoltHolesPerEdgeW++;
+          return false;
+        }
+        return true;
+      })
+    : rawDistW.bodyPositions;
+
+  const filteredAllW = [...filteredCornerW, ...filteredBodyW].sort((a, b) => a - b);
+  const filteredStepsW: number[] = [];
+  for (let i = 0; i < filteredAllW.length - 1; i++) {
+    filteredStepsW.push(filteredAllW[i + 1] - filteredAllW[i]);
+  }
+
   if (droppedBoltHolesPerEdgeL > 0) {
     messages.push({
       severity: 'info',
       code: 'MODULE_HOLES_DROPPED',
-      message: `Chia ${splitPlan.count} đoạn chiều L: tự bỏ ${droppedBoltHolesPerEdgeL * 2} lỗ nằm cách vết cắt < 5 mm.`,
+      message: `Chia ${splitPlanL.count} đoạn chiều L: tự bỏ ${droppedBoltHolesPerEdgeL * 2} lỗ nằm cách vết cắt < 5 mm.`,
+    });
+  }
+  if (droppedBoltHolesPerEdgeW > 0) {
+    messages.push({
+      severity: 'info',
+      code: 'MODULE_W_HOLES_DROPPED',
+      message: `Chia ${splitPlanW.count} đoạn chiều W: tự bỏ ${droppedBoltHolesPerEdgeW * 2} lỗ nằm cách vết cắt < 5 mm.`,
     });
   }
 
@@ -582,9 +652,20 @@ export function computeRectangularFlange(
     allPositions: filteredAllL,
     steps: filteredStepsL,
   };
+  const distW = {
+    ...rawDistW,
+    cornerPositions: filteredCornerW,
+    bodyPositions: filteredBodyW,
+    allPositions: filteredAllW,
+    steps: filteredStepsW,
+  };
 
-  const outerDist = swapOuterBars ? distW : distL;
-  const innerDist = swapOuterBars ? distL : distW;
+  const outerDist = effectiveSwap ? distW : distL;
+  const innerDist = effectiveSwap ? distL : distW;
+  const outerSplitPlan = effectiveSwap ? splitPlanW : splitPlanL;
+  const innerSplitPlan = effectiveSwap ? splitPlanL : splitPlanW;
+  const outerCutXs = outerSplitPlan.cutXsOnFrame;
+  const innerCutXs = innerSplitPlan.cutXsOnFrame;
 
   const P = dims.outerBarSpan;
   const Q_in = dims.innerBarBoltSpan;
@@ -600,10 +681,10 @@ export function computeRectangularFlange(
   const flatHoleRot = 0;
 
   // =========================================================================
-  // 3. DỰNG 2 THANH PHỦ BÌ (nguyên thanh nếu !isSplitL hoặc swapOuterBars; chia k đoạn nếu L phủ bì & isSplitL)
+  // 3. DỰNG 2 CẠNH PHỦ (nguyên thanh hoặc chia k đoạn theo kế hoạch chia của trục phủ)
   // =========================================================================
-  const splitOuter = isSplitL && !swapOuterBars;
-  const splitInner = isSplitL && swapOuterBars;
+  const splitOuter = outerSplitPlan.isSplit;
+  const splitInner = innerSplitPlan.isSplit;
 
   let outerRivetPositions: number[] = [];
   let outerRivetStep = 0;
@@ -622,14 +703,14 @@ export function computeRectangularFlange(
     });
     outerRivetStep = r.step;
     outerRivetPositions = splitOuter
-      ? r.positions.filter((rx) => !isNearModuleCut(rx, params.rivet.diameter / 2, moduleCutXs, 5))
+      ? r.positions.filter((rx) => !isNearModuleCut(rx, params.rivet.diameter / 2, outerCutXs, 5))
       : r.positions;
   }
 
   const outerSegBounds: Array<{ x0: number; x1: number }> = [];
   if (splitOuter) {
     let cursor = 0;
-    for (const segL of splitPlan.outerLengths) {
+    for (const segL of outerSplitPlan.outerLengths) {
       outerSegBounds.push({ x0: cleanCoord(cursor), x1: cleanCoord(cursor + segL) });
       cursor += segL;
     }
@@ -927,9 +1008,9 @@ export function computeRectangularFlange(
   });
 
   // =========================================================================
-  // 4. DỰNG 2 THANH LỌT LÒNG (nguyên thanh hoặc chia k đoạn khi L lọt lòng & isSplitL!)
+  // 4. DỰNG 2 CẠNH LỌT LÒNG (nguyên thanh hoặc chia k đoạn theo trục lọt lòng)
   // =========================================================================
-  const innerSegBoltLengths = splitInner ? splitPlan.innerLengths : [Q_in];
+  const innerSegBoltLengths = splitInner ? innerSplitPlan.innerLengths : [Q_in];
 
   // Đinh tán tổng trên thanh lọt lòng (hệ tọa độ frame Q_CAD = [0, Q], vùng lỗ ở [B, B + Q_in])
   let innerRivetFullPositions: number[] = [];
@@ -942,7 +1023,7 @@ export function computeRectangularFlange(
     });
     innerRivetStep = r.step;
     innerRivetFullPositions = splitInner
-      ? r.positions.filter((rx) => !isNearModuleCut(rx, params.rivet.diameter / 2, moduleCutXs, 5))
+      ? r.positions.filter((rx) => !isNearModuleCut(rx, params.rivet.diameter / 2, innerCutXs, 5))
       : r.positions;
   }
 
@@ -1184,14 +1265,14 @@ export function computeRectangularFlange(
     });
   });
 
-  // Tập hợp danh sách chi tiết phôi CNC: 2 hàng Phủ bì + 2 hàng Lọt lòng
+  // Tập hợp danh sách chi tiết phôi CNC: 2 hàng Cạnh phủ + 2 hàng Cạnh lọt lòng
   const cncParts: FlatPart2D[] = [];
   for (let barCopy = 1; barCopy <= 2; barCopy++) {
     for (const seg of outerTemplateSegments) {
       const segSuffix = outerTemplateSegments.length > 1 ? ` · Đ${seg.segIdx + 1}` : '';
       cncParts.push({
         id: `outer-${barCopy}-seg-${seg.segIdx + 1}`,
-        label: `Phủ bì #${barCopy}${segSuffix}`,
+        label: `Cạnh phủ #${barCopy}${segSuffix}`,
         quantity: 1,
         width: seg.segLen,
         height: blankH,
@@ -1213,7 +1294,7 @@ export function computeRectangularFlange(
       const segSuffix = innerTemplateSegments.length > 1 ? ` · Đ${seg.segIdx + 1}` : '';
       cncParts.push({
         id: `inner-${barCopy}-seg-${seg.segIdx + 1}`,
-        label: `Lọt lòng #${barCopy}${segSuffix}`,
+        label: `Cạnh lọt lòng #${barCopy}${segSuffix}`,
         quantity: 1,
         width: seg.segLen,
         height: blankH,
@@ -1231,19 +1312,19 @@ export function computeRectangularFlange(
   }
 
   // =========================================================================
-  // 5. DỰNG BẢN VẼ ĐỘT 2D / PDF (xoay 4 lỗ góc ĐÚNG theo thanh phủ bì khi hoán đổi!)
+  // 5. DỰNG BẢN VẼ ĐỘT 2D / PDF (xoay 4 lỗ góc ĐÚNG theo thanh cạnh phủ!)
   // =========================================================================
   const placedHoles: PlacedHole2D[] = [];
   const dLo = dims.holeEdgeOffset;
 
   if (params.holes.enabled) {
-    // 4 lỗ góc luôn xoay dọc theo thanh phủ bì:
-    // - !swapOuterBars (Dài phủ bì): nằm trên thanh ngang L -> rotationRad = 0
-    // - swapOuterBars (Ngắn phủ bì): nằm trên thanh đứng W -> rotationRad = Math.PI / 2
+    // 4 lỗ góc luôn xoay dọc theo Cạnh phủ:
+    // - !effectiveSwap (L cạnh phủ): nằm trên thanh ngang L -> rotationRad = 0
+    // - effectiveSwap (W cạnh phủ): nằm trên thanh đứng W -> rotationRad = Math.PI / 2
     if (!params.holes.skipCornerHoles) {
-      const cornerRot = swapOuterBars ? Math.PI / 2 : 0;
-      const cornerXs = swapOuterBars ? [dLo, dims.L_CAD - dLo] : distL.cornerPositions;
-      const cornerYs = swapOuterBars ? distW.cornerPositions : [dLo, dims.W_CAD - dLo];
+      const cornerRot = effectiveSwap ? Math.PI / 2 : 0;
+      const cornerXs = effectiveSwap ? [dLo, dims.L_CAD - dLo] : distL.cornerPositions;
+      const cornerYs = effectiveSwap ? distW.cornerPositions : [dLo, dims.W_CAD - dLo];
       for (const cx of cornerXs) {
         for (const cy of cornerYs) {
           placedHoles.push({ cx, cy, spec: cornerSpec, rotationRad: cornerRot, role: 'corner' });
@@ -1292,6 +1373,7 @@ export function computeRectangularFlange(
     innerH: dims.W_in,
     wingB: B,
     holeEdgeOffset: dLo,
+    outerBarAxis: outerAxis.outerIsL ? 'L' : 'W',
     holesEnabled: params.holes.enabled,
     holes: placedHoles,
     topHoleXs: distL.allPositions,
@@ -1300,6 +1382,8 @@ export function computeRectangularFlange(
     leftSteps: distW.steps,
     moduleLengths: isSplitL ? activeSplitLengthsL : undefined,
     moduleCutXs: isSplitL ? moduleCutXs : undefined,
+    moduleLengthsW: isSplitW ? activeSplitLengthsW : undefined,
+    moduleCutYs: isSplitW ? moduleCutYs : undefined,
     isUFlange: isU,
     lipG,
     closedCorners,
@@ -1310,12 +1394,12 @@ export function computeRectangularFlange(
   // 6. THỐNG KÊ LỖ THEO TỪNG THANH (CÁCH B) CHO BẢN VẼ PDF ĐỘT
   // =========================================================================
   const barLCornerCount =
-    params.holes.enabled && !swapOuterBars && !params.holes.skipCornerHoles
+    params.holes.enabled && !effectiveSwap && !params.holes.skipCornerHoles
       ? distL.cornerPositions.length
       : 0;
   const barLBodyCount = params.holes.enabled ? distL.bodyPositions.length : 0;
   const barWCornerCount =
-    params.holes.enabled && swapOuterBars && !params.holes.skipCornerHoles
+    params.holes.enabled && effectiveSwap && !params.holes.skipCornerHoles
       ? distW.cornerPositions.length
       : 0;
   const barWBodyCount = params.holes.enabled ? distW.bodyPositions.length : 0;
@@ -1353,7 +1437,7 @@ export function computeRectangularFlange(
     : isV8
       ? 'Bích V8'
       : flangeType === 'bich-v-tuy-chon'
-        ? 'Bích V tùy chọn'
+        ? 'Bích V Tự Chọn'
         : 'Bích V';
 
   const infoLines = (lsx: string, meta: FlangeItemMeta): InfoBlockLine[] => {
@@ -1389,7 +1473,15 @@ export function computeRectangularFlange(
     if (isSplitL) {
       lines.push({
         label: 'Chia L:',
-        value: `${splitPlan.count} đoạn (${activeSplitLengthsL.map((l) => formatCleanNumber(l, 1)).join(' + ')})`,
+        value: `${splitPlanL.count} đoạn (${activeSplitLengthsL.map((l) => formatCleanNumber(l, 1)).join(' + ')})`,
+        tier: 'normal',
+      });
+    }
+
+    if (isSplitW) {
+      lines.push({
+        label: 'Chia W:',
+        value: `${splitPlanW.count} đoạn (${activeSplitLengthsW.map((w) => formatCleanNumber(w, 1)).join(' + ')})`,
         tier: 'normal',
       });
     }
@@ -1425,10 +1517,15 @@ export function computeRectangularFlange(
     flangeType,
     summary: {
       title: `${titlePrefix} ${specCode} dày ${formatCleanNumber(t)}mm`,
-      primaryDims: `Phủ bì ${formatCleanNumber(dims.L_CAD)} × ${formatCleanNumber(dims.W_CAD)} · Lọt lòng ${formatCleanNumber(dims.L_in)} × ${formatCleanNumber(dims.W_in)} mm`,
-      blankSizeText: isSplitL
-        ? `Phôi rộng ${formatCleanNumber(blankH)} mm · Chia ${splitPlan.count} đoạn L`
-        : `Phôi rộng ${formatCleanNumber(blankH)} mm`,
+      primaryDims: `Cạnh phủ ${formatCleanNumber(dims.L_CAD)} × ${formatCleanNumber(dims.W_CAD)} · Cạnh lọt lòng ${formatCleanNumber(dims.L_in)} × ${formatCleanNumber(dims.W_in)} mm`,
+      blankSizeText:
+        isSplitL && isSplitW
+          ? `Phôi rộng ${formatCleanNumber(blankH)} mm · Chia ${splitPlanL.count}L × ${splitPlanW.count}W`
+          : isSplitL
+            ? `Phôi rộng ${formatCleanNumber(blankH)} mm · Chia ${splitPlanL.count} đoạn L`
+            : isSplitW
+              ? `Phôi rộng ${formatCleanNumber(blankH)} mm · Chia ${splitPlanW.count} đoạn W`
+              : `Phôi rộng ${formatCleanNumber(blankH)} mm`,
       totalBoltHoles,
       totalRivetHoles,
       ductLipMm,
@@ -1440,8 +1537,12 @@ export function computeRectangularFlange(
         W_in: dims.W_in,
         blankHeight: blankH,
         holeEdgeOffset: dLo,
+        outerBarSpan: P,
         outerBarLength: P,
         innerBarLength: Q_in,
+        effectiveSwapOuterBars: effectiveSwap,
+        outerBarAxis: outerAxis.outerIsL ? 'L' : 'W',
+        resolvedOuterSide: outerAxis.resolvedSide,
         outerInsertNotchLength: dims.outerInsertNotchLength,
         outerBarWingALength: dims.outerBarWingASpan,
         innerBarWingALength: dims.innerBarWingASpan,
@@ -1459,9 +1560,11 @@ export function computeRectangularFlange(
         lipG,
         closedCorners,
         holesEnabled: params.holes.enabled,
-        moduleCount: splitPlan.count,
-        moduleOffsetNote: splitPlan.offsetNote ?? '',
-        droppedBoltHolesCount: droppedBoltHolesPerEdgeL * 2,
+        moduleCount: splitPlanL.count,
+        moduleCountW: splitPlanW.count,
+        moduleOffsetNote: splitPlanL.offsetNote ?? '',
+        moduleWOffsetNote: splitPlanW.offsetNote ?? '',
+        droppedBoltHolesCount: (droppedBoltHolesPerEdgeL + droppedBoltHolesPerEdgeW) * 2,
         bendNotchEnabled: bendNotch.enabled,
         markEnabled,
         markHeight,

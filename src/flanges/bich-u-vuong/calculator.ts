@@ -20,6 +20,7 @@ export function createDefaultBichUParams(): BichUParams {
     orientation: 'outward',
     customOffset: null,
     holeEdgeOffset: null,
+    outerBarMode: 'auto',
     swapOuterBars: false,
     holes: createDefaultRectBoltConfig(),
     rivet: {

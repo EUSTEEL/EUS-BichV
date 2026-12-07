@@ -33,6 +33,7 @@ import type {
   GlobalSettings,
   HoleMode,
   HoleSpec,
+  OuterBarMode,
   Phase1FlangeId,
   TaiTreoUParams,
   TaiTreoVParams,
@@ -43,7 +44,7 @@ import { exportExcelTemplateFile } from './excelTemplateExporter';
 
 interface BatchTableViewportProps {
   items: BatchFlangeItem[];
-  activeId: string;
+  activeId: string | null;
   defaultLsx: string;
   globalSettings?: GlobalSettings;
   createDefaultParamsForType: (type: Phase1FlangeId) => AnyFlangeParams;
@@ -55,6 +56,7 @@ interface BatchTableViewportProps {
   onBulkImport: (items: BatchFlangeItem[], mode: 'append' | 'replace') => void;
   onExportBatchDxf: () => void;
   onExportBatchPdf: () => void;
+  onStartNewDraft?: () => void;
   onNotify?: (msg: string) => void;
 }
 
@@ -229,12 +231,15 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
   onBulkImport,
   onExportBatchDxf,
   onExportBatchPdf,
+  onStartNewDraft,
   onNotify,
 }) => {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [pasteOpen, setPasteOpen] = useState(false);
   const [addType, setAddType] = useState<Phase1FlangeId>('bich-v-vuong');
   const [bulkLsx, setBulkLsx] = useState('');
+  const [openSpecialId, setOpenSpecialId] = useState<string | null>(null);
+  const [openCustomHoleId, setOpenCustomHoleId] = useState<string | null>(null);
 
   const dynamicOvalPresets = useMemo(
     () => getDynamicOvalPresets(globalSettings),
@@ -369,15 +374,19 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
           <div className="flex items-center gap-1.5">
             <button
               type="button"
+              disabled={items.length === 0}
               onClick={onExportBatchDxf}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-800 hover:bg-slate-100"
+              title="Xem trước DXF cả danh sách LSX chuẩn Bodor Thinker"
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-800 hover:bg-slate-100 disabled:opacity-40"
             >
               <Download className="h-3.5 w-3.5 text-sky-700" /> DXF cả DS
             </button>
             <button
               type="button"
+              disabled={items.length === 0}
               onClick={onExportBatchPdf}
-              className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-slate-800"
+              title="Xem trước PDF A4 Đen-Trắng cả danh sách LSX"
+              className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-slate-800 disabled:opacity-40"
             >
               <FileText className="h-3.5 w-3.5 text-sky-300" /> PDF cả DS
             </button>
@@ -511,6 +520,34 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
               <option value="rivet">Tán đinh</option>
             </select>
 
+            {/* Đổi Cạnh phủ */}
+            <select
+              defaultValue=""
+              onChange={(e) => {
+                const mode = e.target.value as OuterBarMode | '';
+                if (mode) {
+                  applyBulk(
+                    (it) => {
+                      if (!isRectFlangeId(it.flangeType)) return it;
+                      const p = it.params as BichVParams;
+                      return {
+                        ...it,
+                        params: { ...p, outerBarMode: mode, swapOuterBars: false },
+                      };
+                    },
+                    mode === 'auto' ? 'Cạnh phủ: Tự động' : mode === 'long' ? 'Cạnh dài phủ' : 'Cạnh ngắn phủ',
+                  );
+                }
+                e.target.value = '';
+              }}
+              className="rounded border border-sky-300 bg-white px-2 py-0.5 text-[11px] font-bold text-slate-800"
+            >
+              <option value="">Cạnh phủ...</option>
+              <option value="auto">Tự động</option>
+              <option value="long">Dài phủ</option>
+              <option value="short">Ngắn phủ</option>
+            </select>
+
             <button
               type="button"
               onClick={() => setSelectedIds(new Set())}
@@ -521,10 +558,10 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
           </div>
         )}
 
-        {/* Bảng nhập liệu nhanh kiểu lưới Excel */}
+        {/* Bảng nhập liệu nhanh kiểu lưới Excel 17 cột gọn */}
         <div className="min-h-0 flex-1 overflow-auto p-2">
           <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-2xs">
-            <table className="w-full min-w-[1160px] border-collapse text-left text-[11px]">
+            <table className="w-full min-w-[1380px] border-collapse text-left text-[11px]">
               <thead className="sticky top-0 z-10 bg-slate-100 text-[10.5px] font-bold uppercase tracking-wide text-slate-600">
                 <tr className="border-b border-slate-200">
                   <th className="w-8 px-2 py-2 text-center">
@@ -537,20 +574,23 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
                     />
                   </th>
                   <th className="w-20 px-1.5 py-2">LSX</th>
-                  <th className="w-16 px-1.5 py-2">Mục</th>
-                  <th className="w-32 px-1.5 py-2">Loại sản phẩm</th>
-                  <th className="w-24 px-1.5 py-2">L / D_in / L1</th>
-                  <th className="w-24 px-1.5 py-2">W / Vành / W tai</th>
-                  <th className="w-36 px-1.5 py-2">Quy cách</th>
-                  <th className="w-16 px-1.5 py-2">Dày t</th>
-                  <th className="w-24 px-1.5 py-2">Hệ ống</th>
-                  <th className="w-22 px-1.5 py-2">Quay</th>
-                  <th className="w-16 px-1.5 py-2">SL</th>
-                  <th className="w-36 px-1.5 py-2">Lỗ đột</th>
+                  <th className="w-14 px-1.5 py-2">Mục</th>
+                  <th className="w-28 px-1.5 py-2">Loại</th>
+                  <th className="w-22 px-1.5 py-2">L / D / L1</th>
+                  <th className="w-22 px-1.5 py-2">W / Vành / W</th>
+                  <th className="w-32 px-1.5 py-2">Quy cách</th>
+                  <th className="w-14 px-1.5 py-2">t</th>
+                  <th className="w-22 px-1.5 py-2">Hệ ống</th>
+                  <th className="w-20 px-1.5 py-2">Quay</th>
+                  <th className="w-14 px-1.5 py-2">SL</th>
+                  <th className="w-32 px-1.5 py-2">Lỗ</th>
                   <th className="w-28 px-1.5 py-2">Chia lỗ</th>
+                  <th className="w-26 px-1.5 py-2">Lỗ ĐB</th>
+                  <th className="w-24 px-1.5 py-2">Cạnh phủ</th>
                   <th className="w-22 px-1.5 py-2">Liên kết</th>
-                  <th className="w-18 px-1.5 py-2">Chia L</th>
-                  <th className="w-28 px-1.5 py-2 text-right">Thao tác</th>
+                  <th className="w-28 px-1.5 py-2">Chia mảnh</th>
+                  <th className="w-28 px-1.5 py-2">Ghi chú</th>
+                  <th className="w-26 px-1.5 py-2 text-right">Thao tác</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -1050,29 +1090,315 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
                       </td>
 
                       {/* Chia lỗ */}
+                      <td className="relative px-1.5 py-1.5">
+                        {isRect ? (
+                          (() => {
+                            const rp = item.params as BichVParams;
+                            const isCustom = rp.holes.mode === 'custom';
+                            const missingCustom =
+                              isCustom &&
+                              (rp.holes.customStep === null ||
+                                rp.holes.edgeMin === null ||
+                                rp.holes.edgeMax === null);
+                            return (
+                              <div className="space-y-1">
+                                <select
+                                  value={rp.holes.mode === 'center-one' ? 'standard' : rp.holes.mode}
+                                  disabled={!rp.holes.enabled}
+                                  onChange={(e) => {
+                                    const nextMode = e.target.value as HoleMode;
+                                    patchItem(item.id, (it) => {
+                                      const p = it.params as BichVParams;
+                                      return {
+                                        ...it,
+                                        params: {
+                                          ...p,
+                                          holes: { ...p.holes, mode: nextMode },
+                                        },
+                                      };
+                                    });
+                                    if (nextMode === 'custom') {
+                                      setOpenCustomHoleId(item.id);
+                                    } else if (openCustomHoleId === item.id) {
+                                      setOpenCustomHoleId(null);
+                                    }
+                                  }}
+                                  className={`w-full rounded border px-1.5 py-1 font-semibold disabled:bg-slate-100 disabled:text-slate-400 ${
+                                    missingCustom
+                                      ? 'border-red-400 bg-red-50 text-red-800'
+                                      : 'border-slate-200 bg-white text-slate-800'
+                                  }`}
+                                >
+                                  <option value="standard">Tiêu chuẩn</option>
+                                  <option value="custom">Theo yêu cầu</option>
+                                </select>
+                                {isCustom && rp.holes.enabled && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setOpenCustomHoleId((cur) =>
+                                        cur === item.id ? null : item.id,
+                                      )
+                                    }
+                                    className={`w-full rounded border px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${
+                                      missingCustom
+                                        ? 'border-red-300 bg-red-100 text-red-800'
+                                        : 'border-sky-200 bg-sky-50 text-sky-900'
+                                    }`}
+                                  >
+                                    {missingCustom
+                                      ? 'Nhập Bước / Min-Max'
+                                      : `B=${formatCleanNumber(rp.holes.customStep!)} (${formatCleanNumber(rp.holes.edgeMin!)}–${formatCleanNumber(rp.holes.edgeMax!)})`}
+                                  </button>
+                                )}
+                                {openCustomHoleId === item.id && (
+                                  <div className="absolute left-0 top-full z-40 mt-1 w-56 space-y-1.5 rounded-lg border border-slate-300 bg-white p-2.5 text-slate-800 shadow-xl">
+                                    <div className="flex items-center justify-between text-[10.5px] font-extrabold text-sky-900">
+                                      <span>Chia lỗ Theo yêu cầu</span>
+                                      <button
+                                        type="button"
+                                        onClick={() => setOpenCustomHoleId(null)}
+                                        className="text-slate-400 hover:text-slate-700"
+                                      >
+                                        Đóng
+                                      </button>
+                                    </div>
+                                    <div className="grid grid-cols-3 gap-1">
+                                      <label className="block">
+                                        <span className="block text-[9.5px] font-semibold text-slate-500">
+                                          Bước
+                                        </span>
+                                        <NumericDraftInput
+                                          value={rp.holes.customStep}
+                                          min={20}
+                                          max={500}
+                                          allowEmpty
+                                          placeholder="150"
+                                          onCommit={(customStep) =>
+                                            patchItem(item.id, (it) => {
+                                              const p = it.params as BichVParams;
+                                              return {
+                                                ...it,
+                                                params: {
+                                                  ...p,
+                                                  holes: { ...p.holes, customStep },
+                                                },
+                                              };
+                                            })
+                                          }
+                                          className="w-full rounded border border-slate-300 px-1 py-0.5 text-right text-[11px] font-bold tabular-nums"
+                                        />
+                                      </label>
+                                      <label className="block">
+                                        <span className="block text-[9.5px] font-semibold text-slate-500">
+                                          Min
+                                        </span>
+                                        <NumericDraftInput
+                                          value={rp.holes.edgeMin}
+                                          min={0}
+                                          max={300}
+                                          allowEmpty
+                                          placeholder="40"
+                                          onCommit={(edgeMin) =>
+                                            patchItem(item.id, (it) => {
+                                              const p = it.params as BichVParams;
+                                              return {
+                                                ...it,
+                                                params: {
+                                                  ...p,
+                                                  holes: { ...p.holes, edgeMin },
+                                                },
+                                              };
+                                            })
+                                          }
+                                          className="w-full rounded border border-slate-300 px-1 py-0.5 text-right text-[11px] font-bold tabular-nums"
+                                        />
+                                      </label>
+                                      <label className="block">
+                                        <span className="block text-[9.5px] font-semibold text-slate-500">
+                                          Max
+                                        </span>
+                                        <NumericDraftInput
+                                          value={rp.holes.edgeMax}
+                                          min={rp.holes.edgeMin ?? 0}
+                                          max={400}
+                                          allowEmpty
+                                          placeholder="120"
+                                          onCommit={(edgeMax) =>
+                                            patchItem(item.id, (it) => {
+                                              const p = it.params as BichVParams;
+                                              return {
+                                                ...it,
+                                                params: {
+                                                  ...p,
+                                                  holes: { ...p.holes, edgeMax },
+                                                },
+                                              };
+                                            })
+                                          }
+                                          className="w-full rounded border border-slate-300 px-1 py-0.5 text-right text-[11px] font-bold tabular-nums"
+                                        />
+                                      </label>
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })()
+                        ) : (
+                          <DisabledCell />
+                        )}
+                      </td>
+
+                      {/* Lỗ ĐB (Lỗ đặc biệt) */}
+                      <td className="relative px-1.5 py-1.5">
+                        {isRect ? (
+                          (() => {
+                            const rp = item.params as BichVParams;
+                            const tags: string[] = [];
+                            if (rp.holes.skipCornerHoles) tags.push('Bỏ góc');
+                            if (rp.holes.independentCornerHoles) tags.push('Góc riêng');
+                            if (rp.holes.mode === 'center-one') tags.push('1 giữa');
+                            return (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setOpenSpecialId((cur) => (cur === item.id ? null : item.id))
+                                  }
+                                  className={`w-full rounded border px-1.5 py-1 text-left text-[10.5px] font-bold ${
+                                    tags.length > 0
+                                      ? 'border-indigo-300 bg-indigo-50 text-indigo-900'
+                                      : 'border-slate-200 bg-white text-slate-500 hover:bg-slate-50'
+                                  }`}
+                                >
+                                  {tags.length > 0 ? tags.join(', ') : '—'}
+                                </button>
+                                {openSpecialId === item.id && (
+                                  <div className="absolute left-0 top-full z-40 mt-1 w-52 space-y-1.5 rounded-lg border border-slate-300 bg-white p-2.5 text-[11px] text-slate-800 shadow-xl">
+                                    <div className="flex items-center justify-between font-extrabold text-slate-900">
+                                      <span>Lỗ đặc biệt</span>
+                                      <button
+                                        type="button"
+                                        onClick={() => setOpenSpecialId(null)}
+                                        className="text-[10px] text-slate-400 hover:text-slate-700"
+                                      >
+                                        Đóng
+                                      </button>
+                                    </div>
+                                    <label className="flex cursor-pointer items-center gap-1.5 font-semibold text-slate-700">
+                                      <input
+                                        type="checkbox"
+                                        checked={rp.holes.skipCornerHoles}
+                                        onChange={(e) =>
+                                          patchItem(item.id, (it) => {
+                                            const p = it.params as BichVParams;
+                                            return {
+                                              ...it,
+                                              params: {
+                                                ...p,
+                                                holes: {
+                                                  ...p.holes,
+                                                  skipCornerHoles: e.target.checked,
+                                                },
+                                              },
+                                            };
+                                          })
+                                        }
+                                        className="accent-sky-700"
+                                      />
+                                      Bỏ 4 lỗ góc
+                                    </label>
+                                    <label className="flex cursor-pointer items-center gap-1.5 font-semibold text-slate-700">
+                                      <input
+                                        type="checkbox"
+                                        checked={rp.holes.independentCornerHoles}
+                                        onChange={(e) =>
+                                          patchItem(item.id, (it) => {
+                                            const p = it.params as BichVParams;
+                                            return {
+                                              ...it,
+                                              params: {
+                                                ...p,
+                                                holes: {
+                                                  ...p.holes,
+                                                  independentCornerHoles: e.target.checked,
+                                                },
+                                              },
+                                            };
+                                          })
+                                        }
+                                        className="accent-sky-700"
+                                      />
+                                      Lỗ góc khác lỗ còn lại
+                                    </label>
+                                    <label className="flex cursor-pointer items-center gap-1.5 font-semibold text-slate-700">
+                                      <input
+                                        type="checkbox"
+                                        checked={rp.holes.enabled && rp.holes.mode === 'center-one'}
+                                        onChange={(e) =>
+                                          patchItem(item.id, (it) => {
+                                            const p = it.params as BichVParams;
+                                            return {
+                                              ...it,
+                                              params: {
+                                                ...p,
+                                                holes: {
+                                                  ...p.holes,
+                                                  enabled: true,
+                                                  mode: e.target.checked ? 'center-one' : 'standard',
+                                                },
+                                              },
+                                            };
+                                          })
+                                        }
+                                        className="accent-sky-700"
+                                      />
+                                      Lỗ chính giữa (1 lỗ/cạnh)
+                                    </label>
+                                  </div>
+                                )}
+                              </>
+                            );
+                          })()
+                        ) : (
+                          <DisabledCell />
+                        )}
+                      </td>
+
+                      {/* Cạnh phủ */}
                       <td className="px-1.5 py-1.5">
                         {isRect ? (
-                          <select
-                            value={(item.params as BichVParams).holes.mode}
-                            disabled={!(item.params as BichVParams).holes.enabled}
-                            onChange={(e) =>
-                              patchItem(item.id, (it) => {
-                                const p = it.params as BichVParams;
-                                return {
-                                  ...it,
-                                  params: {
-                                    ...p,
-                                    holes: { ...p.holes, mode: e.target.value as HoleMode },
-                                  },
-                                };
-                              })
-                            }
-                            className="w-full rounded border border-slate-200 bg-white px-1.5 py-1 font-semibold text-slate-800 disabled:bg-slate-100 disabled:text-slate-400"
-                          >
-                            <option value="standard">Tiêu chuẩn</option>
-                            <option value="custom">Theo yêu cầu</option>
-                            <option value="center-one">1 lỗ giữa</option>
-                          </select>
+                          (() => {
+                            const rp = item.params as BichVParams;
+                            const obMode: OuterBarMode =
+                              rp.outerBarMode ?? (rp.swapOuterBars ? 'short' : 'auto');
+                            return (
+                              <select
+                                value={obMode}
+                                onChange={(e) => {
+                                  const nextMode = e.target.value as OuterBarMode;
+                                  patchItem(item.id, (it) => ({
+                                    ...it,
+                                    params: {
+                                      ...(it.params as BichVParams),
+                                      outerBarMode: nextMode,
+                                      swapOuterBars: false,
+                                    },
+                                  }));
+                                }}
+                                className={`w-full rounded border px-1.5 py-1 font-semibold ${
+                                  obMode !== 'auto'
+                                    ? 'border-indigo-300 bg-indigo-50 text-indigo-900'
+                                    : 'border-slate-200 bg-white text-slate-800'
+                                }`}
+                              >
+                                <option value="auto">Tự động</option>
+                                <option value="long">Dài phủ</option>
+                                <option value="short">Ngắn phủ</option>
+                              </select>
+                            );
+                          })()
                         ) : (
                           <DisabledCell />
                         )}
@@ -1105,41 +1431,96 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
                         )}
                       </td>
 
-                      {/* Chia module chiều L */}
+                      {/* Chia mảnh (L và W cho V Tự Chọn) */}
                       <td className="px-1.5 py-1.5">
                         {isRect ? (
-                          <select
-                            value={(item.params as BichVParams).moduleSplit?.count ?? 1}
-                            onChange={(e) => {
-                              const nextCount = Number(e.target.value);
-                              patchItem(item.id, (it) => {
-                                const p = it.params as BichVParams;
-                                const prevCount = p.moduleSplit?.count ?? 1;
-                                const turningOn = prevCount <= 1 && nextCount >= 2;
-                                return {
-                                  ...it,
-                                  params: {
-                                    ...p,
-                                    swapOuterBars: turningOn ? true : p.swapOuterBars,
-                                    moduleSplit: { count: nextCount, customLengths: [] },
-                                  },
-                                };
-                              });
-                            }}
-                            className={`w-full rounded border px-1.5 py-1 font-bold ${
-                              ((item.params as BichVParams).moduleSplit?.count ?? 1) >= 2
-                                ? 'border-amber-400 bg-amber-50 text-amber-900'
-                                : 'border-slate-200 bg-white text-slate-800'
-                            }`}
-                          >
-                            <option value={1}>1</option>
-                            <option value={2}>Chia 2</option>
-                            <option value={3}>Chia 3</option>
-                            <option value={4}>Chia 4</option>
-                          </select>
+                          <div className="flex items-center gap-1">
+                            <select
+                              value={(item.params as BichVParams).moduleSplit?.count ?? 1}
+                              onChange={(e) => {
+                                const nextCount = Number(e.target.value);
+                                patchItem(item.id, (it) => {
+                                  const p = it.params as BichVParams;
+                                  return {
+                                    ...it,
+                                    params: {
+                                      ...p,
+                                      moduleSplit: {
+                                        count: nextCount,
+                                        customLengths: [],
+                                        countW: p.moduleSplit?.countW ?? 1,
+                                        customLengthsW: p.moduleSplit?.customLengthsW ?? [],
+                                      },
+                                    },
+                                  };
+                                });
+                              }}
+                              className={`w-full rounded border px-1 py-1 font-bold ${
+                                ((item.params as BichVParams).moduleSplit?.count ?? 1) >= 2
+                                  ? 'border-amber-400 bg-amber-50 text-amber-900'
+                                  : 'border-slate-200 bg-white text-slate-800'
+                              }`}
+                            >
+                              <option value={1}>Nguyên</option>
+                              <option value={2}>L: Chia 2</option>
+                              <option value={3}>L: Chia 3</option>
+                              <option value={4}>L: Chia 4</option>
+                            </select>
+                            {item.flangeType === 'bich-v-tuy-chon' && (
+                              <select
+                                value={(item.params as BichVParams).moduleSplit?.countW ?? 1}
+                                aria-label="Chia mảnh chiều W"
+                                onChange={(e) => {
+                                  const nextW = Number(e.target.value);
+                                  patchItem(item.id, (it) => {
+                                    const p = it.params as BichVParams;
+                                    return {
+                                      ...it,
+                                      params: {
+                                        ...p,
+                                        moduleSplit: {
+                                          count: p.moduleSplit?.count ?? 1,
+                                          customLengths: p.moduleSplit?.customLengths ?? [],
+                                          countW: nextW,
+                                          customLengthsW: [],
+                                        },
+                                      },
+                                    };
+                                  });
+                                }}
+                                className={`w-14 rounded border px-1 py-1 text-[10.5px] font-bold ${
+                                  ((item.params as BichVParams).moduleSplit?.countW ?? 1) >= 2
+                                    ? 'border-cyan-400 bg-cyan-50 text-cyan-900'
+                                    : 'border-slate-200 bg-white text-slate-700'
+                                }`}
+                              >
+                                <option value={1}>W:1</option>
+                                <option value={2}>W:2</option>
+                                <option value={3}>W:3</option>
+                                <option value={4}>W:4</option>
+                              </select>
+                            )}
+                          </div>
                         ) : (
                           <DisabledCell />
                         )}
+                      </td>
+
+                      {/* Ghi chú */}
+                      <td className="px-1.5 py-1.5">
+                        <input
+                          type="text"
+                          value={item.meta.note ?? ''}
+                          placeholder="—"
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            patchItem(item.id, (it) => ({
+                              ...it,
+                              meta: { ...it.meta, note: val || undefined },
+                            }));
+                          }}
+                          className="w-full rounded border border-slate-200 bg-white px-1.5 py-1 text-[11px] text-slate-700 placeholder:text-slate-300 focus:border-sky-500 focus:outline-none"
+                        />
                       </td>
 
                       {/* Thao tác */}
@@ -1165,10 +1546,9 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
                           </button>
                           <button
                             type="button"
-                            disabled={items.length <= 1}
                             onClick={() => onDelete(item.id)}
                             title="Xóa dòng"
-                            className="rounded p-1 text-slate-500 hover:bg-red-100 hover:text-red-700 disabled:opacity-30"
+                            className="rounded p-1 text-slate-500 hover:bg-red-100 hover:text-red-700"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
@@ -1179,6 +1559,46 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
                 })}
               </tbody>
             </table>
+
+            {items.length === 0 && (
+              <div className="flex flex-col items-center justify-center gap-3 px-4 py-10 text-center">
+                <div className="text-sm font-extrabold text-slate-700">
+                  Bảng LSX đang trống (0 mục)
+                </div>
+                <p className="max-w-md text-xs text-slate-500">
+                  Bạn có thể thiết kế mục mới ở thanh CAD rồi bấm{' '}
+                  <strong>"+ Thêm vào Bảng LSX"</strong>, hoặc dán hàng loạt từ Excel/Sheets.
+                </p>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  {onStartNewDraft && (
+                    <button
+                      type="button"
+                      onClick={onStartNewDraft}
+                      className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700"
+                    >
+                      <Plus className="h-3.5 w-3.5" /> Thiết kế mục mới
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setPasteOpen(true)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-sky-300 bg-sky-50 px-3 py-1.5 text-xs font-bold text-sky-800 hover:bg-sky-100"
+                  >
+                    <FileSpreadsheet className="h-3.5 w-3.5" /> Dán từ Excel/Sheets
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const fn = exportExcelTemplateFile();
+                      onNotify?.(`Đã tải file Excel mẫu: ${fn}`);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100"
+                  >
+                    <Download className="h-3.5 w-3.5" /> Tải Excel mẫu (.xlsx)
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </div>

@@ -4,6 +4,7 @@ import type { BichVParams, FlangeScene3DProps } from '../../core/types';
 
 export const BichV8Scene3D: React.FC<FlangeScene3DProps<BichVParams>> = ({
   params,
+  computed,
   showDuct,
   explode,
   onQuickInteract,
@@ -13,6 +14,7 @@ export const BichV8Scene3D: React.FC<FlangeScene3DProps<BichVParams>> = ({
     <RectFlange3DMesh
       flangeType="bich-v8"
       params={{ ...params, wingA: 30, wingB: 80, ductType: 'normal' }}
+      computed={computed}
       showDuct={showDuct}
       explode={explode}
       onQuickInteract={onQuickInteract}

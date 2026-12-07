@@ -45,15 +45,15 @@ export const DEFAULT_ACCESSORY_OVAL_HOLE: HoleSpec = {
   circularOvalOrientation: 'tangential',
 };
 
-/** Mặc định khi tạo mới: Bật lỗ đột, đổi đồng loạt, lỗ Oval D8 (10×14) */
+/** Mặc định khi tạo mới: Bật lỗ đột, đổi đồng loạt, lỗ Oval D8 (10×14), Theo yêu cầu để trống */
 export function createDefaultRectBoltConfig(): RectBoltHoleConfig {
   return {
     enabled: true,
     independentCornerHoles: false,
     mode: 'standard',
-    customStep: 100,
-    edgeMin: 50,
-    edgeMax: 120,
+    customStep: null,
+    edgeMin: null,
+    edgeMax: null,
     skipCornerHoles: false,
     cornerHole: { ...DEFAULT_OVAL_HOLE },
     bodyHole: { ...DEFAULT_OVAL_HOLE },
@@ -210,33 +210,49 @@ export function computeEdgeHoleDistribution(params: {
       }
     }
   } else {
-    const step = Math.max(10, config.customStep);
-    const edgeMin = Math.max(0, config.edgeMin);
-    const edgeMax = Math.max(edgeMin, config.edgeMax);
-    const K_in = K_CAD - 2 * wingB;
-    nominalStep = step;
+    if (
+      config.customStep === null ||
+      !Number.isFinite(config.customStep) ||
+      config.customStep <= 0 ||
+      config.edgeMin === null ||
+      !Number.isFinite(config.edgeMin) ||
+      config.edgeMax === null ||
+      !Number.isFinite(config.edgeMax)
+    ) {
+      warnings.push({
+        severity: 'warning',
+        code: 'CUSTOM_PARAMS_REQUIRED',
+        message: `Cạnh ${axisLabel}: chế độ Theo yêu cầu cần nhập đủ Bước lỗ, Mép Min và Mép Max.`,
+      });
+    } else {
+      const step = Math.max(10, config.customStep);
+      const edgeMin = Math.max(0, config.edgeMin);
+      const edgeMax = Math.max(edgeMin, config.edgeMax);
+      const K_in = K_CAD - 2 * wingB;
+      nominalStep = step;
 
-    if (K_in >= 2 * edgeMin) {
-      const n = Math.floor((K_in - 2 * edgeMin) / step);
-      edgeFromInner = (K_in - n * step) / 2;
+      if (K_in >= 2 * edgeMin) {
+        const n = Math.floor((K_in - 2 * edgeMin) / step);
+        edgeFromInner = (K_in - n * step) / 2;
 
-      for (let i = 0; i <= n; i++) {
-        bodyPositions.push(wingB + edgeFromInner + i * step);
-      }
+        for (let i = 0; i <= n; i++) {
+          bodyPositions.push(wingB + edgeFromInner + i * step);
+        }
 
-      if (edgeFromInner > edgeMax + 1e-6) {
+        if (edgeFromInner > edgeMax + 1e-6) {
+          warnings.push({
+            severity: 'warning',
+            code: `CUSTOM_EDGE_EXCEEDS_MAX_${axisLabel}`,
+            message: `Cạnh ${axisLabel} (${K_CAD} mm): khoảng cách lỗ mép = ${formatCleanNumber(edgeFromInner, 1)} mm vượt quá KC mép Max (${edgeMax} mm).`,
+          });
+        }
+      } else {
         warnings.push({
-          severity: 'warning',
-          code: `CUSTOM_EDGE_EXCEEDS_MAX_${axisLabel}`,
-          message: `Cạnh ${axisLabel} (${K_CAD} mm): khoảng cách lỗ mép = ${formatCleanNumber(edgeFromInner, 1)} mm vượt quá KC mép Max (${edgeMax} mm).`,
+          severity: 'info',
+          code: `CUSTOM_NO_BODY_HOLES_${axisLabel}`,
+          message: `Cạnh ${axisLabel}: cạnh lọt lòng ${K_in} mm < 2×mép Min (${2 * edgeMin} mm) nên không đột lỗ thân.`,
         });
       }
-    } else {
-      warnings.push({
-        severity: 'info',
-        code: `CUSTOM_NO_BODY_HOLES_${axisLabel}`,
-        message: `Cạnh ${axisLabel}: lọt lòng ${K_in} mm < 2×mép Min (${2 * edgeMin} mm) nên không đột lỗ thân.`,
-      });
     }
   }
 

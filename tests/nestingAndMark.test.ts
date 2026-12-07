@@ -85,8 +85,9 @@ describe('Nâng cấp v1.2 — Chia module chiều L, Dấu chấn V, Khắc MAR
     expect(whole.cncParts).toHaveLength(4); // 2 phủ bì + 2 lọt lòng
 
     // Chia 2 đoạn đều: cắt tại x = 992.5 (chính giữa L_CAD = 1985) -> đúng tim lỗ giữa -> tự bỏ 2 lỗ (1 mỗi thanh L)!
+    // Chế độ v2.1: ép outerBarMode = 'long' để giữ đúng kịch bản test v1.2 (2 thanh L phủ bì chia đôi + 2 thanh W lọt lòng nguyên)
     const split2 = computeBichV(
-      { ...params, moduleSplit: { count: 2, customLengths: [] } },
+      { ...params, outerBarMode: 'long', moduleSplit: { count: 2, customLengths: [] } },
       { itemNo: '33' },
     );
 
@@ -98,7 +99,7 @@ describe('Nâng cấp v1.2 — Chia module chiều L, Dấu chấn V, Khắc MAR
 
     // Cắt lệch 9 mm so với tim lỗ Ø12 (đoạn ống danh nghĩa 959 + 941 -> vị trí cắt 992.5 + 9; mép lỗ cách vết cắt = 9 - 6 = 3 mm < 5 mm) -> vẫn tự bỏ!
     const splitNearEdge = computeBichV(
-      { ...params, moduleSplit: { count: 2, customLengths: [950 + 9, 950 - 9] } },
+      { ...params, outerBarMode: 'long', moduleSplit: { count: 2, customLengths: [950 + 9, 950 - 9] } },
       { itemNo: '33' },
     );
     expect(splitNearEdge.summary.metrics.droppedBoltHolesCount).toBe(2);

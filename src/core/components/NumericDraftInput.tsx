@@ -9,6 +9,8 @@ export interface NumericDraftInputProps {
   integer?: boolean;
   placeholder?: string;
   disabled?: boolean;
+  autoFocus?: boolean;
+  onCancel?: () => void;
   className?: string;
   ariaLabel?: string;
 }
@@ -33,6 +35,8 @@ export const NumericDraftInput: React.FC<NumericDraftInputProps> = ({
   integer = false,
   placeholder,
   disabled = false,
+  autoFocus = false,
+  onCancel,
   className = '',
   ariaLabel,
 }) => {
@@ -77,11 +81,17 @@ export const NumericDraftInput: React.FC<NumericDraftInputProps> = ({
     <input
       type="text"
       inputMode="decimal"
+      autoFocus={autoFocus}
       value={draft}
       placeholder={placeholder}
       disabled={disabled}
       aria-label={ariaLabel}
-      onFocus={() => setFocused(true)}
+      onFocus={(e) => {
+        setFocused(true);
+        if (autoFocus) {
+          e.currentTarget.select();
+        }
+      }}
       onChange={(e) => setDraft(e.target.value)}
       onBlur={() => {
         setFocused(false);
@@ -96,6 +106,7 @@ export const NumericDraftInput: React.FC<NumericDraftInputProps> = ({
           e.preventDefault();
           setDraft(formatCommitted(value));
           setFocused(false);
+          onCancel?.();
           e.currentTarget.blur();
         }
       }}

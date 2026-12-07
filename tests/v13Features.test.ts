@@ -220,8 +220,8 @@ describe('Nâng cấp v1.3 — 7 sản phẩm, EI-120 V4/V5, Oval chuẩn, 1 l�
     expect(segsS3[1].width).toBeCloseTo(1500, 4);
     expect(segsS3[2].width).toBeCloseTo(1502.5, 4);
 
-    // e) Kiểm tra khi swapOuterBars = false (thanh L là thanh phủ bì): đoạn 1 & đoạn 2 cộng thêm +B mỗi đầu ngoài -> 2252.5 + 40 = 2292.5
-    const pOuterL = { ...pEq, swapOuterBars: false };
+    // e) Kiểm tra khi ép cạnh L phủ (outerBarMode = 'long', swapOuterBars = false): đoạn 1 & đoạn 2 cộng thêm +B mỗi đầu ngoài -> 2252.5 + 40 = 2292.5
+    const pOuterL = { ...pEq, outerBarMode: 'long' as const, swapOuterBars: false };
     const rOuterL = computeBichV(pOuterL, { itemNo: '13' });
     const outerSegs = rOuterL.cncParts.filter((c) => c.id.startsWith('outer-'));
     expect(outerSegs).toHaveLength(4);

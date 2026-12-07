@@ -10,6 +10,7 @@ interface HoleSpecEditorProps {
   disabled?: boolean;
   ovalPresets?: OvalPreset[];
   roundPresets?: Array<{ id: string; label: string; diameter: number }>;
+  quickSmallRoundSizes?: number[];
   onChange: (next: HoleSpec) => void;
 }
 
@@ -26,6 +27,7 @@ export const HoleSpecEditor: React.FC<HoleSpecEditorProps> = ({
   disabled = false,
   ovalPresets = OVAL_PRESETS,
   roundPresets = FALLBACK_ROUND,
+  quickSmallRoundSizes,
   onChange,
 }) => {
   const isOval = value.shape === 'oval';
@@ -62,6 +64,29 @@ export const HoleSpecEditor: React.FC<HoleSpecEditorProps> = ({
           </button>
         </div>
       </div>
+
+      {quickSmallRoundSizes && quickSmallRoundSizes.length > 0 && (
+        <div className="mb-2 flex flex-wrap items-center gap-1 rounded border border-emerald-200 bg-emerald-50/70 px-2 py-1">
+          <span className="mr-1 text-[10px] font-bold text-emerald-800">Lỗ nhỏ nhanh:</span>
+          {quickSmallRoundSizes.map((d) => {
+            const active = value.shape === 'round' && Math.abs(value.diameter - d) < 1e-6;
+            return (
+              <button
+                key={d}
+                type="button"
+                onClick={() => onChange({ ...value, shape: 'round', diameter: d })}
+                className={`rounded border px-2 py-0.5 text-[10.5px] font-bold tabular-nums transition-colors ${
+                  active
+                    ? 'border-emerald-600 bg-emerald-600 text-white'
+                    : 'border-emerald-300 bg-white text-emerald-800 hover:bg-emerald-100'
+                }`}
+              >
+                Ø{d}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {isOval ? (
         <div className="space-y-2">

@@ -4,30 +4,30 @@
 - **Repository:** `https://github.com/EUSTEEL/EUS-BichV`
 - **Preview URL:** `https://eusteel.github.io/EUS-BichV/preview/`
 - **Đơn vị sử dụng:** Xưởng cơ khí & ống gió EUSTEEL Hải Phòng.
-- **Trạng thái hiện tại:** Bản tái cấu trúc giao diện **v2.0 (AutoCAD Model Space + Thanh công cụ 2 hàng L→R + Bỏ Vật liệu + Cài đặt chung toàn App)** đang được triển khai trên `/preview/` (nhánh `gh-pages`), chưa push `main` chờ người phụ trách duyệt.
+- **Trạng thái hiện tại:** Bản nâng cấp **v2.1** (Khởi tạo trắng LSX + Quy trình L→R + Lỗ đặc biệt & Cạnh phủ tự động + Chia mảnh 2 chiều L/W + Đa khung 1/2/4 + DxfPreviewModal Vàng ACI 2 Bodor Thinker + PDF 100% Đen-Trắng + Trải tấm lọc LSX/t & Dưới→Lên) đang được triển khai trên `/preview/` (nhánh `gh-pages`), chưa push `main`.
 
 ## Bản đồ Kiến trúc 3 lớp (Import một chiều: `flanges` & `batch` chỉ import từ `core`)
 1. **`src/core/`**:
-   - `types.ts` — Hợp đồng dữ liệu 7 sản phẩm (`bich-v-vuong`, `bich-v8`, `bich-u-vuong`, `vanh-v-tron`, `bich-v-tuy-chon`, `tai-treo-v`, `tai-treo-u`), `ViewportTab` (`cad | cnc2d | 3d | nesting | table`), `ContextTargetKind` (`hole | body | canvas`), `RibbonPopoverId`, `GlobalSettings`, `PdfExportOptions.breakPageOnLsxChange`, đã loại bỏ hoàn toàn `material`.
-   - `globalSettings.ts` — Kho **Cài đặt chung toàn App** (`localStorage`: `EUS_BICHV_GLOBAL_SETTINGS_V2`), xuất/nhập JSON, bảng lỗ Oval/Tròn động (`getDynamicOvalPresets`, `getDynamicRoundPresets`), tạo tham số khởi tạo theo cài đặt (`buildDefaultParamsWithSettings`, `createNestingConfigFromSettings`).
-   - `thicknessGeometry.ts`, `holeDistribution.ts`, `rectFlangeBase.ts` — Nhận `ctx.settings` (bù lắp ghép, tim lỗ EI-120 V4/V5, bước lỗ tối đa tiêu chuẩn, dấu chấn V, `G` Bích U, đinh tán), dùng chung cho 4 bích chữ nhật.
-   - `nestingEngine.ts` — Gom nhóm Trải tấm **duy nhất theo độ dày tôn (`t`)**, nhãn chống trùng đa LSX (`016-1`, `018-1`), công tắc `laserMarkEnabled` mặc định TẮT, `noLaserMark: true` cho Tai treo V/U.
-   - `dxfExporter.ts` & `pdfExporter.ts` — DXF `AC1021` (`SHEET / CUT / DIM / MARK`), `paginatePdfEntries(..., breakOnLsxChange)` & `exportPdfToBlob`.
+   - `types.ts` — Hợp đồng dữ liệu 7 sản phẩm (`bich-v-vuong`, `bich-v8`, `bich-u-vuong`, `vanh-v-tron`, `bich-v-tuy-chon`, `tai-treo-v`, `tai-treo-u`), `OuterBarMode` (`auto | long | short`), `NestingPackDirection` (`left-to-right | bottom-to-top`), `MultiViewCount` (`1 | 2 | 4`), `DxfLayerColors`, `RibbonPopoverId`, `ContextTargetKind` (`hole | body | canvas | nesting`), `ModuleSplitConfig` hỗ trợ `countW` & `customLengthsW`, nullable `customStep/edgeMin/edgeMax`. Không có trường `material`.
+   - `globalSettings.ts` — Kho **Cài đặt chung** (`EUS_BICHV_GLOBAL_SETTINGS_V2`), ngưỡng tự động `autoShortOuterLongThreshold` (`2000`) & `autoShortOuterShortThreshold` (`500`), `nestingPackDirection`, `dxfColors` (`{ cut: 2, mark: 1, sheet: 8 }`).
+   - `thicknessGeometry.ts`, `holeDistribution.ts`, `rectFlangeBase.ts` — `resolveEffectiveOuterBarAxis` (Ưu tiên 1 chiều không chia, Ưu tiên 2 theo ngưỡng cài đặt), validate `Theo yêu cầu` khi thiếu Bước/Min/Max, chia mảnh chiều W cho `bich-v-tuy-chon`.
+   - `nestingEngine.ts` — Gom nhóm duy nhất theo `t`, hỗ trợ cả `left-to-right` và `bottom-to-top`, nhãn chống trùng đa LSX, công tắc `laserMarkEnabled` mặc định TẮT.
+   - `dxfExporter.ts` & `pdfExporter.ts` — DXF `AC1021` gán màu `ACI 2` Vàng Ô 1 Big Graph cho layer & entity `CUT` (tùy biến qua `dxfColors`), cung cấp `buildLayoutDxfPreviewData` & `buildNestingDxfPreviewSheets`; PDF Đột & PDF Trải tấm **100% Đen-Trắng `#000000`/`#FFFFFF`**, lỗ 1:1 mm (`0.22 mm`), khớp nối 4 góc & nét cắt chia W.
    - `components/`:
-     - `Cad2DViewport.tsx` — Không gian **CAD 2D AutoCAD Model Space** (`#1E242B`) mặc định toàn màn hình, lưới bật/tắt, bảng đếm lỗ Cách B ở góc dưới trái, chỉnh trực tiếp Dim bằng đúp chuột (`InlineDimEditor`), nhận diện chuột phải theo đối tượng.
-     - `TopParamRibbon.tsx` — Hàng công cụ thứ 2 L→R kèm 3 Popover sống (`Lỗ & Cách xếp lỗ`, `Quy cách V & Độ dày t`, `Gia công & Chia mảnh`).
-     - `SmartContextMenu.tsx` — Menu chuột phải thông minh 3 chế độ (`hole | body | canvas`) dùng chung cho **CAD**, **Phôi 2D CNC**, và **3D** (qua raycast mesh/hitbox lỗ bulong).
-     - `PdfPreviewModal.tsx` — Modal xem trước bản vẽ đột PDF trên tờ giấy trắng A4 ngang, hỗ trợ 1/2 mục/trang, ngắt trang khi đổi LSX, và nút tải PDF trực tiếp.
-     - `GlobalSettingsModal.tsx` — Cửa sổ 4 tab cấu hình toàn App (Mặc định khởi động, Bảng quy chuẩn Lỗ đột, Hình học & Gia công, Trải tấm/MARK/PDF) với `NumericDraftInput`.
-     - `Cnc2DViewport.tsx`, `Viewport3DFrame.tsx`, `RectFlange3DMesh.tsx` (kèm hitbox lỗ 3D), `NestingViewport.tsx`, `Punch2DViewport.tsx` (export `PreviewSlotCard`), `HoleSpecEditor.tsx`, `NumericDraftInput.tsx`.
+     - `Cad2DViewport.tsx` — Model Space `#1E242B`, fix gốc lỗi double-click bằng lazy pointer capture (`>= 4px`), lỗ tỷ lệ 1:1 mm, hỗ trợ `compactTile` & `multiViewSlot`, đúp chuột sửa Dim cả Bích vuông / Vành tròn / Tai treo.
+     - `Cnc2DViewport.tsx` — Fix double-click, checkbox `Layer MARK` điều khiển trực tiếp `mark.enabled` & DXF `MARK`, bỏ chữ `Bao tổng`.
+     - `TopParamRibbon.tsx` — Hàng công cụ thứ 2 dồn sát L→R, 2 nút chia lỗ + Auto Popover `customHole`, 5 Popover (`holes`, `specialHoles`, `outerBar`, `spec`, `fab`), nút `+ Thêm vào Bảng LSX` / `Lưu thay đổi` + `+ Thêm mục mới`.
+     - `SmartContextMenu.tsx` — 4 chế độ (`hole | body | canvas | nesting`), chỉnh `Cạnh phủ`, chia W, chia 1/2/4 khung, mở preview PDF/DXF.
+     - `DxfPreviewModal.tsx` & `PdfPreviewModal.tsx` — Bắt buộc xem trước cho mọi luồng xuất DXF và PDF (`punch` & `nesting` Đen-Trắng).
+     - `NestingViewport.tsx` — Chọn phạm vi `1 mục hiện tại` | `Hàng loạt (Bảng LSX)` với bộ lọc checkbox `LSX`/`t`, nút hướng xếp `Trái → Phải` | `Dưới → Lên`, fix pointer capture & menu chuột phải `'nesting'`.
+     - `GlobalSettingsModal.tsx`, `Viewport3DFrame.tsx`, `RectFlange3DMesh.tsx`, `Punch2DViewport.tsx` (kèm `NestingSheetBwSvg`), `HoleSpecEditor.tsx` (`quickSmallRoundSizes` `[4, 5, 6]`), `NumericDraftInput.tsx` (`autoFocus`, `onCancel`).
 2. **`src/flanges/`**:
    - `registry.ts` — Nhóm 1 (`V Chuẩn`, `V8`, `Bích U`, `Vành Tròn`, `V Tự Chọn`) & Nhóm 2 (`Tai V`, `Tai U`).
-   - Từng phân hệ hỗ trợ `ctx.settings` trong `calculator.ts` và hitbox lỗ `'hole'` / thân `'body'` trong `Scene3D.tsx`.
 3. **`src/batch/`**:
-   - `BatchDock.tsx` — Dải tab mỏng `34px` dưới đáy màn hình kiểu AutoCAD Layout Tabs (`+ Thêm mục` 7 loại + `Dán Excel`).
-   - `BatchTableViewport.tsx` — Bảng LSX đa dòng hỗ trợ bảng lỗ động từ `globalSettings`, Bulk Edit, nhảy về `CAD` khi bấm `Sửa`.
-   - `excelTemplateExporter.ts` & `excelPasteParser.ts` — Chuẩn **15 cột** (đã bỏ cột Vật liệu, vẫn tương thích bỏ qua nhẹ nhàng nếu dán bảng cũ).
-4. **`src/App.tsx`**: Composition root UI/UX v2.0 nối 2 hàng thanh công cụ ngang, Viewport toàn màn hình mặc định `CAD`, `BatchDock`, `PdfPreviewModal`, và `GlobalSettingsModal`.
+   - `BatchDock.tsx` — Chip `Bản nháp`, trạng thái `0 mục trong LSX`, cho phép xóa mục cuối.
+   - `BatchTableViewport.tsx` — Lưới **17 cột** gọn, chỉnh trực tiếp `Chia lỗ`, popover `Lỗ ĐB`, `Cạnh phủ`, `Chia mảnh L/W`, `Ghi chú`, empty-state `0 mục`.
+   - `excelTemplateExporter.ts` & `excelPasteParser.ts` — Chuẩn **17 cột** (tương thích ngược 15 cột & 9 cột).
+4. **`src/App.tsx`**: Export `createEmptyInitialBatch()`, quản lý Bản nháp + Bảng LSX, Header căn giữa `CAD | Phôi 2D | 3D`, đa khung `1 / 2 / 4`, bắt buộc qua `PdfPreviewModal` & `DxfPreviewModal`.
 
 ## Lộ trình Đợt 2
 - **`bich-v-tyren-ong`:** Bích V gia cường tyren ngoài cho ống gió thẳng.

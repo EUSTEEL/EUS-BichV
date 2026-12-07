@@ -20,7 +20,7 @@ import {
   createDefaultVanhVTronParams,
 } from '../src/flanges/vanh-v-tron/calculator';
 
-describe('Cài đặt chung toàn App (GlobalSettings v2.0)', () => {
+describe('Cài đặt chung toàn App (GlobalSettings v2.1)', () => {
   it('Khởi tạo mặc định xưởng chính xác & normalize an toàn với dữ liệu lỗi', () => {
     expect(DEFAULT_GLOBAL_SETTINGS.defaults.productType).toBe('bich-v-vuong');
     expect(DEFAULT_GLOBAL_SETTINGS.defaults.wingPreset).toBe('V4');
@@ -28,11 +28,16 @@ describe('Cài đặt chung toàn App (GlobalSettings v2.0)', () => {
     expect(DEFAULT_GLOBAL_SETTINGS.defaults.orientation).toBe('outward');
     expect(DEFAULT_GLOBAL_SETTINGS.holes.ovalSizes.D8).toEqual({ width: 10, length: 14 });
     expect(DEFAULT_GLOBAL_SETTINGS.holes.standardMaxStep).toBe(150);
+    expect('customStep' in DEFAULT_GLOBAL_SETTINGS.holes).toBe(false);
     expect(DEFAULT_GLOBAL_SETTINGS.geometry.outwardWrapOffset).toBe(5);
     expect(DEFAULT_GLOBAL_SETTINGS.geometry.ei120HoleEdgeV4).toBe(8);
     expect(DEFAULT_GLOBAL_SETTINGS.geometry.ei120HoleEdgeV5).toBe(10);
+    expect(DEFAULT_GLOBAL_SETTINGS.geometry.autoShortOuterLongThreshold).toBe(2000);
+    expect(DEFAULT_GLOBAL_SETTINGS.geometry.autoShortOuterShortThreshold).toBe(500);
     expect(DEFAULT_GLOBAL_SETTINGS.geometry.legoTabDivisor).toBe(3);
     expect(DEFAULT_GLOBAL_SETTINGS.output.sheetPresets.length).toBeGreaterThanOrEqual(3);
+    expect(DEFAULT_GLOBAL_SETTINGS.output.nestingPackDirection).toBe('left-to-right');
+    expect(DEFAULT_GLOBAL_SETTINGS.output.dxfColors).toEqual({ cut: 2, mark: 1, sheet: 8 });
 
     const normalized = normalizeGlobalSettings({
       defaults: {
@@ -45,6 +50,10 @@ describe('Cài đặt chung toàn App (GlobalSettings v2.0)', () => {
         ovalSizes: { D8: { width: 12, length: 8 } }, // length < width -> nâng bằng width
         standardMaxStep: 5, // dưới min 30 -> clamp về 30
       },
+      output: {
+        nestingPackDirection: 'bottom-to-top',
+        dxfColors: { cut: 3 },
+      },
     });
     expect(normalized.defaults.wingPreset).toBe('V5');
     expect(normalized.defaults.thickness).toBe(20);
@@ -52,6 +61,8 @@ describe('Cài đặt chung toàn App (GlobalSettings v2.0)', () => {
     expect(normalized.defaults.boltSize).toBe('D10');
     expect(normalized.holes.ovalSizes.D8).toEqual({ width: 12, length: 12 });
     expect(normalized.holes.standardMaxStep).toBe(30);
+    expect(normalized.output.nestingPackDirection).toBe('bottom-to-top');
+    expect(normalized.output.dxfColors).toEqual({ cut: 3, mark: 1, sheet: 8 });
     expect(normalizeGlobalSettings(null)).toEqual(DEFAULT_GLOBAL_SETTINGS);
   });
 

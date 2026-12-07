@@ -1,5 +1,6 @@
 import React, { useEffect } from 'react';
 import {
+  Archive,
   ArrowLeftRight,
   Box,
   Circle,
@@ -7,6 +8,7 @@ import {
   Download,
   FileText,
   Maximize2,
+  RotateCw,
   Scissors,
   Settings,
   SlidersHorizontal,
@@ -21,6 +23,9 @@ import type {
   BichVParams,
   GlobalSettings,
   HoleSpec,
+  MultiViewCount,
+  NestingSheetConfig,
+  OuterBarMode,
   Phase1FlangeId,
   RibbonPopoverId,
   SmartContextMenuState,
@@ -36,6 +41,13 @@ interface SmartContextMenuProps {
   activeItem: BatchFlangeItem;
   viewportTab: ViewportTab;
   globalSettings: GlobalSettings;
+  multiViewCount?: MultiViewCount;
+  onChangeMultiView?: (count: MultiViewCount) => void;
+  nestingConfig?: NestingSheetConfig;
+  onChangeNestingConfig?: (next: NestingSheetConfig) => void;
+  onPreviewNestingSheetDxf?: () => void;
+  onPreviewNestingZip?: () => void;
+  onPreviewNestingPdf?: () => void;
   onUpdateParams: (next: AnyFlangeParams) => void;
   onSwitchType: (type: Phase1FlangeId) => void;
   onFit: () => void;
@@ -49,8 +61,8 @@ interface SmartContextMenuProps {
 }
 
 /**
- * Menu chuột phải thông minh phân biệt đối tượng click ('hole' | 'body' | 'canvas'),
- * gọn 5–6 dòng kèm các hàng nút pill chọn 1 chạm.
+ * Menu chuột phải thông minh phân biệt đối tượng click ('hole' | 'body' | 'canvas' | 'nesting'),
+ * gọn gàng kèm các hàng nút pill chọn 1 chạm.
  */
 export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
   menu,
@@ -58,6 +70,13 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
   activeItem,
   viewportTab,
   globalSettings,
+  multiViewCount = 1,
+  onChangeMultiView,
+  nestingConfig,
+  onChangeNestingConfig,
+  onPreviewNestingSheetDxf,
+  onPreviewNestingZip,
+  onPreviewNestingPdf,
   onUpdateParams,
   onSwitchType,
   onFit,
@@ -87,7 +106,7 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
 
   const rect = containerRef.current.getBoundingClientRect();
   const menuW = 308;
-  const approxH = 260;
+  const approxH = 350;
   let left = menu.x - rect.left;
   let top = menu.y - rect.top;
   if (left + menuW > rect.width - 8) left = Math.max(8, rect.width - menuW - 8);
@@ -157,7 +176,9 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
       ? 'Lỗ đột & Tim lỗ'
       : menu.target === 'body'
         ? 'Khung & Quy cách'
-        : 'Không gian bản vẽ';
+        : menu.target === 'nesting'
+          ? 'Trải tấm & Khổ tôn'
+          : 'Không gian bản vẽ';
 
   return (
     <div
@@ -257,6 +278,9 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
                             ...rectP,
                             holes: { ...rectP.holes, enabled: true, mode: m.id },
                           });
+                          if (m.id === 'custom') {
+                            onOpenPopover('customHole');
+                          }
                           onClose();
                         }}
                         className={`rounded border px-1.5 py-1 text-[10.5px] font-bold ${
@@ -280,11 +304,36 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
                     });
                     onClose();
                   }}
-                  className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left font-semibold text-slate-200 hover:bg-slate-800"
+                  className="flex w-full items-center justify-between rounded-md px-2.5 py-1 text-left font-semibold text-slate-200 hover:bg-slate-800"
                 >
                   <span>{rectP.holes.skipCornerHoles ? 'Bật lại 4 lỗ góc' : 'Bỏ 4 lỗ góc'}</span>
                   <span className="text-[10px] text-slate-400">
                     {rectP.holes.skipCornerHoles ? 'Đang bỏ' : 'Có lỗ góc'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextIndep = !rectP.holes.independentCornerHoles;
+                    onUpdateParams({
+                      ...rectP,
+                      holes: {
+                        ...rectP.holes,
+                        independentCornerHoles: nextIndep,
+                        cornerHole: nextIndep ? rectP.holes.cornerHole : { ...rectP.holes.bodyHole },
+                      },
+                    });
+                    if (nextIndep) {
+                      onOpenPopover('specialHoles');
+                    }
+                    onClose();
+                  }}
+                  className="flex w-full items-center justify-between rounded-md px-2.5 py-1 text-left font-semibold text-slate-200 hover:bg-slate-800"
+                >
+                  <span>Lỗ góc khác lỗ còn lại</span>
+                  <span className="text-[10px] text-sky-300">
+                    {rectP.holes.independentCornerHoles ? 'Đang bật' : 'Đồng bộ'}
                   </span>
                 </button>
               </>
@@ -293,14 +342,14 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
             <button
               type="button"
               onClick={() => {
-                onOpenPopover('holes');
+                onOpenPopover(rectP ? 'specialHoles' : 'holes');
                 onClose();
               }}
               className="flex w-full items-center justify-between rounded-md border-t border-slate-800 px-2.5 py-1.5 text-left font-semibold text-sky-300 hover:bg-slate-800"
             >
               <span className="inline-flex items-center gap-1.5">
                 <SlidersHorizontal className="h-3.5 w-3.5" />
-                Tách riêng 4 lỗ góc / Chi tiết lỗ...
+                {rectP ? 'Mở Lỗ đặc biệt / Chi tiết lỗ...' : 'Chi tiết lỗ...'}
               </span>
             </button>
           </>
@@ -385,19 +434,44 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
                   </span>
                 </button>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    onUpdateParams({ ...rectP, swapOuterBars: !rectP.swapOuterBars });
-                    onClose();
-                  }}
-                  className="flex w-full items-center justify-between rounded-md px-2.5 py-1 text-left font-semibold text-slate-200 hover:bg-slate-800"
-                >
-                  <span>Đảo Dài phủ bì ↔ Ngắn phủ bì</span>
-                  <span className="text-[10px] text-slate-400">
-                    {rectP.swapOuterBars ? 'W phủ bì' : 'L phủ bì'}
-                  </span>
-                </button>
+                {/* Cạnh phủ: Tự động | Dài phủ | Ngắn phủ */}
+                <div className="px-1">
+                  <div className="mb-1 text-[10px] font-semibold text-slate-400">Cạnh phủ</div>
+                  <div className="grid grid-cols-3 gap-1">
+                    {(
+                      [
+                        { id: 'auto', lbl: 'Tự động' },
+                        { id: 'long', lbl: 'Cạnh dài phủ' },
+                        { id: 'short', lbl: 'Cạnh ngắn phủ' },
+                      ] as { id: OuterBarMode; lbl: string }[]
+                    ).map((opt) => {
+                      const activeMode: OuterBarMode =
+                        rectP.outerBarMode ?? (rectP.swapOuterBars ? 'short' : 'auto');
+                      const active = activeMode === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            onUpdateParams({
+                              ...rectP,
+                              outerBarMode: opt.id,
+                              swapOuterBars: false,
+                            });
+                            onClose();
+                          }}
+                          className={`rounded border px-1 py-1 text-[10.5px] font-bold ${
+                            active
+                              ? 'border-indigo-400 bg-indigo-600 text-white'
+                              : 'border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700'
+                          }`}
+                        >
+                          {opt.lbl}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
 
                 {isU && (
                   <button
@@ -448,7 +522,6 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
                       { c: 3, lbl: 'Chia 3' },
                     ].map((m) => {
                       const cur = rectP.moduleSplit?.count ?? 1;
-                      const turningOn = cur <= 1 && m.c >= 2;
                       return (
                         <button
                           key={m.c}
@@ -456,8 +529,12 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
                           onClick={() => {
                             onUpdateParams({
                               ...rectP,
-                              swapOuterBars: turningOn ? true : rectP.swapOuterBars,
-                              moduleSplit: { count: m.c, customLengths: [] },
+                              moduleSplit: {
+                                count: m.c,
+                                customLengths: [],
+                                countW: rectP.moduleSplit?.countW ?? 1,
+                                customLengthsW: rectP.moduleSplit?.customLengthsW ?? [],
+                              },
                             });
                             onClose();
                           }}
@@ -473,6 +550,49 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
                     })}
                   </div>
                 </div>
+
+                {fType === 'bich-v-tuy-chon' && (
+                  <div className="px-1 pt-0.5">
+                    <div className="mb-1 flex items-center gap-1 text-[10px] font-semibold text-slate-400">
+                      <Scissors className="h-3 w-3 text-cyan-400" />
+                      Chia mảnh chiều W
+                    </div>
+                    <div className="grid grid-cols-3 gap-1">
+                      {[
+                        { c: 1, lbl: 'Nguyên' },
+                        { c: 2, lbl: 'Chia 2' },
+                        { c: 3, lbl: 'Chia 3' },
+                      ].map((m) => {
+                        const curW = rectP.moduleSplit?.countW ?? 1;
+                        return (
+                          <button
+                            key={m.c}
+                            type="button"
+                            onClick={() => {
+                              onUpdateParams({
+                                ...rectP,
+                                moduleSplit: {
+                                  count: rectP.moduleSplit?.count ?? 1,
+                                  customLengths: rectP.moduleSplit?.customLengths ?? [],
+                                  countW: m.c,
+                                  customLengthsW: [],
+                                },
+                              });
+                              onClose();
+                            }}
+                            className={`rounded border px-1.5 py-1 text-[10.5px] font-bold ${
+                              curW === m.c
+                                ? 'border-cyan-400 bg-cyan-600 text-white'
+                                : 'border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700'
+                            }`}
+                          >
+                            {m.lbl}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </>
             )}
 
@@ -577,6 +697,33 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
               </div>
             </div>
 
+            {onChangeMultiView && (
+              <div className="px-1">
+                <div className="mb-1 text-[10px] font-semibold text-slate-400">
+                  Chia khung hiển thị
+                </div>
+                <div className="grid grid-cols-3 gap-1">
+                  {([1, 2, 4] as const).map((cnt) => (
+                    <button
+                      key={cnt}
+                      type="button"
+                      onClick={() => {
+                        onChangeMultiView(cnt);
+                        onClose();
+                      }}
+                      className={`rounded border px-2 py-1 text-[11px] font-bold ${
+                        multiViewCount === cnt
+                          ? 'border-sky-400 bg-sky-600 text-white'
+                          : 'border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700'
+                      }`}
+                    >
+                      {cnt} khung
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <button
               type="button"
               onClick={() => {
@@ -598,7 +745,7 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
               className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left font-semibold text-slate-200 hover:bg-slate-800"
             >
               <Download className="h-3.5 w-3.5 text-emerald-400" />
-              Xuất DXF mục này
+              Xem trước & Xuất DXF
             </button>
 
             <button
@@ -612,6 +759,158 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
               <Copy className="h-3.5 w-3.5 text-slate-400" />
               Nhân bản mục này
             </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                onOpenSettings();
+                onClose();
+              }}
+              className="flex w-full items-center gap-2 rounded-md border-t border-slate-800 px-2.5 py-1.5 text-left font-semibold text-amber-300 hover:bg-slate-800"
+            >
+              <Settings className="h-3.5 w-3.5" />
+              Cài đặt chung
+            </button>
+          </>
+        )}
+
+        {/* === CHẾ ĐỘ 4: CHUỘT PHẢI TRONG VÙNG TRẢI TẤM NESTING === */}
+        {menu.target === 'nesting' && nestingConfig && onChangeNestingConfig && (
+          <>
+            <button
+              type="button"
+              onClick={() => {
+                onFit();
+                onClose();
+              }}
+              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left font-bold text-sky-300 hover:bg-slate-800"
+            >
+              <Maximize2 className="h-3.5 w-3.5" />
+              Zoom vừa khung (Fit)
+            </button>
+
+            <div className="grid grid-cols-3 gap-1 px-1">
+              <button
+                type="button"
+                onClick={() => {
+                  onChangeNestingConfig({ ...nestingConfig, coEdge: !nestingConfig.coEdge });
+                  onClose();
+                }}
+                className={`inline-flex items-center justify-center gap-1 rounded border px-1.5 py-1 text-[10.5px] font-bold ${
+                  nestingConfig.coEdge
+                    ? 'border-emerald-400 bg-emerald-700 text-white'
+                    : 'border-slate-700 bg-slate-800 text-slate-300'
+                }`}
+              >
+                <Scissors className="h-3 w-3" />
+                Co-Edge
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onChangeNestingConfig({
+                    ...nestingConfig,
+                    smartRotate: !nestingConfig.smartRotate,
+                  });
+                  onClose();
+                }}
+                className={`inline-flex items-center justify-center gap-1 rounded border px-1.5 py-1 text-[10.5px] font-bold ${
+                  nestingConfig.smartRotate
+                    ? 'border-sky-400 bg-sky-700 text-white'
+                    : 'border-slate-700 bg-slate-800 text-slate-300'
+                }`}
+              >
+                <RotateCw className="h-3 w-3" />
+                0°/90°
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onChangeNestingConfig({
+                    ...nestingConfig,
+                    laserMarkEnabled: !nestingConfig.laserMarkEnabled,
+                  });
+                  onClose();
+                }}
+                className={`rounded border px-1.5 py-1 text-[10.5px] font-bold ${
+                  nestingConfig.laserMarkEnabled
+                    ? 'border-yellow-400 bg-yellow-600/30 text-yellow-200'
+                    : 'border-slate-700 bg-slate-800 text-slate-400'
+                }`}
+              >
+                MARK DXF
+              </button>
+            </div>
+
+            <div className="px-1">
+              <div className="mb-1 text-[10px] font-semibold text-slate-400">Hướng xếp tôn</div>
+              <div className="grid grid-cols-2 gap-1">
+                {(
+                  [
+                    { id: 'left-to-right', lbl: 'Trái → Phải' },
+                    { id: 'bottom-to-top', lbl: 'Dưới → Lên' },
+                  ] as const
+                ).map((d) => (
+                  <button
+                    key={d.id}
+                    type="button"
+                    onClick={() => {
+                      onChangeNestingConfig({ ...nestingConfig, packDirection: d.id });
+                      onClose();
+                    }}
+                    className={`rounded border px-2 py-1 text-[10.5px] font-bold ${
+                      (nestingConfig.packDirection ?? 'left-to-right') === d.id
+                        ? 'border-sky-400 bg-sky-600 text-white'
+                        : 'border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700'
+                    }`}
+                  >
+                    {d.lbl}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {onPreviewNestingSheetDxf && (
+              <button
+                type="button"
+                onClick={() => {
+                  onPreviewNestingSheetDxf();
+                  onClose();
+                }}
+                className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left font-semibold text-slate-200 hover:bg-slate-800"
+              >
+                <Download className="h-3.5 w-3.5 text-emerald-400" />
+                Xem trước DXF tấm đang xem
+              </button>
+            )}
+
+            {onPreviewNestingZip && (
+              <button
+                type="button"
+                onClick={() => {
+                  onPreviewNestingZip();
+                  onClose();
+                }}
+                className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left font-semibold text-slate-200 hover:bg-slate-800"
+              >
+                <Archive className="h-3.5 w-3.5 text-sky-400" />
+                Xem trước & Tải .ZIP
+              </button>
+            )}
+
+            {onPreviewNestingPdf && (
+              <button
+                type="button"
+                onClick={() => {
+                  onPreviewNestingPdf();
+                  onClose();
+                }}
+                className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left font-semibold text-slate-200 hover:bg-slate-800"
+              >
+                <FileText className="h-3.5 w-3.5 text-amber-300" />
+                Xem trước PDF Trải tấm
+              </button>
+            )}
 
             <button
               type="button"

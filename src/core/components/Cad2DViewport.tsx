@@ -20,7 +20,17 @@ import type {
 } from '../types';
 import { NumericDraftInput } from './NumericDraftInput';
 
-type InlineDimField = 'L' | 'W' | 'dIn' | 'rimWidth' | 'L1' | 'W_tai';
+type InlineDimField =
+  | 'L'
+  | 'W'
+  | 'dIn'
+  | 'rimWidth'
+  | 'bcd'
+  | 'L1'
+  | 'L2'
+  | 'L3'
+  | 'kcDinh'
+  | 'W_tai';
 
 interface InlineDimEditState {
   field: InlineDimField;
@@ -36,6 +46,8 @@ interface Cad2DViewportProps {
   computed: ComputedFlangeResult;
   roundSymmetricInteger: boolean;
   fitSignal?: number;
+  compactTile?: boolean;
+  multiViewSlot?: React.ReactNode;
   onUpdateParams: (next: AnyFlangeParams) => void;
   onContextMenuTarget: (clientX: number, clientY: number, target: ContextTargetKind) => void;
   onOpenPopover: (popover: RibbonPopoverId) => void;
@@ -45,7 +57,17 @@ const DimTick: React.FC<{ x: number; y: number; color?: string }> = ({
   x,
   y,
   color = '#38bdf8',
-}) => <line x1={x - 3.5} y1={y + 3.5} x2={x + 3.5} y2={y - 3.5} stroke={color} strokeWidth={1.15} />;
+}) => (
+  <line
+    x1={x - 3.5}
+    y1={y + 3.5}
+    x2={x + 3.5}
+    y2={y - 3.5}
+    stroke={color}
+    strokeWidth={1.15}
+    vectorEffect="non-scaling-stroke"
+  />
+);
 
 const CadHole: React.FC<{
   hole: PlacedHole2D;
@@ -58,8 +80,8 @@ const CadHole: React.FC<{
   const stroke = hole.role === 'corner' ? '#fde047' : '#facc15';
 
   if (hole.spec.shape === 'round') {
-    const r = Math.max(3, (hole.spec.diameter / 2) * scale);
-    const cr = r + 3;
+    const r = Math.max(0.25, (hole.spec.diameter / 2) * scale);
+    const cr = r + Math.max(2, r * 0.45);
     return (
       <g data-ctx-target="hole" className="cursor-pointer">
         <circle cx={px} cy={py} r={Math.max(10, r + 6)} fill="transparent" />
@@ -69,25 +91,80 @@ const CadHole: React.FC<{
           r={r}
           fill="#1E242B"
           stroke={stroke}
-          strokeWidth={1.5}
+          strokeWidth={1.1}
+          vectorEffect="non-scaling-stroke"
         />
-        <line x1={px - cr} y1={py} x2={px + cr} y2={py} stroke="#22d3ee" strokeWidth={0.7} strokeOpacity={0.75} />
-        <line x1={px} y1={py - cr} x2={px} y2={py + cr} stroke="#22d3ee" strokeWidth={0.7} strokeOpacity={0.75} />
+        <line
+          x1={px - cr}
+          y1={py}
+          x2={px + cr}
+          y2={py}
+          stroke="#22d3ee"
+          strokeWidth={0.7}
+          strokeOpacity={0.7}
+          vectorEffect="non-scaling-stroke"
+        />
+        <line
+          x1={px}
+          y1={py - cr}
+          x2={px}
+          y2={py + cr}
+          stroke="#22d3ee"
+          strokeWidth={0.7}
+          strokeOpacity={0.7}
+          vectorEffect="non-scaling-stroke"
+        />
       </g>
     );
   }
 
-  const minW = Math.max(hole.spec.ovalWidth, 5.5 / scale);
-  const minL = Math.max(hole.spec.ovalLength, minW);
-  const poly = createOvalHolePolyline(hole.cx, hole.cy, minW, minL, hole.rotationRad, 'hole-body');
+  const poly = createOvalHolePolyline(
+    hole.cx,
+    hole.cy,
+    hole.spec.ovalWidth,
+    hole.spec.ovalLength,
+    hole.rotationRad,
+    'hole-body',
+  );
   const d = polylineToSvgPath(poly, (x, y) => ({ x: mapX(x), y: mapY(y) }));
-  const cr = Math.max(4, (minW / 2) * scale + 2.5);
+  const rx = (hole.spec.ovalWidth / 2) * scale;
+  const cr = rx + Math.max(2, rx * 0.45);
   return (
     <g data-ctx-target="hole" className="cursor-pointer">
-      <path d={d} fill="transparent" stroke="transparent" strokeWidth={12} />
-      <path d={d} fill="#1E242B" stroke={stroke} strokeWidth={1.5} />
-      <line x1={px - cr} y1={py} x2={px + cr} y2={py} stroke="#22d3ee" strokeWidth={0.7} strokeOpacity={0.75} />
-      <line x1={px} y1={py - cr} x2={px} y2={py + cr} stroke="#22d3ee" strokeWidth={0.7} strokeOpacity={0.75} />
+      <path
+        d={d}
+        fill="transparent"
+        stroke="transparent"
+        strokeWidth={14}
+        vectorEffect="non-scaling-stroke"
+      />
+      <path
+        d={d}
+        fill="#1E242B"
+        stroke={stroke}
+        strokeWidth={1.1}
+        vectorEffect="non-scaling-stroke"
+      />
+      <line
+        x1={px - cr}
+        y1={py}
+        x2={px + cr}
+        y2={py}
+        stroke="#22d3ee"
+        strokeWidth={0.7}
+        strokeOpacity={0.7}
+        vectorEffect="non-scaling-stroke"
+      />
+      <line
+        x1={px}
+        y1={py - cr}
+        x2={px}
+        y2={py + cr}
+        stroke="#22d3ee"
+        strokeWidth={0.7}
+        strokeOpacity={0.7}
+        vectorEffect="non-scaling-stroke"
+      />
     </g>
   );
 };
@@ -101,6 +178,8 @@ const CadDimText: React.FC<{
   textAnchor?: 'start' | 'middle' | 'end';
   editField?: InlineDimField;
   titleHint?: string;
+  onEditDim?: (field: InlineDimField, clientX: number, clientY: number) => void;
+  onDblClickAction?: () => void;
 }> = ({
   x,
   y,
@@ -110,19 +189,42 @@ const CadDimText: React.FC<{
   textAnchor = 'middle',
   editField,
   titleHint,
+  onEditDim,
+  onDblClickAction,
 }) => {
-  const estW = text.length * fontSize * 0.62 + 8;
-  const estH = fontSize * 1.25;
+  const interactive = Boolean(editField || onDblClickAction);
+  const estW = Math.max(38, text.length * fontSize * 0.65 + 10);
+  const estH = fontSize * 1.28;
+  const hitW = interactive ? Math.max(58, estW + 16) : estW;
+  const hitH = interactive ? estH + 14 : estH;
   const boxX =
-    textAnchor === 'middle' ? x - estW / 2 : textAnchor === 'start' ? x - 3 : x - estW + 3;
+    textAnchor === 'middle' ? x - estW / 2 : textAnchor === 'start' ? x - 4 : x - estW + 4;
   const boxY = y - fontSize * 0.94;
+  const hitX =
+    textAnchor === 'middle' ? x - hitW / 2 : textAnchor === 'start' ? x - 12 : x - hitW + 12;
+  const hitY = boxY - 7;
 
   return (
     <g
       data-dim-edit={editField}
-      className={editField ? 'cursor-text' : 'pointer-events-none'}
+      onPointerDown={(e) => {
+        if (interactive && e.button === 0) e.stopPropagation();
+      }}
+      onDoubleClick={(e) => {
+        if (editField && onEditDim) {
+          e.stopPropagation();
+          onEditDim(editField, e.clientX, e.clientY);
+        } else if (onDblClickAction) {
+          e.stopPropagation();
+          onDblClickAction();
+        }
+      }}
+      className={editField ? 'cursor-text' : onDblClickAction ? 'cursor-pointer' : 'pointer-events-none'}
     >
       {titleHint && <title>{titleHint}</title>}
+      {interactive && (
+        <rect x={hitX} y={hitY} width={hitW} height={hitH} fill="transparent" />
+      )}
       <rect
         x={boxX}
         y={boxY}
@@ -131,8 +233,8 @@ const CadDimText: React.FC<{
         rx={2.5}
         fill="#1E242B"
         fillOpacity={0.94}
-        stroke={editField ? '#38bdf8' : 'none'}
-        strokeOpacity={editField ? 0.35 : 0}
+        stroke={interactive ? '#38bdf8' : 'none'}
+        strokeOpacity={interactive ? 0.35 : 0}
         strokeWidth={0.8}
       />
       <text
@@ -153,7 +255,9 @@ const CadDimText: React.FC<{
 const RectCadSvg: React.FC<{
   drawing: RectPunchDrawing;
   roundSymmetricInteger: boolean;
-}> = ({ drawing, roundSymmetricInteger }) => {
+  onEditDim: (field: InlineDimField, clientX: number, clientY: number) => void;
+  onDblClickStep: () => void;
+}> = ({ drawing, roundSymmetricInteger, onEditDim, onDblClickStep }) => {
   const boxW = 920;
   const boxH = 600;
   const hasModuleSplit = Boolean(
@@ -162,9 +266,15 @@ const RectCadSvg: React.FC<{
       drawing.moduleLengths &&
       drawing.moduleLengths.length > 1,
   );
+  const hasModuleSplitW = Boolean(
+    drawing.moduleCutYs &&
+      drawing.moduleCutYs.length > 0 &&
+      drawing.moduleLengthsW &&
+      drawing.moduleLengthsW.length > 1,
+  );
   const padTop = 94;
   const padLeft = 104;
-  const padRight = 98;
+  const padRight = hasModuleSplitW ? 148 : 98;
   const padBottom = hasModuleSplit ? 74 : 42;
 
   const availW = boxW - padLeft - padRight;
@@ -181,10 +291,11 @@ const RectCadSvg: React.FC<{
 
   const insetB = drawing.wingB * scale;
   const insetHole = drawing.holeEdgeOffset * scale;
+  const outerAxis = drawing.outerBarAxis ?? 'L';
 
   const stepDimY = oy - 28;
   const totalTopY = drawing.holesEnabled && drawing.topSteps.length > 0 ? oy - 62 : oy - 36;
-  const totalRightX = ox + drawW + 38;
+  const totalRightX = ox + drawW + (hasModuleSplitW ? 82 : 38);
   const leftDimX = ox - 32;
   const innerHorizY = oy + drawH - insetB - Math.max(20, drawH * 0.14);
   const innerVertX = ox + insetB + Math.max(28, drawW * 0.12);
@@ -203,10 +314,11 @@ const RectCadSvg: React.FC<{
         height={drawH}
         fill="rgba(56, 189, 248, 0.05)"
         stroke="#f8fafc"
-        strokeWidth={2}
+        strokeWidth={1.5}
+        vectorEffect="non-scaling-stroke"
         className="cursor-pointer"
       />
-      {/* 2. Khung Lọt lòng (nét xanh lơ cyan) */}
+      {/* 2. Khung Lọt lòng & 4 đường ghép đầu thanh theo Cạnh phủ ('L' | 'W') */}
       <rect
         data-ctx-target="body"
         x={ox + insetB}
@@ -215,9 +327,25 @@ const RectCadSvg: React.FC<{
         height={drawing.innerH * scale}
         fill="#1E242B"
         stroke="#38bdf8"
-        strokeWidth={1.45}
+        strokeWidth={1.2}
+        vectorEffect="non-scaling-stroke"
         className="cursor-pointer"
       />
+      {outerAxis === 'L' ? (
+        <g stroke="#94a3b8" strokeWidth={1.2} vectorEffect="non-scaling-stroke" className="pointer-events-none">
+          <line x1={ox} y1={oy + insetB} x2={ox + insetB} y2={oy + insetB} />
+          <line x1={ox + drawW - insetB} y1={oy + insetB} x2={ox + drawW} y2={oy + insetB} />
+          <line x1={ox} y1={oy + drawH - insetB} x2={ox + insetB} y2={oy + drawH - insetB} />
+          <line x1={ox + drawW - insetB} y1={oy + drawH - insetB} x2={ox + drawW} y2={oy + drawH - insetB} />
+        </g>
+      ) : (
+        <g stroke="#94a3b8" strokeWidth={1.2} vectorEffect="non-scaling-stroke" className="pointer-events-none">
+          <line x1={ox + insetB} y1={oy} x2={ox + insetB} y2={oy + insetB} />
+          <line x1={ox + drawW - insetB} y1={oy} x2={ox + drawW - insetB} y2={oy + insetB} />
+          <line x1={ox + insetB} y1={oy + drawH - insetB} x2={ox + insetB} y2={oy + drawH} />
+          <line x1={ox + drawW - insetB} y1={oy + drawH - insetB} x2={ox + drawW - insetB} y2={oy + drawH} />
+        </g>
+      )}
 
       {/* 2b. Đường cắt chia module chiều L */}
       {hasModuleSplit && drawing.moduleCutXs && drawing.moduleLengths && (
@@ -232,8 +360,9 @@ const RectCadSvg: React.FC<{
                 x2={px}
                 y2={oy + drawH + 8}
                 stroke="#fb923c"
-                strokeWidth={1.6}
+                strokeWidth={1.5}
                 strokeDasharray="7 4"
+                vectorEffect="non-scaling-stroke"
               />
             );
           })}
@@ -264,7 +393,54 @@ const RectCadSvg: React.FC<{
         </g>
       )}
 
-      {/* 3. Đường tim lỗ (nét chấm gạch) & Lỗ đột thực */}
+      {/* 2c. Đường cắt chia module chiều W (V Tự Chọn chia W) */}
+      {hasModuleSplitW && drawing.moduleCutYs && drawing.moduleLengthsW && (
+        <g>
+          {drawing.moduleCutYs.map((cutY, ci) => {
+            const py = mapY(cutY);
+            return (
+              <line
+                key={`mcutw-${ci}`}
+                x1={ox - 8}
+                y1={py}
+                x2={ox + drawW + 8}
+                y2={py}
+                stroke="#fb923c"
+                strokeWidth={1.5}
+                strokeDasharray="7 4"
+                vectorEffect="non-scaling-stroke"
+              />
+            );
+          })}
+          {(() => {
+            const dimX = ox + drawW + 30;
+            const segYs = [0, ...drawing.moduleCutYs, drawing.outerH];
+            return drawing.moduleLengthsW.map((segLen, si) => {
+              const y1 = mapY(segYs[si]);
+              const y2 = mapY(segYs[si + 1]);
+              return (
+                <g key={`msegw-${si}`}>
+                  <line x1={ox + drawW + 3} y1={y1} x2={dimX + 5} y2={y1} stroke="#fb923c" strokeWidth={0.9} strokeOpacity={0.75} />
+                  <line x1={ox + drawW + 3} y1={y2} x2={dimX + 5} y2={y2} stroke="#fb923c" strokeWidth={0.9} strokeOpacity={0.75} />
+                  <line x1={dimX} y1={y1} x2={dimX} y2={y2} stroke="#fb923c" strokeWidth={1.15} />
+                  <DimTick x={dimX} y={y1} color="#fb923c" />
+                  <DimTick x={dimX} y={y2} color="#fb923c" />
+                  <CadDimText
+                    x={dimX + 8}
+                    y={(y1 + y2) / 2 + 4}
+                    text={`${formatCleanNumber(segLen)}`}
+                    fontSize={12}
+                    color="#fdba74"
+                    textAnchor="start"
+                  />
+                </g>
+              );
+            });
+          })()}
+        </g>
+      )}
+
+      {/* 3. Đường tim lỗ (nét chấm gạch) & Lỗ đột thực 1:1 */}
       {drawing.holesEnabled && drawing.holes.length > 0 && (
         <>
           <rect
@@ -276,8 +452,9 @@ const RectCadSvg: React.FC<{
             fill="none"
             stroke="#22d3ee"
             strokeOpacity={0.5}
-            strokeWidth={1}
+            strokeWidth={0.9}
             strokeDasharray="10 4 2 4"
+            vectorEffect="non-scaling-stroke"
             className="cursor-pointer"
           />
           {drawing.holes.map((h, i) => (
@@ -300,6 +477,7 @@ const RectCadSvg: React.FC<{
           fontSize={14.5}
           color="#f8fafc"
           editField="L"
+          onEditDim={onEditDim}
           titleHint="Đúp chuột để sửa nhanh kích thước chiều L"
         />
       </g>
@@ -319,6 +497,7 @@ const RectCadSvg: React.FC<{
           color="#f8fafc"
           textAnchor="start"
           editField="W"
+          onEditDim={onEditDim}
           titleHint="Đúp chuột để sửa nhanh kích thước chiều W"
         />
       </g>
@@ -367,11 +546,11 @@ const RectCadSvg: React.FC<{
         />
       </g>
 
-      {/* 7. Dim tim lỗ góc & 2-3 bước lỗ đầu mỗi cạnh */}
+      {/* 7. Dim tim lỗ góc & bước lỗ (đúp chuột bước lỗ -> mở menu chỉnh chia lỗ) */}
       {drawing.holesEnabled && (
-        <g className="pointer-events-none">
+        <g>
           {drawing.leftHoleYs.length > 0 && (
-            <>
+            <g className="pointer-events-none">
               <line x1={ox - 3} y1={oy} x2={leftDimX - 4} y2={oy} stroke="#64748b" strokeWidth={0.85} />
               <line x1={mapX(drawing.holeEdgeOffset) - 3} y1={mapY(drawing.leftHoleYs[0])} x2={leftDimX - 4} y2={mapY(drawing.leftHoleYs[0])} stroke="#64748b" strokeWidth={0.85} />
               <line x1={leftDimX} y1={oy} x2={leftDimX} y2={mapY(drawing.leftHoleYs[0])} stroke="#38bdf8" strokeWidth={1} />
@@ -406,7 +585,7 @@ const RectCadSvg: React.FC<{
                   </>
                 );
               })()}
-            </>
+            </g>
           )}
 
           {visibleTop.map((idx) => {
@@ -427,6 +606,8 @@ const RectCadSvg: React.FC<{
                   text={label}
                   fontSize={12}
                   color="#cbd5e1"
+                  onDblClickAction={onDblClickStep}
+                  titleHint="Đúp chuột để mở nhanh cấu hình Chia lỗ"
                 />
               </g>
             );
@@ -451,6 +632,8 @@ const RectCadSvg: React.FC<{
                   fontSize={12}
                   color="#cbd5e1"
                   textAnchor="end"
+                  onDblClickAction={onDblClickStep}
+                  titleHint="Đúp chuột để mở nhanh cấu hình Chia lỗ"
                 />
               </g>
             );
@@ -461,7 +644,10 @@ const RectCadSvg: React.FC<{
   );
 };
 
-const CircularCadSvg: React.FC<{ drawing: CircularPunchDrawing }> = ({ drawing }) => {
+const CircularCadSvg: React.FC<{
+  drawing: CircularPunchDrawing;
+  onEditDim: (field: InlineDimField, clientX: number, clientY: number) => void;
+}> = ({ drawing, onEditDim }) => {
   const boxW = 920;
   const boxH = 600;
   const padTop = 64;
@@ -501,7 +687,8 @@ const CircularCadSvg: React.FC<{ drawing: CircularPunchDrawing }> = ({ drawing }
                 : 'rgba(148, 163, 184, 0.12)'
           }
           stroke="#f8fafc"
-          strokeWidth={1.85}
+          strokeWidth={1.5}
+          vectorEffect="non-scaling-stroke"
           className="cursor-pointer"
         />
       ))}
@@ -517,8 +704,9 @@ const CircularCadSvg: React.FC<{ drawing: CircularPunchDrawing }> = ({ drawing }
             fill="none"
             stroke="#22d3ee"
             strokeOpacity={0.65}
-            strokeWidth={1.1}
+            strokeWidth={1}
             strokeDasharray="10 4 2 4"
+            vectorEffect="non-scaling-stroke"
             className="cursor-pointer"
           />
           {drawing.holes.map((h, i) => (
@@ -527,8 +715,8 @@ const CircularCadSvg: React.FC<{ drawing: CircularPunchDrawing }> = ({ drawing }
         </>
       )}
 
-      {/* Dim D_out */}
-      <g className="pointer-events-none">
+      {/* Dim D_out (đúp chuột để sửa bản vành) */}
+      <g>
         <line x1={cx - rOut} y1={cy} x2={cx - rOut} y2={cy - rOut - 28} stroke="#64748b" strokeWidth={0.85} strokeDasharray="3 2" />
         <line x1={cx + rOut} y1={cy} x2={cx + rOut} y2={cy - rOut - 28} stroke="#64748b" strokeWidth={0.85} strokeDasharray="3 2" />
         <line x1={cx - rOut} y1={cy - rOut - 22} x2={cx + rOut} y2={cy - rOut - 22} stroke="#38bdf8" strokeWidth={1.15} />
@@ -540,6 +728,9 @@ const CircularCadSvg: React.FC<{ drawing: CircularPunchDrawing }> = ({ drawing }
           text={`Ø ngoài ${formatCleanNumber(drawing.dOut)}`}
           fontSize={14}
           color="#f8fafc"
+          editField="rimWidth"
+          onEditDim={onEditDim}
+          titleHint="Đúp chuột để sửa nhanh Rộng vành (Ø ngoài)"
         />
       </g>
 
@@ -555,13 +746,14 @@ const CircularCadSvg: React.FC<{ drawing: CircularPunchDrawing }> = ({ drawing }
           fontSize={13.5}
           color="#7dd3fc"
           editField="dIn"
+          onEditDim={onEditDim}
           titleHint="Đúp chuột để sửa Đường kính trong"
         />
       </g>
 
-      {/* Dim Đường kính vòng lỗ */}
+      {/* Dim Đường kính vòng lỗ (đúp chuột để sửa BCD) */}
       {drawing.holesEnabled && drawing.holeCount > 0 && (
-        <g className="pointer-events-none">
+        <g>
           <line x1={cx - rBcd} y1={cy} x2={cx - rBcd} y2={cy + rOut + 24} stroke="#64748b" strokeWidth={0.85} strokeDasharray="3 2" />
           <line x1={cx + rBcd} y1={cy} x2={cx + rBcd} y2={cy + rOut + 24} stroke="#64748b" strokeWidth={0.85} strokeDasharray="3 2" />
           <line x1={cx - rBcd} y1={cy + rOut + 18} x2={cx + rBcd} y2={cy + rOut + 18} stroke="#22d3ee" strokeWidth={1.15} />
@@ -573,6 +765,9 @@ const CircularCadSvg: React.FC<{ drawing: CircularPunchDrawing }> = ({ drawing }
             text={`ĐK vòng lỗ Ø${formatCleanNumber(drawing.bcd)} · ${drawing.holeCount} lỗ × ${formatCleanNumber(drawing.holeStepDeg, 1)}°`}
             fontSize={13}
             color="#67e8f9"
+            editField="bcd"
+            onEditDim={onEditDim}
+            titleHint="Đúp chuột để sửa ĐK vòng lỗ (BCD)"
           />
         </g>
       )}
@@ -580,7 +775,10 @@ const CircularCadSvg: React.FC<{ drawing: CircularPunchDrawing }> = ({ drawing }
   );
 };
 
-const AccessoryCadSvg: React.FC<{ drawing: AccessoryPunchDrawing }> = ({ drawing }) => {
+const AccessoryCadSvg: React.FC<{
+  drawing: AccessoryPunchDrawing;
+  onEditDim: (field: InlineDimField, clientX: number, clientY: number) => void;
+}> = ({ drawing, onEditDim }) => {
   const boxW = 920;
   const boxH = 600;
   const padTop = 68;
@@ -612,7 +810,8 @@ const AccessoryCadSvg: React.FC<{ drawing: AccessoryPunchDrawing }> = ({ drawing
         d={polylineToSvgPath(drawing.contour, (x, y) => ({ x: mapX(x), y: mapY(y) }))}
         fill="rgba(56, 189, 248, 0.08)"
         stroke="#f8fafc"
-        strokeWidth={2}
+        strokeWidth={1.5}
+        vectorEffect="non-scaling-stroke"
         className="cursor-pointer"
       />
 
@@ -625,12 +824,13 @@ const AccessoryCadSvg: React.FC<{ drawing: AccessoryPunchDrawing }> = ({ drawing
           x2={mapX(drawing.width)}
           y2={mapY(by)}
           stroke="#fb923c"
-          strokeWidth={1.6}
+          strokeWidth={1.4}
           strokeDasharray="8 4"
+          vectorEffect="non-scaling-stroke"
         />
       ))}
 
-      {/* Lỗ đột */}
+      {/* Lỗ đột 1:1 */}
       {drawing.holesEnabled &&
         drawing.holes.map((h, hi) => (
           <g key={hi} data-ctx-target="hole" className="cursor-pointer">
@@ -638,13 +838,15 @@ const AccessoryCadSvg: React.FC<{ drawing: AccessoryPunchDrawing }> = ({ drawing
               d={polylineToSvgPath(h, (x, y) => ({ x: mapX(x), y: mapY(y) }))}
               fill="transparent"
               stroke="transparent"
-              strokeWidth={12}
+              strokeWidth={14}
+              vectorEffect="non-scaling-stroke"
             />
             <path
               d={polylineToSvgPath(h, (x, y) => ({ x: mapX(x), y: mapY(y) }))}
               fill="#1E242B"
               stroke="#facc15"
-              strokeWidth={1.65}
+              strokeWidth={1.1}
+              vectorEffect="non-scaling-stroke"
             />
           </g>
         ))}
@@ -663,6 +865,7 @@ const AccessoryCadSvg: React.FC<{ drawing: AccessoryPunchDrawing }> = ({ drawing
           fontSize={14}
           color="#f8fafc"
           editField="W_tai"
+          onEditDim={onEditDim}
           titleHint="Đúp chuột để sửa bề rộng tai W"
         />
       </g>
@@ -684,9 +887,9 @@ const AccessoryCadSvg: React.FC<{ drawing: AccessoryPunchDrawing }> = ({ drawing
         />
       </g>
 
-      {/* Dim kc_dinh */}
+      {/* Dim kc_dinh (đúp chuột để sửa) */}
       {drawing.holesEnabled && drawing.holes.length > 0 && (
-        <g className="pointer-events-none">
+        <g>
           <line x1={ox + drawW + 3} y1={mapY(drawing.holeCenterY)} x2={kcDimX + 5} y2={mapY(drawing.holeCenterY)} stroke="#22d3ee" strokeWidth={0.9} />
           <line x1={kcDimX} y1={oy} x2={kcDimX} y2={mapY(drawing.holeCenterY)} stroke="#22d3ee" strokeWidth={1.1} />
           <DimTick x={kcDimX} y={oy} color="#22d3ee" />
@@ -698,15 +901,20 @@ const AccessoryCadSvg: React.FC<{ drawing: AccessoryPunchDrawing }> = ({ drawing
             fontSize={12.5}
             color="#67e8f9"
             textAnchor="start"
+            editField="kcDinh"
+            onEditDim={onEditDim}
+            titleHint="Đúp chuột để sửa khoảng cách đỉnh lỗ kcDinh"
           />
         </g>
       )}
 
-      {/* Dim từng đoạn L1 / L2 / L3 bên trái */}
+      {/* Dim từng đoạn L1 / L2 / L3 bên trái (đều sửa nhanh bằng đúp chuột) */}
       {drawing.segments.map((seg, idx) => {
         const yBot = mapY(accY);
         const yTop = mapY(accY + seg.length);
         accY += seg.length;
+        const f: InlineDimField | undefined =
+          seg.label === 'L1' ? 'L1' : seg.label === 'L2' ? 'L2' : seg.label === 'L3' ? 'L3' : undefined;
         return (
           <g key={idx}>
             <line x1={ox - 3} y1={yBot} x2={leftDimX - 4} y2={yBot} stroke="#64748b" strokeWidth={0.9} />
@@ -721,7 +929,9 @@ const AccessoryCadSvg: React.FC<{ drawing: AccessoryPunchDrawing }> = ({ drawing
               fontSize={13}
               color="#cbd5e1"
               textAnchor="end"
-              editField={seg.label === 'L1' ? 'L1' : undefined}
+              editField={f}
+              onEditDim={onEditDim}
+              titleHint={f ? `Đúp chuột để sửa ${seg.label}` : undefined}
             />
           </g>
         );
@@ -736,6 +946,8 @@ export const Cad2DViewport: React.FC<Cad2DViewportProps> = ({
   computed,
   roundSymmetricInteger,
   fitSignal = 0,
+  compactTile = false,
+  multiViewSlot,
   onUpdateParams,
   onContextMenuTarget,
   onOpenPopover,
@@ -747,9 +959,14 @@ export const Cad2DViewport: React.FC<Cad2DViewportProps> = ({
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const rightDownPos = useRef<{ x: number; y: number } | null>(null);
-  const dragging = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(
-    null,
-  );
+  const dragging = useRef<{
+    startX: number;
+    startY: number;
+    origX: number;
+    origY: number;
+    pointerId: number;
+    captured: boolean;
+  } | null>(null);
 
   const handleFit = () => {
     setZoom(1);
@@ -763,7 +980,6 @@ export const Cad2DViewport: React.FC<Cad2DViewportProps> = ({
   const boxW = 920;
   const boxH = 600;
 
-  // Lấy dòng đếm lỗ Cách B gọn cho góc HUD
   const hudHoleLines = useMemo(() => {
     const effectiveLsx = (activeItem.meta.lsx ?? lsx).trim();
     const lines = computed.infoLines(effectiveLsx, activeItem.meta);
@@ -783,19 +999,46 @@ export const Cad2DViewport: React.FC<Cad2DViewportProps> = ({
       rightDownPos.current = { x: e.clientX, y: e.clientY };
       return;
     }
-    dragging.current = { startX: e.clientX, startY: e.clientY, origX: pan.x, origY: pan.y };
-    (e.currentTarget as SVGSVGElement).setPointerCapture(e.pointerId);
+    if (e.button !== 0) return;
+    dragging.current = {
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: pan.x,
+      origY: pan.y,
+      pointerId: e.pointerId,
+      captured: false,
+    };
   };
 
   const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
-    if (!dragging.current) return;
-    setPan({
-      x: dragging.current.origX + (e.clientX - dragging.current.startX),
-      y: dragging.current.origY + (e.clientY - dragging.current.startY),
-    });
+    const d = dragging.current;
+    if (!d) return;
+    const dx = e.clientX - d.startX;
+    const dy = e.clientY - d.startY;
+    if (!d.captured && Math.hypot(dx, dy) >= 4) {
+      d.captured = true;
+      try {
+        e.currentTarget.setPointerCapture(d.pointerId);
+      } catch {
+        // Ignore
+      }
+    }
+    if (d.captured) {
+      setPan({ x: d.origX + dx, y: d.origY + dy });
+    }
   };
 
-  const handlePointerUp = () => {
+  const handlePointerUp = (e: React.PointerEvent<SVGSVGElement>) => {
+    const d = dragging.current;
+    if (d?.captured) {
+      try {
+        if (e.currentTarget.hasPointerCapture(d.pointerId)) {
+          e.currentTarget.releasePointerCapture(d.pointerId);
+        }
+      } catch {
+        // Ignore
+      }
+    }
     dragging.current = null;
   };
 
@@ -808,8 +1051,8 @@ export const Cad2DViewport: React.FC<Cad2DViewportProps> = ({
   const openInlineDimEditor = (field: InlineDimField, clientX: number, clientY: number) => {
     const rect = containerRef.current?.getBoundingClientRect();
     if (!rect) return;
-    const relX = Math.max(80, Math.min(rect.width - 140, clientX - rect.left));
-    const relY = Math.max(40, Math.min(rect.height - 60, clientY - rect.top));
+    const relX = Math.max(95, Math.min(rect.width - 150, clientX - rect.left));
+    const relY = Math.max(44, Math.min(rect.height - 60, clientY - rect.top));
 
     if (field === 'L' || field === 'W') {
       const p = activeItem.params as BichVParams;
@@ -820,30 +1063,48 @@ export const Cad2DViewport: React.FC<Cad2DViewportProps> = ({
         screenX: relX,
         screenY: relY,
       });
-    } else if (field === 'dIn' || field === 'rimWidth') {
+    } else if (field === 'dIn' || field === 'rimWidth' || field === 'bcd') {
       const p = activeItem.params as VanhVTronParams;
       setInlineEdit({
         field,
-        label: field === 'dIn' ? 'ĐK trong Ø (mm)' : 'Bản vành (mm)',
-        currentValue: field === 'dIn' ? p.dIn : p.rimWidth,
+        label:
+          field === 'dIn'
+            ? 'ĐK trong Ø (mm)'
+            : field === 'rimWidth'
+              ? 'Bản vành (mm)'
+              : 'ĐK vòng lỗ BCD (mm)',
+        currentValue:
+          field === 'dIn'
+            ? p.dIn
+            : field === 'rimWidth'
+              ? p.rimWidth
+              : (p.bcd ?? p.dIn + p.rimWidth),
         screenX: relX,
         screenY: relY,
       });
-    } else if (field === 'L1') {
+    } else if (field === 'L1' || field === 'L2' || field === 'L3' || field === 'kcDinh' || field === 'W_tai') {
       const p = activeItem.params as TaiTreoVParams | TaiTreoUParams;
+      let label = 'Phần lỗ L1 (mm)';
+      let currentValue = p.L1;
+      if (field === 'L2') {
+        label = activeItem.flangeType === 'tai-treo-u' ? 'Cổ giữa L2 (mm)' : 'Đuôi hàn L2 (mm)';
+        currentValue = p.L2;
+      } else if (field === 'L3' && 'L3' in p) {
+        label = 'Đuôi hàn L3 (mm)';
+        currentValue = p.L3;
+      } else if (field === 'kcDinh') {
+        label = 'Cách đỉnh lỗ kcDinh (mm)';
+        currentValue =
+          p.kcDinh ??
+          (computed.punchDrawing.kind === 'accessory' ? computed.punchDrawing.kcDinh : p.L1 / 2);
+      } else if (field === 'W_tai') {
+        label = 'Rộng tai W (mm)';
+        currentValue = p.W;
+      }
       setInlineEdit({
         field,
-        label: 'Phần lỗ L1 (mm)',
-        currentValue: p.L1,
-        screenX: relX,
-        screenY: relY,
-      });
-    } else if (field === 'W_tai') {
-      const p = activeItem.params as TaiTreoVParams | TaiTreoUParams;
-      setInlineEdit({
-        field,
-        label: 'Rộng tai W (mm)',
-        currentValue: p.W,
+        label,
+        currentValue,
         screenX: relX,
         screenY: relY,
       });
@@ -865,15 +1126,39 @@ export const Cad2DViewport: React.FC<Cad2DViewportProps> = ({
       } else if (inlineEdit.field === 'rimWidth') {
         const p = activeItem.params as VanhVTronParams;
         onUpdateParams({ ...p, rimWidth: Math.max(15, Math.min(300, val)) });
+      } else if (inlineEdit.field === 'bcd') {
+        const p = activeItem.params as VanhVTronParams;
+        onUpdateParams({ ...p, bcd: Math.max(p.dIn + 6, Math.min(p.dIn + 2 * p.rimWidth - 6, val)) });
       } else if (inlineEdit.field === 'L1') {
         const p = activeItem.params as TaiTreoVParams | TaiTreoUParams;
         onUpdateParams({ ...p, L1: Math.max(10, Math.min(500, val)) });
+      } else if (inlineEdit.field === 'L2') {
+        const p = activeItem.params as TaiTreoVParams | TaiTreoUParams;
+        const minL2 = activeItem.flangeType === 'tai-treo-u' ? 2 : 10;
+        onUpdateParams({ ...p, L2: Math.max(minL2, Math.min(500, val)) });
+      } else if (inlineEdit.field === 'L3') {
+        const p = activeItem.params as TaiTreoUParams;
+        if ('L3' in p) {
+          onUpdateParams({ ...p, L3: Math.max(10, Math.min(500, val)) });
+        }
+      } else if (inlineEdit.field === 'kcDinh') {
+        const p = activeItem.params as TaiTreoVParams | TaiTreoUParams;
+        onUpdateParams({ ...p, kcDinh: Math.max(5, Math.min(p.L1 - 5, val)) });
       } else if (inlineEdit.field === 'W_tai') {
         const p = activeItem.params as TaiTreoVParams | TaiTreoUParams;
         onUpdateParams({ ...p, W: Math.max(12, Math.min(300, val)) });
       }
     }
     setInlineEdit(null);
+  };
+
+  const handleDblClickStep = () => {
+    if (computed.punchDrawing.kind === 'rect') {
+      const rp = activeItem.params as BichVParams;
+      onOpenPopover(rp.holes.mode === 'custom' ? 'customHole' : 'holes');
+    } else {
+      onOpenPopover('holes');
+    }
   };
 
   return (
@@ -948,63 +1233,78 @@ export const Cad2DViewport: React.FC<Cad2DViewportProps> = ({
             <RectCadSvg
               drawing={computed.punchDrawing}
               roundSymmetricInteger={roundSymmetricInteger}
+              onEditDim={openInlineDimEditor}
+              onDblClickStep={handleDblClickStep}
             />
           ) : computed.punchDrawing.kind === 'circular' ? (
-            <CircularCadSvg drawing={computed.punchDrawing} />
+            <CircularCadSvg drawing={computed.punchDrawing} onEditDim={openInlineDimEditor} />
           ) : (
-            <AccessoryCadSvg drawing={computed.punchDrawing} />
+            <AccessoryCadSvg drawing={computed.punchDrawing} onEditDim={openInlineDimEditor} />
           )}
         </g>
       </svg>
 
-      {/* HUD Góc trên trái: thông số & đếm lỗ Cách B + cảnh báo lỗi nếu có */}
-      <div className="pointer-events-none absolute left-3 top-3 flex max-w-md flex-col gap-1.5">
-        <div className="rounded-lg border border-slate-700/80 bg-[#151A21]/88 px-3 py-2 text-[11px] text-slate-200 shadow-lg backdrop-blur-xs">
-          <div className="flex flex-wrap items-center gap-2 font-extrabold text-sky-300">
-            <span>{computed.summary.title}</span>
-            {activeItem.meta.lsx?.trim() && (
-              <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-200">
-                LSX {activeItem.meta.lsx.trim()}
-              </span>
-            )}
-            {activeItem.meta.itemNo.trim() && (
-              <span className="rounded bg-sky-900/70 px-1.5 py-0.5 text-[10px] text-sky-200">
-                Mục {activeItem.meta.itemNo.trim()} · SL {activeItem.meta.quantity}
-              </span>
-            )}
-          </div>
-          <div className="mt-0.5 text-[11px] font-medium text-slate-300 tabular-nums">
-            {computed.summary.primaryDims}
-          </div>
-          {hudHoleLines.length > 0 && (
-            <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 border-t border-slate-700/70 pt-1 text-[11px] text-amber-200/95">
-              {hudHoleLines.map((line, i) => (
-                <span key={i}>
-                  <strong className="text-slate-400">{line.label}</strong> {line.value}
-                </span>
-              ))}
-            </div>
-          )}
+      {/* Cụm Multi-View góc trên phải */}
+      {!compactTile && multiViewSlot && (
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          onDoubleClick={(e) => e.stopPropagation()}
+          className="absolute right-3 top-3 z-20"
+        >
+          {multiViewSlot}
         </div>
+      )}
 
-        {computed.messages.map((msg, idx) => (
-          <div
-            key={idx}
-            className={`flex items-start gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold shadow-md ${
-              msg.severity === 'error'
-                ? 'border-red-500/80 bg-red-950/92 text-red-100'
-                : msg.severity === 'warning'
-                  ? 'border-amber-500/70 bg-amber-950/90 text-amber-100'
-                  : 'border-sky-500/60 bg-slate-900/90 text-sky-200'
-            }`}
-          >
-            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-            <span>{msg.message}</span>
+      {/* HUD Góc trên trái: thông số & đếm lỗ Cách B + cảnh báo lỗi nếu có */}
+      {!compactTile && (
+        <div className="pointer-events-none absolute left-3 top-3 flex max-w-md flex-col gap-1.5">
+          <div className="rounded-lg border border-slate-700/80 bg-[#151A21]/88 px-3 py-2 text-[11px] text-slate-200 shadow-lg backdrop-blur-xs">
+            <div className="flex flex-wrap items-center gap-2 font-extrabold text-sky-300">
+              <span>{computed.summary.title}</span>
+              {activeItem.meta.lsx?.trim() && (
+                <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-200">
+                  LSX {activeItem.meta.lsx.trim()}
+                </span>
+              )}
+              {activeItem.meta.itemNo.trim() && (
+                <span className="rounded bg-sky-900/70 px-1.5 py-0.5 text-[10px] text-sky-200">
+                  Mục {activeItem.meta.itemNo.trim()} · SL {activeItem.meta.quantity}
+                </span>
+              )}
+            </div>
+            <div className="mt-0.5 text-[11px] font-medium text-slate-300 tabular-nums">
+              {computed.summary.primaryDims}
+            </div>
+            {hudHoleLines.length > 0 && (
+              <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 border-t border-slate-700/70 pt-1 text-[11px] text-amber-200/95">
+                {hudHoleLines.map((line, i) => (
+                  <span key={i}>
+                    <strong className="text-slate-400">{line.label}</strong> {line.value}
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
-        ))}
-      </div>
 
-      {/* Ô nhập nổi sửa trực tiếp khi Đúp chuột vào Dim L / W / Ø trong / W tai */}
+          {computed.messages.map((msg, idx) => (
+            <div
+              key={idx}
+              className={`flex items-start gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold shadow-md ${
+                msg.severity === 'error'
+                  ? 'border-red-500/80 bg-red-950/92 text-red-100'
+                  : msg.severity === 'warning'
+                    ? 'border-amber-500/70 bg-amber-950/90 text-amber-100'
+                    : 'border-sky-500/60 bg-slate-900/90 text-sky-200'
+              }`}
+            >
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <span>{msg.message}</span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Ô nhập nổi sửa trực tiếp khi Đúp chuột vào số Dim */}
       {inlineEdit && (
         <div
           style={{ left: inlineEdit.screenX - 65, top: inlineEdit.screenY - 26 }}
@@ -1014,11 +1314,13 @@ export const Cad2DViewport: React.FC<Cad2DViewportProps> = ({
         >
           <span className="text-[10.5px] font-bold text-sky-300">{inlineEdit.label}:</span>
           <NumericDraftInput
+            autoFocus
             value={inlineEdit.currentValue}
-            min={10}
+            min={2}
             max={12000}
             ariaLabel={inlineEdit.label}
             onCommit={commitInlineEdit}
+            onCancel={() => setInlineEdit(null)}
             className="w-20 rounded border border-sky-500 bg-slate-800 px-1.5 py-0.5 text-right text-xs font-extrabold tabular-nums text-white focus:outline-none"
           />
           <button
@@ -1032,58 +1334,64 @@ export const Cad2DViewport: React.FC<Cad2DViewportProps> = ({
       )}
 
       {/* Gợi ý thao tác gọn góc dưới trái */}
-      <div className="pointer-events-none absolute bottom-2.5 left-3 hidden flex-wrap items-center gap-2 rounded-md border border-slate-700/70 bg-[#151A21]/85 px-2.5 py-1 text-[10.5px] text-slate-400 sm:flex">
-        <span>Cuộn: Zoom</span>
-        <span>·</span>
-        <span>Kéo: Di chuyển</span>
-        <span>·</span>
-        <span className="text-sky-300">Chuột phải lên lỗ/cạnh/nền: Menu ngữ cảnh</span>
-        <span>·</span>
-        <span className="text-amber-300">Đúp chuột số Dim / lỗ / cạnh: Sửa nhanh</span>
-      </div>
+      {!compactTile && (
+        <div className="pointer-events-none absolute bottom-2.5 left-3 hidden flex-wrap items-center gap-2 rounded-md border border-slate-700/70 bg-[#151A21]/85 px-2.5 py-1 text-[10.5px] text-slate-400 sm:flex">
+          <span>Kéo: Di chuyển</span>
+          <span>·</span>
+          <span>Cuộn: Zoom</span>
+          <span>·</span>
+          <span className="text-amber-300">Đúp chuột số Dim: Sửa nhanh</span>
+          <span>·</span>
+          <span>Đúp chuột nền: Fit</span>
+          <span>·</span>
+          <span className="text-sky-300">Chuột phải: Menu</span>
+        </div>
+      )}
 
       {/* Cụm điều khiển góc dưới phải: Tắt/Bật lưới + Zoom + Fit */}
-      <div className="absolute bottom-2.5 right-3 flex items-center gap-1 rounded-lg border border-slate-700/90 bg-[#151A21]/92 p-1 text-[11px] text-slate-200 shadow-lg">
-        <button
-          type="button"
-          onClick={() => setShowGrid((g) => !g)}
-          title={showGrid ? 'Tắt lưới nền' : 'Bật lưới nền'}
-          className={`inline-flex items-center gap-1 rounded px-2 py-1 font-semibold transition-colors ${
-            showGrid ? 'bg-slate-700 text-sky-300' : 'text-slate-400 hover:bg-slate-800'
-          }`}
-        >
-          <Grid3X3 className="h-3.5 w-3.5" />
-          Lưới
-        </button>
-        <div className="mx-0.5 h-4 w-px bg-slate-700" />
-        <button
-          type="button"
-          onClick={() => setZoom((z) => Math.max(0.35, z * 0.8))}
-          title="Thu nhỏ"
-          className="rounded p-1 hover:bg-slate-700"
-        >
-          <ZoomOut className="h-3.5 w-3.5" />
-        </button>
-        <span className="w-10 text-center text-[10.5px] font-bold tabular-nums text-slate-300">
-          {Math.round(zoom * 100)}%
-        </span>
-        <button
-          type="button"
-          onClick={() => setZoom((z) => Math.min(12, z * 1.25))}
-          title="Phóng to"
-          className="rounded p-1 hover:bg-slate-700"
-        >
-          <ZoomIn className="h-3.5 w-3.5" />
-        </button>
-        <button
-          type="button"
-          onClick={handleFit}
-          title="Vừa khung nhìn (Fit)"
-          className="inline-flex items-center gap-1 rounded bg-sky-700/80 px-2 py-1 font-bold text-white hover:bg-sky-600"
-        >
-          <Maximize2 className="h-3 w-3" /> Fit
-        </button>
-      </div>
+      {!compactTile && (
+        <div className="absolute bottom-2.5 right-3 flex items-center gap-1 rounded-lg border border-slate-700/90 bg-[#151A21]/92 p-1 text-[11px] text-slate-200 shadow-lg">
+          <button
+            type="button"
+            onClick={() => setShowGrid((g) => !g)}
+            title={showGrid ? 'Tắt lưới nền' : 'Bật lưới nền'}
+            className={`inline-flex items-center gap-1 rounded px-2 py-1 font-semibold transition-colors ${
+              showGrid ? 'bg-slate-700 text-sky-300' : 'text-slate-400 hover:bg-slate-800'
+            }`}
+          >
+            <Grid3X3 className="h-3.5 w-3.5" />
+            Lưới
+          </button>
+          <div className="mx-0.5 h-4 w-px bg-slate-700" />
+          <button
+            type="button"
+            onClick={() => setZoom((z) => Math.max(0.35, z * 0.8))}
+            title="Thu nhỏ"
+            className="rounded p-1 hover:bg-slate-700"
+          >
+            <ZoomOut className="h-3.5 w-3.5" />
+          </button>
+          <span className="w-10 text-center text-[10.5px] font-bold tabular-nums text-slate-300">
+            {Math.round(zoom * 100)}%
+          </span>
+          <button
+            type="button"
+            onClick={() => setZoom((z) => Math.min(12, z * 1.25))}
+            title="Phóng to"
+            className="rounded p-1 hover:bg-slate-700"
+          >
+            <ZoomIn className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={handleFit}
+            title="Vừa khung nhìn (Fit)"
+            className="inline-flex items-center gap-1 rounded bg-sky-700/80 px-2 py-1 font-bold text-white hover:bg-sky-600"
+          >
+            <Maximize2 className="h-3 w-3" /> Fit
+          </button>
+        </div>
+      )}
     </div>
   );
 };

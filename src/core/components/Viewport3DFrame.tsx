@@ -49,6 +49,8 @@ interface Viewport3DFrameProps {
   lastMeshHitRef?: React.MutableRefObject<{ ts: number; target: ContextTargetKind } | null>;
   onContextMenuTarget?: (clientX: number, clientY: number, target: ContextTargetKind) => void;
   resetCameraSignal?: number;
+  compactTile?: boolean;
+  multiViewSlot?: React.ReactNode;
   children: React.ReactNode;
 }
 
@@ -65,6 +67,8 @@ export const Viewport3DFrame: React.FC<Viewport3DFrameProps> = ({
   lastMeshHitRef,
   onContextMenuTarget,
   resetCameraSignal = 0,
+  compactTile = false,
+  multiViewSlot,
   children,
 }) => {
   const controlsRef = useRef<OrbitControlsImpl | null>(null);
@@ -86,79 +90,84 @@ export const Viewport3DFrame: React.FC<Viewport3DFrameProps> = ({
   return (
     <div className="relative flex h-full w-full flex-col bg-[#0f172a]">
       {/* Thanh công cụ 3D */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900/95 px-3 py-2 text-xs text-slate-200">
-        <div className="flex flex-wrap items-center gap-3">
-          {!isAccessory && (
-            <>
-              {ductAutoHiddenBySplit ? (
-                <span className="inline-flex items-center gap-1.5 rounded-md border border-amber-500/40 bg-amber-950/50 px-2.5 py-1 text-[11px] font-semibold text-amber-300">
-                  <EyeOff className="h-3.5 w-3.5" />
-                  Đang chia module (tự ẩn miệng ống)
-                </span>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => onToggleDuct(!showDuct)}
-                  className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-semibold transition-colors ${
-                    showDuct
-                      ? 'border-sky-500/60 bg-sky-600/20 text-sky-200 hover:bg-sky-600/30'
-                      : 'border-slate-700 bg-slate-800 text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  {showDuct ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
-                  Miệng ống 3D: {showDuct ? 'Bật' : 'Tắt'}
-                </button>
-              )}
+      {!compactTile && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900/95 px-3 py-2 text-xs text-slate-200">
+          <div className="flex flex-wrap items-center gap-3">
+            {!isAccessory && (
+              <>
+                {ductAutoHiddenBySplit ? (
+                  <span className="inline-flex items-center gap-1.5 rounded-md border border-amber-500/40 bg-amber-950/50 px-2.5 py-1 text-[11px] font-semibold text-amber-300">
+                    <EyeOff className="h-3.5 w-3.5" />
+                    Đang chia module (tự ẩn miệng ống)
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => onToggleDuct(!showDuct)}
+                    className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-semibold transition-colors ${
+                      showDuct
+                        ? 'border-sky-500/60 bg-sky-600/20 text-sky-200 hover:bg-sky-600/30'
+                        : 'border-slate-700 bg-slate-800 text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {showDuct ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+                    Miệng ống 3D: {showDuct ? 'Bật' : 'Tắt'}
+                  </button>
+                )}
 
-              <div className="flex items-center gap-2 rounded-md border border-slate-700/80 bg-slate-800/80 px-2.5 py-1">
-                <SlidersHorizontal className="h-3.5 w-3.5 text-sky-400" />
-                <span className="text-[11px] font-medium text-slate-300">Tách mảnh</span>
-                <input
-                  type="range"
-                  min={0}
-                  max={100}
-                  step={1}
-                  value={Math.round(explode * 100)}
-                  onChange={(e) => onChangeExplode(Number(e.target.value) / 100)}
-                  aria-label="Thanh trượt tách mảnh 3D"
-                  className="h-1.5 w-28 cursor-pointer accent-sky-500"
-                />
-                <span className="w-8 text-right text-[11px] font-semibold tabular-nums text-sky-300">
-                  {Math.round(explode * 100)}%
-                </span>
-              </div>
+                <div className="flex items-center gap-2 rounded-md border border-slate-700/80 bg-slate-800/80 px-2.5 py-1">
+                  <SlidersHorizontal className="h-3.5 w-3.5 text-sky-400" />
+                  <span className="text-[11px] font-medium text-slate-300">Tách mảnh</span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={1}
+                    value={Math.round(explode * 100)}
+                    onChange={(e) => onChangeExplode(Number(e.target.value) / 100)}
+                    aria-label="Thanh trượt tách mảnh 3D"
+                    className="h-1.5 w-28 cursor-pointer accent-sky-500"
+                  />
+                  <span className="w-8 text-right text-[11px] font-semibold tabular-nums text-sky-300">
+                    {Math.round(explode * 100)}%
+                  </span>
+                </div>
 
-              {showLipBadge && !ductAutoHiddenBySplit && (
-                <span
-                  className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-semibold ${
-                    ductLipMm === 8
-                      ? 'border-emerald-500/40 bg-emerald-950/60 text-emerald-300'
-                      : 'border-slate-700 bg-slate-800/80 text-slate-300'
-                  }`}
-                >
-                  <Box className="h-3 w-3" />
-                  Mép miệng ống: {ductLipMm === 8 ? 'Bẻ lật +8 mm' : 'Thẳng +0 mm'}
-                </span>
-              )}
-            </>
-          )}
-          {isAccessory && (
-            <span className="inline-flex items-center gap-1.5 rounded-md border border-sky-500/40 bg-sky-950/50 px-2.5 py-1 text-[11px] font-semibold text-sky-200">
-              <Box className="h-3.5 w-3.5" />
-              Mô phỏng chấn 3D Vật tư phụ
-            </span>
-          )}
+                {showLipBadge && !ductAutoHiddenBySplit && (
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-semibold ${
+                      ductLipMm === 8
+                        ? 'border-emerald-500/40 bg-emerald-950/60 text-emerald-300'
+                        : 'border-slate-700 bg-slate-800/80 text-slate-300'
+                    }`}
+                  >
+                    <Box className="h-3 w-3" />
+                    Mép miệng ống: {ductLipMm === 8 ? 'Bẻ lật +8 mm' : 'Thẳng +0 mm'}
+                  </span>
+                )}
+              </>
+            )}
+            {isAccessory && (
+              <span className="inline-flex items-center gap-1.5 rounded-md border border-sky-500/40 bg-sky-950/50 px-2.5 py-1 text-[11px] font-semibold text-sky-200">
+                <Box className="h-3.5 w-3.5" />
+                Mô phỏng chấn 3D Vật tư phụ
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2">
+            {multiViewSlot}
+            <button
+              type="button"
+              onClick={handleResetView}
+              className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:bg-slate-700"
+            >
+              <RotateCcw className="h-3 w-3" />
+              Đặt lại góc nhìn
+            </button>
+          </div>
         </div>
-
-        <button
-          type="button"
-          onClick={handleResetView}
-          className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:bg-slate-700"
-        >
-          <RotateCcw className="h-3 w-3" />
-          Đặt lại góc nhìn
-        </button>
-      </div>
+      )}
 
       {/* Canvas Three.js + chuột phải thông minh theo mesh */}
       <div
@@ -221,19 +230,21 @@ export const Viewport3DFrame: React.FC<Viewport3DFrameProps> = ({
         </CanvasErrorBoundary>
 
         {/* Gợi ý thao tác 3D */}
-        <div className="pointer-events-none absolute bottom-2.5 left-3 flex flex-wrap items-center gap-2 rounded-md border border-slate-700/80 bg-slate-900/80 px-2.5 py-1 text-[11px] text-slate-300">
-          <span>Kéo trái: Xoay</span>
-          <span className="text-slate-600">·</span>
-          <span>Kéo phải: Di chuyển</span>
-          <span className="text-slate-600">·</span>
-          <span className="text-sky-300">Chuột phải lên lỗ/bích/nền: Menu ngữ cảnh</span>
-          {subtitle && (
-            <>
-              <span className="text-slate-600">|</span>
-              <span className="font-medium text-slate-200">{subtitle}</span>
-            </>
-          )}
-        </div>
+        {!compactTile && (
+          <div className="pointer-events-none absolute bottom-2.5 left-3 flex flex-wrap items-center gap-2 rounded-md border border-slate-700/80 bg-slate-900/80 px-2.5 py-1 text-[11px] text-slate-300">
+            <span>Kéo trái: Xoay</span>
+            <span className="text-slate-600">·</span>
+            <span>Kéo phải: Di chuyển</span>
+            <span className="text-slate-600">·</span>
+            <span className="text-sky-300">Chuột phải lên lỗ/bích/nền: Menu ngữ cảnh</span>
+            {subtitle && (
+              <>
+                <span className="text-slate-600">|</span>
+                <span className="font-medium text-slate-200">{subtitle}</span>
+              </>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

@@ -11,6 +11,9 @@ export type ProductCategory = 'flange' | 'accessory';
 export type DuctType = 'normal' | 'EI-30' | 'EI-45' | 'EI-60' | 'EI-120';
 export type FlangeOrientation = 'inward' | 'outward';
 export type RectGeometryMode = 'inward' | 'outward-wrap' | 'outward-insert';
+export type OuterBarMode = 'auto' | 'long' | 'short';
+export type NestingPackDirection = 'left-to-right' | 'bottom-to-top';
+export type MultiViewCount = 1 | 2 | 4;
 export type HoleMode = 'standard' | 'custom' | 'center-one';
 export type HoleShape = 'round' | 'oval';
 export type ConnectionMode = 'weld' | 'rivet';
@@ -18,8 +21,15 @@ export type OvalOrientation = 'along' | 'across';
 export type CircularOvalOrientation = 'tangential' | 'radial';
 export type PdfDensity = 1 | 2;
 export type ViewportTab = 'cad' | 'cnc2d' | '3d' | 'nesting' | 'table';
-export type ContextTargetKind = 'hole' | 'body' | 'canvas';
-export type RibbonPopoverId = 'holes' | 'spec' | 'fab' | null;
+export type ContextTargetKind = 'hole' | 'body' | 'canvas' | 'nesting';
+export type RibbonPopoverId =
+  | 'customHole'
+  | 'holes'
+  | 'specialHoles'
+  | 'outerBar'
+  | 'spec'
+  | 'fab'
+  | null;
 
 export interface SmartContextMenuState {
   x: number;
@@ -32,6 +42,12 @@ export interface SheetSizePreset {
   label: string;
   sheetWidth: number;
   sheetLength: number;
+}
+
+export interface DxfLayerColors {
+  cut: number;
+  mark: number;
+  sheet: number;
 }
 
 export type BoltSizeCode = 'D8' | 'D10' | 'D12';
@@ -53,9 +69,6 @@ export interface GlobalSettings {
     ovalSizes: Record<BoltSizeCode, { width: number; length: number }>;
     roundSizes: Record<BoltSizeCode, number>;
     standardMaxStep: number;
-    customStep: number;
-    customEdgeMin: number;
-    customEdgeMax: number;
     rivetDiameter: number;
     rivetMaxStep: number;
   };
@@ -65,6 +78,8 @@ export interface GlobalSettings {
     ei120HoleEdgeV4: number;
     ei120HoleEdgeV5: number;
     uLipG: number;
+    autoShortOuterLongThreshold: number;
+    autoShortOuterShortThreshold: number;
     bendNotchEnabled: boolean;
     bendNotchWidth: number;
     bendNotchDepth: number;
@@ -80,6 +95,8 @@ export interface GlobalSettings {
     nestingGap: number;
     nestingCoEdge: boolean;
     nestingSmartRotate: boolean;
+    nestingPackDirection: NestingPackDirection;
+    dxfColors: DxfLayerColors;
     markDefaultEnabled: boolean;
     markHeight: number | null;
     markEdgeOffset: number;
@@ -104,9 +121,9 @@ export interface RectBoltHoleConfig {
   enabled: boolean;
   independentCornerHoles: boolean;
   mode: HoleMode;
-  customStep: number;
-  edgeMin: number;
-  edgeMax: number;
+  customStep: number | null;
+  edgeMin: number | null;
+  edgeMax: number | null;
   skipCornerHoles: boolean;
   cornerHole: HoleSpec;
   bodyHole: HoleSpec;
@@ -136,12 +153,16 @@ export interface MarkConfig {
   height: number | null;
 }
 
-/** Cấu hình chia mảnh (Module) theo chiều dài L cho Bích V & Bích U */
+/** Cấu hình chia mảnh (Module) theo chiều dài L và chiều rộng W (cho V Tự Chọn) */
 export interface ModuleSplitConfig {
-  /** Số đoạn chia dọc theo chiều dài L (1 = nguyên thanh, 2 = 2 khung C, 3 = 2 khung C + 2 thanh giữa, 4+...) */
+  /** Số đoạn chia dọc theo chiều L (1 = nguyên thanh, 2 = 2 khung C, 3 = 2 khung C + 2 thanh giữa, 4+...) */
   count: number;
-  /** Chiều dài danh nghĩa các đoạn ống (mm, tổng = L); nếu rỗng sẽ chia đều L_in / count */
+  /** Chiều dài danh nghĩa các đoạn ống theo chiều L (mm, tổng = L); nếu rỗng sẽ chia đều L_in / count */
   customLengths: number[];
+  /** Số đoạn chia dọc theo chiều W (chỉ mở cho V Tự Chọn; mặc định 1 = nguyên thanh) */
+  countW?: number;
+  /** Chiều dài danh nghĩa các đoạn ống theo chiều W (mm, tổng = W) */
+  customLengthsW?: number[];
 }
 
 /** Thông tin hành chính 1 mục (hỗ trợ nhiều số LSX khác nhau trong cùng 1 phiên làm việc) */
@@ -164,6 +185,9 @@ export interface BichVParams {
   orientation: FlangeOrientation;
   customOffset: number | null;
   holeEdgeOffset: number | null;
+  /** Chế độ chọn cạnh phủ (Tự động | Cạnh dài phủ | Cạnh ngắn phủ) */
+  outerBarMode?: OuterBarMode;
+  /** Cờ tương thích ngược khi outerBarMode không truyền (true = W là cạnh phủ) */
   swapOuterBars: boolean;
   holes: RectBoltHoleConfig;
   rivet: RivetConfig;
@@ -319,6 +343,8 @@ export interface RectPunchDrawing {
   innerH: number;
   wingB: number;
   holeEdgeOffset: number;
+  /** Trục đang làm Cạnh phủ ('L' = ngang phủ, 'W' = đứng phủ) */
+  outerBarAxis: 'L' | 'W';
   holesEnabled: boolean;
   holes: PlacedHole2D[];
   topHoleXs: number[];
@@ -329,6 +355,10 @@ export interface RectPunchDrawing {
   moduleLengths?: number[];
   /** Tọa độ X các đường cắt chia module dọc theo L_CAD */
   moduleCutXs?: number[];
+  /** Chiều dài thực tế các đoạn thanh W khi chia module W (V Tự Chọn) */
+  moduleLengthsW?: number[];
+  /** Tọa độ Y các đường cắt chia module dọc theo W_CAD (tính từ trên/0 giống leftHoleYs) */
+  moduleCutYs?: number[];
   isUFlange?: boolean;
   lipG?: number;
   closedCorners?: boolean;
@@ -476,6 +506,7 @@ export interface PlannedFlangeSlot {
 export interface DxfExportOptions {
   includeDim: boolean;
   includeMark?: boolean;
+  colors?: Partial<DxfLayerColors>;
 }
 
 export interface PdfExportOptions {
@@ -501,6 +532,8 @@ export interface NestingSheetConfig {
   coEdge: boolean;
   /** Chế độ xoay phôi Bích V/U: false = xếp thẳng 0° (mặc định), true = xoay thông minh 0°/90° */
   smartRotate: boolean;
+  /** Hướng xếp tấm tôn: 'left-to-right' (mặc định) hoặc 'bottom-to-top' (dồn cột giữ phôi thừa bên phải) */
+  packDirection?: NestingPackDirection;
   /** Công tắc khắc số laser MARK vào layer MARK trong DXF (mặc định TẮT, độc lập hoàn toàn với PDF!) */
   laserMarkEnabled: boolean;
 }

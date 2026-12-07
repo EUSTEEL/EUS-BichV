@@ -41,9 +41,6 @@ export const DEFAULT_GLOBAL_SETTINGS: GlobalSettings = {
       D12: 14,
     },
     standardMaxStep: 150,
-    customStep: 100,
-    customEdgeMin: 50,
-    customEdgeMax: 120,
     rivetDiameter: 6,
     rivetMaxStep: 100,
   },
@@ -53,6 +50,8 @@ export const DEFAULT_GLOBAL_SETTINGS: GlobalSettings = {
     ei120HoleEdgeV4: 8,
     ei120HoleEdgeV5: 10,
     uLipG: 10,
+    autoShortOuterLongThreshold: 2000,
+    autoShortOuterShortThreshold: 500,
     bendNotchEnabled: true,
     bendNotchWidth: 1.0,
     bendNotchDepth: 2.0,
@@ -72,6 +71,12 @@ export const DEFAULT_GLOBAL_SETTINGS: GlobalSettings = {
     nestingGap: 3,
     nestingCoEdge: false,
     nestingSmartRotate: false,
+    nestingPackDirection: 'left-to-right',
+    dxfColors: {
+      cut: 2,
+      mark: 1,
+      sheet: 8,
+    },
     markDefaultEnabled: false,
     markHeight: null,
     markEdgeOffset: 25,
@@ -167,14 +172,6 @@ export function normalizeGlobalSettings(raw: unknown): GlobalSettings {
       }
     }
     d.holes.standardMaxStep = numOr(src.standardMaxStep, d.holes.standardMaxStep, 30, 500);
-    d.holes.customStep = numOr(src.customStep, d.holes.customStep, 20, 500);
-    d.holes.customEdgeMin = numOr(src.customEdgeMin, d.holes.customEdgeMin, 0, 300);
-    d.holes.customEdgeMax = numOr(
-      src.customEdgeMax,
-      d.holes.customEdgeMax,
-      d.holes.customEdgeMin,
-      400,
-    );
     d.holes.rivetDiameter = numOr(src.rivetDiameter, d.holes.rivetDiameter, 2, 20);
     d.holes.rivetMaxStep = numOr(src.rivetMaxStep, d.holes.rivetMaxStep, 20, 300);
   }
@@ -186,6 +183,18 @@ export function normalizeGlobalSettings(raw: unknown): GlobalSettings {
     d.geometry.ei120HoleEdgeV4 = numOr(src.ei120HoleEdgeV4, d.geometry.ei120HoleEdgeV4, 3, 35);
     d.geometry.ei120HoleEdgeV5 = numOr(src.ei120HoleEdgeV5, d.geometry.ei120HoleEdgeV5, 3, 45);
     d.geometry.uLipG = numOr(src.uLipG, d.geometry.uLipG, 4, 40);
+    d.geometry.autoShortOuterLongThreshold = numOr(
+      src.autoShortOuterLongThreshold,
+      d.geometry.autoShortOuterLongThreshold,
+      300,
+      10000,
+    );
+    d.geometry.autoShortOuterShortThreshold = numOr(
+      src.autoShortOuterShortThreshold,
+      d.geometry.autoShortOuterShortThreshold,
+      100,
+      5000,
+    );
     d.geometry.bendNotchEnabled = boolOr(src.bendNotchEnabled, d.geometry.bendNotchEnabled);
     d.geometry.bendNotchWidth = numOr(src.bendNotchWidth, d.geometry.bendNotchWidth, 0.2, 5);
     d.geometry.bendNotchDepth = numOr(src.bendNotchDepth, d.geometry.bendNotchDepth, 0.5, 6);
@@ -245,6 +254,16 @@ export function normalizeGlobalSettings(raw: unknown): GlobalSettings {
     d.output.nestingGap = numOr(src.nestingGap, d.output.nestingGap, 0, 50);
     d.output.nestingCoEdge = boolOr(src.nestingCoEdge, d.output.nestingCoEdge);
     d.output.nestingSmartRotate = boolOr(src.nestingSmartRotate, d.output.nestingSmartRotate);
+    d.output.nestingPackDirection =
+      src.nestingPackDirection === 'bottom-to-top' ? 'bottom-to-top' : 'left-to-right';
+    if (src.dxfColors && typeof src.dxfColors === 'object') {
+      const dc = src.dxfColors as Record<string, unknown>;
+      d.output.dxfColors = {
+        cut: Math.round(numOr(dc.cut, d.output.dxfColors.cut, 1, 255)),
+        mark: Math.round(numOr(dc.mark, d.output.dxfColors.mark, 1, 255)),
+        sheet: Math.round(numOr(dc.sheet, d.output.dxfColors.sheet, 1, 255)),
+      };
+    }
     d.output.markDefaultEnabled = boolOr(src.markDefaultEnabled, d.output.markDefaultEnabled);
     d.output.markHeight =
       src.markHeight === null || src.markHeight === undefined
@@ -398,6 +417,7 @@ export function createNestingConfigFromSettings(settings: GlobalSettings): Nesti
     gap: settings.output.nestingGap,
     coEdge: settings.output.nestingCoEdge,
     smartRotate: settings.output.nestingSmartRotate,
+    packDirection: settings.output.nestingPackDirection,
     laserMarkEnabled: settings.output.markDefaultEnabled,
   };
 }
@@ -449,6 +469,7 @@ export function buildDefaultParamsWithSettings(
 
   const p = cloned as BichVParams;
   p.thickness = settings.defaults.thickness;
+  p.outerBarMode = 'auto';
   if (type === 'bich-v-vuong') {
     const wSize =
       settings.defaults.wingPreset === 'V3' ? 30 : settings.defaults.wingPreset === 'V5' ? 50 : 40;
@@ -466,9 +487,9 @@ export function buildDefaultParamsWithSettings(
     enabled: settings.defaults.holesEnabled,
     independentCornerHoles: false,
     mode: settings.defaults.holeMode,
-    customStep: settings.holes.customStep,
-    edgeMin: settings.holes.customEdgeMin,
-    edgeMax: settings.holes.customEdgeMax,
+    customStep: null,
+    edgeMin: null,
+    edgeMax: null,
     skipCornerHoles: false,
     cornerHole: { ...holeSpec },
     bodyHole: { ...holeSpec },
