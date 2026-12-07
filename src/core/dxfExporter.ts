@@ -117,7 +117,11 @@ const BATCH_CLUSTER_GAP_MM = 120;
 export function arrangeSingleItemParts(result: ComputedFlangeResult): ArrangedCncLayout {
   const placedParts: PlacedCncPart[] = [];
 
-  if (result.flangeType === 'tai-treo-v' || result.flangeType === 'tai-treo-u') {
+  if (
+    result.flangeType === 'tai-treo-v' ||
+    result.flangeType === 'tai-treo-u' ||
+    result.flangeType === 'tai-treo-tuy-chon'
+  ) {
     let curX = 0;
     let maxH = 0;
     for (const part of result.cncParts) {

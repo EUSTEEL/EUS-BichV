@@ -1502,7 +1502,7 @@ export function computeRectangularFlange(
     }
 
     lines.push({
-      label: 'Liên kết:',
+      label: 'Gia công:',
       value:
         params.rivet.mode === 'weld'
           ? 'Hàn'

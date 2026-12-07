@@ -9,6 +9,7 @@ import type {
   NestingSheetConfig,
   Phase1FlangeId,
   SheetSizePreset,
+  TaiTreoTuyChonParams,
   TaiTreoUParams,
   TaiTreoVParams,
   VanhVTronParams,
@@ -108,6 +109,7 @@ const VALID_PRODUCT_IDS: Phase1FlangeId[] = [
   'bich-v-tuy-chon',
   'tai-treo-v',
   'tai-treo-u',
+  'tai-treo-tuy-chon',
 ];
 
 export function normalizeGlobalSettings(raw: unknown): GlobalSettings {
@@ -448,6 +450,21 @@ export function buildDefaultParamsWithSettings(
     p.L2 = settings.geometry.taiU.L2;
     p.L3 = settings.geometry.taiU.L3;
     p.W = settings.geometry.taiU.W;
+    p.thickness = settings.defaults.thickness;
+    p.holesEnabled = settings.defaults.holesEnabled;
+    p.holeSpec = getOvalHoleSpecFromSettings(settings, 'D10');
+    return p;
+  }
+
+  if (type === 'tai-treo-tuy-chon') {
+    const p = cloned as TaiTreoTuyChonParams;
+    const baseCfg = p.baseShape === 'u' ? settings.geometry.taiU : settings.geometry.taiV;
+    p.L1 = baseCfg.L1;
+    p.L2 = baseCfg.L2;
+    if (p.baseShape === 'u') {
+      p.L3 = settings.geometry.taiU.L3;
+    }
+    p.W = baseCfg.W;
     p.thickness = settings.defaults.thickness;
     p.holesEnabled = settings.defaults.holesEnabled;
     p.holeSpec = getOvalHoleSpecFromSettings(settings, 'D10');

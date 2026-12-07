@@ -40,6 +40,7 @@ const SHORT_TYPE_LABEL: Record<Phase1FlangeId, string> = {
   'bich-v-tuy-chon': 'V Tự Chọn',
   'tai-treo-v': 'Tai V',
   'tai-treo-u': 'Tai U',
+  'tai-treo-tuy-chon': 'Tai TC',
 };
 
 interface NestingViewportProps {
@@ -233,7 +234,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                   : 'text-slate-300 hover:bg-slate-800 hover:text-white'
               }`}
             >
-              Hàng loạt (Bảng LSX · {batchItems.length})
+              Hàng loạt (Vẽ Hàng Loạt · {batchItems.length})
             </button>
           </div>
 
@@ -292,9 +293,9 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
             />
           </div>
 
-          {/* Lề & Khe hở */}
+          {/* Lề Tấm & Khe hở */}
           <div className="flex items-center gap-1.5 text-[11px] text-slate-300">
-            <span>Lề</span>
+            <span>Lề Tấm</span>
             <NumericDraftInput
               value={config.margin}
               min={0}
@@ -343,7 +344,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
             })}
           </div>
 
-          {/* Co-Edge 0 mm */}
+          {/* Cắt Trùng Đường 0 mm */}
           <button
             type="button"
             onClick={() => onChangeConfig({ ...config, coEdge: !config.coEdge })}
@@ -355,7 +356,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
             }`}
           >
             <Scissors className="h-3 w-3" />
-            Co-Edge (0mm)
+            Cắt Trùng Đường (0mm)
           </button>
 
           {/* Xoay thông minh 0° / 90° */}
@@ -373,13 +374,13 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
             {config.smartRotate ? 'Xoay 0°/90°' : 'Xếp 0°'}
           </button>
 
-          {/* Công tắc Khắc số laser MARK (DXF) — MẶC ĐỊNH TẮT, độc lập hoàn toàn với PDF Trải tấm! */}
+          {/* Công tắc Khắc Số Mục (DXF) — MẶC ĐỊNH TẮT, độc lập hoàn toàn với PDF Trải tấm! */}
           <button
             type="button"
             onClick={() =>
               onChangeConfig({ ...config, laserMarkEnabled: !config.laserMarkEnabled })
             }
-            title="Công tắc khắc số laser vào layer MARK trong file DXF (mặc định TẮT, chỉ bật khi nhiều V hoặc V chia module; không bao giờ khắc trên Tai treo V/U). Số mục trên PDF luôn hiển thị độc lập."
+            title="Công tắc khắc Số Mục laser vào file DXF (mặc định TẮT, chỉ bật khi nhiều V hoặc V chia module; không bao giờ khắc trên Tai Treo). Số mục trên PDF luôn hiển thị độc lập."
             className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-extrabold transition-colors ${
               config.laserMarkEnabled
                 ? 'border-yellow-400 bg-yellow-500/20 text-yellow-200 shadow-xs'
@@ -391,7 +392,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                 config.laserMarkEnabled ? 'bg-yellow-400' : 'bg-slate-500'
               }`}
             />
-            Khắc MARK (DXF): {config.laserMarkEnabled ? 'BẬT' : 'TẮT'}
+            Khắc Số Mục: {config.laserMarkEnabled ? 'BẬT' : 'TẮT'}
           </button>
         </div>
 
@@ -472,13 +473,13 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                   <select
                     value={filterThickness}
                     onChange={(e) => setFilterThickness(e.target.value)}
-                    aria-label="Lọc theo độ dày t"
+                    aria-label="Lọc theo Độ Dày"
                     className="rounded border border-slate-700 bg-slate-800 px-2 py-0.5 text-[11px] font-semibold text-slate-200 focus:outline-none"
                   >
-                    <option value="ALL">Tất cả độ dày t</option>
+                    <option value="ALL">Tất cả Độ Dày</option>
                     {uniqueThicknessList.map((thk) => (
                       <option key={thk} value={String(thk)}>
-                        t = {formatCleanNumber(thk)} mm
+                        Độ Dày: {formatCleanNumber(thk)} mm
                       </option>
                     ))}
                   </select>
@@ -513,8 +514,8 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
             <div className="mt-1.5 flex max-h-24 flex-wrap gap-1.5 overflow-y-auto pt-0.5">
               {batchItems.length === 0 ? (
                 <div className="rounded border border-amber-500/40 bg-amber-950/40 px-2.5 py-1 text-[11px] text-amber-200">
-                  Bảng LSX đang trống — hãy chuyển sang <strong>"1 mục hiện tại"</strong> hoặc bấm{' '}
-                  <strong>"+ Thêm vào Bảng LSX"</strong> trên thanh thông số.
+                  Vẽ Hàng Loạt đang trống — hãy chọn thông số ở cột phải và bấm{' '}
+                  <strong>"Lưu vẽ hàng loạt"</strong>, hoặc nhập Excel tại Vẽ Hàng Loạt.
                 </div>
               ) : filteredBatchItems.length === 0 ? (
                 <div className="text-[11px] text-slate-400">
@@ -668,7 +669,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
               onChange={(e) => setShowMarks(e.target.checked)}
               className="accent-yellow-400"
             />
-            MARK
+            Khắc Số Mục (Xem)
           </label>
           <div className="flex items-center gap-1">
             <button
@@ -885,7 +886,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
           <span className="text-orange-300">Số cam: nhãn in PDF</span>
           <span className="text-slate-600">·</span>
           <span className={config.laserMarkEnabled ? 'text-yellow-300' : 'text-slate-500'}>
-            MARK DXF: {config.laserMarkEnabled ? 'Đang BẬT' : 'Đang TẮT'}
+            Khắc Số Mục: {config.laserMarkEnabled ? 'Đang BẬT' : 'Đang TẮT'}
           </span>
           <span className="text-slate-600">|</span>
           <span>
@@ -897,7 +898,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
           {config.coEdge && (
             <>
               <span className="text-slate-600">|</span>
-              <span className="font-semibold text-emerald-300">Co-Edge: khử trùng cạnh chung</span>
+              <span className="font-semibold text-emerald-300">Cắt Trùng Đường: khử trùng cạnh chung</span>
             </>
           )}
         </div>

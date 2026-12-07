@@ -3,6 +3,7 @@ import React, { useEffect, useState } from 'react';
 export interface NumericDraftInputProps {
   value: number | null;
   onCommit: (val: number | null) => void;
+  onLiveValid?: (val: number) => void;
   allowEmpty?: boolean;
   min?: number;
   max?: number;
@@ -24,11 +25,13 @@ function formatCommitted(val: number | null): string {
  * Ô nhập số dùng chuỗi nháp (draft string):
  * - Cho phép xóa trắng, gõ dấu âm/thập phân tự do không bị nhảy con trỏ hay khóa phím.
  * - Chỉ parse và lưu giá trị hợp lệ khi bấm Enter hoặc rời ô (onBlur).
+ * - Tùy chọn onLiveValid giúp cập nhật bản vẽ trực tiếp khi số đang gõ đã nằm trong vùng hợp lệ.
  * - Bấm Escape để hoàn tác về giá trị đã lưu trước đó.
  */
 export const NumericDraftInput: React.FC<NumericDraftInputProps> = ({
   value,
   onCommit,
+  onLiveValid,
   allowEmpty = false,
   min,
   max,
@@ -92,7 +95,24 @@ export const NumericDraftInput: React.FC<NumericDraftInputProps> = ({
           e.currentTarget.select();
         }
       }}
-      onChange={(e) => setDraft(e.target.value)}
+      onChange={(e) => {
+        const raw = e.target.value;
+        setDraft(raw);
+        if (onLiveValid) {
+          const trimmed = raw.trim().replace(/,/g, '.');
+          if (trimmed !== '' && !trimmed.endsWith('.')) {
+            const parsed = Number(trimmed);
+            if (Number.isFinite(parsed)) {
+              const cand = integer ? Math.round(parsed) : parsed;
+              const minOk = min === undefined || cand >= min;
+              const maxOk = max === undefined || cand <= max;
+              if (minOk && maxOk) {
+                onLiveValid(cand);
+              }
+            }
+          }
+        }
+      }}
       onBlur={() => {
         setFocused(false);
         commitDraft();

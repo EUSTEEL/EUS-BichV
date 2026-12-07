@@ -3,6 +3,7 @@ import { Maximize2, ZoomIn, ZoomOut } from 'lucide-react';
 import { arrangeSingleItemParts } from '../dxfExporter';
 import { computePolylinesBBox, polylineToSvgPath, translatePolyline } from '../geometry2d';
 import { formatCleanNumber } from '../holeDistribution';
+import { isAccessoryId } from '../thicknessGeometry';
 import type {
   ComputedFlangeResult,
   ContextTargetKind,
@@ -15,8 +16,6 @@ interface Cnc2DViewportProps {
   includeDim: boolean;
   onToggleDim: (val: boolean) => void;
   markEnabled?: boolean;
-  markDisabled?: boolean;
-  onToggleMark?: (val: boolean) => void;
   fitSignal?: number;
   compactTile?: boolean;
   multiViewSlot?: React.ReactNode;
@@ -29,8 +28,6 @@ export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
   includeDim,
   onToggleDim,
   markEnabled = false,
-  markDisabled = false,
-  onToggleMark,
   fitSignal = 0,
   compactTile = false,
   multiViewSlot,
@@ -40,7 +37,6 @@ export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [showBendGuides, setShowBendGuides] = useState(true);
-  const [localShowMarks, setLocalShowMarks] = useState(true);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const rightDownPos = useRef<{ x: number; y: number } | null>(null);
   const dragging = useRef<{
@@ -59,16 +55,11 @@ export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
     }
   }, [fitSignal]);
 
-  const showMarks = onToggleMark ? markEnabled : localShowMarks;
-  const toggleMarks = (val: boolean) => {
-    if (markDisabled) return;
-    if (onToggleMark) onToggleMark(val);
-    else setLocalShowMarks(val);
-  };
+  const showMarks = markEnabled;
 
   const layout = useMemo(() => arrangeSingleItemParts(computed), [computed]);
   const isCircular = computed.flangeType === 'vanh-v-tron';
-  const isAccessory = computed.flangeType === 'tai-treo-v' || computed.flangeType === 'tai-treo-u';
+  const isAccessory = isAccessoryId(computed.flangeType);
   const isCenteredLayout = isCircular || isAccessory;
   const hasAnyMarks = useMemo(
     () => layout.placedParts.some((p) => (p.part.marks?.length ?? 0) > 0),
@@ -332,28 +323,7 @@ export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
               onChange={(e) => onToggleDim(e.target.checked)}
               className="accent-sky-500"
             />
-            Layer DIM
-          </label>
-          <label
-            className={`inline-flex items-center gap-1.5 ${
-              markDisabled
-                ? 'cursor-not-allowed text-slate-500'
-                : 'cursor-pointer text-yellow-300'
-            }`}
-            title={
-              markDisabled
-                ? 'Tai treo V/U không khắc laser MARK'
-                : 'Bật/tắt khắc chữ số 1 nét txt.shx vào layer MARK trong Phôi 2D & DXF'
-            }
-          >
-            <input
-              type="checkbox"
-              disabled={markDisabled}
-              checked={!markDisabled && showMarks}
-              onChange={(e) => toggleMarks(e.target.checked)}
-              className="accent-yellow-400"
-            />
-            Layer MARK{markDisabled ? ' (không áp dụng)' : hasAnyMarks ? '' : ' (đang tắt)'}
+            Ẩn/Hiện DIM
           </label>
           {!isCircular && (
             <label className="inline-flex cursor-pointer items-center gap-1.5 text-amber-300/90">
@@ -582,7 +552,7 @@ export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
             {hasAnyMarks && (
               <>
                 <span className="text-slate-500">|</span>
-                <span className="text-yellow-300">MARK: txt.shx 1 nét</span>
+                <span className="text-yellow-300">Khắc Số Mục: txt.shx 1 nét</span>
               </>
             )}
             <span className="text-slate-500">|</span>

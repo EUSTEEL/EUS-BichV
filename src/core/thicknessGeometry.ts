@@ -1,4 +1,5 @@
 import type {
+  AccessoryId,
   BendNotchConfig,
   DuctType,
   FlangeOrientation,
@@ -41,7 +42,7 @@ export const DEFAULT_BEND_NOTCH: BendNotchConfig = {
 };
 
 export const DEFAULT_MARK_CONFIG: MarkConfig = {
-  enabled: null, // Tự động bật khi chia module; trong Trải tấm điều khiển độc lập qua công tắc MARK
+  enabled: null, // Tự động bật khi chia module; trong Trải tấm điều khiển độc lập qua công tắc Khắc Số Mục
   height: null, // Tự động 6/8/10 mm theo bề rộng cánh ôm A
 };
 
@@ -70,6 +71,10 @@ export function isRectFlangeId(id: Phase1FlangeId): id is RectFlangeId {
     id === 'bich-u-vuong' ||
     id === 'bich-v-tuy-chon'
   );
+}
+
+export function isAccessoryId(id: Phase1FlangeId): id is AccessoryId {
+  return id === 'tai-treo-v' || id === 'tai-treo-u' || id === 'tai-treo-tuy-chon';
 }
 
 export function isV80x30Spec(wingA: number, wingB: number): boolean {

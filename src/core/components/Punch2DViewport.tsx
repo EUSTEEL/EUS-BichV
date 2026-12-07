@@ -567,10 +567,12 @@ const AccessoryDrawingSvg: React.FC<{ drawing: AccessoryPunchDrawing; compact: b
   drawing,
   compact,
 }) => {
+  const rivets = drawing.tailRivetHoles ?? [];
+  const hasTailRivets = rivets.length > 0;
   const boxW = 720;
   const boxH = compact ? 310 : 520;
   const padTop = compact ? 42 : 56;
-  const padBottom = compact ? 26 : 36;
+  const padBottom = hasTailRivets ? (compact ? 40 : 52) : compact ? 26 : 36;
   const padSide = 140;
 
   const scale = Math.min(
@@ -590,6 +592,9 @@ const AccessoryDrawingSvg: React.FC<{ drawing: AccessoryPunchDrawing; compact: b
   const kcDimX = ox + drawW + (compact ? 18 : 22);
 
   let accY = 0;
+  const rivetXs = hasTailRivets ? Array.from(new Set(rivets.map((r) => r.cx))).sort((a, b) => a - b) : [];
+  const rivetBounds = hasTailRivets ? [0, ...rivetXs, drawing.width] : [];
+  const botDimY = oy + drawH + (compact ? 18 : 24);
 
   return (
     <svg viewBox={`0 0 ${boxW} ${boxH}`} className="h-full w-full select-none bg-white">
@@ -626,6 +631,29 @@ const AccessoryDrawingSvg: React.FC<{ drawing: AccessoryPunchDrawing; compact: b
           />
         ))}
 
+      {hasTailRivets &&
+        rivets.map((rv, ri) => {
+          const px = mapX(rv.cx);
+          const py = mapY(rv.cy);
+          const r = Math.max(0.5, (rv.diameter / 2) * scale);
+          const cr = r + Math.max(1.5, r * 0.45);
+          return (
+            <g key={`rv-${ri}`}>
+              <circle
+                cx={px}
+                cy={py}
+                r={r}
+                fill="#ffffff"
+                stroke="#000000"
+                strokeWidth={1.1}
+                vectorEffect="non-scaling-stroke"
+              />
+              <line x1={px - cr} y1={py} x2={px + cr} y2={py} stroke="#000000" strokeWidth={0.65} vectorEffect="non-scaling-stroke" />
+              <line x1={px} y1={py - cr} x2={px} y2={py + cr} stroke="#000000" strokeWidth={0.65} vectorEffect="non-scaling-stroke" />
+            </g>
+          );
+        })}
+
       <g>
         <line x1={ox} y1={oy - 3} x2={ox} y2={oy - 26} stroke="#000000" strokeWidth={0.85} />
         <line x1={ox + drawW} y1={oy - 3} x2={ox + drawW} y2={oy - 26} stroke="#000000" strokeWidth={0.85} />
@@ -657,6 +685,37 @@ const AccessoryDrawingSvg: React.FC<{ drawing: AccessoryPunchDrawing; compact: b
           <text x={kcDimX + 6} y={(oy + mapY(drawing.holeCenterY)) / 2 + 4} textAnchor="start" fontSize={dimFont - 1.5} fontWeight={700} fill="#000000">
             {formatCleanNumber(drawing.kcDinh)}
           </text>
+        </g>
+      )}
+
+      {hasTailRivets && typeof drawing.tailRivetY === 'number' && (
+        <g>
+          <line x1={ox + drawW + 3} y1={mapY(drawing.tailRivetY)} x2={kcDimX + 5} y2={mapY(drawing.tailRivetY)} stroke="#000000" strokeWidth={0.8} />
+          <line x1={kcDimX} y1={mapY(drawing.tailRivetY)} x2={kcDimX} y2={oy + drawH} stroke="#000000" strokeWidth={0.95} />
+          <DimTick x={kcDimX} y={mapY(drawing.tailRivetY)} />
+          <DimTick x={kcDimX} y={oy + drawH} />
+          <text x={kcDimX + 6} y={(mapY(drawing.tailRivetY) + oy + drawH) / 2 + 4} textAnchor="start" fontSize={dimFont - 1.8} fontWeight={700} fill="#000000">
+            {formatCleanNumber(drawing.tailRivetY)}
+          </text>
+
+          {rivetBounds.slice(0, -1).map((a, idx) => {
+            const b = rivetBounds[idx + 1];
+            if (b - a <= 0.2) return null;
+            const x1 = mapX(a);
+            const x2 = mapX(b);
+            return (
+              <g key={`rv-d-${idx}`}>
+                <line x1={x1} y1={oy + drawH + 3} x2={x1} y2={botDimY + 4} stroke="#000000" strokeWidth={0.75} />
+                <line x1={x2} y1={oy + drawH + 3} x2={x2} y2={botDimY + 4} stroke="#000000" strokeWidth={0.75} />
+                <line x1={x1} y1={botDimY} x2={x2} y2={botDimY} stroke="#000000" strokeWidth={0.9} />
+                <DimTick x={x1} y={botDimY} />
+                <DimTick x={x2} y={botDimY} />
+                <text x={(x1 + x2) / 2} y={botDimY + (compact ? 12 : 14)} textAnchor="middle" fontSize={dimFont - 2} fontWeight={700} fill="#000000">
+                  {formatCleanNumber(b - a, 1)}
+                </text>
+              </g>
+            );
+          })}
         </g>
       )}
 
@@ -702,7 +761,7 @@ export const NestingSheetBwSvg: React.FC<{
           : '';
 
   const dirStr = nesting.config.packDirection === 'bottom-to-top' ? 'Dưới→Lên' : 'Trái→Phải';
-  const modeStr = `${nesting.config.coEdge ? 'Co-Edge 0mm' : `Khe ${nesting.config.gap}mm`} · Lề ${nesting.config.margin}mm · ${dirStr} · ${nesting.config.smartRotate ? 'Xoay 0°/90°' : 'Xếp 0°'}`;
+  const modeStr = `${nesting.config.coEdge ? 'Cắt Trùng Đường 0mm' : `Khe ${nesting.config.gap}mm`} · Lề Tấm ${nesting.config.margin}mm · ${dirStr} · ${nesting.config.smartRotate ? 'Xoay 0°/90°' : 'Xếp 0°'}`;
 
   const vbW = 1040;
   const vbH = 600;

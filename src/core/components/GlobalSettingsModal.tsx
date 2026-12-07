@@ -6,7 +6,8 @@ import {
   Ruler,
   Save,
   Settings,
-  Sliders,
+  Table2,
+  Terminal,
   Trash2,
   Upload,
   Wrench,
@@ -23,41 +24,21 @@ import {
 } from '../globalSettings';
 import type {
   BoltSizeCode,
-  DuctType,
   DxfLayerColors,
   GlobalSettings,
-  HoleMode,
   NestingPackDirection,
-  Phase1FlangeId,
 } from '../types';
 import { NumericDraftInput } from './NumericDraftInput';
 
-type SettingsTab = 'defaults' | 'holes' | 'geometry' | 'output';
+export type SettingsTab = 'geometry' | 'holes' | 'output' | 'quickText' | 'historySheet';
 
 interface GlobalSettingsModalProps {
   open: boolean;
+  initialTab?: SettingsTab;
   settings: GlobalSettings;
   onSave: (next: GlobalSettings) => void;
   onClose: () => void;
 }
-
-const PRODUCT_OPTIONS: Array<{ id: Phase1FlangeId; label: string }> = [
-  { id: 'bich-v-vuong', label: 'V Chuẩn (V3 / V4 / V5)' },
-  { id: 'bich-v8', label: 'V8 (80×30)' },
-  { id: 'bich-u-vuong', label: 'Bích U' },
-  { id: 'vanh-v-tron', label: 'Vành Tròn' },
-  { id: 'bich-v-tuy-chon', label: 'V Tự Chọn' },
-  { id: 'tai-treo-v', label: 'Tai V' },
-  { id: 'tai-treo-u', label: 'Tai U' },
-];
-
-const DUCT_OPTIONS: Array<{ id: DuctType; label: string }> = [
-  { id: 'normal', label: 'Ống thường' },
-  { id: 'EI-30', label: 'EI-30' },
-  { id: 'EI-45', label: 'EI-45' },
-  { id: 'EI-60', label: 'EI-60' },
-  { id: 'EI-120', label: 'EI-120' },
-];
 
 const inputCls =
   'w-full rounded border border-slate-600 bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-white outline-none focus:border-sky-400 focus:ring-1 focus:ring-sky-400 tabular-nums';
@@ -65,12 +46,13 @@ const labelCls = 'block text-[11px] font-semibold text-slate-300 mb-1';
 
 export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
   open,
+  initialTab = 'geometry',
   settings,
   onSave,
   onClose,
 }) => {
   const [draft, setDraft] = useState<GlobalSettings>(() => normalizeGlobalSettings(settings));
-  const [activeTab, setActiveTab] = useState<SettingsTab>('defaults');
+  const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
   const [importError, setImportError] = useState<string | null>(null);
   const [statusNote, setStatusNote] = useState<string | null>(null);
   const [newSheetW, setNewSheetW] = useState<number>(1250);
@@ -80,10 +62,11 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
   useEffect(() => {
     if (open) {
       setDraft(normalizeGlobalSettings(settings));
+      setActiveTab(initialTab);
       setImportError(null);
       setStatusNote(null);
     }
-  }, [open, settings]);
+  }, [open, settings, initialTab]);
 
   useEffect(() => {
     if (!open) return;
@@ -95,9 +78,6 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
   }, [open, onClose]);
 
   if (!open) return null;
-
-  const updateDefaults = (patch: Partial<GlobalSettings['defaults']>) =>
-    setDraft((prev) => ({ ...prev, defaults: { ...prev.defaults, ...patch } }));
 
   const updateHoles = (patch: Partial<GlobalSettings['holes']>) =>
     setDraft((prev) => ({ ...prev, holes: { ...prev.holes, ...patch } }));
@@ -162,11 +142,12 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
     onClose();
   };
 
-  const tabs: Array<{ id: SettingsTab; label: string; icon: React.ReactNode }> = [
-    { id: 'defaults', label: '1. Mặc định khởi động', icon: <Sliders className="h-3.5 w-3.5" /> },
+  const tabs: Array<{ id: SettingsTab; label: string; icon: React.ReactNode; soon?: boolean }> = [
+    { id: 'geometry', label: '1. Bù trừ & Hình học', icon: <Ruler className="h-3.5 w-3.5" /> },
     { id: 'holes', label: '2. Quy chuẩn Lỗ đột', icon: <Wrench className="h-3.5 w-3.5" /> },
-    { id: 'geometry', label: '3. Hình học & Gia công', icon: <Ruler className="h-3.5 w-3.5" /> },
-    { id: 'output', label: '4. Trải tấm, MARK & PDF', icon: <Layers className="h-3.5 w-3.5" /> },
+    { id: 'output', label: '3. Trải tấm, Khắc Số Mục & PDF', icon: <Layers className="h-3.5 w-3.5" /> },
+    { id: 'quickText', label: '4. Từ khóa Vẽ nhanh', icon: <Terminal className="h-3.5 w-3.5" />, soon: true },
+    { id: 'historySheet', label: '5. Lịch sử vẽ (Google Sheet)', icon: <Table2 className="h-3.5 w-3.5" />, soon: true },
   ];
 
   return (
@@ -182,7 +163,7 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
           <div className="flex items-center gap-2">
             <Settings className="h-4 w-4 text-sky-400" />
             <div>
-              <h2 className="text-sm font-bold text-white">Cài đặt chung hệ thống — EUS-BichV</h2>
+              <h2 className="text-sm font-bold text-white">Cài đặt hệ thống — EUS-BichV</h2>
               <p className="text-[11px] text-slate-400">
                 Lưu tự động trên trình duyệt (localStorage) · Hỗ trợ xuất/nhập file JSON đồng bộ giữa các máy xưởng
               </p>
@@ -212,7 +193,12 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
               }`}
             >
               {tab.icon}
-              {tab.label}
+              <span>{tab.label}</span>
+              {tab.soon && (
+                <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-extrabold text-amber-300">
+                  Sắp ra mắt
+                </span>
+              )}
             </button>
           ))}
         </div>
@@ -227,218 +213,6 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
           {statusNote && (
             <div className="mb-3 rounded-lg border border-sky-500/50 bg-sky-950/50 px-3 py-2 text-xs text-sky-200">
               {statusNote}
-            </div>
-          )}
-
-          {/* TAB 1: MẶC ĐỊNH KHỞI ĐỘNG */}
-          {activeTab === 'defaults' && (
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div>
-                <label className={labelCls}>Loại sản phẩm mặc định khi mở app / Thêm mục</label>
-                <select
-                  value={draft.defaults.productType}
-                  onChange={(e) => updateDefaults({ productType: e.target.value as Phase1FlangeId })}
-                  className={inputCls}
-                >
-                  {PRODUCT_OPTIONS.map((opt) => (
-                    <option key={opt.id} value={opt.id}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className={labelCls}>Quy cách V Chuẩn mặc định</label>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {(['V3', 'V4', 'V5'] as const).map((vp) => (
-                    <button
-                      key={vp}
-                      type="button"
-                      onClick={() => updateDefaults({ wingPreset: vp })}
-                      className={`rounded border py-1.5 text-xs font-bold ${
-                        draft.defaults.wingPreset === vp
-                          ? 'border-sky-400 bg-sky-600 text-white'
-                          : 'border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700'
-                      }`}
-                    >
-                      {vp} ({vp === 'V3' ? '30×30' : vp === 'V4' ? '40×40' : '50×50'})
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div>
-                <label className={labelCls}>Độ dày tôn mặc định t (mm)</label>
-                <NumericDraftInput
-                  value={draft.defaults.thickness}
-                  min={0.5}
-                  max={20}
-                  onCommit={(v) => {
-                    if (v !== null) updateDefaults({ thickness: v });
-                  }}
-                  className={inputCls}
-                />
-              </div>
-
-              <div>
-                <label className={labelCls}>Chiều quay mặc định</label>
-                <div className="grid grid-cols-2 gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => updateDefaults({ orientation: 'outward' })}
-                    className={`rounded border py-1.5 text-xs font-bold ${
-                      draft.defaults.orientation === 'outward'
-                        ? 'border-sky-400 bg-sky-600 text-white'
-                        : 'border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700'
-                    }`}
-                  >
-                    Quay Ngoài
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => updateDefaults({ orientation: 'inward' })}
-                    className={`rounded border py-1.5 text-xs font-bold ${
-                      draft.defaults.orientation === 'inward'
-                        ? 'border-sky-400 bg-sky-600 text-white'
-                        : 'border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700'
-                    }`}
-                  >
-                    Quay Trong
-                  </button>
-                </div>
-              </div>
-
-              <div>
-                <label className={labelCls}>Hệ ống mặc định</label>
-                <select
-                  value={draft.defaults.ductType}
-                  onChange={(e) => updateDefaults({ ductType: e.target.value as DuctType })}
-                  className={inputCls}
-                >
-                  {DUCT_OPTIONS.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className={labelCls}>Liên kết ghép khung mặc định</label>
-                <div className="grid grid-cols-2 gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => updateDefaults({ connectionMode: 'weld' })}
-                    className={`rounded border py-1.5 text-xs font-bold ${
-                      draft.defaults.connectionMode === 'weld'
-                        ? 'border-emerald-400 bg-emerald-600 text-white'
-                        : 'border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700'
-                    }`}
-                  >
-                    Hàn góc
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => updateDefaults({ connectionMode: 'rivet' })}
-                    className={`rounded border py-1.5 text-xs font-bold ${
-                      draft.defaults.connectionMode === 'rivet'
-                        ? 'border-emerald-400 bg-emerald-600 text-white'
-                        : 'border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700'
-                    }`}
-                  >
-                    Tán đinh
-                  </button>
-                </div>
-              </div>
-
-              <div className="sm:col-span-2">
-                <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-700 bg-slate-800/70 px-3 py-2 text-xs font-semibold text-slate-200">
-                  <input
-                    type="checkbox"
-                    checked={draft.defaults.holesEnabled}
-                    onChange={(e) => updateDefaults({ holesEnabled: e.target.checked })}
-                    className="accent-sky-500"
-                  />
-                  Bật lỗ đột bulong mặc định khi tạo mục mới
-                </label>
-              </div>
-
-              <div>
-                <label className={labelCls}>Chế độ chia lỗ mặc định</label>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {(
-                    [
-                      { id: 'standard', lbl: 'Tiêu chuẩn' },
-                      { id: 'custom', lbl: 'Theo yêu cầu' },
-                      { id: 'center-one', lbl: '1 lỗ giữa' },
-                    ] as Array<{ id: HoleMode; lbl: string }>
-                  ).map((m) => (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => updateDefaults({ holeMode: m.id })}
-                      className={`rounded border py-1.5 text-xs font-bold ${
-                        draft.defaults.holeMode === m.id
-                          ? 'border-sky-400 bg-sky-600 text-white'
-                          : 'border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700'
-                      }`}
-                    >
-                      {m.lbl}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className={labelCls}>Hình dạng lỗ mặc định</label>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => updateDefaults({ holeShape: 'oval' })}
-                      className={`rounded border py-1.5 text-xs font-bold ${
-                        draft.defaults.holeShape === 'oval'
-                          ? 'border-sky-400 bg-sky-600 text-white'
-                          : 'border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700'
-                      }`}
-                    >
-                      Oval
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => updateDefaults({ holeShape: 'round' })}
-                      className={`rounded border py-1.5 text-xs font-bold ${
-                        draft.defaults.holeShape === 'round'
-                          ? 'border-sky-400 bg-sky-600 text-white'
-                          : 'border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700'
-                      }`}
-                    >
-                      Tròn
-                    </button>
-                  </div>
-                </div>
-
-                <div>
-                  <label className={labelCls}>Cỡ bulong mặc định</label>
-                  <div className="grid grid-cols-3 gap-1">
-                    {(['D8', 'D10', 'D12'] as BoltSizeCode[]).map((bs) => (
-                      <button
-                        key={bs}
-                        type="button"
-                        onClick={() => updateDefaults({ boltSize: bs })}
-                        className={`rounded border py-1.5 text-xs font-bold ${
-                          draft.defaults.boltSize === bs
-                            ? 'border-sky-400 bg-sky-600 text-white'
-                            : 'border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700'
-                        }`}
-                      >
-                        {bs}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
             </div>
           )}
 
@@ -573,30 +347,42 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
             </div>
           )}
 
-          {/* TAB 3: HÌNH HỌC & GIA CÔNG */}
+          {/* TAB 1: BÙ TRỪ & HÌNH HỌC */}
           {activeTab === 'geometry' && (
             <div className="space-y-5">
+              {/* Bù trừ lắp ghép (Chuyển từ bảng vẽ vào Cài đặt) */}
+              <div className="rounded-lg border border-sky-500/40 bg-sky-950/25 p-3">
+                <div className="mb-1 text-xs font-bold text-sky-300">
+                  Bù trừ lắp ghép (Áp dụng toàn hệ thống)
+                </div>
+                <p className="mb-2.5 text-[11px] text-slate-400">
+                  Các giá trị bù trừ kích thước lòng bích L_CAD / W_CAD theo quy chuẩn xưởng EUSTEEL (mặc định +5 mm Quay Ngoài Ống Thường, -3 mm Quay Trong &amp; EI).
+                </p>
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div>
+                    <label className={labelCls}>Bù trừ Quay Ngoài Ống Thường (+mm)</label>
+                    <NumericDraftInput
+                      value={draft.geometry.outwardWrapOffset}
+                      min={-50}
+                      max={50}
+                      onCommit={(v) => v !== null && updateGeometry({ outwardWrapOffset: v })}
+                      className={inputCls}
+                    />
+                  </div>
+                  <div>
+                    <label className={labelCls}>Bù trừ Quay Trong &amp; EI (mm)</label>
+                    <NumericDraftInput
+                      value={draft.geometry.inwardInsertOffset}
+                      min={-50}
+                      max={50}
+                      onCommit={(v) => v !== null && updateGeometry({ inwardInsertOffset: v })}
+                      className={inputCls}
+                    />
+                  </div>
+                </div>
+              </div>
+
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-                <div>
-                  <label className={labelCls}>Bù lắp ghép Quay Ngoài Thường (+mm)</label>
-                  <NumericDraftInput
-                    value={draft.geometry.outwardWrapOffset}
-                    min={-50}
-                    max={50}
-                    onCommit={(v) => v !== null && updateGeometry({ outwardWrapOffset: v })}
-                    className={inputCls}
-                  />
-                </div>
-                <div>
-                  <label className={labelCls}>Bù lắp ghép Quay Trong / EI (mm)</label>
-                  <NumericDraftInput
-                    value={draft.geometry.inwardInsertOffset}
-                    min={-50}
-                    max={50}
-                    onCommit={(v) => v !== null && updateGeometry({ inwardInsertOffset: v })}
-                    className={inputCls}
-                  />
-                </div>
                 <div>
                   <label className={labelCls}>Gờ ngoài mặc định Bích U (G, mm)</label>
                   <NumericDraftInput
@@ -992,7 +778,7 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
               {/* Tham số Nesting */}
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div>
-                  <label className={labelCls}>Lề biên tấm tôn (mm)</label>
+                  <label className={labelCls}>Lề Tấm (mm)</label>
                   <NumericDraftInput
                     value={draft.output.nestingMargin}
                     min={0}
@@ -1018,7 +804,7 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
                     onChange={(e) => updateOutput({ nestingCoEdge: e.target.checked })}
                     className="accent-sky-500"
                   />
-                  Bật cắt chung cạnh (Co-Edge) mặc định
+                  Bật Cắt Trùng Đường (khử cạnh chung) mặc định
                 </label>
                 <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-300">
                   <input
@@ -1062,10 +848,10 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
                 </div>
               </div>
 
-              {/* Khắc Laser MARK & PDF */}
+              {/* Khắc Số Mục (Laser DXF) & PDF */}
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div className="space-y-2.5 rounded-lg border border-slate-700 bg-slate-950/60 p-3">
-                  <div className="text-xs font-bold text-amber-300">Khắc số mục Laser MARK</div>
+                  <div className="text-xs font-bold text-amber-300">Khắc Số Mục (Laser DXF)</div>
                   <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-300">
                     <input
                       type="checkbox"
@@ -1073,7 +859,7 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
                       onChange={(e) => updateOutput({ markDefaultEnabled: e.target.checked })}
                       className="accent-amber-500"
                     />
-                    Mặc định BẬT xuất layer MARK trong DXF
+                    Mặc định BẬT Khắc Số Mục trong DXF
                   </label>
                   <div className="grid grid-cols-2 gap-2">
                     <div>
@@ -1198,7 +984,7 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
                       },
                       {
                         key: 'mark',
-                        label: 'Layer MARK (Khắc laser)',
+                        label: 'Khắc Số Mục (Laser DXF)',
                       },
                       {
                         key: 'sheet',
@@ -1239,6 +1025,69 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
                       </div>
                     );
                   })}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 4: TỪ KHÓA VẼ NHANH (PLACEHOLDER) */}
+          {activeTab === 'quickText' && (
+            <div className="space-y-4">
+              <div className="rounded-xl border border-amber-500/40 bg-amber-950/20 p-5">
+                <div className="mb-2 flex items-center gap-2">
+                  <Terminal className="h-4 w-4 text-amber-300" />
+                  <h3 className="text-sm font-bold text-amber-200">
+                    Cấu hình Từ khóa Vẽ nhanh bằng đoạn Text
+                  </h3>
+                  <span className="rounded bg-amber-500/20 px-2 py-0.5 text-[10px] font-extrabold text-amber-300">
+                    Sắp ra mắt
+                  </span>
+                </div>
+                <p className="text-xs leading-relaxed text-slate-300">
+                  Khu vực này được chừa sẵn để kỹ thuật viên cài đặt bộ từ khóa viết tắt khi nhập nhanh 1 dòng lệnh (ví dụ:{' '}
+                  <code className="rounded bg-slate-800 px-1.5 py-0.5 text-sky-300">
+                    V4 N 800x500 t2 SL4
+                  </code>{' '}
+                  hoặc{' '}
+                  <code className="rounded bg-slate-800 px-1.5 py-0.5 text-sky-300">
+                    EI120 V4 QN 1000x600
+                  </code>
+                  ) ở phiên bản cập nhật tiếp theo.
+                </p>
+                <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2 text-[11px] text-slate-400">
+                  <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-3">
+                    <div className="font-bold text-slate-200 mb-1">Nhóm từ khóa Sản phẩm &amp; Chiều quay</div>
+                    <div>Ví dụ dự kiến: V3, V4, V5, V8, U, QN (Quay Ngoài), QT (Quay Trong)...</div>
+                  </div>
+                  <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-3">
+                    <div className="font-bold text-slate-200 mb-1">Nhóm từ khóa Lỗ &amp; Gia Công</div>
+                    <div>Ví dụ dự kiến: Ø8, D10, OVAL, TRON, HAN, TAN...</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 5: LỊCH SỬ VẼ GOOGLE SHEET (PLACEHOLDER) */}
+          {activeTab === 'historySheet' && (
+            <div className="space-y-4">
+              <div className="rounded-xl border border-emerald-500/40 bg-emerald-950/20 p-5">
+                <div className="mb-2 flex items-center gap-2">
+                  <Table2 className="h-4 w-4 text-emerald-300" />
+                  <h3 className="text-sm font-bold text-emerald-200">
+                    Đồng bộ Lịch sử vẽ với Google Sheet xưởng
+                  </h3>
+                  <span className="rounded bg-emerald-500/20 px-2 py-0.5 text-[10px] font-extrabold text-emerald-300">
+                    Sắp ra mắt
+                  </span>
+                </div>
+                <p className="text-xs leading-relaxed text-slate-300">
+                  Khu vực này được chừa sẵn để kết nối trực tiếp tới bảng tính Google Sheet lưu nhật ký LSX, lịch sử xuất phôi DXF và tra cứu nhanh các đơn hàng đã cắt tại xưởng EUSTEEL.
+                </p>
+                <div className="mt-4 rounded-lg border border-slate-800 bg-slate-900/70 p-3 text-[11px] text-slate-400 space-y-1.5">
+                  <div className="font-bold text-slate-200">Chức năng dự kiến:</div>
+                  <div>• Tự động ghi log ngày xuất, mã LSX, Số mục, quy cách và số tấm tôn đã trải.</div>
+                  <div>• Tìm kiếm &amp; nạp lại danh sách mục cũ từ Google Sheet vào Vẽ Hàng Loạt chỉ bằng 1 bấm.</div>
                 </div>
               </div>
             </div>

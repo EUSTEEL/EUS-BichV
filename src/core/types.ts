@@ -1,12 +1,23 @@
 import type { ComponentType } from 'react';
 
-/** 7 phân hệ sản phẩm hiện hoạt chia thành 2 nhóm (Hệ Bích + Vật tư phụ) */
+/** 8 phân hệ sản phẩm hiện hoạt chia thành 2 nhóm (Hệ Bích + Tai Treo) */
 export type RectFlangeId = 'bich-v-vuong' | 'bich-v8' | 'bich-u-vuong' | 'bich-v-tuy-chon';
-export type AccessoryId = 'tai-treo-v' | 'tai-treo-u';
+export type AccessoryId = 'tai-treo-v' | 'tai-treo-u' | 'tai-treo-tuy-chon';
 export type Phase1FlangeId = RectFlangeId | 'vanh-v-tron' | AccessoryId;
-export type Phase2FlangeId = 'bich-v-tyren-ong' | 'bich-v-tyren-cut';
-export type FlangeTypeId = Phase1FlangeId | Phase2FlangeId;
+export type FlangeTypeId = Phase1FlangeId;
 export type ProductCategory = 'flange' | 'accessory';
+
+export type ProductAddPresetId =
+  | 'v3'
+  | 'v4'
+  | 'v5'
+  | 'bich-v8'
+  | 'bich-v-tuy-chon'
+  | 'bich-u-vuong'
+  | 'vanh-v-tron'
+  | 'tai-treo-v'
+  | 'tai-treo-u'
+  | 'tai-treo-tuy-chon';
 
 export type DuctType = 'normal' | 'EI-30' | 'EI-45' | 'EI-60' | 'EI-120';
 export type FlangeOrientation = 'inward' | 'outward';
@@ -252,12 +263,47 @@ export interface TaiTreoUParams {
   holeSpec: HoleSpec;
 }
 
+export type TaiTreoBaseShape = 'v' | 'u';
+
+export interface TaiTreoTailRivetConfig {
+  /** Đường kính lỗ tròn (mm): preset nhanh 5 | 6 | 7 hoặc nhập tự do */
+  diameter: number;
+  /** Số lượng lỗ trên cánh ôm thân ống (tối thiểu 2) */
+  count: number;
+  /** Đối xứng 2 bên mép theo chiều rộng W */
+  symmetricWidth: boolean;
+  /** Khoảng cách tâm lỗ ngoài cùng tới mép trái theo chiều rộng W (mm) */
+  edgeLeft: number;
+  /** Khoảng cách tâm lỗ ngoài cùng tới mép phải theo chiều rộng W (mm) */
+  edgeRight: number;
+  /** Mốc đo dọc theo chiều dài cánh ôm: từ mép đầu cánh ('from-end') hoặc từ đường chấn ('from-bend') */
+  lengthAnchor: 'from-end' | 'from-bend';
+  /** Khoảng cách tâm hàng lỗ tới mốc đã chọn (mm) */
+  lengthOffset: number;
+}
+
+/** Tham số Tai Treo tùy chọn (kế thừa dáng V hoặc U + lỗ đinh tán trên cánh ôm thân ống) */
+export interface TaiTreoTuyChonParams {
+  baseShape: TaiTreoBaseShape;
+  L1: number;
+  L2: number;
+  /** Chỉ áp dụng khi baseShape === 'u' (cánh ôm thân ống); mặc định 45 */
+  L3: number;
+  W: number;
+  thickness: number;
+  kcDinh: number | null;
+  holesEnabled: boolean;
+  holeSpec: HoleSpec;
+  tailRivets: TaiTreoTailRivetConfig;
+}
+
 export type AnyFlangeParams =
   | BichVParams
   | BichUParams
   | VanhVTronParams
   | TaiTreoVParams
-  | TaiTreoUParams;
+  | TaiTreoUParams
+  | TaiTreoTuyChonParams;
 
 /** Một mục trong danh sách LSX (hỗ trợ đa LSX) */
 export interface BatchFlangeItem {
@@ -400,6 +446,12 @@ export interface AccessoryPunchDrawing {
   kcDinh: number;
   filletR: number;
   chamferC: number;
+  baseShape?: TaiTreoBaseShape;
+  tailLength?: number;
+  tailRivetHoles?: Array<{ cx: number; cy: number; diameter: number }>;
+  tailRivetY?: number;
+  tailRivetEdgeLeft?: number;
+  tailRivetEdgeRight?: number;
 }
 
 export type PunchDrawingData =
@@ -493,14 +545,6 @@ export interface FlangeModule<TParams extends AnyFlangeParams = AnyFlangeParams>
   compute: (params: TParams, ctx?: ComputeContext) => ComputedFlangeResult;
   ParamForm: ComponentType<FlangeParamFormProps<TParams>>;
   Scene3D: ComponentType<FlangeScene3DProps<TParams>>;
-}
-
-export interface PlannedFlangeSlot {
-  id: Phase2FlangeId;
-  name: string;
-  shortName: string;
-  description: string;
-  phase: 2;
 }
 
 export interface DxfExportOptions {

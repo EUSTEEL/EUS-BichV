@@ -4,7 +4,6 @@ import {
   ArrowLeftRight,
   Box,
   Circle,
-  Copy,
   Download,
   FileText,
   Maximize2,
@@ -15,7 +14,12 @@ import {
 } from 'lucide-react';
 import { getDynamicOvalPresets, getDynamicRoundPresets } from '../globalSettings';
 import { DEFAULT_OVAL_HOLE, DEFAULT_ROUND_HOLE, formatCleanNumber } from '../holeDistribution';
-import { isRectFlangeId, STANDARD_V_PRESETS, THICKNESS_PRESETS } from '../thicknessGeometry';
+import {
+  isAccessoryId,
+  isRectFlangeId,
+  STANDARD_V_PRESETS,
+  THICKNESS_PRESETS,
+} from '../thicknessGeometry';
 import type {
   AnyFlangeParams,
   BatchFlangeItem,
@@ -29,6 +33,7 @@ import type {
   Phase1FlangeId,
   RibbonPopoverId,
   SmartContextMenuState,
+  TaiTreoTuyChonParams,
   TaiTreoUParams,
   TaiTreoVParams,
   VanhVTronParams,
@@ -55,7 +60,6 @@ interface SmartContextMenuProps {
   onOpenPopover: (popover: RibbonPopoverId) => void;
   onOpenPdfPreview: () => void;
   onExportSingleDxf: () => void;
-  onDuplicateActive: () => void;
   onOpenSettings: () => void;
   onClose: () => void;
 }
@@ -84,7 +88,6 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
   onOpenPopover,
   onOpenPdfPreview,
   onExportSingleDxf,
-  onDuplicateActive,
   onOpenSettings,
   onClose,
 }) => {
@@ -116,11 +119,13 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
   const isRect = isRectFlangeId(fType);
   const isCircular = fType === 'vanh-v-tron';
   const isU = fType === 'bich-u-vuong';
-  const isAccessory = fType === 'tai-treo-v' || fType === 'tai-treo-u';
+  const isAccessory = isAccessoryId(fType);
 
   const rectP = isRect ? (activeItem.params as BichVParams) : null;
   const circP = isCircular ? (activeItem.params as VanhVTronParams) : null;
-  const taiP = isAccessory ? (activeItem.params as TaiTreoVParams | TaiTreoUParams) : null;
+  const taiP = isAccessory
+    ? (activeItem.params as TaiTreoVParams | TaiTreoUParams | TaiTreoTuyChonParams)
+    : null;
 
   const dynamicOvals = getDynamicOvalPresets(globalSettings);
   const dynamicRounds = getDynamicRoundPresets(globalSettings);
@@ -349,7 +354,7 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
             >
               <span className="inline-flex items-center gap-1.5">
                 <SlidersHorizontal className="h-3.5 w-3.5" />
-                {rectP ? 'Mở Lỗ đặc biệt / Chi tiết lỗ...' : 'Chi tiết lỗ...'}
+                {rectP ? 'Mở Lỗ tùy chọn / Chi tiết lỗ...' : 'Chi tiết lỗ...'}
               </span>
             </button>
           </>
@@ -387,7 +392,7 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
             )}
 
             <div className="px-1">
-              <div className="mb-1 text-[10px] font-semibold text-slate-400">Độ dày tôn t (mm)</div>
+              <div className="mb-1 text-[10px] font-semibold text-slate-400">Độ Dày (mm)</div>
               <div className="grid grid-cols-5 gap-1">
                 {THICKNESS_PRESETS.map((t) => {
                   const active = Math.abs(activeItem.params.thickness - t) < 1e-6;
@@ -434,7 +439,7 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
                   </span>
                 </button>
 
-                {/* Cạnh phủ: Tự động | Dài phủ | Ngắn phủ */}
+                {/* Cạnh phủ: Tự động | Cạnh dài phủ | Cạnh ngắn phủ */}
                 <div className="px-1">
                   <div className="mb-1 text-[10px] font-semibold text-slate-400">Cạnh phủ</div>
                   <div className="grid grid-cols-3 gap-1">
@@ -504,7 +509,7 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
                   }}
                   className="flex w-full items-center justify-between rounded-md px-2.5 py-1 text-left font-semibold text-slate-200 hover:bg-slate-800"
                 >
-                  <span>Đổi Hàn ↔ Tán đinh</span>
+                  <span>Gia Công: Hàn ↔ Tán đinh</span>
                   <span className="text-[10px] text-emerald-300">
                     {rectP.rivet.mode === 'weld' ? 'Đang Hàn' : `Tán Ø${rectP.rivet.diameter}`}
                   </span>
@@ -517,7 +522,7 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
                   </div>
                   <div className="grid grid-cols-3 gap-1">
                     {[
-                      { c: 1, lbl: 'Nguyên' },
+                      { c: 1, lbl: 'Không chia' },
                       { c: 2, lbl: 'Chia 2' },
                       { c: 3, lbl: 'Chia 3' },
                     ].map((m) => {
@@ -559,7 +564,7 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
                     </div>
                     <div className="grid grid-cols-3 gap-1">
                       {[
-                        { c: 1, lbl: 'Nguyên' },
+                        { c: 1, lbl: 'Không chia' },
                         { c: 2, lbl: 'Chia 2' },
                         { c: 3, lbl: 'Chia 3' },
                       ].map((m) => {
@@ -625,18 +630,31 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
 
             {isAccessory && (
               <div className="space-y-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    onSwitchType(fType === 'tai-treo-v' ? 'tai-treo-u' : 'tai-treo-v');
-                    onClose();
-                  }}
-                  className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left font-semibold text-slate-200 hover:bg-slate-800"
-                >
-                  <span>
-                    Chuyển sang {fType === 'tai-treo-v' ? 'Tai U (chữ U)' : 'Tai V (chữ L)'}
-                  </span>
-                </button>
+                <div className="grid grid-cols-3 gap-1 px-1">
+                  {(
+                    [
+                      { id: 'tai-treo-v', lbl: 'Tai V' },
+                      { id: 'tai-treo-u', lbl: 'Tai U' },
+                      { id: 'tai-treo-tuy-chon', lbl: 'Tai TC' },
+                    ] as const
+                  ).map((acc) => (
+                    <button
+                      key={acc.id}
+                      type="button"
+                      onClick={() => {
+                        onSwitchType(acc.id);
+                        onClose();
+                      }}
+                      className={`rounded border px-1.5 py-1 text-[10.5px] font-bold ${
+                        fType === acc.id
+                          ? 'border-sky-400 bg-sky-600 text-white'
+                          : 'border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700'
+                      }`}
+                    >
+                      {acc.lbl}
+                    </button>
+                  ))}
+                </div>
                 <button
                   type="button"
                   onClick={() => {
@@ -645,7 +663,7 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
                   }}
                   className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left font-semibold text-sky-300 hover:bg-slate-800"
                 >
-                  <span>Mở chỉnh quy cách & độ dày...</span>
+                  <span>Mở chỉnh quy cách & Độ Dày...</span>
                 </button>
               </div>
             )}
@@ -672,7 +690,7 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
               <div className="grid grid-cols-3 gap-1">
                 {(
                   [
-                    { id: 'cad', lbl: 'CAD' },
+                    { id: 'cad', lbl: 'Bản Vẽ' },
                     { id: 'cnc2d', lbl: 'Phôi 2D' },
                     { id: '3d', lbl: '3D' },
                   ] as const
@@ -700,7 +718,7 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
             {onChangeMultiView && (
               <div className="px-1">
                 <div className="mb-1 text-[10px] font-semibold text-slate-400">
-                  Chia khung hiển thị
+                  Chế độ xem nhiều mục
                 </div>
                 <div className="grid grid-cols-3 gap-1">
                   {([1, 2, 4] as const).map((cnt) => (
@@ -711,13 +729,13 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
                         onChangeMultiView(cnt);
                         onClose();
                       }}
-                      className={`rounded border px-2 py-1 text-[11px] font-bold ${
+                      className={`rounded border px-1.5 py-1 text-[10.5px] font-bold ${
                         multiViewCount === cnt
                           ? 'border-sky-400 bg-sky-600 text-white'
                           : 'border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700'
                       }`}
                     >
-                      {cnt} khung
+                      Xem {cnt} Mục
                     </button>
                   ))}
                 </div>
@@ -751,30 +769,18 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
             <button
               type="button"
               onClick={() => {
-                onDuplicateActive();
-                onClose();
-              }}
-              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left font-semibold text-slate-200 hover:bg-slate-800"
-            >
-              <Copy className="h-3.5 w-3.5 text-slate-400" />
-              Nhân bản mục này
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
                 onOpenSettings();
                 onClose();
               }}
               className="flex w-full items-center gap-2 rounded-md border-t border-slate-800 px-2.5 py-1.5 text-left font-semibold text-amber-300 hover:bg-slate-800"
             >
               <Settings className="h-3.5 w-3.5" />
-              Cài đặt chung
+              Cài đặt
             </button>
           </>
         )}
 
-        {/* === CHẾ ĐỘ 4: CHUỘT PHẢI TRONG VÙNG TRẢI TẤM NESTING === */}
+        {/* === CHẾ ĐỘ 4: CHUỘT PHẢI TRONG VÙNG TRẢI TẤM === */}
         {menu.target === 'nesting' && nestingConfig && onChangeNestingConfig && (
           <>
             <button
@@ -796,14 +802,14 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
                   onChangeNestingConfig({ ...nestingConfig, coEdge: !nestingConfig.coEdge });
                   onClose();
                 }}
-                className={`inline-flex items-center justify-center gap-1 rounded border px-1.5 py-1 text-[10.5px] font-bold ${
+                className={`inline-flex items-center justify-center gap-1 rounded border px-1 py-1 text-[10px] font-bold ${
                   nestingConfig.coEdge
                     ? 'border-emerald-400 bg-emerald-700 text-white'
                     : 'border-slate-700 bg-slate-800 text-slate-300'
                 }`}
               >
-                <Scissors className="h-3 w-3" />
-                Co-Edge
+                <Scissors className="h-3 w-3 shrink-0" />
+                <span className="truncate">Cắt Trùng</span>
               </button>
               <button
                 type="button"
@@ -814,7 +820,7 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
                   });
                   onClose();
                 }}
-                className={`inline-flex items-center justify-center gap-1 rounded border px-1.5 py-1 text-[10.5px] font-bold ${
+                className={`inline-flex items-center justify-center gap-1 rounded border px-1 py-1 text-[10.5px] font-bold ${
                   nestingConfig.smartRotate
                     ? 'border-sky-400 bg-sky-700 text-white'
                     : 'border-slate-700 bg-slate-800 text-slate-300'
@@ -832,13 +838,13 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
                   });
                   onClose();
                 }}
-                className={`rounded border px-1.5 py-1 text-[10.5px] font-bold ${
+                className={`rounded border px-1 py-1 text-[10px] font-bold ${
                   nestingConfig.laserMarkEnabled
                     ? 'border-yellow-400 bg-yellow-600/30 text-yellow-200'
                     : 'border-slate-700 bg-slate-800 text-slate-400'
                 }`}
               >
-                MARK DXF
+                Khắc Số Mục
               </button>
             </div>
 
@@ -921,7 +927,7 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
               className="flex w-full items-center gap-2 rounded-md border-t border-slate-800 px-2.5 py-1.5 text-left font-semibold text-amber-300 hover:bg-slate-800"
             >
               <Settings className="h-3.5 w-3.5" />
-              Cài đặt chung
+              Cài đặt
             </button>
           </>
         )}

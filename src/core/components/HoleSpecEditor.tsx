@@ -8,6 +8,7 @@ interface HoleSpecEditorProps {
   value: HoleSpec;
   mode?: 'rect' | 'circular' | 'accessory';
   disabled?: boolean;
+  theme?: 'light' | 'dark';
   ovalPresets?: OvalPreset[];
   roundPresets?: Array<{ id: string; label: string; diameter: number }>;
   quickSmallRoundSizes?: number[];
@@ -25,30 +26,48 @@ export const HoleSpecEditor: React.FC<HoleSpecEditorProps> = ({
   title,
   value,
   disabled = false,
+  theme = 'light',
   ovalPresets = OVAL_PRESETS,
   roundPresets = FALLBACK_ROUND,
   quickSmallRoundSizes,
   onChange,
 }) => {
   const isOval = value.shape === 'oval';
+  const dark = theme === 'dark';
+
+  const cardCls = dark
+    ? disabled
+      ? 'pointer-events-none border-slate-800 bg-[#0F141B] opacity-45'
+      : 'border-slate-700/80 bg-[#0F141B]'
+    : disabled
+      ? 'pointer-events-none border-slate-200 bg-slate-50 opacity-50'
+      : 'border-slate-200 bg-slate-50/70';
+
+  const inputCls = dark
+    ? 'w-full rounded border border-slate-600 bg-slate-900 px-2 py-1 text-xs font-semibold tabular-nums text-white focus:border-sky-500 focus:outline-none'
+    : 'w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs font-semibold tabular-nums focus:border-sky-600 focus:outline-none';
 
   return (
-    <div
-      className={`rounded-lg border p-2.5 transition-opacity ${
-        disabled
-          ? 'pointer-events-none border-slate-200 bg-slate-50 opacity-50'
-          : 'border-slate-200 bg-slate-50/70'
-      }`}
-    >
+    <div className={`rounded-lg border p-2.5 transition-opacity ${cardCls}`}>
       <div className="mb-2 flex items-center justify-between gap-2">
-        <span className="text-xs font-semibold text-slate-800">{title}</span>
+        <span className={`text-xs font-semibold ${dark ? 'text-slate-200' : 'text-slate-800'}`}>
+          {title}
+        </span>
         {/* Luôn đặt Oval bên trái, Tròn bên phải */}
-        <div className="inline-flex rounded-md border border-slate-300 bg-white p-0.5 text-[11px]">
+        <div
+          className={`inline-flex rounded-md border p-0.5 text-[11px] ${
+            dark ? 'border-slate-700 bg-slate-900' : 'border-slate-300 bg-white'
+          }`}
+        >
           <button
             type="button"
             onClick={() => onChange({ ...value, shape: 'oval' })}
             className={`rounded px-2.5 py-0.5 font-semibold transition-colors ${
-              isOval ? 'bg-sky-700 text-white' : 'text-slate-600 hover:text-slate-900'
+              isOval
+                ? 'bg-sky-600 text-white'
+                : dark
+                  ? 'text-slate-400 hover:text-white'
+                  : 'text-slate-600 hover:text-slate-900'
             }`}
           >
             Oval
@@ -57,7 +76,11 @@ export const HoleSpecEditor: React.FC<HoleSpecEditorProps> = ({
             type="button"
             onClick={() => onChange({ ...value, shape: 'round' })}
             className={`rounded px-2.5 py-0.5 font-semibold transition-colors ${
-              !isOval ? 'bg-sky-700 text-white' : 'text-slate-600 hover:text-slate-900'
+              !isOval
+                ? 'bg-sky-600 text-white'
+                : dark
+                  ? 'text-slate-400 hover:text-white'
+                  : 'text-slate-600 hover:text-slate-900'
             }`}
           >
             Tròn
@@ -66,8 +89,20 @@ export const HoleSpecEditor: React.FC<HoleSpecEditorProps> = ({
       </div>
 
       {quickSmallRoundSizes && quickSmallRoundSizes.length > 0 && (
-        <div className="mb-2 flex flex-wrap items-center gap-1 rounded border border-emerald-200 bg-emerald-50/70 px-2 py-1">
-          <span className="mr-1 text-[10px] font-bold text-emerald-800">Lỗ nhỏ nhanh:</span>
+        <div
+          className={`mb-2 flex flex-wrap items-center gap-1 rounded border px-2 py-1 ${
+            dark
+              ? 'border-emerald-500/40 bg-emerald-950/35'
+              : 'border-emerald-200 bg-emerald-50/70'
+          }`}
+        >
+          <span
+            className={`mr-1 text-[10px] font-bold ${
+              dark ? 'text-emerald-300' : 'text-emerald-800'
+            }`}
+          >
+            Lỗ nhỏ nhanh:
+          </span>
           {quickSmallRoundSizes.map((d) => {
             const active = value.shape === 'round' && Math.abs(value.diameter - d) < 1e-6;
             return (
@@ -77,8 +112,10 @@ export const HoleSpecEditor: React.FC<HoleSpecEditorProps> = ({
                 onClick={() => onChange({ ...value, shape: 'round', diameter: d })}
                 className={`rounded border px-2 py-0.5 text-[10.5px] font-bold tabular-nums transition-colors ${
                   active
-                    ? 'border-emerald-600 bg-emerald-600 text-white'
-                    : 'border-emerald-300 bg-white text-emerald-800 hover:bg-emerald-100'
+                    ? 'border-emerald-500 bg-emerald-600 text-white'
+                    : dark
+                      ? 'border-emerald-600/50 bg-slate-900 text-emerald-300 hover:bg-emerald-900/50'
+                      : 'border-emerald-300 bg-white text-emerald-800 hover:bg-emerald-100'
                 }`}
               >
                 Ø{d}
@@ -109,8 +146,12 @@ export const HoleSpecEditor: React.FC<HoleSpecEditorProps> = ({
                   }
                   className={`rounded border px-1.5 py-1 text-[11px] font-semibold transition-colors ${
                     active
-                      ? 'border-sky-700 bg-sky-50 text-sky-800'
-                      : 'border-slate-300 bg-white text-slate-600 hover:border-slate-400'
+                      ? dark
+                        ? 'border-sky-400 bg-sky-900/60 text-sky-200'
+                        : 'border-sky-700 bg-sky-50 text-sky-800'
+                      : dark
+                        ? 'border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500'
+                        : 'border-slate-300 bg-white text-slate-600 hover:border-slate-400'
                   }`}
                 >
                   {p.label}
@@ -118,10 +159,11 @@ export const HoleSpecEditor: React.FC<HoleSpecEditorProps> = ({
               );
             })}
           </div>
-          {/* Đã bỏ hoàn toàn dropdown Hướng rãnh — lỗ Oval luôn dọc thanh phôi (hoặc ngang W trên tai treo) */}
           <div className="grid grid-cols-2 gap-1.5">
             <label className="block">
-              <span className="mb-0.5 block text-[10px] text-slate-500">Rộng (mm)</span>
+              <span className={`mb-0.5 block text-[10px] ${dark ? 'text-slate-400' : 'text-slate-500'}`}>
+                Rộng (mm)
+              </span>
               <NumericDraftInput
                 value={value.ovalWidth}
                 min={2}
@@ -137,11 +179,13 @@ export const HoleSpecEditor: React.FC<HoleSpecEditorProps> = ({
                   }
                 }}
                 ariaLabel={`${title} rộng oval`}
-                className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs font-semibold tabular-nums focus:border-sky-600 focus:outline-none"
+                className={inputCls}
               />
             </label>
             <label className="block">
-              <span className="mb-0.5 block text-[10px] text-slate-500">Dài (mm)</span>
+              <span className={`mb-0.5 block text-[10px] ${dark ? 'text-slate-400' : 'text-slate-500'}`}>
+                Dài (mm)
+              </span>
               <NumericDraftInput
                 value={value.ovalLength}
                 min={value.ovalWidth}
@@ -156,7 +200,7 @@ export const HoleSpecEditor: React.FC<HoleSpecEditorProps> = ({
                   }
                 }}
                 ariaLabel={`${title} dài oval`}
-                className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs font-semibold tabular-nums focus:border-sky-600 focus:outline-none"
+                className={inputCls}
               />
             </label>
           </div>
@@ -172,8 +216,12 @@ export const HoleSpecEditor: React.FC<HoleSpecEditorProps> = ({
                 onClick={() => onChange({ ...value, diameter: rp.diameter })}
                 className={`rounded border px-2 py-1 text-[11px] font-semibold tabular-nums transition-colors ${
                   active
-                    ? 'border-sky-700 bg-sky-50 text-sky-800'
-                    : 'border-slate-300 bg-white text-slate-600 hover:border-slate-400'
+                    ? dark
+                      ? 'border-sky-400 bg-sky-900/60 text-sky-200'
+                      : 'border-sky-700 bg-sky-50 text-sky-800'
+                    : dark
+                      ? 'border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500'
+                      : 'border-slate-300 bg-white text-slate-600 hover:border-slate-400'
                 }`}
               >
                 {rp.label}
@@ -189,7 +237,7 @@ export const HoleSpecEditor: React.FC<HoleSpecEditorProps> = ({
                 if (v !== null) onChange({ ...value, diameter: v });
               }}
               ariaLabel={`${title} đường kính`}
-              className="w-full rounded border border-slate-300 bg-white py-1 pl-2 pr-6 text-xs font-semibold tabular-nums text-slate-900 focus:border-sky-600 focus:outline-none"
+              className={`${inputCls} pr-6`}
             />
             <span className="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 text-[10px] text-slate-400">
               mm

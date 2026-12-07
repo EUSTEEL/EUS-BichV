@@ -19,6 +19,8 @@ import type {
   HoleSpec,
   OuterBarMode,
   Phase1FlangeId,
+  TaiTreoBaseShape,
+  TaiTreoTuyChonParams,
   TaiTreoUParams,
   TaiTreoVParams,
   VanhVTronParams,
@@ -49,6 +51,7 @@ function looksLikeFlangeType(raw: string): boolean {
     n === 'v' ||
     n === 'u' ||
     n === 'o' ||
+    /^v\s*[345]\b/.test(n) ||
     n.startsWith('v ') ||
     n.startsWith('v8') ||
     n.includes('bich') ||
@@ -65,6 +68,12 @@ function looksLikeFlangeType(raw: string): boolean {
 function parseFlangeType(raw: string, specRaw = ''): Phase1FlangeId {
   const n = normalizeStr(raw);
   const s = normalizeStr(specRaw);
+  if (
+    n.includes('tai') &&
+    (n.includes('tuy chon') || n.includes('tu chon') || n.includes('tc') || n.includes('dinh tan'))
+  ) {
+    return 'tai-treo-tuy-chon';
+  }
   if (n.includes('tai') && (n.includes(' u') || n.endsWith('u') || n.includes('taiu'))) {
     return 'tai-treo-u';
   }
@@ -228,7 +237,7 @@ function parseModuleSplitCol(raw: string | undefined): { count: number; countW: 
   const trimmed = raw.trim();
   if (!trimmed || trimmed === '—' || trimmed === '-') return { count: 1, countW: 1 };
   const n = normalizeStr(trimmed);
-  if (n.includes('nguyen')) return { count: 1, countW: 1 };
+  if (n.includes('nguyen') || n.includes('khong chia')) return { count: 1, countW: 1 };
 
   const matchL = trimmed.match(/L\s*[:=]?\s*(\d+)/i);
   const matchW = trimmed.match(/W\s*[:=]?\s*(\d+)/i);
@@ -317,11 +326,14 @@ export function parseExcelPaste(
     if (
       c0.includes('lsx') ||
       c0.includes('muc') ||
+      c0.includes('so muc') ||
       c0.includes('stt') ||
       c1.includes('loai') ||
-      c2.includes('loai')
+      c1.includes('san pham') ||
+      c2.includes('loai') ||
+      c2.includes('san pham')
     ) {
-      if (c0.includes('lsx') || c2.includes('loai')) {
+      if (c0.includes('lsx') || c2.includes('loai') || c2.includes('san pham')) {
         headerHasLsx = true;
       } else {
         headerHasLsx = false;
@@ -329,8 +341,11 @@ export function parseExcelPaste(
       const normJoined = normalizeStr(cols.join(' '));
       if (
         normJoined.includes('lo db') ||
+        normJoined.includes('lo tuy chon') ||
         normJoined.includes('canh phu') ||
-        normJoined.includes('chia manh')
+        normJoined.includes('chia manh') ||
+        normJoined.includes('chia doan') ||
+        normJoined.includes('gia cong')
       ) {
         headerFormat = 'v21-17';
       } else {
@@ -460,6 +475,52 @@ export function parseExcelPaste(
       return;
     }
 
+    if (flangeType === 'tai-treo-tuy-chon') {
+      const specNorm = normalizeStr(specCol);
+      const typeNorm = normalizeStr(typeRaw);
+      const l2Match = specCol.match(/l2\s*=?\s*(\d+(?:\.\d+)?)/i);
+      const l3Match = specCol.match(/l3\s*=?\s*(\d+(?:\.\d+)?)/i);
+      const baseShape: TaiTreoBaseShape =
+        specNorm.includes('dang u') || typeNorm.includes('dang u') || Boolean(l3Match) ? 'u' : 'v';
+      const allNums = specCol.match(/\d+(\.\d+)?/g)?.map(Number) ?? [];
+      const L1 = Math.max(10, dim1 > 0 ? dim1 : 45);
+      const W = Math.max(12, dim2 > 0 ? dim2 : 40);
+      const L2 = Math.max(
+        baseShape === 'u' ? 2 : 10,
+        l2Match ? Number(l2Match[1]) : baseShape === 'u' ? 40 : (allNums[0] ?? 45),
+      );
+      const L3 = Math.max(10, l3Match ? Number(l3Match[1]) : (allNums[1] ?? 45));
+      const tailLen = baseShape === 'u' ? L3 : L2;
+      const holeParsed = parseHoleCol(holeCol, DEFAULT_ACCESSORY_OVAL_HOLE);
+      const rivetMatch = `${specCol} ${holeModeCol ?? ''}`.match(
+        /(\d+)\s*[x×*]\s*[ØDd]?\s*(\d+(?:\.\d+)?)/i,
+      );
+      const rivetCount = rivetMatch ? Math.max(2, Math.round(Number(rivetMatch[1]))) : 2;
+      const rivetDia = rivetMatch ? Math.max(3, Math.min(12, Number(rivetMatch[2]))) : 6;
+      const params: TaiTreoTuyChonParams = {
+        baseShape,
+        L1,
+        L2,
+        L3,
+        W,
+        thickness,
+        kcDinh: null,
+        holesEnabled: holeParsed.enabled,
+        holeSpec: holeParsed.spec,
+        tailRivets: {
+          diameter: rivetDia,
+          count: rivetCount,
+          symmetricWidth: true,
+          edgeLeft: 10,
+          edgeRight: 10,
+          lengthAnchor: 'from-end',
+          lengthOffset: Number((tailLen / 2).toFixed(1)),
+        },
+      };
+      items.push({ id: makeItemId(), flangeType, meta, params });
+      return;
+    }
+
     if (flangeType === 'vanh-v-tron') {
       const hasSpecSeg = /\d/.test(specCol);
       const segNum = parseNum(hasSpecSeg ? specCol : splitCol, 3);
@@ -484,7 +545,9 @@ export function parseExcelPaste(
       return;
     }
 
-    const parsedWings = parseWingSpec(specCol);
+    const effectiveSpecRaw =
+      specCol.trim() && specCol.trim() !== '—' && specCol.trim() !== '-' ? specCol : typeRaw;
+    const parsedWings = parseWingSpec(effectiveSpecRaw);
     const wingA = flangeType === 'bich-v8' ? 30 : parsedWings.wingA;
     const wingB = flangeType === 'bich-v8' ? 80 : parsedWings.wingB;
     const ductType: DuctType =

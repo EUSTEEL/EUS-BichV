@@ -249,7 +249,7 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
 
             {sheet?.coEdge && (
               <span className="rounded-full border border-emerald-500/40 bg-emerald-950/60 px-2.5 py-0.5 text-[11px] font-bold text-emerald-300">
-                Co-Edge: đã khử {sheet.removedCoEdgeOverlaps} cạnh trùng
+                Cắt Trùng Đường: đã khử {sheet.removedCoEdgeOverlaps} cạnh trùng
               </span>
             )}
           </div>
@@ -286,7 +286,7 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
                   onChange={(e) => onToggleDim(e.target.checked)}
                   className="accent-cyan-400"
                 />
-                <span>Xuất DIM</span>
+                <span>Ẩn/Hiện DIM</span>
               </label>
             ) : (
               hasDim && (
@@ -297,7 +297,7 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
                     onChange={(e) => setShowDim(e.target.checked)}
                     className="accent-cyan-400"
                   />
-                  <span>DIM</span>
+                  <span>Ẩn/Hiện DIM</span>
                 </label>
               )
             )}
@@ -313,7 +313,7 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
                   onChange={(e) => onToggleMark(e.target.checked)}
                   className="accent-red-500"
                 />
-                <span>Xuất MARK</span>
+                <span>Khắc Số Mục</span>
               </label>
             ) : (
               hasMarks && (
@@ -327,7 +327,7 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
                     onChange={(e) => setShowMark(e.target.checked)}
                     className="accent-red-500"
                   />
-                  <span>MARK</span>
+                  <span>Khắc Số Mục</span>
                 </label>
               )
             )}

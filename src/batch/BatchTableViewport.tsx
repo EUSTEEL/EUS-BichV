@@ -1,1615 +1,1368 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  CheckSquare,
+  ChevronDown,
   Copy,
   Download,
-  ExternalLink,
   FileSpreadsheet,
   FileText,
+  Layers,
+  Pencil,
   Plus,
-  SlidersHorizontal,
   Trash2,
 } from 'lucide-react';
-import { NumericDraftInput } from '../core/components/NumericDraftInput';
 import {
-  DEFAULT_GLOBAL_SETTINGS,
-  getDynamicOvalPresets,
-  getDynamicRoundPresets,
-} from '../core/globalSettings';
+  createParamsFromProductPreset,
+  getProductDisplayLabel,
+  getProductPresetFromItem,
+} from '../core/drawingWizard';
+import { getDynamicOvalPresets, getDynamicRoundPresets } from '../core/globalSettings';
 import {
   DEFAULT_OVAL_HOLE,
-  DEFAULT_ROUND_HOLE,
   formatCleanNumber,
+  formatHoleSpecShort,
 } from '../core/holeDistribution';
-import { isRectFlangeId } from '../core/thicknessGeometry';
+import {
+  DEFAULT_MARK_CONFIG,
+  isAccessoryId,
+  isRectFlangeId,
+} from '../core/thicknessGeometry';
 import type {
-  AnyFlangeParams,
   BatchFlangeItem,
   BichUParams,
   BichVParams,
-  ConnectionMode,
   DuctType,
   FlangeOrientation,
   GlobalSettings,
   HoleMode,
-  HoleSpec,
   OuterBarMode,
-  Phase1FlangeId,
+  ProductAddPresetId,
+  TaiTreoTuyChonParams,
   TaiTreoUParams,
   TaiTreoVParams,
   VanhVTronParams,
 } from '../core/types';
-import { ExcelPasteModal } from './ExcelPasteModal';
-import { exportExcelTemplateFile } from './excelTemplateExporter';
+import { NumericDraftInput } from '../core/components/NumericDraftInput';
+import { parseExcelWorkbookFile } from './excelFileImporter';
 
-interface BatchTableViewportProps {
+export interface BatchTableViewportProps {
+  lsx: string;
   items: BatchFlangeItem[];
-  activeId: string | null;
-  defaultLsx: string;
-  globalSettings?: GlobalSettings;
-  createDefaultParamsForType: (type: Phase1FlangeId) => AnyFlangeParams;
-  onUpdateItems: (updater: (prev: BatchFlangeItem[]) => BatchFlangeItem[]) => void;
-  onSelectAndInspect: (id: string) => void;
-  onAdd: (type: Phase1FlangeId) => void;
+  editingItemId: string | null;
+  globalSettings: GlobalSettings;
+  onEditItem: (id: string) => void;
+  onUpdateItem: (id: string, updater: (item: BatchFlangeItem) => BatchFlangeItem) => void;
+  onBulkUpdate: (ids: string[], updater: (item: BatchFlangeItem) => BatchFlangeItem) => void;
+  onAddPreset: (preset: ProductAddPresetId) => void;
   onDuplicate: (id: string) => void;
-  onDelete: (id: string) => void;
-  onBulkImport: (items: BatchFlangeItem[], mode: 'append' | 'replace') => void;
-  onExportBatchDxf: () => void;
-  onExportBatchPdf: () => void;
-  onStartNewDraft?: () => void;
-  onNotify?: (msg: string) => void;
+  onRemove: (id: string) => void;
+  onRemoveMany: (ids: string[]) => void;
+  onImportExcel: (imported: BatchFlangeItem[], mode: 'append' | 'replace', errors: string[]) => void;
+  onOpenDxfBatch: () => void;
+  onOpenPdfBatch: () => void;
 }
 
-const TYPE_OPTIONS: Array<{ id: Phase1FlangeId; label: string; group: 'flange' | 'accessory' }> = [
-  { id: 'bich-v-vuong', label: 'V Chuẩn', group: 'flange' },
-  { id: 'bich-v8', label: 'V8', group: 'flange' },
-  { id: 'bich-u-vuong', label: 'Bích U', group: 'flange' },
-  { id: 'vanh-v-tron', label: 'Vành Tròn', group: 'flange' },
-  { id: 'bich-v-tuy-chon', label: 'V Tự Chọn', group: 'flange' },
-  { id: 'tai-treo-v', label: 'Tai V', group: 'accessory' },
-  { id: 'tai-treo-u', label: 'Tai U', group: 'accessory' },
+const FLANGE_GROUP_PRESETS: Array<{ id: ProductAddPresetId; label: string }> = [
+  { id: 'v3', label: 'V3 (30×30)' },
+  { id: 'v4', label: 'V4 (40×40)' },
+  { id: 'v5', label: 'V5 (50×50)' },
+  { id: 'bich-v8', label: 'V8 (80×30)' },
+  { id: 'bich-v-tuy-chon', label: 'Bích V tùy chọn' },
+  { id: 'bich-u-vuong', label: 'Bích U' },
+  { id: 'vanh-v-tron', label: 'Vành V tròn' },
 ];
 
-const DUCT_OPTIONS: Array<{ id: DuctType; label: string }> = [
-  { id: 'normal', label: 'Thường' },
-  { id: 'EI-30', label: 'EI-30' },
-  { id: 'EI-45', label: 'EI-45' },
-  { id: 'EI-60', label: 'EI-60' },
-  { id: 'EI-120', label: 'EI-120' },
+const ACCESSORY_GROUP_PRESETS: Array<{ id: ProductAddPresetId; label: string }> = [
+  { id: 'tai-treo-v', label: 'Tai V' },
+  { id: 'tai-treo-u', label: 'Tai U' },
+  { id: 'tai-treo-tuy-chon', label: 'Tai Treo tùy chọn' },
 ];
 
-type HolePresetKey =
-  | 'off'
-  | 'oval-D8'
-  | 'oval-D10'
-  | 'oval-D12'
-  | 'round-D8'
-  | 'round-D10'
-  | 'round-D12'
-  | 'custom';
+const ALL_PRODUCT_PRESETS: Array<{ id: ProductAddPresetId; label: string }> = [
+  { id: 'v3', label: 'V3' },
+  { id: 'v4', label: 'V4' },
+  { id: 'v5', label: 'V5' },
+  { id: 'bich-v8', label: 'V8' },
+  { id: 'bich-v-tuy-chon', label: 'Bích V tùy chọn' },
+  { id: 'bich-u-vuong', label: 'Bích U' },
+  { id: 'vanh-v-tron', label: 'Vành V tròn' },
+  { id: 'tai-treo-v', label: 'Tai V' },
+  { id: 'tai-treo-u', label: 'Tai U' },
+  { id: 'tai-treo-tuy-chon', label: 'Tai Treo tùy chọn' },
+];
 
-function getHolePresetKey(
-  enabled: boolean,
-  spec: HoleSpec,
-  settings: GlobalSettings,
-): HolePresetKey {
-  if (!enabled) return 'off';
-  const ov = settings.holes.ovalSizes;
-  const rd = settings.holes.roundSizes;
-  if (spec.shape === 'oval') {
-    if (Math.abs(spec.ovalWidth - ov.D8.width) < 1e-4 && Math.abs(spec.ovalLength - ov.D8.length) < 1e-4) {
-      return 'oval-D8';
-    }
-    if (Math.abs(spec.ovalWidth - ov.D10.width) < 1e-4 && Math.abs(spec.ovalLength - ov.D10.length) < 1e-4) {
-      return 'oval-D10';
-    }
-    if (Math.abs(spec.ovalWidth - ov.D12.width) < 1e-4 && Math.abs(spec.ovalLength - ov.D12.length) < 1e-4) {
-      return 'oval-D12';
-    }
-    return 'custom';
-  }
-  if (Math.abs(spec.diameter - rd.D8) < 1e-4) return 'round-D8';
-  if (Math.abs(spec.diameter - rd.D10) < 1e-4) return 'round-D10';
-  if (Math.abs(spec.diameter - rd.D12) < 1e-4) return 'round-D12';
-  return 'custom';
-}
-
-function holePresetToSpec(
-  key: Exclude<HolePresetKey, 'off' | 'custom'>,
-  settings: GlobalSettings,
-): HoleSpec {
-  const ov = settings.holes.ovalSizes;
-  const rd = settings.holes.roundSizes;
-  switch (key) {
-    case 'oval-D8':
-      return { ...DEFAULT_OVAL_HOLE, ovalWidth: ov.D8.width, ovalLength: ov.D8.length };
-    case 'oval-D10':
-      return { ...DEFAULT_OVAL_HOLE, ovalWidth: ov.D10.width, ovalLength: ov.D10.length };
-    case 'oval-D12':
-      return { ...DEFAULT_OVAL_HOLE, ovalWidth: ov.D12.width, ovalLength: ov.D12.length };
-    case 'round-D8':
-      return { ...DEFAULT_ROUND_HOLE, diameter: rd.D8 };
-    case 'round-D10':
-      return { ...DEFAULT_ROUND_HOLE, diameter: rd.D10 };
-    case 'round-D12':
-      return { ...DEFAULT_ROUND_HOLE, diameter: rd.D12 };
-  }
-}
-
-function applyHoleChoiceToItem(
-  item: BatchFlangeItem,
-  key: Exclude<HolePresetKey, 'custom'>,
-  settings: GlobalSettings,
-): BatchFlangeItem {
-  const enabled = key !== 'off';
-  const spec = key === 'off' ? null : holePresetToSpec(key, settings);
-
-  if (isRectFlangeId(item.flangeType)) {
-    const p = item.params as BichVParams;
-    return {
-      ...item,
-      params: {
-        ...p,
-        holes: {
-          ...p.holes,
-          enabled,
-          ...(spec
-            ? {
-                bodyHole: { ...p.holes.bodyHole, ...spec },
-                cornerHole: p.holes.independentCornerHoles
-                  ? p.holes.cornerHole
-                  : { ...p.holes.bodyHole, ...spec },
-              }
-            : {}),
-        },
-      },
-    };
-  }
-  if (item.flangeType === 'vanh-v-tron') {
-    const p = item.params as VanhVTronParams;
-    return {
-      ...item,
-      params: {
-        ...p,
-        holesEnabled: enabled,
-        ...(spec ? { holeSpec: { ...p.holeSpec, ...spec } } : {}),
-      },
-    };
-  }
-  if (item.flangeType === 'tai-treo-v') {
-    const p = item.params as TaiTreoVParams;
-    return {
-      ...item,
-      params: {
-        ...p,
-        holesEnabled: enabled,
-        ...(spec ? { holeSpec: { ...p.holeSpec, ...spec } } : {}),
-      },
-    };
-  }
-  const p = item.params as TaiTreoUParams;
-  return {
-    ...item,
-    params: {
-      ...p,
-      holesEnabled: enabled,
-      ...(spec ? { holeSpec: { ...p.holeSpec, ...spec } } : {}),
-    },
-  };
-}
-
-function getItemHoleInfo(item: BatchFlangeItem): { enabled: boolean; spec: HoleSpec } {
-  if (isRectFlangeId(item.flangeType)) {
-    const p = item.params as BichVParams;
-    return { enabled: p.holes.enabled, spec: p.holes.bodyHole };
-  }
-  if (item.flangeType === 'vanh-v-tron') {
-    const p = item.params as VanhVTronParams;
-    return { enabled: p.holesEnabled !== false, spec: p.holeSpec };
-  }
-  const p = item.params as TaiTreoVParams | TaiTreoUParams;
-  return { enabled: p.holesEnabled !== false, spec: p.holeSpec };
-}
-
-const DisabledCell: React.FC = () => (
-  <div className="flex h-7 items-center justify-center rounded bg-slate-100/80 text-[11px] font-medium text-slate-300 select-none">
-    —
-  </div>
-);
+const CELL_INPUT =
+  'w-full rounded border border-slate-700 bg-slate-900 px-1.5 py-1 text-[11px] font-semibold text-white tabular-nums placeholder:text-slate-600 focus:border-sky-400 focus:outline-none';
+const CELL_SELECT =
+  'w-full rounded border border-slate-700 bg-slate-900 px-1 py-1 text-[11px] font-semibold text-white focus:border-sky-400 focus:outline-none';
 
 export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
+  lsx,
   items,
-  activeId,
-  defaultLsx,
-  globalSettings = DEFAULT_GLOBAL_SETTINGS,
-  createDefaultParamsForType,
-  onUpdateItems,
-  onSelectAndInspect,
-  onAdd,
+  editingItemId,
+  globalSettings,
+  onEditItem,
+  onUpdateItem,
+  onBulkUpdate,
+  onAddPreset,
   onDuplicate,
-  onDelete,
-  onBulkImport,
-  onExportBatchDxf,
-  onExportBatchPdf,
-  onStartNewDraft,
-  onNotify,
+  onRemove,
+  onRemoveMany,
+  onImportExcel,
+  onOpenDxfBatch,
+  onOpenPdfBatch,
 }) => {
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
-  const [pasteOpen, setPasteOpen] = useState(false);
-  const [addType, setAddType] = useState<Phase1FlangeId>('bich-v-vuong');
-  const [bulkLsx, setBulkLsx] = useState('');
-  const [openSpecialId, setOpenSpecialId] = useState<string | null>(null);
-  const [openCustomHoleId, setOpenCustomHoleId] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [addDropdownOpen, setAddDropdownOpen] = useState(false);
+  const [excelMode, setExcelMode] = useState<'append' | 'replace'>('append');
+  const [importing, setImporting] = useState(false);
 
-  const dynamicOvalPresets = useMemo(
+  const [bulkLsx, setBulkLsx] = useState('');
+  const [bulkThickness, setBulkThickness] = useState<number>(2);
+  const [bulkQty, setBulkQty] = useState<number>(1);
+  const [bulkOrientation, setBulkOrientation] = useState<FlangeOrientation>('outward');
+  const [bulkDuct, setBulkDuct] = useState<DuctType>('normal');
+  const [bulkConn, setBulkConn] = useState<'weld' | 'rivet'>('weld');
+
+  const addMenuRef = useRef<HTMLDivElement | null>(null);
+  const excelInputRef = useRef<HTMLInputElement | null>(null);
+
+  const dynamicOvals = useMemo(
     () => getDynamicOvalPresets(globalSettings),
     [globalSettings],
   );
-  const dynamicRoundPresets = useMemo(
+  const dynamicRounds = useMemo(
     () => getDynamicRoundPresets(globalSettings),
     [globalSettings],
   );
 
-  const validSelectedIds = useMemo(() => {
-    const existing = new Set(items.map((it) => it.id));
-    const filtered = new Set<string>();
-    selectedIds.forEach((id) => {
-      if (existing.has(id)) filtered.add(id);
-    });
-    return filtered;
-  }, [items, selectedIds]);
+  // Đồng bộ selectedIds khi danh sách items đổi
+  useEffect(() => {
+    const valid = new Set(items.map((it) => it.id));
+    setSelectedIds((prev) => prev.filter((id) => valid.has(id)));
+  }, [items]);
 
-  const allChecked = items.length > 0 && validSelectedIds.size === items.length;
+  // Đóng dropdown "+ Thêm dòng" khi click ngoài
+  useEffect(() => {
+    if (!addDropdownOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (addMenuRef.current && !addMenuRef.current.contains(e.target as Node)) {
+        setAddDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [addDropdownOpen]);
 
-  const lsxSet = useMemo(() => {
-    const s = new Set<string>();
-    items.forEach((it) => {
-      const code = (it.meta.lsx ?? defaultLsx).trim();
-      if (code) s.add(code);
-    });
-    return Array.from(s);
-  }, [items, defaultLsx]);
-
-  const totalSets = useMemo(
-    () => items.reduce((acc, it) => acc + Math.max(1, it.meta.quantity), 0),
+  const totalUnits = useMemo(
+    () => items.reduce((acc, it) => acc + Math.max(1, it.meta.quantity || 1), 0),
     [items],
   );
 
+  const allSelected = items.length > 0 && selectedIds.length === items.length;
   const toggleAll = () => {
-    if (allChecked) {
-      setSelectedIds(new Set());
-    } else {
-      setSelectedIds(new Set(items.map((it) => it.id)));
+    setSelectedIds(allSelected ? [] : items.map((it) => it.id));
+  };
+  const toggleRow = (id: string) => {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
+    );
+  };
+
+  const handleExcelFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setImporting(true);
+    try {
+      const startIndex = excelMode === 'replace' ? 1 : items.length + 1;
+      const res = await parseExcelWorkbookFile(file, lsx, startIndex);
+      onImportExcel(res.items, excelMode, res.errors);
+    } catch (err) {
+      onImportExcel([], excelMode, [
+        err instanceof Error ? err.message : 'Không thể đọc file Excel.',
+      ]);
+    } finally {
+      setImporting(false);
     }
   };
 
-  const toggleOne = (id: string) => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  };
-
-  const patchItem = (id: string, fn: (item: BatchFlangeItem) => BatchFlangeItem) => {
-    onUpdateItems((prev) => prev.map((it) => (it.id === id ? fn(it) : it)));
-  };
-
-  const applyBulk = (fn: (item: BatchFlangeItem) => BatchFlangeItem, label: string) => {
-    if (validSelectedIds.size === 0) return;
-    onUpdateItems((prev) => prev.map((it) => (validSelectedIds.has(it.id) ? fn(it) : it)));
-    onNotify?.(`Đã áp dụng "${label}" cho ${validSelectedIds.size} mục.`);
+  const handleProductSwitch = (item: BatchFlangeItem, nextPreset: ProductAddPresetId) => {
+    const fresh = createParamsFromProductPreset(nextPreset, globalSettings);
+    onUpdateItem(item.id, (prev) => ({
+      ...prev,
+      flangeType: fresh.flangeType,
+      params: {
+        ...fresh.params,
+        thickness: prev.params.thickness ?? fresh.params.thickness,
+      },
+    }));
   };
 
   return (
-    <>
-      <div className="flex h-full flex-col bg-slate-100">
-        {/* Thanh công cụ đầu bảng LSX */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 py-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-1.5 text-xs font-extrabold text-slate-900">
-              <FileSpreadsheet className="h-4 w-4 text-sky-700" />
-              <span>Bảng LSX đa mục</span>
-              <span className="rounded-full bg-sky-100 px-2 py-0.5 text-[10.5px] font-bold text-sky-900 tabular-nums">
-                {lsxSet.length > 0 ? `${lsxSet.length} LSX · ` : ''}
-                {items.length} mục · {totalSets} bộ
-              </span>
-            </div>
-
-            <div className="hidden h-5 w-px bg-slate-200 md:block" />
-
-            {/* Thêm dòng theo loại */}
-            <div className="inline-flex items-center overflow-hidden rounded-lg border border-slate-300 bg-white">
-              <select
-                value={addType}
-                onChange={(e) => setAddType(e.target.value as Phase1FlangeId)}
-                aria-label="Chọn loại sản phẩm thêm mới"
-                className="bg-slate-50 px-2 py-1 text-[11px] font-bold text-slate-800 focus:outline-none"
-              >
-                <optgroup label="Nhóm 1 — Hệ Bích">
-                  {TYPE_OPTIONS.filter((t) => t.group === 'flange').map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.label}
-                    </option>
-                  ))}
-                </optgroup>
-                <optgroup label="Nhóm 2 — Vật tư phụ">
-                  {TYPE_OPTIONS.filter((t) => t.group === 'accessory').map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.label}
-                    </option>
-                  ))}
-                </optgroup>
-              </select>
-              <button
-                type="button"
-                onClick={() => onAdd(addType)}
-                className="inline-flex items-center gap-1 bg-sky-700 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-sky-800"
-              >
-                <Plus className="h-3.5 w-3.5" /> Thêm dòng
-              </button>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setPasteOpen(true)}
-              className="inline-flex items-center gap-1 rounded-lg border border-sky-300 bg-sky-50 px-2.5 py-1 text-[11px] font-bold text-sky-800 hover:bg-sky-100"
-            >
-              <FileSpreadsheet className="h-3.5 w-3.5" /> Dán Excel/Sheets
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                const fn = exportExcelTemplateFile();
-                onNotify?.(`Đã tải file Excel mẫu: ${fn}`);
-              }}
-              className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-emerald-800 hover:bg-emerald-100"
-            >
-              <Download className="h-3.5 w-3.5" /> Xuất Excel mẫu (.xlsx)
-            </button>
+    <div className="flex h-full flex-col overflow-hidden bg-[#0B0E14] text-slate-100">
+      {/* Toolbar Vẽ Hàng Loạt */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-[#111720] px-3 py-2">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex items-center gap-2">
+            <Layers className="h-4 w-4 text-sky-400" />
+            <h2 className="text-xs font-extrabold uppercase tracking-wide text-white">
+              Vẽ Hàng Loạt
+            </h2>
+            <span className="rounded bg-slate-800 px-2 py-0.5 text-[11px] font-bold text-sky-300 tabular-nums">
+              {items.length} mục · {totalUnits} chi tiết
+            </span>
           </div>
 
-          <div className="flex items-center gap-1.5">
+          {/* Nút + Thêm dòng dạng menu 2 nhóm (10 sản phẩm) */}
+          <div ref={addMenuRef} className="relative">
             <button
               type="button"
-              disabled={items.length === 0}
-              onClick={onExportBatchDxf}
-              title="Xem trước DXF cả danh sách LSX chuẩn Bodor Thinker"
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-800 hover:bg-slate-100 disabled:opacity-40"
+              onClick={() => setAddDropdownOpen((v) => !v)}
+              className="inline-flex items-center gap-1.5 rounded-md bg-sky-600 px-2.5 py-1.5 text-[11px] font-extrabold text-white shadow-xs hover:bg-sky-500"
             >
-              <Download className="h-3.5 w-3.5 text-sky-700" /> DXF cả DS
+              <Plus className="h-3.5 w-3.5" />
+              <span>Thêm dòng</span>
+              <ChevronDown className="h-3.5 w-3.5" />
             </button>
+
+            {addDropdownOpen && (
+              <div className="absolute left-0 top-full z-40 mt-1.5 w-64 rounded-xl border border-slate-700 bg-[#111720] p-2 shadow-2xl">
+                <div className="px-2 py-1 text-[10px] font-extrabold uppercase tracking-wider text-sky-400">
+                  Hệ Bích
+                </div>
+                <div className="grid grid-cols-2 gap-1 mb-2">
+                  {FLANGE_GROUP_PRESETS.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => {
+                        onAddPreset(p.id);
+                        setAddDropdownOpen(false);
+                      }}
+                      className="rounded-md border border-slate-700/80 bg-slate-900/90 px-2 py-1.5 text-left text-[11px] font-bold text-slate-100 hover:border-sky-500 hover:bg-sky-950/60"
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="border-t border-slate-800 px-2 pt-2 pb-1 text-[10px] font-extrabold uppercase tracking-wider text-emerald-400">
+                  Tai Treo
+                </div>
+                <div className="grid grid-cols-1 gap-1">
+                  {ACCESSORY_GROUP_PRESETS.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => {
+                        onAddPreset(p.id);
+                        setAddDropdownOpen(false);
+                      }}
+                      className="rounded-md border border-slate-700/80 bg-slate-900/90 px-2 py-1.5 text-left text-[11px] font-bold text-slate-100 hover:border-emerald-500 hover:bg-emerald-950/50"
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Nhập file Excel thật (.xlsx, .xls, .csv) */}
+          <div className="inline-flex items-center overflow-hidden rounded-md border border-emerald-500/60 bg-emerald-950/50">
+            <input
+              ref={excelInputRef}
+              type="file"
+              accept=".xlsx,.xls,.csv,.tsv"
+              onChange={handleExcelFileChange}
+              className="hidden"
+            />
             <button
               type="button"
-              disabled={items.length === 0}
-              onClick={onExportBatchPdf}
-              title="Xem trước PDF A4 Đen-Trắng cả danh sách LSX"
-              className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-slate-800 disabled:opacity-40"
+              disabled={importing}
+              onClick={() => excelInputRef.current?.click()}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-extrabold text-emerald-200 hover:bg-emerald-900/70 disabled:opacity-50"
+              title="Nhập trực tiếp từ file Excel (.xlsx, .xls, .csv)"
             >
-              <FileText className="h-3.5 w-3.5 text-sky-300" /> PDF cả DS
+              <FileSpreadsheet className="h-3.5 w-3.5" />
+              <span>{importing ? 'Đang nhập...' : 'Nhập Excel'}</span>
             </button>
+            <select
+              value={excelMode}
+              onChange={(e) => setExcelMode(e.target.value as 'append' | 'replace')}
+              aria-label="Chế độ nhập Excel"
+              className="border-l border-emerald-500/40 bg-slate-900/90 px-1.5 py-1.5 text-[10px] font-bold text-emerald-300 focus:outline-none"
+            >
+              <option value="append">+ Nối tiếp</option>
+              <option value="replace">Thay bảng</option>
+            </select>
           </div>
         </div>
 
-        {/* Thanh Bulk Edit nổi khi có dòng được tick */}
-        {validSelectedIds.size > 0 && (
-          <div className="flex flex-wrap items-center gap-2 border-b border-sky-300 bg-sky-50 px-3 py-1.5 text-[11px]">
-            <span className="inline-flex items-center gap-1 font-extrabold text-sky-900">
-              <CheckSquare className="h-3.5 w-3.5 text-sky-700" />
-              Sửa hàng loạt ({validSelectedIds.size} mục):
-            </span>
-
-            {/* Đổi LSX hàng loạt */}
-            <div className="inline-flex items-center overflow-hidden rounded border border-sky-300 bg-white">
-              <input
-                type="text"
-                value={bulkLsx}
-                onChange={(e) => setBulkLsx(e.target.value)}
-                placeholder="Số LSX..."
-                className="w-20 px-1.5 py-0.5 text-[11px] font-bold text-slate-800 focus:outline-none"
-              />
-              <button
-                type="button"
-                onClick={() =>
-                  applyBulk(
-                    (it) => ({ ...it, meta: { ...it.meta, lsx: bulkLsx.trim() } }),
-                    `LSX ${bulkLsx.trim() || '(trống)'}`,
-                  )
-                }
-                className="bg-sky-700 px-2 py-0.5 text-[10.5px] font-bold text-white hover:bg-sky-800"
-              >
-                Gán LSX
-              </button>
-            </div>
-
-            {/* Đổi dày t */}
-            <select
-              defaultValue=""
-              onChange={(e) => {
-                const t = Number(e.target.value);
-                if (t > 0) {
-                  applyBulk((it) => ({ ...it, params: { ...it.params, thickness: t } }), `t=${t}mm`);
-                }
-                e.target.value = '';
+        {/* Cụm xuất DXF & PDF (bắt buộc qua Modal xem trước) */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          {selectedIds.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                onRemoveMany(selectedIds);
+                setSelectedIds([]);
               }}
-              className="rounded border border-sky-300 bg-white px-2 py-0.5 text-[11px] font-bold text-slate-800"
+              className="inline-flex items-center gap-1 rounded-md border border-red-500/60 bg-red-950/60 px-2.5 py-1.5 text-[11px] font-bold text-red-200 hover:bg-red-900/70"
             >
-              <option value="">Đổi dày t...</option>
-              {[1.5, 2, 2.5, 3, 4, 5].map((t) => (
-                <option key={t} value={t}>
-                  t = {t} mm
-                </option>
-              ))}
-            </select>
+              <Trash2 className="h-3.5 w-3.5" />
+              Xóa {selectedIds.length} dòng
+            </button>
+          )}
+          <button
+            type="button"
+            disabled={items.length === 0}
+            onClick={onOpenDxfBatch}
+            className="inline-flex items-center gap-1.5 rounded-md border border-yellow-500/60 bg-yellow-500/15 px-2.5 py-1.5 text-[11px] font-extrabold text-yellow-200 hover:bg-yellow-500/25 disabled:opacity-40"
+          >
+            <Download className="h-3.5 w-3.5" />
+            Xem &amp; Tải DXF ({items.length})
+          </button>
+          <button
+            type="button"
+            disabled={items.length === 0}
+            onClick={onOpenPdfBatch}
+            className="inline-flex items-center gap-1.5 rounded-md border border-sky-500/60 bg-sky-500/15 px-2.5 py-1.5 text-[11px] font-extrabold text-sky-200 hover:bg-sky-500/25 disabled:opacity-40"
+          >
+            <FileText className="h-3.5 w-3.5" />
+            Xem &amp; Xuất PDF ({items.length})
+          </button>
+        </div>
+      </div>
 
-            {/* Đổi chiều quay */}
-            <select
-              defaultValue=""
-              onChange={(e) => {
-                const ori = e.target.value as FlangeOrientation | '';
-                if (ori) {
-                  applyBulk(
-                    (it) =>
-                      isRectFlangeId(it.flangeType)
-                        ? { ...it, params: { ...(it.params as BichVParams), orientation: ori } }
-                        : it,
-                    ori === 'outward' ? 'Quay Ngoài' : 'Quay Trong',
-                  );
-                }
-                e.target.value = '';
-              }}
-              className="rounded border border-sky-300 bg-white px-2 py-0.5 text-[11px] font-bold text-slate-800"
+      {/* Thanh sửa hàng loạt khi chọn >= 1 dòng */}
+      {selectedIds.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 border-b border-sky-500/30 bg-sky-950/30 px-3 py-1.5 text-[11px]">
+          <span className="font-extrabold text-sky-300">
+            Đang chọn {selectedIds.length} mục:
+          </span>
+
+          <div className="inline-flex items-center gap-1">
+            <input
+              type="text"
+              value={bulkLsx}
+              onChange={(e) => setBulkLsx(e.target.value)}
+              placeholder="Mã LSX"
+              className="w-20 rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[11px] text-white"
+            />
+            <button
+              type="button"
+              onClick={() =>
+                onBulkUpdate(selectedIds, (it) => ({
+                  ...it,
+                  meta: { ...it.meta, lsx: bulkLsx.trim() },
+                }))
+              }
+              className="rounded border border-slate-700 bg-slate-800 px-2 py-0.5 font-bold text-slate-200 hover:bg-slate-700"
             >
-              <option value="">Chiều quay...</option>
+              Gán LSX
+            </button>
+          </div>
+
+          <div className="inline-flex items-center gap-1">
+            <NumericDraftInput
+              value={bulkThickness}
+              min={0.5}
+              max={20}
+              onCommit={(v) => v !== null && setBulkThickness(v)}
+              className="w-14 rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-center text-[11px] text-white tabular-nums"
+            />
+            <button
+              type="button"
+              onClick={() =>
+                onBulkUpdate(selectedIds, (it) => ({
+                  ...it,
+                  params: { ...it.params, thickness: bulkThickness },
+                }))
+              }
+              className="rounded border border-slate-700 bg-slate-800 px-2 py-0.5 font-bold text-slate-200 hover:bg-slate-700"
+            >
+              Gán Độ Dày
+            </button>
+          </div>
+
+          <div className="inline-flex items-center gap-1">
+            <NumericDraftInput
+              value={bulkQty}
+              min={1}
+              max={9999}
+              onCommit={(v) => v !== null && setBulkQty(Math.max(1, Math.round(v)))}
+              className="w-14 rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-center text-[11px] text-white tabular-nums"
+            />
+            <button
+              type="button"
+              onClick={() =>
+                onBulkUpdate(selectedIds, (it) => ({
+                  ...it,
+                  meta: { ...it.meta, quantity: bulkQty },
+                }))
+              }
+              className="rounded border border-slate-700 bg-slate-800 px-2 py-0.5 font-bold text-slate-200 hover:bg-slate-700"
+            >
+              Gán SL
+            </button>
+          </div>
+
+          <div className="inline-flex items-center gap-1">
+            <select
+              value={bulkOrientation}
+              onChange={(e) => setBulkOrientation(e.target.value as FlangeOrientation)}
+              className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[11px] text-white"
+            >
               <option value="outward">Quay Ngoài</option>
               <option value="inward">Quay Trong</option>
             </select>
-
-            {/* Đổi lỗ đột */}
-            <select
-              defaultValue=""
-              onChange={(e) => {
-                const k = e.target.value as Exclude<HolePresetKey, 'custom'> | '';
-                if (k) {
-                  applyBulk(
-                    (it) => applyHoleChoiceToItem(it, k, globalSettings),
-                    `Lỗ: ${e.target.selectedOptions[0].text}`,
-                  );
-                }
-                e.target.value = '';
-              }}
-              className="rounded border border-sky-300 bg-white px-2 py-0.5 text-[11px] font-bold text-slate-800"
+            <button
+              type="button"
+              onClick={() =>
+                onBulkUpdate(selectedIds, (it) =>
+                  isRectFlangeId(it.flangeType)
+                    ? { ...it, params: { ...(it.params as BichVParams), orientation: bulkOrientation } }
+                    : it,
+                )
+              }
+              className="rounded border border-slate-700 bg-slate-800 px-2 py-0.5 font-bold text-slate-200 hover:bg-slate-700"
             >
-              <option value="">Lỗ đột...</option>
-              <option value="off">Không đột lỗ</option>
-              {dynamicOvalPresets.map((ov) => (
-                <option key={`ov-${ov.id}`} value={`oval-${ov.id}`}>
-                  Oval {ov.label}
-                </option>
-              ))}
-              {dynamicRoundPresets.map((rd) => (
-                <option key={`rd-${rd.id}`} value={`round-${rd.id}`}>
-                  {rd.label}
-                </option>
-              ))}
+              Gán Quay
+            </button>
+          </div>
+
+          <div className="inline-flex items-center gap-1">
+            <select
+              value={bulkDuct}
+              onChange={(e) => setBulkDuct(e.target.value as DuctType)}
+              className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[11px] text-white"
+            >
+              <option value="normal">Thường</option>
+              <option value="EI-30">EI-30</option>
+              <option value="EI-45">EI-45</option>
+              <option value="EI-60">EI-60</option>
+              <option value="EI-120">EI-120</option>
             </select>
-
-            {/* Đổi liên kết Hàn / Tán */}
-            <select
-              defaultValue=""
-              onChange={(e) => {
-                const mode = e.target.value as ConnectionMode | '';
-                if (mode) {
-                  applyBulk(
-                    (it) => {
-                      if (!isRectFlangeId(it.flangeType)) return it;
-                      const p = it.params as BichVParams;
-                      return { ...it, params: { ...p, rivet: { ...p.rivet, mode } } };
-                    },
-                    mode === 'weld' ? 'Hàn' : 'Tán đinh',
-                  );
-                }
-                e.target.value = '';
-              }}
-              className="rounded border border-sky-300 bg-white px-2 py-0.5 text-[11px] font-bold text-slate-800"
+            <button
+              type="button"
+              onClick={() =>
+                onBulkUpdate(selectedIds, (it) =>
+                  it.flangeType === 'bich-v-vuong' || it.flangeType === 'bich-v-tuy-chon'
+                    ? { ...it, params: { ...(it.params as BichVParams), ductType: bulkDuct } }
+                    : it,
+                )
+              }
+              className="rounded border border-slate-700 bg-slate-800 px-2 py-0.5 font-bold text-slate-200 hover:bg-slate-700"
             >
-              <option value="">Liên kết...</option>
+              Gán Hệ bích
+            </button>
+          </div>
+
+          <div className="inline-flex items-center gap-1">
+            <select
+              value={bulkConn}
+              onChange={(e) => setBulkConn(e.target.value as 'weld' | 'rivet')}
+              className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[11px] text-white"
+            >
               <option value="weld">Hàn</option>
               <option value="rivet">Tán đinh</option>
             </select>
-
-            {/* Đổi Cạnh phủ */}
-            <select
-              defaultValue=""
-              onChange={(e) => {
-                const mode = e.target.value as OuterBarMode | '';
-                if (mode) {
-                  applyBulk(
-                    (it) => {
-                      if (!isRectFlangeId(it.flangeType)) return it;
-                      const p = it.params as BichVParams;
-                      return {
-                        ...it,
-                        params: { ...p, outerBarMode: mode, swapOuterBars: false },
-                      };
-                    },
-                    mode === 'auto' ? 'Cạnh phủ: Tự động' : mode === 'long' ? 'Cạnh dài phủ' : 'Cạnh ngắn phủ',
-                  );
-                }
-                e.target.value = '';
-              }}
-              className="rounded border border-sky-300 bg-white px-2 py-0.5 text-[11px] font-bold text-slate-800"
-            >
-              <option value="">Cạnh phủ...</option>
-              <option value="auto">Tự động</option>
-              <option value="long">Dài phủ</option>
-              <option value="short">Ngắn phủ</option>
-            </select>
-
             <button
               type="button"
-              onClick={() => setSelectedIds(new Set())}
-              className="ml-auto rounded border border-slate-300 bg-white px-2 py-0.5 text-[10.5px] font-semibold text-slate-600 hover:bg-slate-100"
+              onClick={() =>
+                onBulkUpdate(selectedIds, (it) =>
+                  isRectFlangeId(it.flangeType)
+                    ? {
+                        ...it,
+                        params: {
+                          ...(it.params as BichVParams),
+                          rivet: { ...(it.params as BichVParams).rivet, mode: bulkConn },
+                        },
+                      }
+                    : it,
+                )
+              }
+              className="rounded border border-slate-700 bg-slate-800 px-2 py-0.5 font-bold text-slate-200 hover:bg-slate-700"
             >
-              Bỏ chọn
+              Gán Gia Công
             </button>
           </div>
-        )}
+        </div>
+      )}
 
-        {/* Bảng nhập liệu nhanh kiểu lưới Excel 17 cột gọn */}
-        <div className="min-h-0 flex-1 overflow-auto p-2">
-          <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-2xs">
-            <table className="w-full min-w-[1380px] border-collapse text-left text-[11px]">
-              <thead className="sticky top-0 z-10 bg-slate-100 text-[10.5px] font-bold uppercase tracking-wide text-slate-600">
-                <tr className="border-b border-slate-200">
-                  <th className="w-8 px-2 py-2 text-center">
+      {/* Bảng 17 cột */}
+      <div className="flex-1 overflow-auto">
+        {items.length === 0 ? (
+          <div className="flex h-full flex-col items-center justify-center p-8 text-center">
+            <div className="max-w-md rounded-2xl border border-slate-800 bg-[#111720] p-6 shadow-xl">
+              <Layers className="mx-auto mb-3 h-9 w-9 text-sky-400" />
+              <h3 className="text-sm font-extrabold text-white">
+                Danh sách Vẽ Hàng Loạt đang trống (0 mục)
+              </h3>
+              <p className="mt-1.5 text-xs leading-relaxed text-slate-400">
+                Chọn thông số vẽ ở cột phải rồi bấm <strong className="text-sky-300">Lưu vẽ hàng loạt</strong>, hoặc bấm <strong className="text-emerald-300">+ Thêm dòng</strong> / <strong className="text-emerald-300">Nhập Excel</strong> ở thanh công cụ phía trên.
+              </p>
+              <div className="mt-4 flex flex-wrap justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => onAddPreset('v4')}
+                  className="inline-flex items-center gap-1 rounded-md bg-sky-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-sky-500"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Thêm nhanh V4
+                </button>
+                <button
+                  type="button"
+                  onClick={() => excelInputRef.current?.click()}
+                  className="inline-flex items-center gap-1 rounded-md border border-emerald-500/60 bg-emerald-950/60 px-3 py-1.5 text-xs font-bold text-emerald-200 hover:bg-emerald-900"
+                >
+                  <FileSpreadsheet className="h-3.5 w-3.5" />
+                  Nhập Excel (.xlsx/.csv)
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <table className="w-full min-w-[1620px] border-collapse text-left text-[11px]">
+            <thead className="sticky top-0 z-20 border-b border-slate-800 bg-[#111720] text-[10.5px] font-extrabold uppercase tracking-wide text-slate-400">
+              <tr>
+                <th className="sticky left-0 z-30 w-14 border-r border-slate-800 bg-[#111720] px-2 py-2">
+                  <label className="inline-flex cursor-pointer items-center gap-1.5">
                     <input
                       type="checkbox"
-                      checked={allChecked}
+                      checked={allSelected}
                       onChange={toggleAll}
-                      aria-label="Chọn tất cả mục"
-                      className="h-3.5 w-3.5 accent-sky-700"
+                      className="accent-sky-500"
+                      aria-label="Chọn tất cả"
                     />
-                  </th>
-                  <th className="w-20 px-1.5 py-2">LSX</th>
-                  <th className="w-14 px-1.5 py-2">Mục</th>
-                  <th className="w-28 px-1.5 py-2">Loại</th>
-                  <th className="w-22 px-1.5 py-2">L / D / L1</th>
-                  <th className="w-22 px-1.5 py-2">W / Vành / W</th>
-                  <th className="w-32 px-1.5 py-2">Quy cách</th>
-                  <th className="w-14 px-1.5 py-2">t</th>
-                  <th className="w-22 px-1.5 py-2">Hệ ống</th>
-                  <th className="w-20 px-1.5 py-2">Quay</th>
-                  <th className="w-14 px-1.5 py-2">SL</th>
-                  <th className="w-32 px-1.5 py-2">Lỗ</th>
-                  <th className="w-28 px-1.5 py-2">Chia lỗ</th>
-                  <th className="w-26 px-1.5 py-2">Lỗ ĐB</th>
-                  <th className="w-24 px-1.5 py-2">Cạnh phủ</th>
-                  <th className="w-22 px-1.5 py-2">Liên kết</th>
-                  <th className="w-28 px-1.5 py-2">Chia mảnh</th>
-                  <th className="w-28 px-1.5 py-2">Ghi chú</th>
-                  <th className="w-26 px-1.5 py-2 text-right">Thao tác</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {items.map((item) => {
-                  const isActive = item.id === activeId;
-                  const isChecked = validSelectedIds.has(item.id);
-                  const isRect = isRectFlangeId(item.flangeType);
-                  const hasDuctType =
-                    item.flangeType === 'bich-v-vuong' || item.flangeType === 'bich-v-tuy-chon';
-                  const holeInfo = getItemHoleInfo(item);
-                  const holeKey = getHolePresetKey(holeInfo.enabled, holeInfo.spec, globalSettings);
-                  const rowLsx = item.meta.lsx ?? defaultLsx;
+                    <span>#</span>
+                  </label>
+                </th>
+                <th className="w-20 px-1.5 py-2">LSX</th>
+                <th className="w-16 px-1.5 py-2">Số mục</th>
+                <th className="w-32 px-1.5 py-2">Sản phẩm</th>
+                <th className="w-24 px-1.5 py-2">Chiều quay</th>
+                <th className="w-24 px-1.5 py-2">Hệ bích</th>
+                <th className="w-28 px-1.5 py-2">Cạnh / Dáng</th>
+                <th className="w-16 px-1.5 py-2">Độ Dày</th>
+                <th className="w-36 px-1.5 py-2">L×W / Ø / Tai</th>
+                <th className="w-14 px-1.5 py-2">SL</th>
+                <th className="w-32 px-1.5 py-2">Lỗ thân</th>
+                <th className="w-24 px-1.5 py-2">Lỗ góc</th>
+                <th className="w-28 px-1.5 py-2">Lỗ tùy chọn</th>
+                <th className="w-24 px-1.5 py-2">Cạnh phủ</th>
+                <th className="w-24 px-1.5 py-2">Chia đoạn</th>
+                <th className="w-24 px-1.5 py-2">Gia Công</th>
+                <th className="min-w-[140px] px-1.5 py-2">Ghi chú</th>
+                <th className="sticky right-0 z-30 w-24 border-l border-slate-800 bg-[#111720] px-2 py-2 text-center">
+                  Thao tác
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-800/80">
+              {items.map((item, idx) => {
+                const checked = selectedIds.includes(item.id);
+                const isEditingRow = editingItemId === item.id;
+                const isRect = isRectFlangeId(item.flangeType);
+                const isAcc = isAccessoryId(item.flangeType);
+                const presetId = getProductPresetFromItem(item);
 
-                  return (
-                    <tr
-                      key={item.id}
-                      className={`transition-colors ${
-                        isActive
-                          ? 'bg-sky-50/70'
-                          : isChecked
-                            ? 'bg-amber-50/40'
-                            : 'hover:bg-slate-50/80'
-                      }`}
-                    >
-                      {/* Checkbox */}
-                      <td className="px-2 py-1.5 text-center">
+                const rp = isRect ? (item.params as BichVParams) : null;
+                const up = item.flangeType === 'bich-u-vuong' ? (item.params as BichUParams) : null;
+                const cp = item.flangeType === 'vanh-v-tron' ? (item.params as VanhVTronParams) : null;
+                const tv = item.flangeType === 'tai-treo-v' ? (item.params as TaiTreoVParams) : null;
+                const tu = item.flangeType === 'tai-treo-u' ? (item.params as TaiTreoUParams) : null;
+                const ttc =
+                  item.flangeType === 'tai-treo-tuy-chon'
+                    ? (item.params as TaiTreoTuyChonParams)
+                    : null;
+
+                return (
+                  <tr
+                    key={item.id}
+                    className={`transition-colors ${
+                      isEditingRow
+                        ? 'bg-sky-950/35'
+                        : checked
+                          ? 'bg-slate-800/60'
+                          : 'bg-[#0D1117] hover:bg-slate-900/70'
+                    }`}
+                  >
+                    {/* 1. # */}
+                    <td className="sticky left-0 z-10 border-r border-slate-800 bg-inherit px-2 py-1.5">
+                      <label className="inline-flex cursor-pointer items-center gap-1.5 font-mono font-bold text-slate-300">
                         <input
                           type="checkbox"
-                          checked={isChecked}
-                          onChange={() => toggleOne(item.id)}
-                          aria-label={`Chọn mục ${item.meta.itemNo}`}
-                          className="h-3.5 w-3.5 accent-sky-700"
+                          checked={checked}
+                          onChange={() => toggleRow(item.id)}
+                          className="accent-sky-500"
                         />
-                      </td>
+                        <span>{idx + 1}</span>
+                      </label>
+                    </td>
 
-                      {/* LSX */}
-                      <td className="px-1.5 py-1.5">
-                        <input
-                          type="text"
-                          value={rowLsx}
-                          placeholder="—"
-                          onChange={(e) =>
-                            patchItem(item.id, (it) => ({
-                              ...it,
-                              meta: { ...it.meta, lsx: e.target.value },
-                            }))
-                          }
-                          className="w-full rounded border border-slate-200 bg-white px-1.5 py-1 font-mono text-[11px] font-bold text-slate-800 focus:border-sky-600 focus:outline-none"
-                        />
-                      </td>
+                    {/* 2. LSX */}
+                    <td className="px-1.5 py-1.5">
+                      <input
+                        type="text"
+                        value={item.meta.lsx ?? ''}
+                        onChange={(e) =>
+                          onUpdateItem(item.id, (prev) => ({
+                            ...prev,
+                            meta: { ...prev.meta, lsx: e.target.value },
+                          }))
+                        }
+                        placeholder="LSX"
+                        className={CELL_INPUT}
+                      />
+                    </td>
 
-                      {/* Mục */}
-                      <td className="px-1.5 py-1.5">
-                        <input
-                          type="text"
-                          value={item.meta.itemNo}
-                          placeholder="—"
-                          onChange={(e) =>
-                            patchItem(item.id, (it) => ({
-                              ...it,
-                              meta: { ...it.meta, itemNo: e.target.value },
-                            }))
-                          }
-                          className="w-full rounded border border-slate-200 bg-white px-1.5 py-1 font-bold text-slate-900 focus:border-sky-600 focus:outline-none"
-                        />
-                      </td>
+                    {/* 3. Số mục */}
+                    <td className="px-1.5 py-1.5">
+                      <input
+                        type="text"
+                        value={item.meta.itemNo}
+                        onChange={(e) =>
+                          onUpdateItem(item.id, (prev) => ({
+                            ...prev,
+                            meta: { ...prev.meta, itemNo: e.target.value },
+                          }))
+                        }
+                        placeholder={String(idx + 1)}
+                        className={CELL_INPUT}
+                      />
+                    </td>
 
-                      {/* Loại sản phẩm */}
-                      <td className="px-1.5 py-1.5">
+                    {/* 4. Sản phẩm (10 lựa chọn) */}
+                    <td className="px-1.5 py-1.5">
+                      <select
+                        value={presetId}
+                        onChange={(e) =>
+                          handleProductSwitch(item, e.target.value as ProductAddPresetId)
+                        }
+                        aria-label="Sản phẩm"
+                        className={CELL_SELECT}
+                      >
+                        {ALL_PRODUCT_PRESETS.map((opt) => (
+                          <option key={opt.id} value={opt.id}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                      <div className="mt-0.5 truncate text-[9.5px] text-slate-500">
+                        {getProductDisplayLabel(item.flangeType, item.params)}
+                      </div>
+                    </td>
+
+                    {/* 5. Chiều quay */}
+                    <td className="px-1.5 py-1.5">
+                      {rp ? (
                         <select
-                          value={item.flangeType}
-                          onChange={(e) => {
-                            const nextType = e.target.value as Phase1FlangeId;
-                            patchItem(item.id, (it) => ({
-                              ...it,
-                              flangeType: nextType,
-                              params: createDefaultParamsForType(nextType),
-                            }));
-                          }}
-                          className="w-full rounded border border-slate-300 bg-white px-1.5 py-1 text-[11px] font-bold text-slate-900 focus:border-sky-600 focus:outline-none"
+                          value={rp.orientation}
+                          onChange={(e) =>
+                            onUpdateItem(item.id, (prev) => ({
+                              ...prev,
+                              params: {
+                                ...(prev.params as BichVParams),
+                                orientation: e.target.value as FlangeOrientation,
+                              },
+                            }))
+                          }
+                          className={CELL_SELECT}
                         >
-                          <optgroup label="Hệ Bích">
-                            {TYPE_OPTIONS.filter((t) => t.group === 'flange').map((t) => (
-                              <option key={t.id} value={t.id}>
-                                {t.label}
-                              </option>
-                            ))}
-                          </optgroup>
-                          <optgroup label="Vật tư phụ">
-                            {TYPE_OPTIONS.filter((t) => t.group === 'accessory').map((t) => (
-                              <option key={t.id} value={t.id}>
-                                {t.label}
-                              </option>
-                            ))}
-                          </optgroup>
+                          <option value="outward">Quay Ngoài</option>
+                          <option value="inward">Quay Trong</option>
                         </select>
-                      </td>
+                      ) : (
+                        <span className="block text-center text-slate-600">—</span>
+                      )}
+                    </td>
 
-                      {/* Cột 1 kích thước: L / D_in / L1 */}
-                      <td className="px-1.5 py-1.5">
-                        {isRect ? (
+                    {/* 6. Hệ bích */}
+                    <td className="px-1.5 py-1.5">
+                      {rp &&
+                      (item.flangeType === 'bich-v-vuong' ||
+                        item.flangeType === 'bich-v-tuy-chon') ? (
+                        <select
+                          value={rp.ductType}
+                          onChange={(e) =>
+                            onUpdateItem(item.id, (prev) => ({
+                              ...prev,
+                              params: {
+                                ...(prev.params as BichVParams),
+                                ductType: e.target.value as DuctType,
+                              },
+                            }))
+                          }
+                          className={CELL_SELECT}
+                        >
+                          <option value="normal">Thường</option>
+                          <option value="EI-30">EI-30</option>
+                          <option value="EI-45">EI-45</option>
+                          <option value="EI-60">EI-60</option>
+                          <option value="EI-120">EI-120</option>
+                        </select>
+                      ) : (
+                        <span className="block text-center text-slate-600">—</span>
+                      )}
+                    </td>
+
+                    {/* 7. Cạnh / Dáng */}
+                    <td className="px-1.5 py-1.5">
+                      {item.flangeType === 'bich-v-vuong' && rp && (
+                        <span className="font-bold text-slate-200 tabular-nums">
+                          {rp.wingA}×{rp.wingB}
+                        </span>
+                      )}
+                      {item.flangeType === 'bich-v8' && (
+                        <span className="font-bold text-slate-200 tabular-nums">80×30</span>
+                      )}
+                      {item.flangeType === 'bich-v-tuy-chon' && rp && (
+                        <div className="flex items-center gap-1">
                           <NumericDraftInput
-                            value={(item.params as BichVParams).L}
+                            value={rp.wingA}
+                            min={15}
+                            max={150}
+                            onCommit={(v) =>
+                              v !== null &&
+                              onUpdateItem(item.id, (prev) => ({
+                                ...prev,
+                                params: { ...(prev.params as BichVParams), wingA: v },
+                              }))
+                            }
+                            className={CELL_INPUT}
+                          />
+                          <span className="text-slate-500">×</span>
+                          <NumericDraftInput
+                            value={rp.wingB}
+                            min={15}
+                            max={150}
+                            onCommit={(v) =>
+                              v !== null &&
+                              onUpdateItem(item.id, (prev) => ({
+                                ...prev,
+                                params: { ...(prev.params as BichVParams), wingB: v },
+                              }))
+                            }
+                            className={CELL_INPUT}
+                          />
+                        </div>
+                      )}
+                      {up && (
+                        <div className="space-y-1">
+                          <div className="flex items-center gap-0.5 text-[10px]">
+                            <span>{up.wingA}×{up.wingB}×</span>
+                            <NumericDraftInput
+                              value={up.lipG}
+                              min={4}
+                              max={40}
+                              onCommit={(v) =>
+                                v !== null &&
+                                onUpdateItem(item.id, (prev) => ({
+                                  ...prev,
+                                  params: { ...(prev.params as BichUParams), lipG: v },
+                                }))
+                              }
+                              className="w-10 rounded border border-slate-700 bg-slate-900 px-1 py-0.5 text-center text-[10px] font-bold text-white"
+                            />
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onUpdateItem(item.id, (prev) => ({
+                                ...prev,
+                                params: {
+                                  ...(prev.params as BichUParams),
+                                  closedCorners: !(prev.params as BichUParams).closedCorners,
+                                },
+                              }))
+                            }
+                            className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-[9.5px] font-bold text-sky-300"
+                          >
+                            {up.closedCorners ? 'Kín góc' : 'Hở góc'}
+                          </button>
+                        </div>
+                      )}
+                      {cp && (
+                        <span className="font-bold text-sky-300">{cp.segments} mảnh</span>
+                      )}
+                      {(tv || tu) && (
+                        <span className="text-slate-400">
+                          {tv ? '1 chấn V' : '2 chấn U'}
+                        </span>
+                      )}
+                      {ttc && (
+                        <select
+                          value={ttc.baseShape}
+                          onChange={(e) =>
+                            onUpdateItem(item.id, (prev) => ({
+                              ...prev,
+                              params: {
+                                ...(prev.params as TaiTreoTuyChonParams),
+                                baseShape: e.target.value as 'v' | 'u',
+                              },
+                            }))
+                          }
+                          className={CELL_SELECT}
+                        >
+                          <option value="v">Dáng V</option>
+                          <option value="u">Dáng U</option>
+                        </select>
+                      )}
+                    </td>
+
+                    {/* 8. Độ Dày */}
+                    <td className="px-1.5 py-1.5">
+                      <NumericDraftInput
+                        value={item.params.thickness}
+                        min={0.5}
+                        max={20}
+                        onCommit={(v) =>
+                          v !== null &&
+                          onUpdateItem(item.id, (prev) => ({
+                            ...prev,
+                            params: { ...prev.params, thickness: v },
+                          }))
+                        }
+                        className={CELL_INPUT}
+                      />
+                    </td>
+
+                    {/* 9. L×W / Ø / Tai */}
+                    <td className="px-1.5 py-1.5">
+                      {rp && (
+                        <div className="flex items-center gap-1">
+                          <NumericDraftInput
+                            value={rp.L}
                             min={80}
                             max={12000}
-                            ariaLabel="Chiều dài L"
-                            onCommit={(v) => {
-                              if (v !== null) {
-                                patchItem(item.id, (it) => ({
-                                  ...it,
-                                  params: { ...(it.params as BichVParams), L: v },
-                                }));
-                              }
-                            }}
-                            className="w-full rounded border border-slate-200 bg-white px-1.5 py-1 text-right font-bold tabular-nums text-slate-900 focus:border-sky-600 focus:outline-none"
+                            onCommit={(v) =>
+                              v !== null &&
+                              onUpdateItem(item.id, (prev) => ({
+                                ...prev,
+                                params: { ...(prev.params as BichVParams), L: v },
+                              }))
+                            }
+                            className={CELL_INPUT}
                           />
-                        ) : item.flangeType === 'vanh-v-tron' ? (
+                          <span className="text-slate-500">×</span>
                           <NumericDraftInput
-                            value={(item.params as VanhVTronParams).dIn}
+                            value={rp.W}
+                            min={80}
+                            max={12000}
+                            onCommit={(v) =>
+                              v !== null &&
+                              onUpdateItem(item.id, (prev) => ({
+                                ...prev,
+                                params: { ...(prev.params as BichVParams), W: v },
+                              }))
+                            }
+                            className={CELL_INPUT}
+                          />
+                        </div>
+                      )}
+                      {cp && (
+                        <div className="flex items-center gap-1">
+                          <NumericDraftInput
+                            value={cp.dIn}
                             min={50}
                             max={5000}
-                            ariaLabel="Đường kính trong"
-                            onCommit={(v) => {
-                              if (v !== null) {
-                                patchItem(item.id, (it) => ({
-                                  ...it,
-                                  params: { ...(it.params as VanhVTronParams), dIn: v },
-                                }));
-                              }
-                            }}
-                            className="w-full rounded border border-slate-200 bg-white px-1.5 py-1 text-right font-bold tabular-nums text-slate-900 focus:border-sky-600 focus:outline-none"
+                            onCommit={(v) =>
+                              v !== null &&
+                              onUpdateItem(item.id, (prev) => ({
+                                ...prev,
+                                params: { ...(prev.params as VanhVTronParams), dIn: v },
+                              }))
+                            }
+                            className={CELL_INPUT}
                           />
-                        ) : (
+                          <span className="text-slate-500">/</span>
                           <NumericDraftInput
-                            value={(item.params as TaiTreoVParams | TaiTreoUParams).L1}
+                            value={cp.rimWidth}
+                            min={15}
+                            max={200}
+                            onCommit={(v) =>
+                              v !== null &&
+                              onUpdateItem(item.id, (prev) => ({
+                                ...prev,
+                                params: { ...(prev.params as VanhVTronParams), rimWidth: v },
+                              }))
+                            }
+                            className={CELL_INPUT}
+                          />
+                        </div>
+                      )}
+                      {(tv || tu || ttc) && (
+                        <div className="grid grid-cols-2 gap-1">
+                          <NumericDraftInput
+                            value={(tv ?? tu ?? ttc)!.L1}
                             min={10}
                             max={500}
-                            ariaLabel="Phần lỗ L1"
-                            onCommit={(v) => {
-                              if (v !== null) {
-                                patchItem(item.id, (it) => ({
-                                  ...it,
-                                  params: { ...(it.params as TaiTreoVParams), L1: v },
-                                }));
-                              }
-                            }}
-                            className="w-full rounded border border-slate-200 bg-white px-1.5 py-1 text-right font-bold tabular-nums text-slate-900 focus:border-sky-600 focus:outline-none"
+                            onCommit={(v) =>
+                              v !== null &&
+                              onUpdateItem(item.id, (prev) => ({
+                                ...prev,
+                                params: { ...(prev.params as TaiTreoVParams), L1: v },
+                              }))
+                            }
+                            className={CELL_INPUT}
                           />
-                        )}
-                      </td>
-
-                      {/* Cột 2 kích thước: W / Rộng vành / W tai */}
-                      <td className="px-1.5 py-1.5">
-                        {isRect ? (
                           <NumericDraftInput
-                            value={(item.params as BichVParams).W}
-                            min={80}
-                            max={8000}
-                            ariaLabel="Chiều rộng W"
-                            onCommit={(v) => {
-                              if (v !== null) {
-                                patchItem(item.id, (it) => ({
-                                  ...it,
-                                  params: { ...(it.params as BichVParams), W: v },
-                                }));
-                              }
-                            }}
-                            className="w-full rounded border border-slate-200 bg-white px-1.5 py-1 text-right font-bold tabular-nums text-slate-900 focus:border-sky-600 focus:outline-none"
-                          />
-                        ) : item.flangeType === 'vanh-v-tron' ? (
-                          <NumericDraftInput
-                            value={(item.params as VanhVTronParams).rimWidth}
-                            min={15}
-                            max={300}
-                            ariaLabel="Rộng vành"
-                            onCommit={(v) => {
-                              if (v !== null) {
-                                patchItem(item.id, (it) => ({
-                                  ...it,
-                                  params: { ...(it.params as VanhVTronParams), rimWidth: v },
-                                }));
-                              }
-                            }}
-                            className="w-full rounded border border-slate-200 bg-white px-1.5 py-1 text-right font-bold tabular-nums text-slate-900 focus:border-sky-600 focus:outline-none"
-                          />
-                        ) : (
-                          <NumericDraftInput
-                            value={(item.params as TaiTreoVParams | TaiTreoUParams).W}
+                            value={(tv ?? tu ?? ttc)!.W}
                             min={12}
                             max={300}
-                            ariaLabel="Rộng tai W"
-                            onCommit={(v) => {
-                              if (v !== null) {
-                                patchItem(item.id, (it) => ({
-                                  ...it,
-                                  params: { ...(it.params as TaiTreoVParams), W: v },
-                                }));
-                              }
-                            }}
-                            className="w-full rounded border border-slate-200 bg-white px-1.5 py-1 text-right font-bold tabular-nums text-slate-900 focus:border-sky-600 focus:outline-none"
+                            onCommit={(v) =>
+                              v !== null &&
+                              onUpdateItem(item.id, (prev) => ({
+                                ...prev,
+                                params: { ...(prev.params as TaiTreoVParams), W: v },
+                              }))
+                            }
+                            className={CELL_INPUT}
                           />
-                        )}
-                      </td>
+                        </div>
+                      )}
+                    </td>
 
-                      {/* Quy cách thích ứng theo từng loại */}
-                      <td className="px-1.5 py-1.5">
-                        {item.flangeType === 'bich-v-vuong' && (
-                          <select
-                            value={`${(item.params as BichVParams).wingA}x${(item.params as BichVParams).wingB}`}
-                            onChange={(e) => {
-                              const [a, b] = e.target.value.split('x').map(Number);
-                              patchItem(item.id, (it) => ({
-                                ...it,
-                                params: { ...(it.params as BichVParams), wingA: a, wingB: b },
-                              }));
-                            }}
-                            className="w-full rounded border border-slate-200 bg-white px-1.5 py-1 font-bold text-slate-800 focus:border-sky-600 focus:outline-none"
-                          >
-                            <option value="30x30">V3 (30×30)</option>
-                            <option value="40x40">V4 (40×40)</option>
-                            <option value="50x50">V5 (50×50)</option>
-                          </select>
-                        )}
-                        {item.flangeType === 'bich-v8' && (
-                          <div className="flex h-7 items-center justify-center rounded border border-slate-200 bg-slate-50 font-bold text-slate-600">
-                            80×30 (cố định)
-                          </div>
-                        )}
-                        {item.flangeType === 'bich-u-vuong' && (
-                          <div className="flex items-center gap-1">
-                            <select
-                              value={`${(item.params as BichUParams).wingA}x${(item.params as BichUParams).wingB}`}
-                              onChange={(e) => {
-                                const [a, b] = e.target.value.split('x').map(Number);
-                                patchItem(item.id, (it) => ({
-                                  ...it,
-                                  params: { ...(it.params as BichUParams), wingA: a, wingB: b },
-                                }));
-                              }}
-                              className="w-20 rounded border border-slate-200 bg-white px-1 py-1 font-bold text-slate-800"
-                            >
-                              <option value="30x30">30×30</option>
-                              <option value="40x40">40×40</option>
-                              <option value="50x50">50×50</option>
-                            </select>
-                            <NumericDraftInput
-                              value={(item.params as BichUParams).lipG}
-                              min={5}
-                              max={50}
-                              ariaLabel="Gờ G"
-                              onCommit={(v) => {
-                                if (v !== null) {
-                                  patchItem(item.id, (it) => ({
-                                    ...it,
-                                    params: { ...(it.params as BichUParams), lipG: v },
-                                  }));
-                                }
-                              }}
-                              className="w-12 rounded border border-slate-200 bg-white px-1 py-1 text-right font-bold tabular-nums text-slate-800"
-                            />
-                          </div>
-                        )}
-                        {item.flangeType === 'bich-v-tuy-chon' && (
-                          <div className="flex items-center gap-1">
-                            <NumericDraftInput
-                              value={(item.params as BichVParams).wingA}
-                              min={15}
-                              max={150}
-                              ariaLabel="Cánh ôm A"
-                              onCommit={(v) => {
-                                if (v !== null) {
-                                  patchItem(item.id, (it) => ({
-                                    ...it,
-                                    params: { ...(it.params as BichVParams), wingA: v },
-                                  }));
-                                }
-                              }}
-                              className="w-14 rounded border border-slate-200 bg-white px-1 py-1 text-right font-bold tabular-nums text-slate-800"
-                            />
-                            <span className="text-slate-400">×</span>
-                            <NumericDraftInput
-                              value={(item.params as BichVParams).wingB}
-                              min={15}
-                              max={150}
-                              ariaLabel="Cánh lỗ B"
-                              onCommit={(v) => {
-                                if (v !== null) {
-                                  patchItem(item.id, (it) => ({
-                                    ...it,
-                                    params: { ...(it.params as BichVParams), wingB: v },
-                                  }));
-                                }
-                              }}
-                              className="w-14 rounded border border-slate-200 bg-white px-1 py-1 text-right font-bold tabular-nums text-slate-800"
-                            />
-                          </div>
-                        )}
-                        {item.flangeType === 'vanh-v-tron' && (
-                          <select
-                            value={(item.params as VanhVTronParams).segments}
-                            onChange={(e) => {
-                              const seg = Number(e.target.value) as 1 | 2 | 3 | 4;
-                              patchItem(item.id, (it) => ({
-                                ...it,
-                                params: { ...(it.params as VanhVTronParams), segments: seg },
-                              }));
-                            }}
-                            className="w-full rounded border border-slate-200 bg-white px-1.5 py-1 font-bold text-slate-800"
-                          >
-                            <option value={1}>Nguyên vành (1)</option>
-                            <option value={2}>2 mảnh Lego</option>
-                            <option value={3}>3 mảnh Lego</option>
-                            <option value={4}>4 mảnh Lego</option>
-                          </select>
-                        )}
-                        {item.flangeType === 'tai-treo-v' && (
-                          <div className="flex items-center gap-1">
-                            <span className="text-[10px] font-semibold text-slate-500">L2</span>
-                            <NumericDraftInput
-                              value={(item.params as TaiTreoVParams).L2}
-                              min={10}
-                              max={500}
-                              ariaLabel="Đuôi hàn L2"
-                              onCommit={(v) => {
-                                if (v !== null) {
-                                  patchItem(item.id, (it) => ({
-                                    ...it,
-                                    params: { ...(it.params as TaiTreoVParams), L2: v },
-                                  }));
-                                }
-                              }}
-                              className="w-full rounded border border-slate-200 bg-white px-1.5 py-1 text-right font-bold tabular-nums text-slate-800"
-                            />
-                          </div>
-                        )}
-                        {item.flangeType === 'tai-treo-u' && (
-                          <div className="flex items-center gap-1">
-                            <NumericDraftInput
-                              value={(item.params as TaiTreoUParams).L2}
-                              min={2}
-                              max={500}
-                              ariaLabel="Cổ giữa L2"
-                              onCommit={(v) => {
-                                if (v !== null) {
-                                  patchItem(item.id, (it) => ({
-                                    ...it,
-                                    params: { ...(it.params as TaiTreoUParams), L2: v },
-                                  }));
-                                }
-                              }}
-                              className="w-14 rounded border border-slate-200 bg-white px-1 py-1 text-right font-bold tabular-nums text-slate-800"
-                            />
-                            <span className="text-slate-400">/</span>
-                            <NumericDraftInput
-                              value={(item.params as TaiTreoUParams).L3}
-                              min={10}
-                              max={500}
-                              ariaLabel="Đuôi hàn L3"
-                              onCommit={(v) => {
-                                if (v !== null) {
-                                  patchItem(item.id, (it) => ({
-                                    ...it,
-                                    params: { ...(it.params as TaiTreoUParams), L3: v },
-                                  }));
-                                }
-                              }}
-                              className="w-14 rounded border border-slate-200 bg-white px-1 py-1 text-right font-bold tabular-nums text-slate-800"
-                            />
-                          </div>
-                        )}
-                      </td>
+                    {/* 10. SL */}
+                    <td className="px-1.5 py-1.5">
+                      <NumericDraftInput
+                        value={item.meta.quantity}
+                        min={1}
+                        max={9999}
+                        onCommit={(v) =>
+                          v !== null &&
+                          onUpdateItem(item.id, (prev) => ({
+                            ...prev,
+                            meta: { ...prev.meta, quantity: Math.max(1, Math.round(v)) },
+                          }))
+                        }
+                        className={CELL_INPUT}
+                      />
+                    </td>
 
-                      {/* Dày t */}
-                      <td className="px-1.5 py-1.5">
-                        <NumericDraftInput
-                          value={item.params.thickness}
-                          min={0.5}
-                          max={20}
-                          ariaLabel="Độ dày t"
-                          onCommit={(v) => {
-                            if (v !== null) {
-                              patchItem(item.id, (it) => ({
-                                ...it,
-                                params: { ...it.params, thickness: v },
-                              }));
-                            }
-                          }}
-                          className="w-full rounded border border-slate-200 bg-white px-1.5 py-1 text-right font-bold tabular-nums text-slate-900 focus:border-sky-600 focus:outline-none"
-                        />
-                      </td>
-
-                      {/* Hệ ống */}
-                      <td className="px-1.5 py-1.5">
-                        {hasDuctType ? (
-                          <select
-                            value={(item.params as BichVParams).ductType}
-                            onChange={(e) =>
-                              patchItem(item.id, (it) => ({
-                                ...it,
-                                params: {
-                                  ...(it.params as BichVParams),
-                                  ductType: e.target.value as DuctType,
-                                },
-                              }))
-                            }
-                            className="w-full rounded border border-slate-200 bg-white px-1.5 py-1 font-semibold text-slate-800"
-                          >
-                            {DUCT_OPTIONS.map((d) => (
-                              <option key={d.id} value={d.id}>
-                                {d.label}
-                              </option>
-                            ))}
-                          </select>
-                        ) : (
-                          <DisabledCell />
-                        )}
-                      </td>
-
-                      {/* Chiều quay */}
-                      <td className="px-1.5 py-1.5">
-                        {isRect ? (
-                          <select
-                            value={(item.params as BichVParams).orientation}
-                            onChange={(e) =>
-                              patchItem(item.id, (it) => ({
-                                ...it,
-                                params: {
-                                  ...(it.params as BichVParams),
-                                  orientation: e.target.value as FlangeOrientation,
-                                },
-                              }))
-                            }
-                            className="w-full rounded border border-slate-200 bg-white px-1.5 py-1 font-semibold text-slate-800"
-                          >
-                            <option value="outward">Ngoài</option>
-                            <option value="inward">Trong</option>
-                          </select>
-                        ) : (
-                          <DisabledCell />
-                        )}
-                      </td>
-
-                      {/* SL */}
-                      <td className="px-1.5 py-1.5">
-                        <NumericDraftInput
-                          value={item.meta.quantity}
-                          min={1}
-                          max={9999}
-                          integer
-                          ariaLabel="Số lượng"
-                          onCommit={(v) => {
-                            if (v !== null && v >= 1) {
-                              patchItem(item.id, (it) => ({
-                                ...it,
-                                meta: { ...it.meta, quantity: v },
-                              }));
-                            }
-                          }}
-                          className="w-full rounded border border-slate-200 bg-white px-1.5 py-1 text-right font-bold tabular-nums text-slate-900"
-                        />
-                      </td>
-
-                      {/* Lỗ đột */}
-                      <td className="px-1.5 py-1.5">
-                        <select
-                          value={holeKey}
-                          onChange={(e) => {
-                            const k = e.target.value as HolePresetKey;
-                            if (k === 'custom') return;
-                            patchItem(item.id, (it) => applyHoleChoiceToItem(it, k, globalSettings));
-                          }}
-                          className={`w-full rounded border px-1.5 py-1 font-semibold ${
-                            holeKey === 'off'
-                              ? 'border-amber-300 bg-amber-50 text-amber-800'
-                              : 'border-slate-200 bg-white text-slate-800'
-                          }`}
-                        >
-                          <option value="off">Không đột</option>
-                          {dynamicOvalPresets.map((ov) => (
-                            <option key={`ov-${ov.id}`} value={`oval-${ov.id}`}>
-                              Oval {ov.label}
-                            </option>
-                          ))}
-                          {dynamicRoundPresets.map((rd) => (
-                            <option key={`rd-${rd.id}`} value={`round-${rd.id}`}>
-                              {rd.label}
-                            </option>
-                          ))}
-                          {holeKey === 'custom' && (
-                            <option value="custom">
-                              {holeInfo.spec.shape === 'oval'
-                                ? `Oval ${formatCleanNumber(holeInfo.spec.ovalWidth)}×${formatCleanNumber(holeInfo.spec.ovalLength)}`
-                                : `Tròn Ø${formatCleanNumber(holeInfo.spec.diameter)}`}
-                            </option>
-                          )}
-                        </select>
-                      </td>
-
-                      {/* Chia lỗ */}
-                      <td className="relative px-1.5 py-1.5">
-                        {isRect ? (
-                          (() => {
-                            const rp = item.params as BichVParams;
-                            const isCustom = rp.holes.mode === 'custom';
-                            const missingCustom =
-                              isCustom &&
-                              (rp.holes.customStep === null ||
-                                rp.holes.edgeMin === null ||
-                                rp.holes.edgeMax === null);
-                            return (
-                              <div className="space-y-1">
-                                <select
-                                  value={rp.holes.mode === 'center-one' ? 'standard' : rp.holes.mode}
-                                  disabled={!rp.holes.enabled}
-                                  onChange={(e) => {
-                                    const nextMode = e.target.value as HoleMode;
-                                    patchItem(item.id, (it) => {
-                                      const p = it.params as BichVParams;
-                                      return {
-                                        ...it,
-                                        params: {
-                                          ...p,
-                                          holes: { ...p.holes, mode: nextMode },
-                                        },
-                                      };
-                                    });
-                                    if (nextMode === 'custom') {
-                                      setOpenCustomHoleId(item.id);
-                                    } else if (openCustomHoleId === item.id) {
-                                      setOpenCustomHoleId(null);
-                                    }
-                                  }}
-                                  className={`w-full rounded border px-1.5 py-1 font-semibold disabled:bg-slate-100 disabled:text-slate-400 ${
-                                    missingCustom
-                                      ? 'border-red-400 bg-red-50 text-red-800'
-                                      : 'border-slate-200 bg-white text-slate-800'
-                                  }`}
-                                >
-                                  <option value="standard">Tiêu chuẩn</option>
-                                  <option value="custom">Theo yêu cầu</option>
-                                </select>
-                                {isCustom && rp.holes.enabled && (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setOpenCustomHoleId((cur) =>
-                                        cur === item.id ? null : item.id,
-                                      )
-                                    }
-                                    className={`w-full rounded border px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${
-                                      missingCustom
-                                        ? 'border-red-300 bg-red-100 text-red-800'
-                                        : 'border-sky-200 bg-sky-50 text-sky-900'
-                                    }`}
-                                  >
-                                    {missingCustom
-                                      ? 'Nhập Bước / Min-Max'
-                                      : `B=${formatCleanNumber(rp.holes.customStep!)} (${formatCleanNumber(rp.holes.edgeMin!)}–${formatCleanNumber(rp.holes.edgeMax!)})`}
-                                  </button>
-                                )}
-                                {openCustomHoleId === item.id && (
-                                  <div className="absolute left-0 top-full z-40 mt-1 w-56 space-y-1.5 rounded-lg border border-slate-300 bg-white p-2.5 text-slate-800 shadow-xl">
-                                    <div className="flex items-center justify-between text-[10.5px] font-extrabold text-sky-900">
-                                      <span>Chia lỗ Theo yêu cầu</span>
-                                      <button
-                                        type="button"
-                                        onClick={() => setOpenCustomHoleId(null)}
-                                        className="text-slate-400 hover:text-slate-700"
-                                      >
-                                        Đóng
-                                      </button>
-                                    </div>
-                                    <div className="grid grid-cols-3 gap-1">
-                                      <label className="block">
-                                        <span className="block text-[9.5px] font-semibold text-slate-500">
-                                          Bước
-                                        </span>
-                                        <NumericDraftInput
-                                          value={rp.holes.customStep}
-                                          min={20}
-                                          max={500}
-                                          allowEmpty
-                                          placeholder="150"
-                                          onCommit={(customStep) =>
-                                            patchItem(item.id, (it) => {
-                                              const p = it.params as BichVParams;
-                                              return {
-                                                ...it,
-                                                params: {
-                                                  ...p,
-                                                  holes: { ...p.holes, customStep },
-                                                },
-                                              };
-                                            })
-                                          }
-                                          className="w-full rounded border border-slate-300 px-1 py-0.5 text-right text-[11px] font-bold tabular-nums"
-                                        />
-                                      </label>
-                                      <label className="block">
-                                        <span className="block text-[9.5px] font-semibold text-slate-500">
-                                          Min
-                                        </span>
-                                        <NumericDraftInput
-                                          value={rp.holes.edgeMin}
-                                          min={0}
-                                          max={300}
-                                          allowEmpty
-                                          placeholder="40"
-                                          onCommit={(edgeMin) =>
-                                            patchItem(item.id, (it) => {
-                                              const p = it.params as BichVParams;
-                                              return {
-                                                ...it,
-                                                params: {
-                                                  ...p,
-                                                  holes: { ...p.holes, edgeMin },
-                                                },
-                                              };
-                                            })
-                                          }
-                                          className="w-full rounded border border-slate-300 px-1 py-0.5 text-right text-[11px] font-bold tabular-nums"
-                                        />
-                                      </label>
-                                      <label className="block">
-                                        <span className="block text-[9.5px] font-semibold text-slate-500">
-                                          Max
-                                        </span>
-                                        <NumericDraftInput
-                                          value={rp.holes.edgeMax}
-                                          min={rp.holes.edgeMin ?? 0}
-                                          max={400}
-                                          allowEmpty
-                                          placeholder="120"
-                                          onCommit={(edgeMax) =>
-                                            patchItem(item.id, (it) => {
-                                              const p = it.params as BichVParams;
-                                              return {
-                                                ...it,
-                                                params: {
-                                                  ...p,
-                                                  holes: { ...p.holes, edgeMax },
-                                                },
-                                              };
-                                            })
-                                          }
-                                          className="w-full rounded border border-slate-300 px-1 py-0.5 text-right text-[11px] font-bold tabular-nums"
-                                        />
-                                      </label>
-                                    </div>
-                                  </div>
-                                )}
-                              </div>
-                            );
-                          })()
-                        ) : (
-                          <DisabledCell />
-                        )}
-                      </td>
-
-                      {/* Lỗ ĐB (Lỗ đặc biệt) */}
-                      <td className="relative px-1.5 py-1.5">
-                        {isRect ? (
-                          (() => {
-                            const rp = item.params as BichVParams;
-                            const tags: string[] = [];
-                            if (rp.holes.skipCornerHoles) tags.push('Bỏ góc');
-                            if (rp.holes.independentCornerHoles) tags.push('Góc riêng');
-                            if (rp.holes.mode === 'center-one') tags.push('1 giữa');
-                            return (
-                              <>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setOpenSpecialId((cur) => (cur === item.id ? null : item.id))
-                                  }
-                                  className={`w-full rounded border px-1.5 py-1 text-left text-[10.5px] font-bold ${
-                                    tags.length > 0
-                                      ? 'border-indigo-300 bg-indigo-50 text-indigo-900'
-                                      : 'border-slate-200 bg-white text-slate-500 hover:bg-slate-50'
-                                  }`}
-                                >
-                                  {tags.length > 0 ? tags.join(', ') : '—'}
-                                </button>
-                                {openSpecialId === item.id && (
-                                  <div className="absolute left-0 top-full z-40 mt-1 w-52 space-y-1.5 rounded-lg border border-slate-300 bg-white p-2.5 text-[11px] text-slate-800 shadow-xl">
-                                    <div className="flex items-center justify-between font-extrabold text-slate-900">
-                                      <span>Lỗ đặc biệt</span>
-                                      <button
-                                        type="button"
-                                        onClick={() => setOpenSpecialId(null)}
-                                        className="text-[10px] text-slate-400 hover:text-slate-700"
-                                      >
-                                        Đóng
-                                      </button>
-                                    </div>
-                                    <label className="flex cursor-pointer items-center gap-1.5 font-semibold text-slate-700">
-                                      <input
-                                        type="checkbox"
-                                        checked={rp.holes.skipCornerHoles}
-                                        onChange={(e) =>
-                                          patchItem(item.id, (it) => {
-                                            const p = it.params as BichVParams;
-                                            return {
-                                              ...it,
-                                              params: {
-                                                ...p,
-                                                holes: {
-                                                  ...p.holes,
-                                                  skipCornerHoles: e.target.checked,
-                                                },
-                                              },
-                                            };
-                                          })
-                                        }
-                                        className="accent-sky-700"
-                                      />
-                                      Bỏ 4 lỗ góc
-                                    </label>
-                                    <label className="flex cursor-pointer items-center gap-1.5 font-semibold text-slate-700">
-                                      <input
-                                        type="checkbox"
-                                        checked={rp.holes.independentCornerHoles}
-                                        onChange={(e) =>
-                                          patchItem(item.id, (it) => {
-                                            const p = it.params as BichVParams;
-                                            return {
-                                              ...it,
-                                              params: {
-                                                ...p,
-                                                holes: {
-                                                  ...p.holes,
-                                                  independentCornerHoles: e.target.checked,
-                                                },
-                                              },
-                                            };
-                                          })
-                                        }
-                                        className="accent-sky-700"
-                                      />
-                                      Lỗ góc khác lỗ còn lại
-                                    </label>
-                                    <label className="flex cursor-pointer items-center gap-1.5 font-semibold text-slate-700">
-                                      <input
-                                        type="checkbox"
-                                        checked={rp.holes.enabled && rp.holes.mode === 'center-one'}
-                                        onChange={(e) =>
-                                          patchItem(item.id, (it) => {
-                                            const p = it.params as BichVParams;
-                                            return {
-                                              ...it,
-                                              params: {
-                                                ...p,
-                                                holes: {
-                                                  ...p.holes,
-                                                  enabled: true,
-                                                  mode: e.target.checked ? 'center-one' : 'standard',
-                                                },
-                                              },
-                                            };
-                                          })
-                                        }
-                                        className="accent-sky-700"
-                                      />
-                                      Lỗ chính giữa (1 lỗ/cạnh)
-                                    </label>
-                                  </div>
-                                )}
-                              </>
-                            );
-                          })()
-                        ) : (
-                          <DisabledCell />
-                        )}
-                      </td>
-
-                      {/* Cạnh phủ */}
-                      <td className="px-1.5 py-1.5">
-                        {isRect ? (
-                          (() => {
-                            const rp = item.params as BichVParams;
-                            const obMode: OuterBarMode =
-                              rp.outerBarMode ?? (rp.swapOuterBars ? 'short' : 'auto');
-                            return (
-                              <select
-                                value={obMode}
-                                onChange={(e) => {
-                                  const nextMode = e.target.value as OuterBarMode;
-                                  patchItem(item.id, (it) => ({
-                                    ...it,
-                                    params: {
-                                      ...(it.params as BichVParams),
-                                      outerBarMode: nextMode,
-                                      swapOuterBars: false,
-                                    },
-                                  }));
-                                }}
-                                className={`w-full rounded border px-1.5 py-1 font-semibold ${
-                                  obMode !== 'auto'
-                                    ? 'border-indigo-300 bg-indigo-50 text-indigo-900'
-                                    : 'border-slate-200 bg-white text-slate-800'
-                                }`}
-                              >
-                                <option value="auto">Tự động</option>
-                                <option value="long">Dài phủ</option>
-                                <option value="short">Ngắn phủ</option>
-                              </select>
-                            );
-                          })()
-                        ) : (
-                          <DisabledCell />
-                        )}
-                      </td>
-
-                      {/* Liên kết */}
-                      <td className="px-1.5 py-1.5">
-                        {isRect ? (
-                          <select
-                            value={(item.params as BichVParams).rivet.mode}
-                            onChange={(e) =>
-                              patchItem(item.id, (it) => {
-                                const p = it.params as BichVParams;
-                                return {
-                                  ...it,
+                    {/* 11. Lỗ thân */}
+                    <td className="px-1.5 py-1.5">
+                      {rp && (
+                        <div className="space-y-1">
+                          <label className="inline-flex cursor-pointer items-center gap-1 text-[10px] font-bold">
+                            <input
+                              type="checkbox"
+                              checked={rp.holes.enabled}
+                              onChange={(e) =>
+                                onUpdateItem(item.id, (prev) => ({
+                                  ...prev,
                                   params: {
-                                    ...p,
-                                    rivet: { ...p.rivet, mode: e.target.value as ConnectionMode },
+                                    ...(prev.params as BichVParams),
+                                    holes: {
+                                      ...(prev.params as BichVParams).holes,
+                                      enabled: e.target.checked,
+                                    },
+                                  },
+                                }))
+                              }
+                              className="accent-sky-500"
+                            />
+                            <span>
+                              {rp.holes.enabled
+                                ? formatHoleSpecShort(rp.holes.bodyHole)
+                                : 'Không lỗ'}
+                            </span>
+                          </label>
+                          {rp.holes.enabled && (
+                            <select
+                              value={
+                                rp.holes.bodyHole.shape === 'oval'
+                                  ? `oval:${rp.holes.bodyHole.ovalWidth}x${rp.holes.bodyHole.ovalLength}`
+                                  : `round:${rp.holes.bodyHole.diameter}`
+                              }
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                if (val.startsWith('oval:')) {
+                                  const [w, l] = val.replace('oval:', '').split('x').map(Number);
+                                  const match = dynamicOvals.find(
+                                    (o) => o.ovalWidth === w && o.ovalLength === l,
+                                  );
+                                  if (match) {
+                                    onUpdateItem(item.id, (prev) => ({
+                                      ...prev,
+                                      params: {
+                                        ...(prev.params as BichVParams),
+                                        holes: {
+                                          ...(prev.params as BichVParams).holes,
+                                          bodyHole: {
+                                            ...(prev.params as BichVParams).holes.bodyHole,
+                                            shape: 'oval',
+                                            ovalWidth: match.ovalWidth,
+                                            ovalLength: match.ovalLength,
+                                          },
+                                        },
+                                      },
+                                    }));
+                                  }
+                                } else {
+                                  const d = Number(val.replace('round:', ''));
+                                  const match = dynamicRounds.find((r) => r.diameter === d);
+                                  if (match) {
+                                    onUpdateItem(item.id, (prev) => ({
+                                      ...prev,
+                                      params: {
+                                        ...(prev.params as BichVParams),
+                                        holes: {
+                                          ...(prev.params as BichVParams).holes,
+                                          bodyHole: {
+                                            ...(prev.params as BichVParams).holes.bodyHole,
+                                            shape: 'round',
+                                            diameter: match.diameter,
+                                          },
+                                        },
+                                      },
+                                    }));
+                                  }
+                                }
+                              }}
+                              className={CELL_SELECT}
+                            >
+                              {dynamicOvals.map((o) => (
+                                <option
+                                  key={o.label}
+                                  value={`oval:${o.ovalWidth}x${o.ovalLength}`}
+                                >
+                                  Oval {o.ovalWidth}×{o.ovalLength}
+                                </option>
+                              ))}
+                              {dynamicRounds.map((r) => (
+                                <option key={r.label} value={`round:${r.diameter}`}>
+                                  Tròn Ø{r.diameter}
+                                </option>
+                              ))}
+                              <option
+                                value={
+                                  rp.holes.bodyHole.shape === 'oval'
+                                    ? `oval:${rp.holes.bodyHole.ovalWidth}x${rp.holes.bodyHole.ovalLength}`
+                                    : `round:${rp.holes.bodyHole.diameter}`
+                                }
+                              >
+                                {formatHoleSpecShort(rp.holes.bodyHole)}
+                              </option>
+                            </select>
+                          )}
+                        </div>
+                      )}
+                      {cp && (
+                        <span className="text-[10.5px] font-semibold text-slate-200">
+                          {cp.holesEnabled ? formatHoleSpecShort(cp.holeSpec) : 'Không lỗ'}
+                        </span>
+                      )}
+                      {isAcc && (
+                        <span className="text-[10.5px] font-semibold text-slate-200">
+                          {(tv ?? tu ?? ttc)!.holesEnabled
+                            ? formatHoleSpecShort((tv ?? tu ?? ttc)!.holeSpec)
+                            : 'Không lỗ'}
+                        </span>
+                      )}
+                    </td>
+
+                    {/* 12. Lỗ góc */}
+                    <td className="px-1.5 py-1.5">
+                      {rp ? (
+                        <select
+                          value={
+                            rp.holes.skipCornerHoles
+                              ? 'skip'
+                              : rp.holes.independentCornerHoles
+                                ? 'indep'
+                                : 'same'
+                          }
+                          onChange={(e) => {
+                            const v = e.target.value;
+                            onUpdateItem(item.id, (prev) => {
+                              const b = prev.params as BichVParams;
+                              return {
+                                ...prev,
+                                params: {
+                                  ...b,
+                                  holes: {
+                                    ...b.holes,
+                                    skipCornerHoles: v === 'skip',
+                                    independentCornerHoles: v === 'indep',
+                                    cornerHole:
+                                      v === 'indep'
+                                        ? { ...(b.holes.cornerHole ?? DEFAULT_OVAL_HOLE) }
+                                        : { ...b.holes.bodyHole },
+                                  },
+                                },
+                              };
+                            });
+                          }}
+                          className={CELL_SELECT}
+                        >
+                          <option value="same">Chung thân</option>
+                          <option value="indep">4 góc riêng</option>
+                          <option value="skip">Bỏ 4 góc</option>
+                        </select>
+                      ) : (
+                        <span className="block text-center text-slate-600">—</span>
+                      )}
+                    </td>
+
+                    {/* 13. Lỗ tùy chọn */}
+                    <td className="px-1.5 py-1.5">
+                      {rp && (
+                        <select
+                          value={rp.holes.mode}
+                          onChange={(e) =>
+                            onUpdateItem(item.id, (prev) => ({
+                              ...prev,
+                              params: {
+                                ...(prev.params as BichVParams),
+                                holes: {
+                                  ...(prev.params as BichVParams).holes,
+                                  mode: e.target.value as HoleMode,
+                                },
+                              },
+                            }))
+                          }
+                          className={CELL_SELECT}
+                        >
+                          <option value="standard">Tiêu chuẩn</option>
+                          <option value="custom">Theo yêu cầu</option>
+                          <option value="center-one">1 lỗ giữa</option>
+                        </select>
+                      )}
+                      {cp && (
+                        <span className="text-[10.5px] text-slate-300">
+                          {cp.holeCount ? `${cp.holeCount} lỗ` : 'Tự chia'}
+                        </span>
+                      )}
+                      {ttc && (
+                        <span className="inline-flex items-center rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">
+                          {ttc.tailRivets.count}×Ø{formatCleanNumber(ttc.tailRivets.diameter)}
+                        </span>
+                      )}
+                      {(tv || tu) && (
+                        <span className="block text-center text-slate-600">—</span>
+                      )}
+                    </td>
+
+                    {/* 14. Cạnh phủ */}
+                    <td className="px-1.5 py-1.5">
+                      {rp ? (
+                        <select
+                          value={rp.swapOuterBars ? 'swap' : (rp.outerBarMode ?? 'auto')}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            onUpdateItem(item.id, (prev) => ({
+                              ...prev,
+                              params: {
+                                ...(prev.params as BichVParams),
+                                outerBarMode:
+                                  val === 'swap' ? 'auto' : (val as OuterBarMode),
+                                swapOuterBars: val === 'swap',
+                              },
+                            }));
+                          }}
+                          className={CELL_SELECT}
+                        >
+                          <option value="auto">Tự động</option>
+                          <option value="long">Dài phủ</option>
+                          <option value="short">Ngắn phủ</option>
+                          <option value="swap">Đảo phủ</option>
+                        </select>
+                      ) : (
+                        <span className="block text-center text-slate-600">—</span>
+                      )}
+                    </td>
+
+                    {/* 15. Chia đoạn */}
+                    <td className="px-1.5 py-1.5">
+                      {rp && (
+                        <div className="flex items-center gap-1">
+                          <select
+                            value={rp.moduleSplit?.count ?? 1}
+                            onChange={(e) => {
+                              const cnt = Number(e.target.value);
+                              onUpdateItem(item.id, (prev) => {
+                                const b = prev.params as BichVParams;
+                                return {
+                                  ...prev,
+                                  params: {
+                                    ...b,
+                                    moduleSplit: {
+                                      ...(b.moduleSplit ?? {
+                                        count: 1,
+                                        customLengths: [],
+                                        countW: 1,
+                                        customLengthsW: [],
+                                      }),
+                                      count: cnt,
+                                      customLengths: [],
+                                    },
                                   },
                                 };
-                              })
-                            }
-                            className="w-full rounded border border-slate-200 bg-white px-1.5 py-1 font-semibold text-slate-800"
+                              });
+                            }}
+                            className={CELL_SELECT}
                           >
-                            <option value="weld">Hàn</option>
-                            <option value="rivet">Tán đinh</option>
+                            <option value={1}>Không chia</option>
+                            <option value={2}>L:2</option>
+                            <option value={3}>L:3</option>
+                            <option value={4}>L:4</option>
                           </select>
-                        ) : (
-                          <DisabledCell />
-                        )}
-                      </td>
-
-                      {/* Chia mảnh (L và W cho V Tự Chọn) */}
-                      <td className="px-1.5 py-1.5">
-                        {isRect ? (
-                          <div className="flex items-center gap-1">
+                          {item.flangeType === 'bich-v-tuy-chon' && (
                             <select
-                              value={(item.params as BichVParams).moduleSplit?.count ?? 1}
+                              value={rp.moduleSplit?.countW ?? 1}
                               onChange={(e) => {
-                                const nextCount = Number(e.target.value);
-                                patchItem(item.id, (it) => {
-                                  const p = it.params as BichVParams;
+                                const cntW = Number(e.target.value);
+                                onUpdateItem(item.id, (prev) => {
+                                  const b = prev.params as BichVParams;
                                   return {
-                                    ...it,
+                                    ...prev,
                                     params: {
-                                      ...p,
+                                      ...b,
                                       moduleSplit: {
-                                        count: nextCount,
-                                        customLengths: [],
-                                        countW: p.moduleSplit?.countW ?? 1,
-                                        customLengthsW: p.moduleSplit?.customLengthsW ?? [],
+                                        ...(b.moduleSplit ?? {
+                                          count: 1,
+                                          customLengths: [],
+                                          countW: 1,
+                                          customLengthsW: [],
+                                        }),
+                                        countW: cntW,
+                                        customLengthsW: [],
                                       },
                                     },
                                   };
                                 });
                               }}
-                              className={`w-full rounded border px-1 py-1 font-bold ${
-                                ((item.params as BichVParams).moduleSplit?.count ?? 1) >= 2
-                                  ? 'border-amber-400 bg-amber-50 text-amber-900'
-                                  : 'border-slate-200 bg-white text-slate-800'
-                              }`}
+                              className={CELL_SELECT}
                             >
-                              <option value={1}>Nguyên</option>
-                              <option value={2}>L: Chia 2</option>
-                              <option value={3}>L: Chia 3</option>
-                              <option value={4}>L: Chia 4</option>
+                              <option value={1}>W:1</option>
+                              <option value={2}>W:2</option>
+                              <option value={3}>W:3</option>
+                              <option value={4}>W:4</option>
                             </select>
-                            {item.flangeType === 'bich-v-tuy-chon' && (
-                              <select
-                                value={(item.params as BichVParams).moduleSplit?.countW ?? 1}
-                                aria-label="Chia mảnh chiều W"
-                                onChange={(e) => {
-                                  const nextW = Number(e.target.value);
-                                  patchItem(item.id, (it) => {
-                                    const p = it.params as BichVParams;
-                                    return {
-                                      ...it,
-                                      params: {
-                                        ...p,
-                                        moduleSplit: {
-                                          count: p.moduleSplit?.count ?? 1,
-                                          customLengths: p.moduleSplit?.customLengths ?? [],
-                                          countW: nextW,
-                                          customLengthsW: [],
-                                        },
-                                      },
-                                    };
-                                  });
-                                }}
-                                className={`w-14 rounded border px-1 py-1 text-[10.5px] font-bold ${
-                                  ((item.params as BichVParams).moduleSplit?.countW ?? 1) >= 2
-                                    ? 'border-cyan-400 bg-cyan-50 text-cyan-900'
-                                    : 'border-slate-200 bg-white text-slate-700'
-                                }`}
-                              >
-                                <option value={1}>W:1</option>
-                                <option value={2}>W:2</option>
-                                <option value={3}>W:3</option>
-                                <option value={4}>W:4</option>
-                              </select>
-                            )}
-                          </div>
-                        ) : (
-                          <DisabledCell />
-                        )}
-                      </td>
-
-                      {/* Ghi chú */}
-                      <td className="px-1.5 py-1.5">
-                        <input
-                          type="text"
-                          value={item.meta.note ?? ''}
-                          placeholder="—"
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            patchItem(item.id, (it) => ({
-                              ...it,
-                              meta: { ...it.meta, note: val || undefined },
-                            }));
-                          }}
-                          className="w-full rounded border border-slate-200 bg-white px-1.5 py-1 text-[11px] text-slate-700 placeholder:text-slate-300 focus:border-sky-500 focus:outline-none"
-                        />
-                      </td>
-
-                      {/* Thao tác */}
-                      <td className="px-1.5 py-1.5 text-right">
-                        <div className="inline-flex items-center gap-0.5">
-                          <button
-                            type="button"
-                            onClick={() => onSelectAndInspect(item.id)}
-                            title="Mở mục này sang màn CAD để sửa chi tiết"
-                            className="inline-flex items-center gap-0.5 rounded bg-sky-100 px-1.5 py-1 text-[10px] font-bold text-sky-900 hover:bg-sky-200"
-                          >
-                            <SlidersHorizontal className="h-3 w-3" />
-                            <span>Sửa</span>
-                            <ExternalLink className="h-2.5 w-2.5 opacity-60" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onDuplicate(item.id)}
-                            title="Nhân bản dòng"
-                            className="rounded p-1 text-slate-500 hover:bg-slate-200 hover:text-slate-900"
-                          >
-                            <Copy className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onDelete(item.id)}
-                            title="Xóa dòng"
-                            className="rounded p-1 text-slate-500 hover:bg-red-100 hover:text-red-700"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
+                          )}
                         </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                      )}
+                      {cp && (
+                        <select
+                          value={cp.segments}
+                          onChange={(e) =>
+                            onUpdateItem(item.id, (prev) => ({
+                              ...prev,
+                              params: {
+                                ...(prev.params as VanhVTronParams),
+                                segments: Number(e.target.value) as 1 | 2 | 3 | 4,
+                              },
+                            }))
+                          }
+                          className={CELL_SELECT}
+                        >
+                          <option value={1}>Không chia</option>
+                          <option value={2}>2 mảnh</option>
+                          <option value={3}>3 mảnh</option>
+                          <option value={4}>4 mảnh</option>
+                        </select>
+                      )}
+                      {isAcc && (
+                        <span className="block text-center text-slate-500">Không chia</span>
+                      )}
+                    </td>
 
-            {items.length === 0 && (
-              <div className="flex flex-col items-center justify-center gap-3 px-4 py-10 text-center">
-                <div className="text-sm font-extrabold text-slate-700">
-                  Bảng LSX đang trống (0 mục)
-                </div>
-                <p className="max-w-md text-xs text-slate-500">
-                  Bạn có thể thiết kế mục mới ở thanh CAD rồi bấm{' '}
-                  <strong>"+ Thêm vào Bảng LSX"</strong>, hoặc dán hàng loạt từ Excel/Sheets.
-                </p>
-                <div className="flex flex-wrap items-center justify-center gap-2">
-                  {onStartNewDraft && (
-                    <button
-                      type="button"
-                      onClick={onStartNewDraft}
-                      className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700"
-                    >
-                      <Plus className="h-3.5 w-3.5" /> Thiết kế mục mới
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setPasteOpen(true)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-sky-300 bg-sky-50 px-3 py-1.5 text-xs font-bold text-sky-800 hover:bg-sky-100"
-                  >
-                    <FileSpreadsheet className="h-3.5 w-3.5" /> Dán từ Excel/Sheets
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const fn = exportExcelTemplateFile();
-                      onNotify?.(`Đã tải file Excel mẫu: ${fn}`);
-                    }}
-                    className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100"
-                  >
-                    <Download className="h-3.5 w-3.5" /> Tải Excel mẫu (.xlsx)
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
+                    {/* 16. Gia Công */}
+                    <td className="px-1.5 py-1.5">
+                      {rp ? (
+                        <select
+                          value={rp.rivet?.mode ?? 'weld'}
+                          onChange={(e) =>
+                            onUpdateItem(item.id, (prev) => {
+                              const b = prev.params as BichVParams;
+                              return {
+                                ...prev,
+                                params: {
+                                  ...b,
+                                  rivet: {
+                                    ...b.rivet,
+                                    mode: e.target.value as 'weld' | 'rivet',
+                                  },
+                                },
+                              };
+                            })
+                          }
+                          className={CELL_SELECT}
+                        >
+                          <option value="weld">Hàn</option>
+                          <option value="rivet">Tán đinh</option>
+                        </select>
+                      ) : cp ? (
+                        <span className="text-[10.5px] font-semibold text-slate-300">
+                          {cp.segments === 1 ? 'Cắt nguyên' : 'Khớp Lego'}
+                        </span>
+                      ) : (
+                        <span className="block text-center text-slate-600">—</span>
+                      )}
+                    </td>
+
+                    {/* 17. Ghi chú (đồng bộ 2 chiều với Ghi chú thêm cột phải) */}
+                    <td className="px-1.5 py-1.5">
+                      <input
+                        type="text"
+                        value={item.meta.note ?? ''}
+                        onChange={(e) =>
+                          onUpdateItem(item.id, (prev) => ({
+                            ...prev,
+                            meta: { ...prev.meta, note: e.target.value },
+                          }))
+                        }
+                        placeholder="Ghi chú..."
+                        className={CELL_INPUT}
+                      />
+                    </td>
+
+                    {/* Thao tác */}
+                    <td className="sticky right-0 z-10 border-l border-slate-800 bg-inherit px-2 py-1.5">
+                      <div className="flex items-center justify-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => onEditItem(item.id)}
+                          className={`rounded p-1 transition-colors ${
+                            isEditingRow
+                              ? 'bg-sky-600 text-white'
+                              : 'text-sky-300 hover:bg-sky-500/20'
+                          }`}
+                          title="Mở mục này trên Bản Vẽ để sửa chi tiết"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onDuplicate(item.id)}
+                          className="rounded p-1 text-slate-300 hover:bg-slate-700"
+                          title="Nhân bản dòng này"
+                        >
+                          <Copy className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onRemove(item.id)}
+                          className="rounded p-1 text-red-400 hover:bg-red-500/20"
+                          title="Xóa dòng"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
       </div>
-
-      <ExcelPasteModal
-        open={pasteOpen}
-        defaultLsx={defaultLsx}
-        nextItemNumber={items.length + 1}
-        onClose={() => setPasteOpen(false)}
-        onImport={onBulkImport}
-      />
-    </>
+    </div>
   );
 };
+
+// Bảo đảm import DEFAULT_MARK_CONFIG không bị unused nếu cần tham chiếu sau
+export { DEFAULT_MARK_CONFIG };

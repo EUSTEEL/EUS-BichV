@@ -568,16 +568,20 @@ function drawAccessoryInSlot(
   boxH: number,
   compact: boolean,
 ): void {
+  const rivets = drawing.tailRivetHoles ?? [];
+  const hasTailRivets = rivets.length > 0;
   const padX = compact ? 18 : 24;
-  const padY = compact ? 12 : 16;
+  const padTop = compact ? 11 : 15;
+  const padBottom = hasTailRivets ? (compact ? 14 : 18) : compact ? 10 : 14;
+  const availH = Math.max(16, boxH - padTop - padBottom);
   const scale = Math.min(
     (boxW - 2 * padX) / Math.max(1, drawing.width),
-    (boxH - 2 * padY) / Math.max(1, drawing.totalLength),
+    availH / Math.max(1, drawing.totalLength),
   );
   const drawW = drawing.width * scale;
   const drawH = drawing.totalLength * scale;
   const ox = boxX + (boxW - drawW) / 2;
-  const oy = boxY + (boxH - drawH) / 2;
+  const oy = boxY + padTop + (availH - drawH) / 2;
 
   const mapX = (x: number) => ox + x * scale;
   const mapY = (y: number) => oy + drawH - y * scale;
@@ -609,7 +613,7 @@ function drawAccessoryInSlot(
   }
   doc.setLineDashPattern([], 0);
 
-  // Lỗ đột 0.22 mm đen
+  // Lỗ treo chính 0.22 mm đen
   if (drawing.holesEnabled) {
     doc.setFillColor(255, 255, 255);
     doc.setDrawColor(0, 0, 0);
@@ -630,6 +634,23 @@ function drawAccessoryInSlot(
     }
   }
 
+  // Lỗ đinh tán trên cánh ôm thân ống (Tai Treo tùy chọn)
+  if (hasTailRivets) {
+    for (const rv of rivets) {
+      const px = mapX(rv.cx);
+      const py = mapY(rv.cy);
+      const r = Math.max(0.2, (rv.diameter / 2) * scale);
+      doc.setFillColor(255, 255, 255);
+      doc.setDrawColor(0, 0, 0);
+      doc.setLineWidth(0.22);
+      doc.circle(px, py, r, 'FD');
+      const cr = r + Math.max(0.4, r * 0.35);
+      doc.setLineWidth(0.1);
+      doc.line(px - cr, py, px + cr, py);
+      doc.line(px, py - cr, px, py + cr);
+    }
+  }
+
   const dimFont = compact ? 7.2 : 8.5;
   drawHorizontalDim(
     doc,
@@ -647,7 +668,7 @@ function drawAccessoryInSlot(
     oy + drawH,
     ox + drawW,
     ox + drawW,
-    ox + drawW + (compact ? 11 : 14),
+    ox + drawW + (compact ? 11.5 : 14.5),
     formatCleanNumber(drawing.totalLength),
     dimFont,
     'right',
@@ -684,6 +705,43 @@ function drawAccessoryInSlot(
       dimFont - 0.5,
       'right',
     );
+  }
+
+  if (hasTailRivets && typeof drawing.tailRivetY === 'number') {
+    const rivetYPos = drawing.tailRivetY;
+    drawVerticalDim(
+      doc,
+      mapY(rivetYPos),
+      oy + drawH,
+      ox + drawW,
+      ox + drawW,
+      ox + drawW + (compact ? 4.5 : 6),
+      formatCleanNumber(rivetYPos),
+      dimFont - 0.8,
+      'right',
+    );
+
+    const xs = Array.from(new Set(rivets.map((r) => r.cx))).sort((a, b) => a - b);
+    const bounds = [0, ...xs, drawing.width];
+    const botDimY = oy + drawH + (compact ? 5.2 : 7);
+    for (let i = 0; i < bounds.length - 1; i++) {
+      const a = bounds[i];
+      const b = bounds[i + 1];
+      if (b - a <= 0.2) continue;
+      const yRefA = i === 0 ? oy + drawH : mapY(rivetYPos);
+      const yRefB = i === bounds.length - 2 ? oy + drawH : mapY(rivetYPos);
+      drawHorizontalDim(
+        doc,
+        mapX(a),
+        mapX(b),
+        yRefA,
+        yRefB,
+        botDimY,
+        formatCleanNumber(b - a, 1),
+        dimFont - 1.1,
+        true,
+      );
+    }
   }
 }
 
@@ -982,7 +1040,7 @@ function drawNestingSheetPage(
   doc.setFontSize(8.5);
   doc.setTextColor(0, 0, 0);
   const dirStr = nesting.config.packDirection === 'bottom-to-top' ? 'Dưới→Lên' : 'Trái→Phải';
-  const modeStr = `${nesting.config.coEdge ? 'Co-Edge 0mm' : `Khe ${nesting.config.gap}mm`} · Lề ${nesting.config.margin}mm · ${dirStr} · ${nesting.config.smartRotate ? 'Xoay 0°/90°' : 'Xếp 0°'}`;
+  const modeStr = `${nesting.config.coEdge ? 'Cắt Trùng Đường 0mm' : `Khe ${nesting.config.gap}mm`} · Lề Tấm ${nesting.config.margin}mm · ${dirStr} · ${nesting.config.smartRotate ? 'Xoay 0°/90°' : 'Xếp 0°'}`;
   doc.text(
     `Tôn dày ${formatCleanNumber(sheet.thickness)} mm  |  Khổ tôn: ${formatCleanNumber(sheet.sheetWidth)} × ${formatCleanNumber(sheet.sheetLength)} mm  |  ${modeStr}`,
     mx + 4,
