@@ -6,6 +6,7 @@ import type {
   BoltSizeCode,
   GlobalSettings,
   HoleSpec,
+  NestingRotationMode,
   NestingSheetConfig,
   Phase1FlangeId,
   SheetSizePreset,
@@ -256,6 +257,15 @@ export function normalizeGlobalSettings(raw: unknown): GlobalSettings {
     d.output.nestingGap = numOr(src.nestingGap, d.output.nestingGap, 0, 50);
     d.output.nestingCoEdge = boolOr(src.nestingCoEdge, d.output.nestingCoEdge);
     d.output.nestingSmartRotate = boolOr(src.nestingSmartRotate, d.output.nestingSmartRotate);
+    if (
+      src.nestingRotationMode === '0' ||
+      src.nestingRotationMode === '90' ||
+      src.nestingRotationMode === '0-90' ||
+      src.nestingRotationMode === 'smart'
+    ) {
+      d.output.nestingRotationMode = src.nestingRotationMode;
+      d.output.nestingSmartRotate = src.nestingRotationMode === 'smart';
+    }
     d.output.nestingPackDirection =
       src.nestingPackDirection === 'bottom-to-top' ? 'bottom-to-top' : 'left-to-right';
     if (src.dxfColors && typeof src.dxfColors === 'object') {
@@ -412,13 +422,17 @@ export function createNestingConfigFromSettings(settings: GlobalSettings): Nesti
     settings.output.sheetPresets.find((s) => s.id === settings.output.defaultSheetPresetId) ??
     settings.output.sheetPresets[0] ??
     DEFAULT_GLOBAL_SETTINGS.output.sheetPresets[0];
+  const rotationMode: NestingRotationMode =
+    settings.output.nestingRotationMode ??
+    (settings.output.nestingSmartRotate ? 'smart' : '0');
   return {
     sheetWidth: sheet.sheetWidth,
     sheetLength: sheet.sheetLength,
     margin: settings.output.nestingMargin,
     gap: settings.output.nestingGap,
     coEdge: settings.output.nestingCoEdge,
-    smartRotate: settings.output.nestingSmartRotate,
+    smartRotate: rotationMode === 'smart',
+    rotationMode,
     packDirection: settings.output.nestingPackDirection,
     laserMarkEnabled: settings.output.markDefaultEnabled,
   };

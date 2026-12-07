@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight, Download, FileText, Layers, X } from 'lucide-react';
+import React, { useEffect, useMemo, useRef } from 'react';
+import { Download, FileText, Layers, X } from 'lucide-react';
 import { paginatePdfEntries } from '../pdfExporter';
 import type { NestingResult, PdfExportOptions } from '../types';
 import {
@@ -28,7 +28,7 @@ interface PdfPreviewModalProps {
 
 /**
  * Cửa sổ xem trước bản in PDF A4 ngang (100% Đen Trắng #000000/#FFFFFF chuẩn bản vẽ xưởng)
- * Hỗ trợ cả Bản vẽ Đột ('punch') và Trải tấm ('nesting').
+ * Hỗ trợ cuộn dọc liên tục cho cả Bản vẽ Đột ('punch') và Trải tấm ('nesting').
  */
 export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
   open,
@@ -58,16 +58,26 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
   const nestingSheets = nesting?.sheets ?? [];
   const totalPages = isNesting ? Math.max(1, nestingSheets.length) : Math.max(1, pages.length);
 
-  const [pageIdx, setPageIdx] = useState(0);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const pageNodeRefs = useRef<Array<HTMLDivElement | null>>([]);
 
   useEffect(() => {
     if (!open) return;
-    if (isNesting) {
-      setPageIdx(Math.max(0, Math.min(Math.max(0, nestingSheets.length - 1), initialSheetIndex)));
-    } else {
-      const found = pages.findIndex((pg) => pg.some((e) => e.id === activeItemId));
-      setPageIdx(found >= 0 ? found : 0);
-    }
+    const targetIdx = isNesting
+      ? Math.max(0, Math.min(Math.max(0, nestingSheets.length - 1), initialSheetIndex))
+      : Math.max(
+          0,
+          pages.findIndex((pg) => pg.some((e) => e.id === activeItemId)),
+        );
+
+    const rafId = window.requestAnimationFrame(() => {
+      if (targetIdx > 0 && pageNodeRefs.current[targetIdx]) {
+        pageNodeRefs.current[targetIdx]?.scrollIntoView({ behavior: 'auto', block: 'start' });
+      } else if (scrollRef.current) {
+        scrollRef.current.scrollTop = 0;
+      }
+    });
+    return () => window.cancelAnimationFrame(rafId);
   }, [open, isNesting, initialSheetIndex, nestingSheets.length, pages, activeItemId]);
 
   useEffect(() => {
@@ -75,25 +85,13 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         onClose();
-      } else if (e.key === 'ArrowLeft') {
-        setPageIdx((p) => Math.max(0, p - 1));
-      } else if (e.key === 'ArrowRight') {
-        setPageIdx((p) => Math.min(totalPages - 1, p + 1));
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, totalPages, onClose]);
+  }, [open, onClose]);
 
   if (!open) return null;
-
-  const safeIdx = Math.max(0, Math.min(totalPages - 1, pageIdx));
-  const curPage = pages[safeIdx] ?? pages[0] ?? [];
-  const topEntry = curPage[0] ?? entries[0];
-  const bottomEntry = perPage === 2 ? (curPage[1] ?? null) : null;
-  const pageLsx = topEntry ? (topEntry.lsx ?? topEntry.meta.lsx ?? lsx).trim() : lsx.trim();
-  const lsxFooter = pageLsx.length > 0 ? ` · LSX ${pageLsx}` : '';
-  const activeSheet = nestingSheets[safeIdx] ?? nestingSheets[0] ?? null;
 
   return (
     <div
@@ -102,9 +100,9 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="flex max-h-[94vh] w-full max-w-[1160px] flex-col overflow-hidden rounded-xl border border-slate-700 bg-slate-900 shadow-2xl">
+      <div className="flex h-[94vh] w-full max-w-[1160px] flex-col overflow-hidden rounded-xl border border-slate-700 bg-slate-900 shadow-2xl">
         {/* Top bar điều khiển in & xuất PDF */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-700 bg-slate-950 px-4 py-2.5 text-xs text-slate-200">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-700 bg-slate-950 px-4 py-2.5 text-xs text-slate-200">
           <div className="flex flex-wrap items-center gap-3">
             <div className="flex items-center gap-1.5 font-bold text-white">
               {isNesting ? (
@@ -112,11 +110,7 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
               ) : (
                 <FileText className="h-4 w-4 text-sky-400" />
               )}
-              <span>
-                {isNesting
-                  ? 'Xem trước PDF Trải tấm (A4 Ngang · Đen trắng 100%)'
-                  : 'Xem trước Bản vẽ Đột PDF (A4 Ngang · Đen trắng 100%)'}
-              </span>
+              <span>{isNesting ? 'Xem trước PDF Trải tấm' : 'Xem trước Bản vẽ Đột PDF'}</span>
             </div>
 
             {!isNesting && (
@@ -182,29 +176,9 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[11px]">
-              <button
-                type="button"
-                disabled={safeIdx <= 0}
-                onClick={() => setPageIdx((p) => Math.max(0, p - 1))}
-                className="rounded p-0.5 text-slate-300 hover:bg-slate-800 disabled:opacity-35"
-                title="Trang trước"
-              >
-                <ChevronLeft className="h-3.5 w-3.5" />
-              </button>
-              <span className="px-1.5 font-semibold tabular-nums text-slate-200">
-                {isNesting ? 'Tấm' : 'Trang'} {safeIdx + 1} / {totalPages}
-              </span>
-              <button
-                type="button"
-                disabled={safeIdx >= totalPages - 1}
-                onClick={() => setPageIdx((p) => Math.min(totalPages - 1, p + 1))}
-                className="rounded p-0.5 text-slate-300 hover:bg-slate-800 disabled:opacity-35"
-                title="Trang sau"
-              >
-                <ChevronRight className="h-3.5 w-3.5" />
-              </button>
-            </div>
+            <span className="rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] font-semibold tabular-nums text-slate-200">
+              {isNesting ? `Tổng ${nestingSheets.length} tấm` : `Tổng ${pages.length} trang`}
+            </span>
 
             {isNesting ? (
               <button
@@ -250,83 +224,120 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
           </div>
         </div>
 
-        {/* Khổ giấy trắng A4 ngang 100% Đen Trắng mô phỏng bản in thật */}
-        <div className="flex flex-1 items-center justify-center overflow-auto bg-slate-800/90 p-5">
-          <div className="flex aspect-[297/210] w-full max-w-[1020px] flex-col overflow-hidden rounded-sm border border-black bg-white shadow-2xl">
+        {/* Vùng cuộn dọc liên tục các trang A4 ngang 100% Đen Trắng */}
+        <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto bg-slate-800/90 px-5 py-6">
+          <div className="mx-auto flex w-full max-w-[1020px] flex-col items-center gap-6">
             {isNesting ? (
-              activeSheet && nesting ? (
-                <NestingSheetBwSvg lsx={lsx} sheet={activeSheet} nesting={nesting} />
+              nestingSheets.length > 0 && nesting ? (
+                nestingSheets.map((sheet, sIdx) => (
+                  <div
+                    key={sheet.sheetIndex}
+                    ref={(el) => {
+                      pageNodeRefs.current[sIdx] = el;
+                    }}
+                    className="w-full"
+                  >
+                    <div className="mb-1.5 flex items-center justify-end">
+                      <span className="rounded bg-slate-900/90 px-2 py-0.5 text-[10.5px] font-bold tabular-nums text-slate-200 border border-slate-700">
+                        Tấm {sIdx + 1} / {nestingSheets.length}
+                      </span>
+                    </div>
+                    <div className="flex aspect-[297/210] w-full shrink-0 flex-col overflow-hidden rounded-sm border border-black bg-white shadow-2xl">
+                      <NestingSheetBwSvg lsx={lsx} sheet={sheet} nesting={nesting} />
+                    </div>
+                  </div>
+                ))
               ) : (
-                <div className="flex flex-1 items-center justify-center bg-white p-6 text-sm font-bold text-black">
+                <div className="flex aspect-[297/210] w-full shrink-0 items-center justify-center rounded-sm border border-black bg-white p-6 text-sm font-bold text-black shadow-2xl">
                   Chưa có tấm tôn nào để xem trước PDF Trải tấm.
                 </div>
               )
-            ) : (
-              <>
-                {perPage === 1 ? (
-                  topEntry && (
-                    <PreviewSlotCard
-                      lsx={lsx}
-                      entry={topEntry}
-                      isActive={true}
-                      compact={false}
-                      roundSymmetricInteger={pdfOptions.roundSymmetricInteger}
-                      onClick={() => onSelectEntry(topEntry.id)}
-                    />
-                  )
-                ) : (
-                  <div className="flex flex-1 flex-col">
-                    <div className="flex h-1/2 min-h-0 flex-col">
-                      {topEntry && (
-                        <PreviewSlotCard
-                          lsx={lsx}
-                          entry={topEntry}
-                          isActive={topEntry.id === activeItemId}
-                          compact={true}
-                          roundSymmetricInteger={pdfOptions.roundSymmetricInteger}
-                          onClick={() => onSelectEntry(topEntry.id)}
-                        />
-                      )}
-                    </div>
-
-                    <div className="relative flex h-0 items-center justify-center border-t border-dashed border-black">
-                      <span className="bg-white px-2 text-[9px] font-semibold uppercase tracking-wider text-black">
-                        Đường cắt chia 2 mục / trang A4
+            ) : pages.length > 0 ? (
+              pages.map((pageEntries, pIdx) => {
+                const topEntry = pageEntries[0] ?? entries[0];
+                const bottomEntry = perPage === 2 ? (pageEntries[1] ?? null) : null;
+                return (
+                  <div
+                    key={pIdx}
+                    ref={(el) => {
+                      pageNodeRefs.current[pIdx] = el;
+                    }}
+                    className="w-full"
+                  >
+                    <div className="mb-1.5 flex items-center justify-end">
+                      <span className="rounded border border-slate-700 bg-slate-900/90 px-2 py-0.5 text-[10.5px] font-bold tabular-nums text-slate-200">
+                        Trang {pIdx + 1} / {totalPages}
                       </span>
                     </div>
-
-                    <div className="flex h-1/2 min-h-0 flex-col">
-                      {bottomEntry ? (
-                        <PreviewSlotCard
-                          lsx={lsx}
-                          entry={bottomEntry}
-                          isActive={bottomEntry.id === activeItemId}
-                          compact={true}
-                          roundSymmetricInteger={pdfOptions.roundSymmetricInteger}
-                          onClick={() => onSelectEntry(bottomEntry.id)}
-                        />
+                    <div className="flex aspect-[297/210] w-full shrink-0 flex-col overflow-hidden rounded-sm border border-black bg-white shadow-2xl">
+                      {perPage === 1 ? (
+                        topEntry && (
+                          <PreviewSlotCard
+                            lsx={lsx}
+                            entry={topEntry}
+                            isActive={topEntry.id === activeItemId}
+                            compact={false}
+                            roundSymmetricInteger={pdfOptions.roundSymmetricInteger}
+                            onClick={() => onSelectEntry(topEntry.id)}
+                          />
+                        )
                       ) : (
-                        <div className="flex flex-1 items-center justify-center bg-white p-4">
-                          <div className="rounded-lg border border-dashed border-black px-6 py-4 text-center text-xs text-black">
-                            {breakOnLsxChange
-                              ? 'Trang A4 này chỉ chứa mục thuộc cùng số LSX — mục tiếp theo có số LSX khác đã tự ngắt sang trang mới.'
-                              : 'Trang cuối danh sách.'}
+                        <div className="flex flex-1 flex-col min-h-0">
+                          <div className="flex h-1/2 min-h-0 flex-col">
+                            {topEntry && (
+                              <PreviewSlotCard
+                                lsx={lsx}
+                                entry={topEntry}
+                                isActive={topEntry.id === activeItemId}
+                                compact={true}
+                                roundSymmetricInteger={pdfOptions.roundSymmetricInteger}
+                                onClick={() => onSelectEntry(topEntry.id)}
+                              />
+                            )}
+                          </div>
+
+                          <div className="relative flex h-0 items-center justify-center border-t border-dashed border-black">
+                            <span className="bg-white px-2 text-[9px] font-semibold uppercase tracking-wider text-black">
+                              Đường cắt chia 2 mục / trang A4
+                            </span>
+                          </div>
+
+                          <div className="flex h-1/2 min-h-0 flex-col">
+                            {bottomEntry ? (
+                              <PreviewSlotCard
+                                lsx={lsx}
+                                entry={bottomEntry}
+                                isActive={bottomEntry.id === activeItemId}
+                                compact={true}
+                                roundSymmetricInteger={pdfOptions.roundSymmetricInteger}
+                                onClick={() => onSelectEntry(bottomEntry.id)}
+                              />
+                            ) : (
+                              <div className="flex flex-1 items-center justify-center bg-white p-4">
+                                <div className="rounded-lg border border-dashed border-black px-6 py-4 text-center text-xs text-black">
+                                  {breakOnLsxChange
+                                    ? 'Trang A4 này chỉ chứa mục thuộc cùng số LSX — mục tiếp theo có số LSX khác đã tự ngắt sang trang mới.'
+                                    : 'Trang cuối danh sách.'}
+                                </div>
+                              </div>
+                            )}
                           </div>
                         </div>
                       )}
+
+                      <div className="flex items-center justify-end border-t border-black bg-white px-4 py-1 text-[10px] text-black">
+                        <span>
+                          Trang {pIdx + 1} / {totalPages}
+                        </span>
+                      </div>
                     </div>
                   </div>
-                )}
-
-                <div className="flex items-center justify-between border-t border-black bg-white px-4 py-1 text-[10px] text-black">
-                  <span>
-                    EUS-BichV · EUSTEEL Hải Phòng{lsxFooter}
-                  </span>
-                  <span>
-                    Trang {safeIdx + 1} / {totalPages} · {perPage} mục / trang A4
-                  </span>
-                </div>
-              </>
+                );
+              })
+            ) : (
+              <div className="flex aspect-[297/210] w-full shrink-0 items-center justify-center rounded-sm border border-black bg-white p-6 text-sm font-bold text-black shadow-2xl">
+                Chưa có bản vẽ đột nào để xem trước.
+              </div>
             )}
           </div>
         </div>

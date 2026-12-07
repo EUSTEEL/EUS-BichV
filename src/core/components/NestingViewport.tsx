@@ -11,13 +11,14 @@ import {
   Maximize2,
   RotateCw,
   Scissors,
+  Sparkles,
   SplitSquareHorizontal,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
 import { polylineToSvgPath } from '../geometry2d';
 import { formatCleanNumber } from '../holeDistribution';
-import { SHEET_SIZE_PRESETS } from '../nestingEngine';
+import { resolveNestingRotationMode, SHEET_SIZE_PRESETS } from '../nestingEngine';
 import type {
   BatchFlangeItem,
   ContextTargetKind,
@@ -25,6 +26,7 @@ import type {
   NestedSheet,
   NestingPackDirection,
   NestingResult,
+  NestingRotationMode,
   NestingSheetConfig,
   OversizePartAlert,
   Phase1FlangeId,
@@ -359,20 +361,67 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
             Cắt Trùng Đường (0mm)
           </button>
 
-          {/* Xoay thông minh 0° / 90° */}
-          <button
-            type="button"
-            onClick={() => onChangeConfig({ ...config, smartRotate: !config.smartRotate })}
-            title="Mặc định xếp thẳng 0°. Bật để tự xoay 90° tận dụng dải trống cuối tấm tôn."
-            className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-bold transition-colors ${
-              config.smartRotate
-                ? 'border-sky-500 bg-sky-950/70 text-sky-300'
-                : 'border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700'
-            }`}
-          >
-            <RotateCw className="h-3 w-3" />
-            {config.smartRotate ? 'Xoay 0°/90°' : 'Xếp 0°'}
-          </button>
+          {/* Nhóm 1: Xoay thẳng theo hướng tấm tôn (0° | 90° | 0°/90°) */}
+          <div className="inline-flex items-center rounded-md border border-slate-700 bg-slate-800/80 p-0.5">
+            {(
+              [
+                { id: '0', lbl: '0°', title: 'Xếp thẳng 0° theo chiều dài tấm tôn' },
+                { id: '90', lbl: '90°', title: 'Xoay phôi đứng 90° theo bề rộng tấm tôn (tạo mảng tôn dư gọn 1 đầu)' },
+                { id: '0-90', lbl: '0°/90°', title: 'Tự chọn 0° hoặc 90° thẳng hàng để vừa nhiều phôi nhất' },
+              ] as Array<{ id: NestingRotationMode; lbl: string; title: string }>
+            ).map((rm) => {
+              const curRot = resolveNestingRotationMode(config);
+              const active = curRot === rm.id;
+              return (
+                <button
+                  key={rm.id}
+                  type="button"
+                  title={rm.title}
+                  onClick={() =>
+                    onChangeConfig({
+                      ...config,
+                      rotationMode: rm.id,
+                      smartRotate: false,
+                    })
+                  }
+                  className={`inline-flex items-center gap-0.5 rounded px-2 py-1 text-[11px] font-bold transition-colors ${
+                    active
+                      ? 'bg-sky-600 text-white shadow-xs'
+                      : 'text-slate-300 hover:bg-slate-700 hover:text-white'
+                  }`}
+                >
+                  {rm.id === '90' && <RotateCw className="h-3 w-3" />}
+                  <span>{rm.lbl}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Nhóm 2: Xoay thông minh (Tối ưu tôn thừa: 0°/90°, đảo 180°, lồng cung xoay góc mịn, điền khe trống) */}
+          {(() => {
+            const isSmart = resolveNestingRotationMode(config) === 'smart';
+            return (
+              <button
+                type="button"
+                onClick={() =>
+                  onChangeConfig({
+                    ...config,
+                    rotationMode: isSmart ? '0' : 'smart',
+                    smartRotate: !isSmart,
+                  })
+                }
+                title="Xoay thông minh tối ưu tôn thừa: tự thử nhiều phương án gồm 0°/90°, lồng ngược 180° ăn khớp đầu vát 45°, xếp chéo Vành tròn nhiều góc & điền Tai Treo vào khe trống."
+                className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-extrabold transition-colors ${
+                  isSmart
+                    ? 'border-amber-400 bg-amber-500/20 text-amber-200 shadow-xs'
+                    : 'border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700'
+                }`}
+              >
+                <Sparkles className="h-3.5 w-3.5 text-amber-300" />
+                <span>Xoay thông minh</span>
+              </button>
+            );
+          })()}
 
           {/* Công tắc Khắc Số Mục (DXF) — MẶC ĐỊNH TẮT, độc lập hoàn toàn với PDF Trải tấm! */}
           <button
@@ -791,10 +840,10 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
               {activeSheet.placements.map((pl) => {
                 const isHovered = hoveredPart?.uid === pl.uid;
                 const lblPt = mapPt(pl.pdfLabelPos.x, pl.pdfLabelPos.y);
-                const lblFont = Math.max(
-                  14,
-                  Math.min(34, Math.min(pl.placedWidth, pl.placedHeight) * 0.34),
-                );
+                const clearR =
+                  pl.pdfLabelClearRadius ?? Math.min(pl.placedWidth, pl.placedHeight) * 0.35;
+                const maxByRadius = (clearR * 1.45) / Math.max(1, pl.pdfLabel.length * 0.52);
+                const lblFont = Math.max(8, Math.min(30, maxByRadius));
                 return (
                   <g
                     key={pl.uid}
@@ -825,7 +874,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                       />
                     ))}
 
-                    {/* Layer MARK 1 nét font txt.shx (chỉ hiện khi bật công tắc Khắc MARK DXF) */}
+                    {/* Nét khắc Số Mục 1 nét font txt.shx */}
                     {showMarks &&
                       pl.marks.map((stroke, mi) => (
                         <path
@@ -840,12 +889,15 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                         />
                       ))}
 
-                    {/* Số mục hiển thị PDF (luôn hiện tại vị trí an toàn né lỗ đột, độc lập với MARK DXF) */}
+                    {/* Số mục hiển thị PDF (nằm trong vùng trống an toàn nhất né lỗ đột & nét phôi) */}
                     {pl.pdfLabel && (
                       <text
                         x={lblPt.x}
                         y={lblPt.y + lblFont * 0.35}
                         fill="#fb923c"
+                        stroke="#0f172a"
+                        strokeWidth={Math.max(2, lblFont * 0.22)}
+                        paintOrder="stroke"
                         fontSize={lblFont}
                         fontWeight={800}
                         textAnchor="middle"

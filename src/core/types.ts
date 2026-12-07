@@ -24,6 +24,7 @@ export type FlangeOrientation = 'inward' | 'outward';
 export type RectGeometryMode = 'inward' | 'outward-wrap' | 'outward-insert';
 export type OuterBarMode = 'auto' | 'long' | 'short';
 export type NestingPackDirection = 'left-to-right' | 'bottom-to-top';
+export type NestingRotationMode = '0' | '90' | '0-90' | 'smart';
 export type MultiViewCount = 1 | 2 | 4;
 export type HoleMode = 'standard' | 'custom' | 'center-one';
 export type HoleShape = 'round' | 'oval';
@@ -106,6 +107,7 @@ export interface GlobalSettings {
     nestingGap: number;
     nestingCoEdge: boolean;
     nestingSmartRotate: boolean;
+    nestingRotationMode?: NestingRotationMode;
     nestingPackDirection: NestingPackDirection;
     dxfColors: DxfLayerColors;
     markDefaultEnabled: boolean;
@@ -574,8 +576,10 @@ export interface NestingSheetConfig {
   gap: number;
   /** Chế độ cắt liền đường Co-Edge (khe 0 mm cho thanh thẳng, khử trùng đoạn biên chung trong DXF) */
   coEdge: boolean;
-  /** Chế độ xoay phôi Bích V/U: false = xếp thẳng 0° (mặc định), true = xoay thông minh 0°/90° */
+  /** Chế độ xoay phôi Bích V/U (tương thích ngược: true => 'smart', false => '0') */
   smartRotate: boolean;
+  /** Chế độ xoay phôi chi tiết: '0' | '90' | '0-90' | 'smart' */
+  rotationMode?: NestingRotationMode;
   /** Hướng xếp tấm tôn: 'left-to-right' (mặc định) hoặc 'bottom-to-top' (dồn cột giữ phôi thừa bên phải) */
   packDirection?: NestingPackDirection;
   /** Công tắc khắc số laser MARK vào layer MARK trong DXF (mặc định TẮT, độc lập hoàn toàn với PDF!) */
@@ -595,11 +599,13 @@ export interface NestedPartPlacement {
   pdfLabel: string;
   /** Tọa độ đặt nhãn số mục trên tấm tôn (mm, Y hướng lên) tránh đè lỗ đột */
   pdfLabelPos: { x: number; y: number };
+  /** Bán kính vùng trống an toàn xung quanh pdfLabelPos (mm) để tự co cỡ chữ PDF */
+  pdfLabelClearRadius?: number;
   /** Tọa độ góc dưới-trái trên tấm tôn (mm) */
   x: number;
   y: number;
-  /** Góc xoay đã áp dụng (0 hoặc 90 độ) */
-  rotationDeg: 0 | 90;
+  /** Góc xoay đã áp dụng (độ CCW) */
+  rotationDeg: number;
   /** Kích thước bao sau khi xoay (mm) */
   placedWidth: number;
   placedHeight: number;

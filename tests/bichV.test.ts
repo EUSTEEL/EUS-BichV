@@ -205,7 +205,7 @@ describe('Bích V vuông — Mặc định, 3 nhóm hình học, vát A/2, V80×
     expect(lines.some((l) => l.label === 'Mục Số:')).toBe(false);
     expect(lines.some((l) => l.label === 'Lỗ:' && l.value === 'Không đột lỗ')).toBe(true);
     expect(lines.some((l) => l.label === 'Chia lỗ:')).toBe(false);
-    expect(lines.some((l) => l.label === 'Gia công:' && l.value === 'Hàn')).toBe(true);
+    expect(lines.some((l) => l.label === 'Gia Công:' && l.value === 'Hàn')).toBe(true);
   });
 
   it('Case 6: Tách riêng lỗ góc & lỗ thân khi bật independentCornerHoles và liên kết tán đinh D6 <= 100mm', () => {

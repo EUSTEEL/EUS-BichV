@@ -795,14 +795,14 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
               Zoom vừa khung (Fit)
             </button>
 
-            <div className="grid grid-cols-3 gap-1 px-1">
+            <div className="grid grid-cols-2 gap-1 px-1">
               <button
                 type="button"
                 onClick={() => {
                   onChangeNestingConfig({ ...nestingConfig, coEdge: !nestingConfig.coEdge });
                   onClose();
                 }}
-                className={`inline-flex items-center justify-center gap-1 rounded border px-1 py-1 text-[10px] font-bold ${
+                className={`inline-flex items-center justify-center gap-1 rounded border px-1.5 py-1 text-[10px] font-bold ${
                   nestingConfig.coEdge
                     ? 'border-emerald-400 bg-emerald-700 text-white'
                     : 'border-slate-700 bg-slate-800 text-slate-300'
@@ -816,29 +816,11 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
                 onClick={() => {
                   onChangeNestingConfig({
                     ...nestingConfig,
-                    smartRotate: !nestingConfig.smartRotate,
-                  });
-                  onClose();
-                }}
-                className={`inline-flex items-center justify-center gap-1 rounded border px-1 py-1 text-[10.5px] font-bold ${
-                  nestingConfig.smartRotate
-                    ? 'border-sky-400 bg-sky-700 text-white'
-                    : 'border-slate-700 bg-slate-800 text-slate-300'
-                }`}
-              >
-                <RotateCw className="h-3 w-3" />
-                0°/90°
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  onChangeNestingConfig({
-                    ...nestingConfig,
                     laserMarkEnabled: !nestingConfig.laserMarkEnabled,
                   });
                   onClose();
                 }}
-                className={`rounded border px-1 py-1 text-[10px] font-bold ${
+                className={`rounded border px-1.5 py-1 text-[10px] font-bold ${
                   nestingConfig.laserMarkEnabled
                     ? 'border-yellow-400 bg-yellow-600/30 text-yellow-200'
                     : 'border-slate-700 bg-slate-800 text-slate-400'
@@ -846,6 +828,47 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
               >
                 Khắc Số Mục
               </button>
+            </div>
+
+            <div className="px-1">
+              <div className="mb-1 flex items-center gap-1 text-[10px] font-semibold text-slate-400">
+                <RotateCw className="h-3 w-3" />
+                <span>Chế độ xoay phôi</span>
+              </div>
+              <div className="grid grid-cols-4 gap-1">
+                {(
+                  [
+                    { id: '0', lbl: '0°' },
+                    { id: '90', lbl: '90°' },
+                    { id: '0-90', lbl: '0°/90°' },
+                    { id: 'smart', lbl: 'T.Minh' },
+                  ] as const
+                ).map((rm) => {
+                  const curMode =
+                    nestingConfig.rotationMode ?? (nestingConfig.smartRotate ? 'smart' : '0');
+                  return (
+                    <button
+                      key={rm.id}
+                      type="button"
+                      onClick={() => {
+                        onChangeNestingConfig({
+                          ...nestingConfig,
+                          rotationMode: rm.id,
+                          smartRotate: rm.id === 'smart',
+                        });
+                        onClose();
+                      }}
+                      className={`rounded border px-1 py-1 text-[10px] font-bold ${
+                        curMode === rm.id
+                          ? 'border-sky-400 bg-sky-600 text-white'
+                          : 'border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700'
+                      }`}
+                    >
+                      {rm.lbl}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             <div className="px-1">

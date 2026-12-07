@@ -302,7 +302,7 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
               )
             )}
 
-            {isLayoutMode && onToggleMark ? (
+            {onToggleMark ? (
               <label
                 className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-semibold"
                 style={{ color: markHex }}

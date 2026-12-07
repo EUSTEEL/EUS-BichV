@@ -27,6 +27,7 @@ import type {
   DxfLayerColors,
   GlobalSettings,
   NestingPackDirection,
+  NestingRotationMode,
 } from '../types';
 import { NumericDraftInput } from './NumericDraftInput';
 
@@ -806,15 +807,49 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
                   />
                   Bật Cắt Trùng Đường (khử cạnh chung) mặc định
                 </label>
-                <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-300">
-                  <input
-                    type="checkbox"
-                    checked={draft.output.nestingSmartRotate}
-                    onChange={(e) => updateOutput({ nestingSmartRotate: e.target.checked })}
-                    className="accent-sky-500"
-                  />
-                  Cho phép xoay linh hoạt phôi (90°/180°)
-                </label>
+                <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-2 rounded border border-slate-800 bg-slate-900/70 px-3 py-2">
+                  <div>
+                    <div className="text-[11px] font-bold text-slate-200">
+                      Chế độ xoay phôi mặc định khi Trải tấm
+                    </div>
+                    <div className="text-[10px] text-slate-400">
+                      Xếp theo hướng tấm tôn (0° / 90° / 0°-90°) hoặc Xoay thông minh tối ưu tôn thừa
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {(
+                      [
+                        { id: '0', lbl: '0°' },
+                        { id: '90', lbl: '90°' },
+                        { id: '0-90', lbl: '0°/90°' },
+                        { id: 'smart', lbl: 'Thông minh' },
+                      ] as Array<{ id: NestingRotationMode; lbl: string }>
+                    ).map((rm) => {
+                      const curMode: NestingRotationMode =
+                        draft.output.nestingRotationMode ??
+                        (draft.output.nestingSmartRotate ? 'smart' : '0');
+                      return (
+                        <button
+                          key={rm.id}
+                          type="button"
+                          onClick={() =>
+                            updateOutput({
+                              nestingRotationMode: rm.id,
+                              nestingSmartRotate: rm.id === 'smart',
+                            })
+                          }
+                          className={`rounded border px-2.5 py-1 text-[11px] font-bold ${
+                            curMode === rm.id
+                              ? 'border-sky-400 bg-sky-600 text-white'
+                              : 'border-slate-700 bg-slate-800 text-slate-300'
+                          }`}
+                        >
+                          {rm.lbl}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
                 <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-2 rounded border border-slate-800 bg-slate-900/70 px-3 py-2">
                   <div>
                     <div className="text-[11px] font-bold text-slate-200">

@@ -425,3 +425,341 @@ export function deduplicateCoEdgeContours(
 
   return { dedupSegments, curvedContours, removedOverlapCount };
 }
+
+/** Xoay 1 điểm quanh gốc (0,0) ngược chiều kim đồng hồ một góc bất kỳ (độ) */
+export function rotatePointDeg(
+  pt: { x: number; y: number },
+  angleDeg: number,
+): { x: number; y: number } {
+  const norm = ((angleDeg % 360) + 360) % 360;
+  if (Math.abs(norm) < 1e-6 || Math.abs(norm - 360) < 1e-6) {
+    return { x: cleanCoord(pt.x), y: cleanCoord(pt.y) };
+  }
+  if (Math.abs(norm - 90) < 1e-6) {
+    return { x: cleanCoord(-pt.y), y: cleanCoord(pt.x) };
+  }
+  if (Math.abs(norm - 180) < 1e-6) {
+    return { x: cleanCoord(-pt.x), y: cleanCoord(-pt.y) };
+  }
+  if (Math.abs(norm - 270) < 1e-6) {
+    return { x: cleanCoord(pt.y), y: cleanCoord(-pt.x) };
+  }
+  const rad = (norm * Math.PI) / 180;
+  const c = Math.cos(rad);
+  const s = Math.sin(rad);
+  return {
+    x: cleanCoord(pt.x * c - pt.y * s),
+    y: cleanCoord(pt.x * s + pt.y * c),
+  };
+}
+
+/** Xoay đa tuyến quanh gốc (0,0) một góc bất kỳ (độ), giữ nguyên bulge vì phép quay bảo toàn góc cung */
+export function rotatePolylineDeg(poly: Polyline2D, angleDeg: number): Polyline2D {
+  const norm = ((angleDeg % 360) + 360) % 360;
+  if (Math.abs(norm) < 1e-6 || Math.abs(norm - 360) < 1e-6) {
+    return poly;
+  }
+  if (Math.abs(norm - 90) < 1e-6) {
+    return rotatePolylineCCW90(poly);
+  }
+  return {
+    ...poly,
+    vertices: poly.vertices.map((v) => {
+      const rp = rotatePointDeg(v, norm);
+      return {
+        x: rp.x,
+        y: rp.y,
+        ...(v.bulge !== undefined ? { bulge: v.bulge } : {}),
+      };
+    }),
+  };
+}
+
+/** Kiểm tra điểm (px, py) nằm bên trong đa giác theo thuật toán ray-casting */
+export function pointInPolygon(
+  px: number,
+  py: number,
+  pts: Array<{ x: number; y: number }>,
+): boolean {
+  let inside = false;
+  const n = pts.length;
+  for (let i = 0, j = n - 1; i < n; j = i++) {
+    const xi = pts[i].x;
+    const yi = pts[i].y;
+    const xj = pts[j].x;
+    const yj = pts[j].y;
+    const intersect =
+      yi > py !== yj > py && px < ((xj - xi) * (py - yi)) / (yj - yi + 1e-18) + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+/** Khoảng cách từ điểm P đến đoạn thẳng AB */
+export function distancePointToSegment(
+  px: number,
+  py: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+): number {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq < 1e-12) return Math.hypot(px - ax, py - ay);
+  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lenSq));
+  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+}
+
+/** Khoảng cách nhỏ nhất từ điểm P tới các cạnh của đa giác khép kín */
+export function distancePointToPolygonEdges(
+  px: number,
+  py: number,
+  pts: Array<{ x: number; y: number }>,
+): number {
+  let minDist = Infinity;
+  const n = pts.length;
+  for (let i = 0; i < n; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % n];
+    const d = distancePointToSegment(px, py, a.x, a.y, b.x, b.y);
+    if (d < minDist) minDist = d;
+  }
+  return minDist;
+}
+
+function segmentsCrossOrTouch(
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  cx: number,
+  cy: number,
+  dx: number,
+  dy: number,
+): boolean {
+  const ccw = (p1x: number, p1y: number, p2x: number, p2y: number, p3x: number, p3y: number) =>
+    (p3y - p1y) * (p2x - p1x) - (p2y - p1y) * (p3x - p1x);
+  const d1 = ccw(cx, cy, dx, dy, ax, ay);
+  const d2 = ccw(cx, cy, dx, dy, bx, by);
+  const d3 = ccw(ax, ay, bx, by, cx, cy);
+  const d4 = ccw(ax, ay, bx, by, dx, dy);
+  if (((d1 > 1e-6 && d2 < -1e-6) || (d1 < -1e-6 && d2 > 1e-6)) &&
+      ((d3 > 1e-6 && d4 < -1e-6) || (d3 < -1e-6 && d4 > 1e-6))) {
+    return true;
+  }
+  return false;
+}
+
+export interface PolygonBBox {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+}
+
+export function computePolygonPointsBBox(pts: Array<{ x: number; y: number }>): PolygonBBox {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const p of pts) {
+    if (p.x < minX) minX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y > maxY) maxY = p.y;
+  }
+  if (!Number.isFinite(minX)) return { minX: 0, minY: 0, maxX: 0, maxY: 0 };
+  return { minX, minY, maxX, maxY };
+}
+
+/**
+ * Kiểm tra 2 đa giác khép kín có giao cắt, lồng nhau hoặc tiến gần hơn `minGap` (mm) hay không.
+ */
+export function polygonsIntersectOrCloserThan(
+  ptsA: Array<{ x: number; y: number }>,
+  ptsB: Array<{ x: number; y: number }>,
+  minGap: number,
+  bboxA?: PolygonBBox,
+  bboxB?: PolygonBBox,
+): boolean {
+  if (ptsA.length < 3 || ptsB.length < 3) return false;
+  const bA = bboxA ?? computePolygonPointsBBox(ptsA);
+  const bB = bboxB ?? computePolygonPointsBBox(ptsB);
+  const tolGap = Math.max(0, minGap) - 1e-3;
+
+  if (
+    bA.maxX + tolGap <= bB.minX ||
+    bB.maxX + tolGap <= bA.minX ||
+    bA.maxY + tolGap <= bB.minY ||
+    bB.maxY + tolGap <= bA.minY
+  ) {
+    return false;
+  }
+
+  for (let i = 0; i < ptsA.length; i++) {
+    const a1 = ptsA[i];
+    const a2 = ptsA[(i + 1) % ptsA.length];
+    for (let j = 0; j < ptsB.length; j++) {
+      const b1 = ptsB[j];
+      const b2 = ptsB[(j + 1) % ptsB.length];
+      if (segmentsCrossOrTouch(a1.x, a1.y, a2.x, a2.y, b1.x, b1.y, b2.x, b2.y)) {
+        return true;
+      }
+    }
+  }
+
+  for (let i = 0; i < ptsA.length; i++) {
+    if (pointInPolygon(ptsA[i].x, ptsA[i].y, ptsB)) return true;
+  }
+  for (let j = 0; j < ptsB.length; j++) {
+    if (pointInPolygon(ptsB[j].x, ptsB[j].y, ptsA)) return true;
+  }
+
+  if (tolGap > 0) {
+    for (const p of ptsA) {
+      if (distancePointToPolygonEdges(p.x, p.y, ptsB) < tolGap) return true;
+    }
+    for (const q of ptsB) {
+      if (distancePointToPolygonEdges(q.x, q.y, ptsA) < tolGap) return true;
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Tìm tọa độ tâm vùng trống an toàn lớn nhất bên trong phôi (nằm trong biên cắt, ngoài mọi lỗ đột)
+ * kèm bán kính khoảng trống `clearRadiusMm` để co cỡ chữ nhãn PDF không đè nét hay lỗ đột.
+ */
+export function computeSafePartLabelPlacement(
+  contours: Polyline2D[],
+  holes: Polyline2D[],
+  fallback?: { x: number; y: number },
+): { pos: { x: number; y: number }; clearRadiusMm: number } {
+  const contourPolys = contours
+    .map((c) => samplePolylinePoints(c, 16))
+    .filter((pts) => pts.length >= 3);
+
+  if (contourPolys.length === 0) {
+    return { pos: fallback ?? { x: 0, y: 0 }, clearRadiusMm: 5 };
+  }
+
+  const holePolys = holes
+    .map((h) => samplePolylinePoints(h, 10))
+    .filter((pts) => pts.length >= 3);
+
+  const bbox = computePolygonPointsBBox(contourPolys.flat());
+  const w = Math.max(1e-3, bbox.maxX - bbox.minX);
+  const h = Math.max(1e-3, bbox.maxY - bbox.minY);
+  const centerFallback = fallback ?? { x: bbox.minX + w / 2, y: bbox.minY + h / 2 };
+
+  const isInsideMaterial = (px: number, py: number): boolean => {
+    let crossings = 0;
+    for (const ring of contourPolys) {
+      if (pointInPolygon(px, py, ring)) crossings++;
+    }
+    if (crossings % 2 === 0) return false;
+    for (const hp of holePolys) {
+      if (pointInPolygon(px, py, hp)) return false;
+    }
+    return true;
+  };
+
+  const evaluatePoint = (px: number, py: number): { inside: boolean; clearance: number } => {
+    const inside = isInsideMaterial(px, py);
+    let minDist = Infinity;
+    for (const ring of contourPolys) {
+      const d = distancePointToPolygonEdges(px, py, ring);
+      if (d < minDist) minDist = d;
+    }
+    for (const hp of holePolys) {
+      const d = distancePointToPolygonEdges(px, py, hp);
+      if (d < minDist) minDist = d;
+    }
+    return { inside, clearance: inside ? minDist : -minDist };
+  };
+
+  const candidates: Array<{ x: number; y: number }> = [centerFallback];
+
+  // Lưới lấy mẫu thô thích ứng tỷ lệ dài/rộng phôi (giữ hiệu năng cao <0.5ms/phôi)
+  const aspect = w / h;
+  const cols = aspect > 3 ? 21 : aspect < 0.35 ? 9 : 13;
+  const rows = aspect < 0.35 ? 21 : aspect > 3 ? 9 : 13;
+  for (let ix = 1; ix <= cols; ix++) {
+    const px = bbox.minX + (w * ix) / (cols + 1);
+    for (let iy = 1; iy <= rows; iy++) {
+      const py = bbox.minY + (h * iy) / (rows + 1);
+      candidates.push({ x: px, y: py });
+    }
+  }
+
+  // Trung điểm giữa các lỗ lân cận giúp dễ tìm khoảng trống trên thanh dài & vành cong
+  if (holePolys.length >= 2) {
+    const holeCenters = holePolys.map((hp) => {
+      const hb = computePolygonPointsBBox(hp);
+      return { x: (hb.minX + hb.maxX) / 2, y: (hb.minY + hb.maxY) / 2 };
+    });
+    for (let i = 0; i < holeCenters.length; i++) {
+      for (let j = i + 1; j < Math.min(holeCenters.length, i + 4); j++) {
+        candidates.push({
+          x: (holeCenters[i].x + holeCenters[j].x) / 2,
+          y: (holeCenters[i].y + holeCenters[j].y) / 2,
+        });
+      }
+    }
+  }
+
+  let bestInside: { x: number; y: number; clearance: number } | null = null;
+  let bestOverall: { x: number; y: number; score: number } = {
+    x: centerFallback.x,
+    y: centerFallback.y,
+    score: -Infinity,
+  };
+
+  for (const pt of candidates) {
+    const ev = evaluatePoint(pt.x, pt.y);
+    if (ev.inside) {
+      if (!bestInside || ev.clearance > bestInside.clearance) {
+        bestInside = { x: pt.x, y: pt.y, clearance: ev.clearance };
+      }
+    } else if (ev.clearance > bestOverall.score) {
+      bestOverall = { x: pt.x, y: pt.y, score: ev.clearance };
+    }
+  }
+
+  if (bestInside) {
+    // 2 vòng tinh chỉnh cục bộ tìm tâm khoảng trống thực tế lớn nhất
+    let curBest: { x: number; y: number; clearance: number } = bestInside;
+    let stepX = w / (cols + 1);
+    let stepY = h / (rows + 1);
+    for (let round = 0; round < 2; round++) {
+      stepX *= 0.45;
+      stepY *= 0.45;
+      const cx: number = curBest.x;
+      const cy: number = curBest.y;
+      for (let dx = -1; dx <= 1; dx++) {
+        for (let dy = -1; dy <= 1; dy++) {
+          if (dx === 0 && dy === 0) continue;
+          const nx: number = cx + dx * stepX;
+          const ny: number = cy + dy * stepY;
+          const ev = evaluatePoint(nx, ny);
+          if (ev.inside && ev.clearance > curBest.clearance) {
+            curBest = { x: nx, y: ny, clearance: ev.clearance };
+          }
+        }
+      }
+    }
+    return {
+      pos: { x: cleanCoord(curBest.x), y: cleanCoord(curBest.y) },
+      clearRadiusMm: cleanCoord(Math.max(1.5, curBest.clearance)),
+    };
+  }
+
+  return {
+    pos: { x: cleanCoord(bestOverall.x), y: cleanCoord(bestOverall.y) },
+    clearRadiusMm: cleanCoord(Math.max(1.5, Math.min(w, h) * 0.2)),
+  };
+}
+

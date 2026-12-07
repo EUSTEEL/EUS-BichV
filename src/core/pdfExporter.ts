@@ -1,7 +1,9 @@
 import { jsPDF } from 'jspdf';
+import { EUS_LOGO_ASPECT_RATIO, EUS_LOGO_BW_DATA_URL } from '../assets/eusLogoData';
 import { ROBOTO_BOLD_BASE64, ROBOTO_REGULAR_BASE64 } from '../assets/fonts/robotoFontData';
 import { createOvalHolePolyline, samplePolylinePoints } from './geometry2d';
 import { formatCleanNumber, formatPdfStepDim } from './holeDistribution';
+import { resolveNestingRotationMode } from './nestingEngine';
 import type {
   AccessoryPunchDrawing,
   CircularPunchDrawing,
@@ -762,58 +764,121 @@ function drawItemSlot(
   doc.setLineDashPattern([], 0);
   doc.rect(slotX, slotY, slotW, slotH, 'S');
 
-  const infoW = compact ? 76 : 86;
+  const infoW = compact ? 82 : 94;
   doc.setDrawColor(0, 0, 0);
   doc.setLineWidth(0.24);
   doc.line(slotX + infoW, slotY, slotX + infoW, slotY + slotH);
 
-  const headerH = compact ? 7 : 9.5;
+  // Ô góc trên bên trái cột thông số: Logo EUS Đen-Trắng sắc nét + LSX / Mục Số (không in dòng EUSTEEL HẢI PHÒNG)
+  const topBandH = compact ? 15.5 : 22.5;
   doc.setFillColor(255, 255, 255);
-  doc.rect(slotX + 0.2, slotY + 0.2, infoW - 0.4, headerH, 'F');
+  doc.rect(slotX + 0.2, slotY + 0.2, infoW - 0.4, topBandH, 'F');
   doc.setDrawColor(0, 0, 0);
-  doc.setLineWidth(0.2);
-  doc.line(slotX, slotY + headerH, slotX + infoW, slotY + headerH);
+  doc.setLineWidth(0.22);
+  doc.line(slotX, slotY + topBandH, slotX + infoW, slotY + topBandH);
 
-  doc.setFont(FONT_NAME, 'bold');
-  doc.setFontSize(compact ? 7.2 : 8.8);
-  doc.setTextColor(0, 0, 0);
-  doc.text('EUSTEEL HẢI PHÒNG — BẢN VẼ ĐỘT', slotX + 3, slotY + (compact ? 4.9 : 6.4));
+  const logoH = compact ? 12.8 : 18.8;
+  const logoW = logoH * EUS_LOGO_ASPECT_RATIO;
+  const logoX = slotX + 2.8;
+  const logoY = slotY + (topBandH - logoH) / 2;
+  doc.addImage(EUS_LOGO_BW_DATA_URL, 'PNG', logoX, logoY, logoW, logoH, undefined, 'FAST');
 
   const effectiveLsx = (meta.lsx ?? lsx).trim();
-  const lines = result.infoLines(effectiveLsx, meta);
-  let textY = slotY + headerH + (compact ? 5.8 : 9.0);
+  const allLines = result.infoLines(effectiveLsx, meta);
+  const headerIds = allLines.filter((l) => l.label === 'LSX:' || l.label === 'Mục Số:');
+  const bodyLines = allLines.filter((l) => l.label !== 'LSX:' && l.label !== 'Mục Số:');
 
-  for (const line of lines) {
-    if (textY > slotY + slotH - 2.5) break;
+  const idTextX = logoX + logoW + 3.5;
+  const idMaxW = infoW - (idTextX - slotX) - 2.5;
+  let idY = slotY + (headerIds.length > 1 ? (compact ? 6.2 : 8.5) : topBandH / 2 + (compact ? 1.8 : 2.4));
+  for (const hLine of headerIds) {
+    const isHero = hLine.label === 'LSX:';
+    const fs = isHero ? (compact ? 12.2 : 16.0) : (compact ? 10.6 : 13.5);
+    doc.setFont(FONT_NAME, 'bold');
+    doc.setFontSize(fs);
+    doc.setTextColor(0, 0, 0);
+    const full = `${hLine.label} ${hLine.value}`;
+    const fitted = doc.splitTextToSize(full, Math.max(20, idMaxW));
+    doc.text(fitted[0] ?? full, idTextX, idY);
+    idY += compact ? 5.6 : 7.6;
+  }
+
+  // Khối thông số chính + Ghi chú (nếu có) — tự co khoảng cách dòng nhẹ nếu danh sách dài
+  const noteText = (meta.note ?? '').trim();
+  doc.setFont(FONT_NAME, 'normal');
+  doc.setFontSize(compact ? 8.2 : 9.8);
+  const noteWrapped: string[] =
+    noteText.length > 0 ? doc.splitTextToSize(noteText, Math.max(24, infoW - 7)) : [];
+
+  const desiredSteps = bodyLines.map((line) => {
+    const tier = line.tier ?? (line.bold ? 'primary' : 'normal');
+    if (tier === 'hero') return compact ? 6.6 : 9.4;
+    if (tier === 'primary') return compact ? 5.6 : 7.8;
+    return compact ? 4.9 : 6.9;
+  });
+  const noteNeededH =
+    noteWrapped.length > 0
+      ? (compact ? 5.2 : 7.2) + noteWrapped.length * (compact ? 3.8 : 4.8)
+      : 0;
+  const totalNeededH = desiredSteps.reduce((a, b) => a + b, 0) + noteNeededH;
+  const availInfoH = slotH - topBandH - (compact ? 6.5 : 9.5);
+  const stepScale = totalNeededH > availInfoH && totalNeededH > 0 ? availInfoH / totalNeededH : 1;
+
+  let textY = slotY + topBandH + (compact ? 5.2 : 7.8);
+
+  bodyLines.forEach((line, idx) => {
+    if (textY > slotY + slotH - 2.5) return;
 
     const tier = line.tier ?? (line.bold ? 'primary' : 'normal');
-    let fontSize: number;
-    let stepY: number;
-
-    if (tier === 'hero') {
-      fontSize = compact ? 11.2 : 15.0;
-      stepY = compact ? 7.6 : 11.4;
-    } else if (tier === 'primary') {
-      fontSize = compact ? 8.2 : 10.8;
-      stepY = compact ? 6.0 : 8.8;
-    } else {
-      fontSize = compact ? 7.0 : 8.8;
-      stepY = compact ? 5.3 : 7.6;
-    }
+    const fontSize =
+      tier === 'hero'
+        ? compact
+          ? 12.2
+          : 15.8
+        : tier === 'primary'
+          ? compact
+            ? 9.4
+            : 11.6
+          : compact
+            ? 8.2
+            : 9.8;
 
     doc.setFont(FONT_NAME, 'bold');
     doc.setFontSize(fontSize);
     doc.setTextColor(0, 0, 0);
-    doc.text(line.label, slotX + 3.5, textY);
+    doc.text(line.label, slotX + 3.2, textY);
 
     const labelW = doc.getTextWidth(line.label) + 1.8;
     doc.setFont(FONT_NAME, tier === 'normal' && !line.bold ? 'normal' : 'bold');
     doc.setTextColor(0, 0, 0);
     const maxValW = infoW - labelW - 5;
     const clipped = doc.splitTextToSize(line.value, Math.max(20, maxValW));
-    doc.text(clipped[0] ?? line.value, slotX + 3.5 + labelW, textY);
+    doc.text(clipped[0] ?? line.value, slotX + 3.2 + labelW, textY);
 
-    textY += stepY;
+    textY += desiredSteps[idx] * stepScale;
+  });
+
+  if (noteWrapped.length > 0 && textY < slotY + slotH - 4) {
+    doc.setDrawColor(0, 0, 0);
+    doc.setLineWidth(0.15);
+    doc.setLineDashPattern([1.5, 1.2], 0);
+    doc.line(slotX + 3, textY - (compact ? 1.8 : 2.5), slotX + infoW - 3, textY - (compact ? 1.8 : 2.5));
+    doc.setLineDashPattern([], 0);
+
+    textY += compact ? 2.2 : 3.2;
+    const noteFs = compact ? 8.2 : 9.8;
+    doc.setFont(FONT_NAME, 'bold');
+    doc.setFontSize(noteFs);
+    doc.setTextColor(0, 0, 0);
+    doc.text('Ghi chú:', slotX + 3.2, textY);
+    textY += compact ? 4.0 : 5.0;
+
+    doc.setFont(FONT_NAME, 'normal');
+    for (const nLine of noteWrapped) {
+      if (textY > slotY + slotH - 2.2) break;
+      doc.text(nLine, slotX + 3.2, textY);
+      textY += compact ? 3.8 : 4.8;
+    }
   }
 
   const drawX = slotX + infoW + 2;
@@ -907,7 +972,6 @@ export function buildFlangePdfDocument(
   pages.forEach((pageEntries, p) => {
     if (p > 0) doc.addPage('a4', 'landscape');
     const pageLsx = (pageEntries[0].lsx ?? pageEntries[0].meta.lsx ?? lsx).trim();
-    const lsxFooter = pageLsx.length > 0 ? ` · LSX ${pageLsx}` : '';
 
     if (perPage === 1) {
       const entry = pageEntries[0];
@@ -964,9 +1028,8 @@ export function buildFlangePdfDocument(
     }
 
     doc.setFont(FONT_NAME, 'normal');
-    doc.setFontSize(7);
+    doc.setFontSize(7.5);
     doc.setTextColor(0, 0, 0);
-    doc.text(`EUS-BichV · EUSTEEL Hải Phòng${lsxFooter}`, marginX, pageH - 2.5);
     doc.text(`Trang ${p + 1} / ${totalPages}`, pageW - marginX, pageH - 2.5, { align: 'right' });
   });
 
@@ -1003,8 +1066,8 @@ function drawNestingSheetPage(
 ): void {
   const pageW = 297;
   const pageH = 210;
-  const mx = 8;
-  const my = 8;
+  const mx = 5;
+  const my = 5;
 
   // Thu thập danh sách LSX thực tế có trên tấm tôn này
   const sheetLsxSet = new Set<string>();
@@ -1021,30 +1084,44 @@ function drawNestingSheetPage(
           ? `LSX ${lsx.trim()} — `
           : '';
 
-  // 1. Tiêu đề gọn sạch — 100% Đen Trắng
+  // 1. Tiêu đề gọn sạch kèm Logo EUS B&W — 100% Đen Trắng
   doc.setFillColor(255, 255, 255);
   doc.setDrawColor(0, 0, 0);
   doc.setLineWidth(0.35);
-  doc.rect(mx, my, pageW - 2 * mx, 15, 'FD');
+  doc.rect(mx, my, pageW - 2 * mx, 13.5, 'FD');
+
+  const logoH = 11;
+  const logoW = logoH * EUS_LOGO_ASPECT_RATIO;
+  doc.addImage(EUS_LOGO_BW_DATA_URL, 'PNG', mx + 2.2, my + 1.25, logoW, logoH);
+  const hdrTextX = mx + 2.2 + logoW + 2.8;
 
   doc.setFont(FONT_NAME, 'bold');
-  doc.setFontSize(12);
+  doc.setFontSize(11.5);
   doc.setTextColor(0, 0, 0);
   doc.text(
-    `EUSTEEL HẢI PHÒNG · ${effectiveLsxHeader}Tấm #${sheet.sheetIndex}/${nesting.sheets.length}`,
-    mx + 4,
-    my + 6.2,
+    `${effectiveLsxHeader}Tấm #${sheet.sheetIndex}/${nesting.sheets.length}`,
+    hdrTextX,
+    my + 5.4,
   );
 
   doc.setFont(FONT_NAME, 'normal');
-  doc.setFontSize(8.5);
+  doc.setFontSize(8.2);
   doc.setTextColor(0, 0, 0);
   const dirStr = nesting.config.packDirection === 'bottom-to-top' ? 'Dưới→Lên' : 'Trái→Phải';
-  const modeStr = `${nesting.config.coEdge ? 'Cắt Trùng Đường 0mm' : `Khe ${nesting.config.gap}mm`} · Lề Tấm ${nesting.config.margin}mm · ${dirStr} · ${nesting.config.smartRotate ? 'Xoay 0°/90°' : 'Xếp 0°'}`;
+  const rotMode = resolveNestingRotationMode(nesting.config);
+  const rotStr =
+    rotMode === '0'
+      ? 'Xếp 0°'
+      : rotMode === '90'
+        ? 'Xoay 90°'
+        : rotMode === '0-90'
+          ? 'Xoay 0°/90°'
+          : 'Xoay thông minh';
+  const modeStr = `${nesting.config.coEdge ? 'Cắt Trùng Đường 0mm' : `Khe ${nesting.config.gap}mm`} · Lề Tấm ${nesting.config.margin}mm · ${dirStr} · ${rotStr}`;
   doc.text(
     `Tôn dày ${formatCleanNumber(sheet.thickness)} mm  |  Khổ tôn: ${formatCleanNumber(sheet.sheetWidth)} × ${formatCleanNumber(sheet.sheetLength)} mm  |  ${modeStr}`,
-    mx + 4,
-    my + 12.2,
+    hdrTextX,
+    my + 10.7,
   );
 
   doc.setFont(FONT_NAME, 'bold');
@@ -1052,21 +1129,21 @@ function drawNestingSheetPage(
   doc.setTextColor(0, 0, 0);
   doc.text(
     `Tận dụng: ${sheet.utilizationPct}% (${sheet.placements.length} phôi)`,
-    pageW - mx - 4,
-    my + 9.2,
+    pageW - mx - 3,
+    my + 8.2,
     { align: 'right' },
   );
 
   // 2. Vùng vẽ tấm tôn phóng to TỐI ĐA
   const drawBoxX = mx;
-  const drawBoxY = my + 19;
+  const drawBoxY = my + 15.5;
   const drawBoxW = pageW - 2 * mx;
-  const drawBoxH = pageH - drawBoxY - 9;
+  const drawBoxH = pageH - drawBoxY - 6.5;
 
-  const padLeft = 12;
-  const padRight = 5;
-  const padTop = 9;
-  const padBottom = 4;
+  const padLeft = 9.5;
+  const padRight = 2.5;
+  const padTop = 6.5;
+  const padBottom = 2.0;
   const scale = Math.min(
     (drawBoxW - padLeft - padRight) / Math.max(1, sheet.sheetLength),
     (drawBoxH - padTop - padBottom) / Math.max(1, sheet.sheetWidth),
@@ -1092,9 +1169,9 @@ function drawNestingSheetPage(
     ox + sw,
     oy,
     oy,
-    oy - 4.8,
+    oy - 3.6,
     `${formatCleanNumber(sheet.sheetLength)} mm`,
-    9,
+    8.5,
   );
   drawVerticalDim(
     doc,
@@ -1102,13 +1179,13 @@ function drawNestingSheetPage(
     oy + sh,
     ox,
     ox,
-    ox - 4.8,
+    ox - 3.6,
     `${formatCleanNumber(sheet.sheetWidth)}`,
-    9,
+    8.5,
     'left',
   );
 
-  // 3. Vẽ từng phôi + lỗ + SỐ MỤC ĐEN ĐẬM (100% B&W)
+  // 3. Vẽ từng phôi + lỗ + SỐ MỤC ĐEN ĐẬM (100% B&W, halo trắng không che lỗ/viền)
   for (const pl of sheet.placements) {
     doc.setDrawColor(0, 0, 0);
     doc.setLineWidth(0.3);
@@ -1147,30 +1224,39 @@ function drawNestingSheetPage(
       }
     }
 
-    // Số mục in đậm, rõ nét (#000000 trên nền đệm #FFFFFF)
+    // Số mục in đậm theo vùng trống an toàn giữa các lỗ, chỉ viền sáng trắng mỏng
     const labelStr = pl.pdfLabel.trim();
     if (labelStr.length > 0) {
       const lx = mapX(pl.pdfLabelPos.x);
       const ly = mapY(pl.pdfLabelPos.y);
-      const minSideMmPdf = Math.min(pl.placedWidth, pl.placedHeight) * scale;
-      const fontSize = Math.min(11, Math.max(6.2, minSideMmPdf * 0.72));
+      const clearRadiusMmPdf =
+        (pl.pdfLabelClearRadius && pl.pdfLabelClearRadius > 0
+          ? pl.pdfLabelClearRadius
+          : Math.min(pl.placedWidth, pl.placedHeight) * 0.25) * scale;
+      const charCount = Math.max(1, labelStr.length);
+      const maxByRadius = (clearRadiusMmPdf * 1.45) / (0.55 + charCount * 0.42);
+      const fontSize = Math.min(10.5, Math.max(3.8, maxByRadius));
       doc.setFont(FONT_NAME, 'bold');
       doc.setFontSize(fontSize);
-      const txtW = doc.getTextWidth(labelStr);
       const txtH = fontSize * 0.36;
-
-      doc.setFillColor(255, 255, 255);
-      doc.roundedRect(
-        lx - txtW / 2 - 0.9,
-        ly - txtH / 2 - 0.75,
-        txtW + 1.8,
-        txtH + 1.5,
-        0.7,
-        0.7,
-        'F',
-      );
+      const baselineY = ly + txtH * 0.36;
+      const haloOffset = Math.max(0.16, Math.min(0.42, fontSize * 0.045));
+      const offsets: Array<[number, number]> = [
+        [-haloOffset, 0],
+        [haloOffset, 0],
+        [0, -haloOffset],
+        [0, haloOffset],
+        [-haloOffset * 0.7, -haloOffset * 0.7],
+        [haloOffset * 0.7, -haloOffset * 0.7],
+        [-haloOffset * 0.7, haloOffset * 0.7],
+        [haloOffset * 0.7, haloOffset * 0.7],
+      ];
+      doc.setTextColor(255, 255, 255);
+      for (const [dx, dy] of offsets) {
+        doc.text(labelStr, lx + dx, baselineY + dy, { align: 'center' });
+      }
       doc.setTextColor(0, 0, 0);
-      doc.text(labelStr, lx, ly + txtH * 0.36, { align: 'center' });
+      doc.text(labelStr, lx, baselineY, { align: 'center' });
     }
   }
 
@@ -1181,8 +1267,8 @@ function drawNestingSheetPage(
   const grpLine = nesting.groupSummaries
     .map((g) => `t=${formatCleanNumber(g.thickness)}mm: ${g.sheetCount} tấm (${g.avgUtilizationPct}%)`)
     .join('  |  ');
-  doc.text(`EUS-BichV · Tổng hợp: ${grpLine}`, mx, pageH - 3.2);
-  doc.text(`Trang ${pageIdx + 1} / ${totalPages}`, pageW - mx, pageH - 3.2, { align: 'right' });
+  doc.text(`Tổng hợp: ${grpLine}`, mx, pageH - 2.6);
+  doc.text(`Trang ${pageIdx + 1} / ${totalPages}`, pageW - mx, pageH - 2.6, { align: 'right' });
 }
 
 export function exportNestingPdfBlob(lsx: string, nesting: NestingResult): Blob {
