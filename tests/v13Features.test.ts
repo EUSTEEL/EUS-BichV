@@ -281,7 +281,6 @@ describe('Nâng cấp v1.3 — 7 sản phẩm, EI-120 V4/V5, Oval chuẩn, 1 l�
           lsx: '10016',
           itemNo: '1',
           flangeType: 'bich-v-vuong',
-          material: 'Tôn mạ kẽm',
           thickness: 2,
           quantity: 1,
           computed: vRes,
@@ -291,7 +290,6 @@ describe('Nâng cấp v1.3 — 7 sản phẩm, EI-120 V4/V5, Oval chuẩn, 1 l�
           lsx: '10016',
           itemNo: '36',
           flangeType: 'tai-treo-v',
-          material: 'Tôn mạ kẽm',
           thickness: 2,
           quantity: 4,
           computed: tvRes,
@@ -301,7 +299,6 @@ describe('Nâng cấp v1.3 — 7 sản phẩm, EI-120 V4/V5, Oval chuẩn, 1 l�
           lsx: '10016',
           itemNo: '37',
           flangeType: 'tai-treo-u',
-          material: 'Tôn mạ kẽm',
           thickness: 2,
           quantity: 2,
           computed: tuRes,
@@ -310,7 +307,7 @@ describe('Nâng cấp v1.3 — 7 sản phẩm, EI-120 V4/V5, Oval chuẩn, 1 l�
       { ...DEFAULT_NESTING_CONFIG, laserMarkEnabled: true },
     );
 
-    expect(nesting.sheets).toHaveLength(1); // cùng vật liệu + cùng t=2mm xếp chung 1 tấm!
+    expect(nesting.sheets).toHaveLength(1); // cùng độ dày t=2mm xếp chung 1 tấm!
     const sheet = nesting.sheets[0];
     const taiPlacements = sheet.placements.filter(
       (p) => p.flangeType === 'tai-treo-v' || p.flangeType === 'tai-treo-u',
@@ -376,7 +373,6 @@ describe('Nâng cấp v1.3 — 7 sản phẩm, EI-120 V4/V5, Oval chuẩn, 1 l�
           lsx: '10016',
           itemNo: '1',
           flangeType: 'bich-v-vuong',
-          material: 'Tôn mạ kẽm',
           thickness: 2,
           quantity: 1,
           computed: vWithMarkPrepared,
@@ -392,7 +388,7 @@ describe('Nâng cấp v1.3 — 7 sản phẩm, EI-120 V4/V5, Oval chuẩn, 1 l�
       '%PDF-',
     );
 
-    // d) File Excel mẫu (.xlsx) đọc lại hợp lệ bằng SheetJS và có đủ 2 sheet + 16 cột tiêu đề
+    // d) File Excel mẫu (.xlsx) đọc lại hợp lệ bằng SheetJS và có đủ 2 sheet + 15 cột tiêu đề (v2.0)
     const xlsxBuf = buildExcelTemplateArrayBuffer();
     const wb = XLSX.read(xlsxBuf, { type: 'array' });
     expect(wb.SheetNames).toEqual(['Danh sach LSX', 'Huong dan']);

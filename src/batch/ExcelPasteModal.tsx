@@ -31,11 +31,11 @@ function getTypeLabel(type: Phase1FlangeId): string {
     case 'vanh-v-tron':
       return 'Vành Tròn';
     case 'bich-v-tuy-chon':
-      return 'V Tùy chọn';
+      return 'V Tự Chọn';
     case 'tai-treo-v':
-      return 'Tai treo V';
+      return 'Tai V';
     case 'tai-treo-u':
-      return 'Tai treo U';
+      return 'Tai U';
   }
 }
 
@@ -97,8 +97,8 @@ export const ExcelPasteModal: React.FC<ExcelPasteModalProps> = ({
                 Dán danh sách đa LSX từ Excel / Google Sheets
               </h2>
               <p className="text-[11px] text-slate-500">
-                Hỗ trợ đủ 7 loại (V Chuẩn, V8, Bích U, Vành tròn, V Tùy chọn, Tai treo V/U) · Copy
-                thẳng từ file Excel mẫu
+                Hỗ trợ đủ 7 loại (V Chuẩn, V8, Bích U, Vành Tròn, V Tự Chọn, Tai V/U) · Copy thẳng
+                từ file Excel mẫu
               </p>
             </div>
           </div>

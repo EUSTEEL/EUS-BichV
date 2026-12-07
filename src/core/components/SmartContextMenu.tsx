@@ -1,0 +1,632 @@
+import React, { useEffect } from 'react';
+import {
+  ArrowLeftRight,
+  Box,
+  Circle,
+  Copy,
+  Download,
+  FileText,
+  Maximize2,
+  Scissors,
+  Settings,
+  SlidersHorizontal,
+} from 'lucide-react';
+import { getDynamicOvalPresets, getDynamicRoundPresets } from '../globalSettings';
+import { DEFAULT_OVAL_HOLE, DEFAULT_ROUND_HOLE, formatCleanNumber } from '../holeDistribution';
+import { isRectFlangeId, STANDARD_V_PRESETS, THICKNESS_PRESETS } from '../thicknessGeometry';
+import type {
+  AnyFlangeParams,
+  BatchFlangeItem,
+  BichUParams,
+  BichVParams,
+  GlobalSettings,
+  HoleSpec,
+  Phase1FlangeId,
+  RibbonPopoverId,
+  SmartContextMenuState,
+  TaiTreoUParams,
+  TaiTreoVParams,
+  VanhVTronParams,
+  ViewportTab,
+} from '../types';
+
+interface SmartContextMenuProps {
+  menu: SmartContextMenuState | null;
+  containerRef: React.RefObject<HTMLDivElement | null>;
+  activeItem: BatchFlangeItem;
+  viewportTab: ViewportTab;
+  globalSettings: GlobalSettings;
+  onUpdateParams: (next: AnyFlangeParams) => void;
+  onSwitchType: (type: Phase1FlangeId) => void;
+  onFit: () => void;
+  onSwitchViewport: (tab: 'cad' | 'cnc2d' | '3d') => void;
+  onOpenPopover: (popover: RibbonPopoverId) => void;
+  onOpenPdfPreview: () => void;
+  onExportSingleDxf: () => void;
+  onDuplicateActive: () => void;
+  onOpenSettings: () => void;
+  onClose: () => void;
+}
+
+/**
+ * Menu chuột phải thông minh phân biệt đối tượng click ('hole' | 'body' | 'canvas'),
+ * gọn 5–6 dòng kèm các hàng nút pill chọn 1 chạm.
+ */
+export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
+  menu,
+  containerRef,
+  activeItem,
+  viewportTab,
+  globalSettings,
+  onUpdateParams,
+  onSwitchType,
+  onFit,
+  onSwitchViewport,
+  onOpenPopover,
+  onOpenPdfPreview,
+  onExportSingleDxf,
+  onDuplicateActive,
+  onOpenSettings,
+  onClose,
+}) => {
+  useEffect(() => {
+    if (!menu) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    const onDown = () => onClose();
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('pointerdown', onDown);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('pointerdown', onDown);
+    };
+  }, [menu, onClose]);
+
+  if (!menu || !containerRef.current) return null;
+
+  const rect = containerRef.current.getBoundingClientRect();
+  const menuW = 308;
+  const approxH = 260;
+  let left = menu.x - rect.left;
+  let top = menu.y - rect.top;
+  if (left + menuW > rect.width - 8) left = Math.max(8, rect.width - menuW - 8);
+  if (top + approxH > rect.height - 8) top = Math.max(8, rect.height - approxH - 8);
+
+  const fType = activeItem.flangeType;
+  const isRect = isRectFlangeId(fType);
+  const isCircular = fType === 'vanh-v-tron';
+  const isU = fType === 'bich-u-vuong';
+  const isAccessory = fType === 'tai-treo-v' || fType === 'tai-treo-u';
+
+  const rectP = isRect ? (activeItem.params as BichVParams) : null;
+  const circP = isCircular ? (activeItem.params as VanhVTronParams) : null;
+  const taiP = isAccessory ? (activeItem.params as TaiTreoVParams | TaiTreoUParams) : null;
+
+  const dynamicOvals = getDynamicOvalPresets(globalSettings);
+  const dynamicRounds = getDynamicRoundPresets(globalSettings);
+  const roundD10 = dynamicRounds[1]?.diameter ?? 12;
+
+  const holesEnabled = rectP
+    ? rectP.holes.enabled
+    : circP
+      ? circP.holesEnabled !== false
+      : taiP
+        ? taiP.holesEnabled !== false
+        : true;
+  const curHoleSpec = rectP
+    ? rectP.holes.bodyHole
+    : circP
+      ? circP.holeSpec
+      : taiP!.holeSpec;
+
+  const applyHoleSpec = (spec: HoleSpec) => {
+    if (rectP) {
+      onUpdateParams({
+        ...rectP,
+        holes: {
+          ...rectP.holes,
+          enabled: true,
+          bodyHole: { ...rectP.holes.bodyHole, ...spec },
+          cornerHole: rectP.holes.independentCornerHoles
+            ? rectP.holes.cornerHole
+            : { ...rectP.holes.bodyHole, ...spec },
+        },
+      });
+    } else if (circP) {
+      onUpdateParams({ ...circP, holesEnabled: true, holeSpec: { ...circP.holeSpec, ...spec } });
+    } else if (taiP) {
+      onUpdateParams({ ...taiP, holesEnabled: true, holeSpec: { ...taiP.holeSpec, ...spec } });
+    }
+    onClose();
+  };
+
+  const toggleAllHoles = () => {
+    if (rectP) {
+      onUpdateParams({ ...rectP, holes: { ...rectP.holes, enabled: !rectP.holes.enabled } });
+    } else if (circP) {
+      onUpdateParams({ ...circP, holesEnabled: !holesEnabled });
+    } else if (taiP) {
+      onUpdateParams({ ...taiP, holesEnabled: !holesEnabled });
+    }
+    onClose();
+  };
+
+  const targetTitle =
+    menu.target === 'hole'
+      ? 'Lỗ đột & Tim lỗ'
+      : menu.target === 'body'
+        ? 'Khung & Quy cách'
+        : 'Không gian bản vẽ';
+
+  return (
+    <div
+      style={{ left, top, width: menuW }}
+      onPointerDown={(e) => e.stopPropagation()}
+      onContextMenu={(e) => e.preventDefault()}
+      className="absolute z-50 overflow-hidden rounded-xl border border-slate-600 bg-slate-900/96 text-xs text-slate-100 shadow-2xl backdrop-blur-md"
+    >
+      <div className="flex items-center justify-between border-b border-slate-800 bg-slate-950/75 px-3 py-1.5">
+        <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-sky-400">
+          {targetTitle}
+        </span>
+        <span className="text-[10px] text-slate-500">ESC để đóng</span>
+      </div>
+
+      <div className="space-y-1.5 p-2">
+        {/* === CHẾ ĐỘ 1: CHUỘT PHẢI VÀO LỖ ĐỘT / TIM LỖ === */}
+        {menu.target === 'hole' && (
+          <>
+            <button
+              type="button"
+              onClick={toggleAllHoles}
+              className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left font-bold text-amber-300 hover:bg-slate-800"
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <Circle className="h-3.5 w-3.5" />
+                {holesEnabled ? 'Tắt toàn bộ lỗ đột' : 'Bật lại toàn bộ lỗ đột'}
+              </span>
+              <span className="text-[10px] font-semibold text-slate-400">
+                {holesEnabled ? 'Đang bật' : 'Đang tắt'}
+              </span>
+            </button>
+
+            <div className="px-1">
+              <div className="mb-1 text-[10px] font-semibold text-slate-400">Chọn nhanh cỡ lỗ</div>
+              <div className="grid grid-cols-4 gap-1">
+                {dynamicOvals.map((ov) => {
+                  const active =
+                    holesEnabled &&
+                    curHoleSpec.shape === 'oval' &&
+                    Math.abs(curHoleSpec.ovalWidth - ov.ovalWidth) < 1e-4 &&
+                    Math.abs(curHoleSpec.ovalLength - ov.ovalLength) < 1e-4;
+                  return (
+                    <button
+                      key={ov.id}
+                      type="button"
+                      onClick={() =>
+                        applyHoleSpec({
+                          ...DEFAULT_OVAL_HOLE,
+                          ovalWidth: ov.ovalWidth,
+                          ovalLength: ov.ovalLength,
+                        })
+                      }
+                      className={`rounded border px-1.5 py-1 text-[11px] font-bold ${
+                        active
+                          ? 'border-sky-400 bg-sky-600 text-white'
+                          : 'border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700'
+                      }`}
+                    >
+                      {ov.boltLabel}
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  onClick={() => applyHoleSpec({ ...DEFAULT_ROUND_HOLE, diameter: roundD10 })}
+                  className={`rounded border px-1 py-1 text-[11px] font-bold ${
+                    holesEnabled &&
+                    curHoleSpec.shape === 'round' &&
+                    Math.abs(curHoleSpec.diameter - roundD10) < 1e-4
+                      ? 'border-sky-400 bg-sky-600 text-white'
+                      : 'border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700'
+                  }`}
+                >
+                  Tròn Ø{roundD10}
+                </button>
+              </div>
+            </div>
+
+            {rectP && (
+              <>
+                <div className="px-1">
+                  <div className="mb-1 text-[10px] font-semibold text-slate-400">Chế độ chia lỗ</div>
+                  <div className="grid grid-cols-3 gap-1">
+                    {(
+                      [
+                        { id: 'standard', lbl: 'Tiêu chuẩn' },
+                        { id: 'custom', lbl: 'Theo yêu cầu' },
+                        { id: 'center-one', lbl: '1 lỗ giữa' },
+                      ] as const
+                    ).map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => {
+                          onUpdateParams({
+                            ...rectP,
+                            holes: { ...rectP.holes, enabled: true, mode: m.id },
+                          });
+                          onClose();
+                        }}
+                        className={`rounded border px-1.5 py-1 text-[10.5px] font-bold ${
+                          holesEnabled && rectP.holes.mode === m.id
+                            ? 'border-sky-400 bg-sky-600 text-white'
+                            : 'border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700'
+                        }`}
+                      >
+                        {m.lbl}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    onUpdateParams({
+                      ...rectP,
+                      holes: { ...rectP.holes, skipCornerHoles: !rectP.holes.skipCornerHoles },
+                    });
+                    onClose();
+                  }}
+                  className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left font-semibold text-slate-200 hover:bg-slate-800"
+                >
+                  <span>{rectP.holes.skipCornerHoles ? 'Bật lại 4 lỗ góc' : 'Bỏ 4 lỗ góc'}</span>
+                  <span className="text-[10px] text-slate-400">
+                    {rectP.holes.skipCornerHoles ? 'Đang bỏ' : 'Có lỗ góc'}
+                  </span>
+                </button>
+              </>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                onOpenPopover('holes');
+                onClose();
+              }}
+              className="flex w-full items-center justify-between rounded-md border-t border-slate-800 px-2.5 py-1.5 text-left font-semibold text-sky-300 hover:bg-slate-800"
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <SlidersHorizontal className="h-3.5 w-3.5" />
+                Tách riêng 4 lỗ góc / Chi tiết lỗ...
+              </span>
+            </button>
+          </>
+        )}
+
+        {/* === CHẾ ĐỘ 2: CHUỘT PHẢI VÀO KHUNG / THANH BÍCH / VÀNH TRÒN / TAI TREO === */}
+        {menu.target === 'body' && (
+          <>
+            {rectP && fType !== 'bich-v8' && (
+              <div className="px-1">
+                <div className="mb-1 text-[10px] font-semibold text-slate-400">Quy cách cánh</div>
+                <div className="grid grid-cols-3 gap-1">
+                  {STANDARD_V_PRESETS.map((wp) => {
+                    const active = rectP.wingA === wp.wingA && rectP.wingB === wp.wingB;
+                    return (
+                      <button
+                        key={wp.id}
+                        type="button"
+                        onClick={() => {
+                          onUpdateParams({ ...rectP, wingA: wp.wingA, wingB: wp.wingB });
+                          onClose();
+                        }}
+                        className={`rounded border px-2 py-1 text-[11px] font-bold ${
+                          active
+                            ? 'border-sky-400 bg-sky-600 text-white'
+                            : 'border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700'
+                        }`}
+                      >
+                        {isU ? `U${wp.wingA}` : wp.id.slice(0, 2)}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <div className="px-1">
+              <div className="mb-1 text-[10px] font-semibold text-slate-400">Độ dày tôn t (mm)</div>
+              <div className="grid grid-cols-5 gap-1">
+                {THICKNESS_PRESETS.map((t) => {
+                  const active = Math.abs(activeItem.params.thickness - t) < 1e-6;
+                  return (
+                    <button
+                      key={t}
+                      type="button"
+                      onClick={() => {
+                        onUpdateParams({ ...activeItem.params, thickness: t });
+                        onClose();
+                      }}
+                      className={`rounded border px-1 py-1 text-[11px] font-bold tabular-nums ${
+                        active
+                          ? 'border-sky-400 bg-sky-600 text-white'
+                          : 'border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700'
+                      }`}
+                    >
+                      {formatCleanNumber(t)}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {rectP && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onUpdateParams({
+                      ...rectP,
+                      orientation: rectP.orientation === 'outward' ? 'inward' : 'outward',
+                    });
+                    onClose();
+                  }}
+                  className="flex w-full items-center justify-between rounded-md px-2.5 py-1 text-left font-semibold text-slate-200 hover:bg-slate-800"
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <ArrowLeftRight className="h-3.5 w-3.5 text-sky-400" />
+                    Đổi Quay Ngoài ↔ Quay Trong
+                  </span>
+                  <span className="text-[10px] text-sky-300">
+                    {rectP.orientation === 'outward' ? 'Đang Ngoài' : 'Đang Trong'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    onUpdateParams({ ...rectP, swapOuterBars: !rectP.swapOuterBars });
+                    onClose();
+                  }}
+                  className="flex w-full items-center justify-between rounded-md px-2.5 py-1 text-left font-semibold text-slate-200 hover:bg-slate-800"
+                >
+                  <span>Đảo Dài phủ bì ↔ Ngắn phủ bì</span>
+                  <span className="text-[10px] text-slate-400">
+                    {rectP.swapOuterBars ? 'W phủ bì' : 'L phủ bì'}
+                  </span>
+                </button>
+
+                {isU && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const up = rectP as BichUParams;
+                      onUpdateParams({ ...up, closedCorners: !up.closedCorners });
+                      onClose();
+                    }}
+                    className="flex w-full items-center justify-between rounded-md px-2.5 py-1 text-left font-semibold text-slate-200 hover:bg-slate-800"
+                  >
+                    <span>Đổi Hở 4 góc ↔ Kín 4 góc</span>
+                    <span className="text-[10px] text-indigo-300">
+                      {(rectP as BichUParams).closedCorners ? 'Đang Kín' : 'Đang Hở'}
+                    </span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    onUpdateParams({
+                      ...rectP,
+                      rivet: {
+                        ...rectP.rivet,
+                        mode: rectP.rivet.mode === 'weld' ? 'rivet' : 'weld',
+                      },
+                    });
+                    onClose();
+                  }}
+                  className="flex w-full items-center justify-between rounded-md px-2.5 py-1 text-left font-semibold text-slate-200 hover:bg-slate-800"
+                >
+                  <span>Đổi Hàn ↔ Tán đinh</span>
+                  <span className="text-[10px] text-emerald-300">
+                    {rectP.rivet.mode === 'weld' ? 'Đang Hàn' : `Tán Ø${rectP.rivet.diameter}`}
+                  </span>
+                </button>
+
+                <div className="px-1 pt-0.5">
+                  <div className="mb-1 flex items-center gap-1 text-[10px] font-semibold text-slate-400">
+                    <Scissors className="h-3 w-3 text-amber-400" />
+                    Chia mảnh chiều L
+                  </div>
+                  <div className="grid grid-cols-3 gap-1">
+                    {[
+                      { c: 1, lbl: 'Nguyên' },
+                      { c: 2, lbl: 'Chia 2' },
+                      { c: 3, lbl: 'Chia 3' },
+                    ].map((m) => {
+                      const cur = rectP.moduleSplit?.count ?? 1;
+                      const turningOn = cur <= 1 && m.c >= 2;
+                      return (
+                        <button
+                          key={m.c}
+                          type="button"
+                          onClick={() => {
+                            onUpdateParams({
+                              ...rectP,
+                              swapOuterBars: turningOn ? true : rectP.swapOuterBars,
+                              moduleSplit: { count: m.c, customLengths: [] },
+                            });
+                            onClose();
+                          }}
+                          className={`rounded border px-1.5 py-1 text-[10.5px] font-bold ${
+                            cur === m.c
+                              ? 'border-amber-400 bg-amber-600 text-white'
+                              : 'border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700'
+                          }`}
+                        >
+                          {m.lbl}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </>
+            )}
+
+            {circP && (
+              <div className="px-1">
+                <div className="mb-1 text-[10px] font-semibold text-slate-400">
+                  Mảnh khớp nối Lego
+                </div>
+                <div className="grid grid-cols-4 gap-1">
+                  {([1, 2, 3, 4] as const).map((seg) => (
+                    <button
+                      key={seg}
+                      type="button"
+                      onClick={() => {
+                        onUpdateParams({ ...circP, segments: seg });
+                        onClose();
+                      }}
+                      className={`rounded border px-1.5 py-1 text-[11px] font-bold ${
+                        circP.segments === seg
+                          ? 'border-sky-400 bg-sky-600 text-white'
+                          : 'border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700'
+                      }`}
+                    >
+                      {seg === 1 ? '1 mảnh' : `${seg} mảnh`}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {isAccessory && (
+              <div className="space-y-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSwitchType(fType === 'tai-treo-v' ? 'tai-treo-u' : 'tai-treo-v');
+                    onClose();
+                  }}
+                  className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left font-semibold text-slate-200 hover:bg-slate-800"
+                >
+                  <span>
+                    Chuyển sang {fType === 'tai-treo-v' ? 'Tai U (chữ U)' : 'Tai V (chữ L)'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenPopover('spec');
+                    onClose();
+                  }}
+                  className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left font-semibold text-sky-300 hover:bg-slate-800"
+                >
+                  <span>Mở chỉnh quy cách & độ dày...</span>
+                </button>
+              </div>
+            )}
+          </>
+        )}
+
+        {/* === CHẾ ĐỘ 3: CHUỘT PHẢI VÀO VÙNG NỀN TRỐNG === */}
+        {menu.target === 'canvas' && (
+          <>
+            <button
+              type="button"
+              onClick={() => {
+                onFit();
+                onClose();
+              }}
+              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left font-bold text-sky-300 hover:bg-slate-800"
+            >
+              <Maximize2 className="h-3.5 w-3.5" />
+              Zoom vừa khung (Fit)
+            </button>
+
+            <div className="px-1">
+              <div className="mb-1 text-[10px] font-semibold text-slate-400">Chuyển góc nhìn</div>
+              <div className="grid grid-cols-3 gap-1">
+                {(
+                  [
+                    { id: 'cad', lbl: 'CAD' },
+                    { id: 'cnc2d', lbl: 'Phôi 2D' },
+                    { id: '3d', lbl: '3D' },
+                  ] as const
+                ).map((v) => (
+                  <button
+                    key={v.id}
+                    type="button"
+                    onClick={() => {
+                      onSwitchViewport(v.id);
+                      onClose();
+                    }}
+                    className={`inline-flex items-center justify-center gap-1 rounded border px-2 py-1 text-[11px] font-bold ${
+                      viewportTab === v.id
+                        ? 'border-sky-400 bg-sky-600 text-white'
+                        : 'border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700'
+                    }`}
+                  >
+                    {v.id === '3d' && <Box className="h-3 w-3" />}
+                    {v.lbl}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                onOpenPdfPreview();
+                onClose();
+              }}
+              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left font-semibold text-slate-200 hover:bg-slate-800"
+            >
+              <FileText className="h-3.5 w-3.5 text-sky-400" />
+              Xem trước & Xuất PDF A4
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                onExportSingleDxf();
+                onClose();
+              }}
+              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left font-semibold text-slate-200 hover:bg-slate-800"
+            >
+              <Download className="h-3.5 w-3.5 text-emerald-400" />
+              Xuất DXF mục này
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                onDuplicateActive();
+                onClose();
+              }}
+              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left font-semibold text-slate-200 hover:bg-slate-800"
+            >
+              <Copy className="h-3.5 w-3.5 text-slate-400" />
+              Nhân bản mục này
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                onOpenSettings();
+                onClose();
+              }}
+              className="flex w-full items-center gap-2 rounded-md border-t border-slate-800 px-2.5 py-1.5 text-left font-semibold text-amber-300 hover:bg-slate-800"
+            >
+              <Settings className="h-3.5 w-3.5" />
+              Cài đặt chung
+            </button>
+          </>
+        )}
+      </div>
+    </div>
+  );
+};

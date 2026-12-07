@@ -7,7 +7,7 @@ export const taiTreoUModule: FlangeModule<TaiTreoUParams> = {
   id: 'tai-treo-u',
   category: 'accessory',
   name: 'Tai treo U (TAITREOU)',
-  shortName: 'Tai treo U',
+  shortName: 'Tai U',
   description: 'Tai treo ống gió chữ U chấn 2 góc 90° (20 đỉnh, bo R5, vát 5×5, 2 dấu chấn V)',
   phase: 1,
   createDefaultParams: createDefaultTaiTreoUParams,

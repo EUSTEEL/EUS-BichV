@@ -17,7 +17,77 @@ export type ConnectionMode = 'weld' | 'rivet';
 export type OvalOrientation = 'along' | 'across';
 export type CircularOvalOrientation = 'tangential' | 'radial';
 export type PdfDensity = 1 | 2;
-export type ViewportTab = '3d' | 'cnc2d' | 'punch2d' | 'nesting' | 'table';
+export type ViewportTab = 'cad' | 'cnc2d' | '3d' | 'nesting' | 'table';
+export type ContextTargetKind = 'hole' | 'body' | 'canvas';
+export type RibbonPopoverId = 'holes' | 'spec' | 'fab' | null;
+
+export interface SmartContextMenuState {
+  x: number;
+  y: number;
+  target: ContextTargetKind;
+}
+
+export interface SheetSizePreset {
+  id: string;
+  label: string;
+  sheetWidth: number;
+  sheetLength: number;
+}
+
+export type BoltSizeCode = 'D8' | 'D10' | 'D12';
+
+export interface GlobalSettings {
+  defaults: {
+    productType: Phase1FlangeId;
+    wingPreset: 'V3' | 'V4' | 'V5';
+    thickness: number;
+    orientation: FlangeOrientation;
+    ductType: DuctType;
+    connectionMode: ConnectionMode;
+    holesEnabled: boolean;
+    holeMode: HoleMode;
+    holeShape: HoleShape;
+    boltSize: BoltSizeCode;
+  };
+  holes: {
+    ovalSizes: Record<BoltSizeCode, { width: number; length: number }>;
+    roundSizes: Record<BoltSizeCode, number>;
+    standardMaxStep: number;
+    customStep: number;
+    customEdgeMin: number;
+    customEdgeMax: number;
+    rivetDiameter: number;
+    rivetMaxStep: number;
+  };
+  geometry: {
+    outwardWrapOffset: number;
+    inwardInsertOffset: number;
+    ei120HoleEdgeV4: number;
+    ei120HoleEdgeV5: number;
+    uLipG: number;
+    bendNotchEnabled: boolean;
+    bendNotchWidth: number;
+    bendNotchDepth: number;
+    legoTabDivisor: number;
+    legoClearance: number;
+    taiV: { L1: number; L2: number; W: number; filletR: number; chamferC: number };
+    taiU: { L1: number; L2: number; L3: number; W: number; filletR: number; chamferC: number };
+  };
+  output: {
+    sheetPresets: SheetSizePreset[];
+    defaultSheetPresetId: string;
+    nestingMargin: number;
+    nestingGap: number;
+    nestingCoEdge: boolean;
+    nestingSmartRotate: boolean;
+    markDefaultEnabled: boolean;
+    markHeight: number | null;
+    markEdgeOffset: number;
+    pdfItemsPerPage: PdfDensity;
+    pdfBreakOnLsxChange: boolean;
+    pdfRoundSymmetricInteger: boolean;
+  };
+}
 
 /** Cấu hình 1 loại lỗ (Tròn hoặc Oval) */
 export interface HoleSpec {
@@ -80,8 +150,6 @@ export interface FlangeItemMeta {
   lsx?: string;
   itemNo: string;
   quantity: number;
-  /** Vật liệu tôn (mặc định 'Tôn mạ kẽm') dùng gom nhóm khi trải tấm */
-  material?: string;
   note?: string;
 }
 
@@ -333,6 +401,8 @@ export interface ComputeContext {
   markTagOverride?: string;
   /** Bắt buộc bật/tắt khắc laser MARK (truyền từ công tắc Nesting: true = bật, false = tắt, undefined = theo tham số mục) */
   forceMark?: boolean;
+  /** Cài đặt chung toàn app (tùy chọn, dùng cho quy chuẩn động lỗ/bù trừ/dấu chấn) */
+  settings?: GlobalSettings;
 }
 
 export interface ComputedFlangeResult {
@@ -363,7 +433,8 @@ export interface FlangeScene3DProps<TParams extends AnyFlangeParams> {
   computed: ComputedFlangeResult;
   showDuct: boolean;
   explode: number;
-  onQuickInteract?: (clientX: number, clientY: number) => void;
+  onQuickInteract?: (clientX: number, clientY: number, target?: ContextTargetKind) => void;
+  onMeshContextMenu?: (clientX: number, clientY: number, target: ContextTargetKind) => void;
 }
 
 export interface ContextMenuItem {
@@ -410,6 +481,7 @@ export interface DxfExportOptions {
 export interface PdfExportOptions {
   roundSymmetricInteger: boolean;
   itemsPerPage: PdfDensity;
+  breakPageOnLsxChange?: boolean;
 }
 
 // ============================================================================
@@ -465,7 +537,6 @@ export interface NestedPartPlacement {
 export interface NestedSheet {
   sheetIndex: number;
   groupIndex: number;
-  material: string;
   thickness: number;
   sheetLength: number;
   sheetWidth: number;
@@ -488,7 +559,6 @@ export interface OversizePartAlert {
 }
 
 export interface NestingGroupSummary {
-  material: string;
   thickness: number;
   sheetCount: number;
   partCount: number;

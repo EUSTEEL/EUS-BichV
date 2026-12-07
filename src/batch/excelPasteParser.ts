@@ -75,7 +75,7 @@ function parseFlangeType(raw: string, specRaw = ''): Phase1FlangeId {
   if (n.includes('v8') || n.includes('80x30') || n.includes('80*30')) {
     return 'bich-v8';
   }
-  if (n.includes('tuy chon') || n.includes('custom')) {
+  if (n.includes('tuy chon') || n.includes('tu chon') || n.includes('custom')) {
     return 'bich-v-tuy-chon';
   }
   if (n.includes('bich u') || n === 'u' || n.startsWith('u')) {
@@ -265,23 +265,22 @@ export function parseExcelPaste(
     const holeModeCol = cols[restOffset + 6];
     const connCol = cols[restOffset + 7];
     const splitLCol = cols[restOffset + 8];
-    const materialCol = cols[restOffset + 9];
-    const noteCol = cols[restOffset + 10];
+    const col9 = cols[restOffset + 9];
+    const col10 = cols[restOffset + 10];
+    const col9Norm = normalizeStr(col9 ?? '');
+    const isLegacyMat =
+      col9Norm.includes('ton') || col9Norm.includes('inox') || col9Norm.includes('thep');
+    const rawNote = isLegacyMat ? col10 : col9;
 
     const flangeType = parseFlangeType(typeRaw, specCol);
     const thickness = Math.max(1, parseNum(thicknessCol, 2));
     const quantity = Math.max(1, Math.round(parseNum(qtyCol, 1)));
-    const material =
-      materialCol && materialCol.trim() && materialCol.trim() !== '—'
-        ? materialCol.trim()
-        : 'Tôn mạ kẽm';
-    const note = noteCol && noteCol.trim() && noteCol.trim() !== '—' ? noteCol.trim() : undefined;
+    const note = rawNote && rawNote.trim() && rawNote.trim() !== '—' ? rawNote.trim() : undefined;
 
     const meta = {
       lsx: rowLsx || undefined,
       itemNo,
       quantity,
-      material,
       note,
     };
 

@@ -744,6 +744,7 @@ export function paginatePdfEntries<T extends { lsx?: string; meta: FlangeItemMet
   entries: T[],
   perPage: 1 | 2,
   fallbackLsx = '',
+  breakOnLsxChange = true,
 ): T[][] {
   if (entries.length === 0) return [];
   if (perPage === 1) {
@@ -755,7 +756,7 @@ export function paginatePdfEntries<T extends { lsx?: string; meta: FlangeItemMet
   while (i < entries.length) {
     const first = entries[i];
     const next = entries[i + 1];
-    if (next && getLsx(first) === getLsx(next)) {
+    if (next && (!breakOnLsxChange || getLsx(first) === getLsx(next))) {
       pages.push([first, next]);
       i += 2;
     } else {
@@ -793,7 +794,12 @@ export function buildFlangePdfDocument(
     return doc;
   }
 
-  const pages = paginatePdfEntries(entries, perPage, lsx);
+  const pages = paginatePdfEntries(
+    entries,
+    perPage,
+    lsx,
+    options.breakPageOnLsxChange !== false,
+  );
   const totalPages = pages.length;
 
   pages.forEach((pageEntries, p) => {
@@ -933,7 +939,7 @@ function drawNestingSheetPage(
   doc.setTextColor(30, 41, 59);
   const modeStr = `${nesting.config.coEdge ? 'Co-Edge 0mm' : `Khe ${nesting.config.gap}mm`} · Lề ${nesting.config.margin}mm · ${nesting.config.smartRotate ? 'Xoay 0°/90°' : 'Xếp 0°'}`;
   doc.text(
-    `Vật liệu: ${sheet.material} dày ${formatCleanNumber(sheet.thickness)} mm  |  Khổ tôn: ${formatCleanNumber(sheet.sheetWidth)} × ${formatCleanNumber(sheet.sheetLength)} mm  |  ${modeStr}`,
+    `Tôn dày ${formatCleanNumber(sheet.thickness)} mm  |  Khổ tôn: ${formatCleanNumber(sheet.sheetWidth)} × ${formatCleanNumber(sheet.sheetLength)} mm  |  ${modeStr}`,
     mx + 4,
     my + 12.2,
   );

@@ -47,7 +47,6 @@ export interface NestingInputItem {
   lsx?: string;
   itemNo: string;
   flangeType: Phase1FlangeId;
-  material: string;
   thickness: number;
   quantity: number;
   /** Tổng chiều dài thanh L hiện tại của mục (dùng gợi ý số đoạn chia khi vượt khổ tôn) */
@@ -258,7 +257,6 @@ interface WorkingShelf {
 }
 
 interface WorkingSheet {
-  material: string;
   thickness: number;
   sheetLength: number;
   sheetWidth: number;
@@ -272,7 +270,7 @@ interface WorkingSheet {
 
 /**
  * Thuật toán Trải tấm (Nesting) cho toàn bộ danh sách đa LSX:
- * 1) Gom nhóm chặt chẽ theo `(Vật liệu, Độ dày t)`.
+ * 1) Gom nhóm chặt chẽ theo Độ dày tôn (`t`).
  * 2) Nhân bản theo `Số lượng` từng mục (gồm cả Tai treo V/U xếp lưới chung cùng độ dày t).
  * 3) Phát hiện phôi vượt khổ tôn & gợi ý số đoạn chia `k` theo chiều L.
  * 4) Thanh Bích V/U hỗ trợ Co-Edge (`0 mm`) & Xoay thông minh (`0°/90°`); Vành tròn dùng Arc Nesting.
@@ -293,19 +291,15 @@ export function computeNestingLayout(
 
   const tagMap = resolveNestingTagMap(items);
 
-  const groups = new Map<
-    string,
-    { material: string; thickness: number; parts: RawNestPart[] }
-  >();
+  const groups = new Map<string, { thickness: number; parts: RawNestPart[] }>();
   const oversizeMap = new Map<string, OversizePartAlert>();
 
   let partUidSeq = 1;
   items.forEach((item, itemIdx) => {
-    const mat = item.material?.trim() || 'Tôn mạ kẽm';
     const thk = Number(item.thickness.toFixed(2));
-    const key = `${mat}::${thk}`;
+    const key = String(thk);
     if (!groups.has(key)) {
-      groups.set(key, { material: mat, thickness: thk, parts: [] });
+      groups.set(key, { thickness: thk, parts: [] });
     }
     const group = groups.get(key)!;
     const itemQty = Math.max(1, Math.round(item.quantity));
@@ -366,9 +360,7 @@ export function computeNestingLayout(
   let globalSheetNumber = 1;
   let totalPartsPlaced = 0;
 
-  const sortedGroups = Array.from(groups.values()).sort(
-    (a, b) => a.thickness - b.thickness || a.material.localeCompare(b.material),
-  );
+  const sortedGroups = Array.from(groups.values()).sort((a, b) => a.thickness - b.thickness);
 
   for (const grp of sortedGroups) {
     if (grp.parts.length === 0) continue;
@@ -376,7 +368,6 @@ export function computeNestingLayout(
     const workingSheets: WorkingSheet[] = [];
     const newSheet = (): WorkingSheet => {
       const ws: WorkingSheet = {
-        material: grp.material,
         thickness: grp.thickness,
         sheetLength: sheetL,
         sheetWidth: sheetW,
@@ -696,7 +687,6 @@ export function computeNestingLayout(
       allSheets.push({
         sheetIndex: globalSheetNumber++,
         groupIndex: idxInGroup + 1,
-        material: ws.material,
         thickness: ws.thickness,
         sheetLength: ws.sheetLength,
         sheetWidth: ws.sheetWidth,
@@ -713,7 +703,6 @@ export function computeNestingLayout(
         : 0;
 
     groupSummaries.push({
-      material: grp.material,
       thickness: grp.thickness,
       sheetCount: workingSheets.length,
       partCount: groupPartsCount,

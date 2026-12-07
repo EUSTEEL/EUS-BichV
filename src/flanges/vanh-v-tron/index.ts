@@ -7,7 +7,7 @@ export const vanhVTronModule: FlangeModule<VanhVTronParams> = {
   id: 'vanh-v-tron',
   category: 'flange',
   name: 'Vành V tròn đột lỗ',
-  shortName: 'Vành tròn',
+  shortName: 'Vành Tròn',
   description: 'Vành phẳng tròn nguyên vòng hoặc chia 2/3/4 mảnh khớp nối Lego hình thang loe',
   phase: 1,
   createDefaultParams: createDefaultVanhVTronParams,

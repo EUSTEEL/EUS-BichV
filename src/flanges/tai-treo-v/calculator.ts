@@ -52,12 +52,12 @@ export function computeTaiTreoV(
   const totalH = cleanCoord(L1 + L2);
   const yBend = L2;
 
-  let R = 5;
+  let R = ctx?.settings?.geometry.taiV.filletR ?? 5;
   if (R > W / 2.5) R = W / 4;
   if (R > L1 - 1.5) R = Math.max(0.5, L1 / 3);
   R = cleanCoord(R);
 
-  let ch = 5;
+  let ch = ctx?.settings?.geometry.taiV.chamferC ?? 5;
   if (ch > W / 2.5) ch = W / 4;
   if (ch > L2 - 1.5) ch = Math.max(0.5, L2 / 3);
   ch = cleanCoord(ch);
@@ -99,8 +99,8 @@ export function computeTaiTreoV(
   }
 
   // Đúng 14 đỉnh khép kín CCW chuẩn Lisp TAITREOV
-  const notchHalfW = 0.5;
-  const notchDepth = Math.min(2.0, W / 4);
+  const notchHalfW = (ctx?.settings?.geometry.bendNotchWidth ?? 1.0) / 2;
+  const notchDepth = Math.min(ctx?.settings?.geometry.bendNotchDepth ?? 2.0, W / 4);
   const vertices: Vertex2D[] = [
     { x: ch, y: 0 },
     { x: cleanCoord(W - ch), y: 0 },

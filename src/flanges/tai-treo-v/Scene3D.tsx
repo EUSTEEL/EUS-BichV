@@ -10,10 +10,11 @@ const MM_TO_SCENE = 0.06;
 export const TaiTreoVScene3D: React.FC<FlangeScene3DProps<TaiTreoVParams>> = ({
   params,
   onQuickInteract,
+  onMeshContextMenu,
 }) => {
   const { L1, L2, W, thickness: t, kcDinh, holesEnabled, holeSpec } = params;
 
-  const { leg1Geo, leg2Geo, fitScale } = useMemo(() => {
+  const { leg1Geo, leg2Geo, fitScale, holeZ } = useMemo(() => {
     const l1 = Math.max(10, L1);
     const l2 = Math.max(10, L2);
     const w = Math.max(12, W);
@@ -28,6 +29,7 @@ export const TaiTreoVScene3D: React.FC<FlangeScene3DProps<TaiTreoVParams>> = ({
     if (ch > l2 - 1.5) ch = Math.max(0.5, l2 / 3);
 
     const kc = kcDinh !== null && Number.isFinite(kcDinh) ? kcDinh : l1 / 2;
+    const holeY = Math.max(2, Math.min(l1 - 2, l1 - kc));
 
     // 1. Cánh lỗ L1 nằm ngang (X ∈ [-w/2, w/2], Y ∈ [0, l1] -> xoay ra phía +Z)
     const s1 = new THREE.Shape();
@@ -54,7 +56,6 @@ export const TaiTreoVScene3D: React.FC<FlangeScene3DProps<TaiTreoVParams>> = ({
     s1.closePath();
 
     if (holesEnabled !== false) {
-      const holeY = Math.max(2, Math.min(l1 - 2, l1 - kc));
       const holePoly = createHolePolylineFromSpec(0, holeY, holeSpec, 0, 'hole-body');
       const pts = samplePolylinePoints(holePoly, 16);
       if (pts.length >= 3) {
@@ -91,12 +92,17 @@ export const TaiTreoVScene3D: React.FC<FlangeScene3DProps<TaiTreoVParams>> = ({
 
     const maxD = Math.max(l1, l2, w, 40);
     const scale = 4.6 / (maxD * MM_TO_SCENE);
-    return { leg1Geo: g1, leg2Geo: g2, fitScale: scale };
+    return { leg1Geo: g1, leg2Geo: g2, fitScale: scale, holeZ: holeY };
   }, [L1, L2, W, t, kcDinh, holesEnabled, holeSpec]);
 
   const handleDoubleClick = (e: ThreeEvent<MouseEvent>) => {
     e.stopPropagation();
-    onQuickInteract?.(e.nativeEvent.clientX, e.nativeEvent.clientY);
+    onQuickInteract?.(e.nativeEvent.clientX, e.nativeEvent.clientY, 'body');
+  };
+
+  const handleContextMenu = (e: ThreeEvent<MouseEvent>) => {
+    e.stopPropagation();
+    onMeshContextMenu?.(e.nativeEvent.clientX, e.nativeEvent.clientY, 'body');
   };
 
   return (
@@ -104,6 +110,7 @@ export const TaiTreoVScene3D: React.FC<FlangeScene3DProps<TaiTreoVParams>> = ({
       scale={fitScale}
       position={[0, (L2 * 0.45) * MM_TO_SCENE * fitScale, -(L1 * 0.35) * MM_TO_SCENE * fitScale]}
       onDoubleClick={handleDoubleClick}
+      onContextMenu={handleContextMenu}
     >
       {/* Đuôi hàn L2 thẳng đứng */}
       <mesh geometry={leg2Geo} position={[0, 0, -t * MM_TO_SCENE]} castShadow receiveShadow>
@@ -119,6 +126,23 @@ export const TaiTreoVScene3D: React.FC<FlangeScene3DProps<TaiTreoVParams>> = ({
       >
         <meshStandardMaterial color="#e2e8f0" metalness={0.72} roughness={0.26} />
       </mesh>
+      {holesEnabled !== false && (
+        <mesh
+          position={[0, 0.005, holeZ * MM_TO_SCENE]}
+          rotation={[Math.PI / 2, 0, 0]}
+          onContextMenu={(e) => {
+            e.stopPropagation();
+            onMeshContextMenu?.(e.nativeEvent.clientX, e.nativeEvent.clientY, 'hole');
+          }}
+          onDoubleClick={(e) => {
+            e.stopPropagation();
+            onQuickInteract?.(e.nativeEvent.clientX, e.nativeEvent.clientY, 'hole');
+          }}
+        >
+          <circleGeometry args={[12 * MM_TO_SCENE, 16]} />
+          <meshBasicMaterial transparent opacity={0} depthWrite={false} side={THREE.DoubleSide} />
+        </mesh>
+      )}
     </group>
   );
 };

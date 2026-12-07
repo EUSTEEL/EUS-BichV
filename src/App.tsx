@@ -1,21 +1,23 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  BookmarkCheck,
+  AlertTriangle,
   Box,
+  ChevronDown,
   Download,
-  FileCheck2,
   FileText,
-  LayoutGrid,
-  Lock,
-  Scissors,
+  Layers,
+  Settings,
   Table2,
 } from 'lucide-react';
 import { BatchDock } from './batch/BatchDock';
 import { BatchTableViewport } from './batch/BatchTableViewport';
+import { Cad2DViewport } from './core/components/Cad2DViewport';
 import { Cnc2DViewport } from './core/components/Cnc2DViewport';
+import { GlobalSettingsModal } from './core/components/GlobalSettingsModal';
 import { NestingViewport } from './core/components/NestingViewport';
-import { NumericDraftInput } from './core/components/NumericDraftInput';
-import { Punch2DViewport } from './core/components/Punch2DViewport';
+import { PdfPreviewModal } from './core/components/PdfPreviewModal';
+import { SmartContextMenu } from './core/components/SmartContextMenu';
+import { TopParamRibbon } from './core/components/TopParamRibbon';
 import { Viewport3DFrame } from './core/components/Viewport3DFrame';
 import {
   exportBatchToDxf,
@@ -30,166 +32,128 @@ import {
   buildSingleExportFilename,
   triggerFileDownload,
 } from './core/fileNaming';
-import { DEFAULT_OVAL_HOLE, DEFAULT_ROUND_HOLE } from './core/holeDistribution';
 import {
-  computeNestingLayout,
-  DEFAULT_NESTING_CONFIG,
-  resolveNestingTagMap,
-} from './core/nestingEngine';
+  buildDefaultParamsWithSettings,
+  createNestingConfigFromSettings,
+  loadGlobalSettings,
+} from './core/globalSettings';
+import { computeNestingLayout, resolveNestingTagMap } from './core/nestingEngine';
 import { exportNestingPdfBlob, exportPdfToBlob } from './core/pdfExporter';
-import {
-  DEFAULT_BEND_NOTCH,
-  DEFAULT_MARK_CONFIG,
-  isRectFlangeId,
-} from './core/thicknessGeometry';
+import { isRectFlangeId } from './core/thicknessGeometry';
 import type {
   AnyFlangeParams,
   BatchFlangeItem,
-  BichUParams,
   BichVParams,
-  ContextMenuGroup,
-  DuctType,
+  ContextTargetKind,
   DxfExportOptions,
-  FlangeOrientation,
-  HoleSpec,
+  GlobalSettings,
   NestedSheet,
   NestingSheetConfig,
   OversizePartAlert,
   PdfExportOptions,
   Phase1FlangeId,
-  RectBoltHoleConfig,
-  RivetConfig,
+  RibbonPopoverId,
+  SmartContextMenuState,
   TaiTreoUParams,
   TaiTreoVParams,
-  VanhVTronParams,
   ViewportTab,
 } from './core/types';
 import {
   ACCESSORY_CATEGORY_MODULES,
   FLANGE_CATEGORY_MODULES,
   getFlangeModule,
-  PHASE2_PLANNED_SLOTS,
 } from './flanges/registry';
-
-const MATERIAL_PRESETS = ['Tôn mạ kẽm', 'Inox 304', 'Thép đen'];
-
-interface BatchSavedDefaults {
-  thickness: number;
-  material: string;
-  orientation?: FlangeOrientation;
-  ductType?: DuctType;
-  wingA?: number;
-  wingB?: number;
-  holes?: RectBoltHoleConfig;
-  rivet?: RivetConfig;
-  holeSpec?: HoleSpec;
-  holesEnabled?: boolean;
-}
-
-function createInitialBatch(): BatchFlangeItem[] {
-  const vMod = getFlangeModule('bich-v-vuong');
-  const uMod = getFlangeModule('bich-u-vuong');
-  const rMod = getFlangeModule('vanh-v-tron');
-  const tvMod = getFlangeModule('tai-treo-v');
-
-  return [
-    {
-      id: 'init-v-33',
-      flangeType: 'bich-v-vuong',
-      meta: { lsx: '10016', itemNo: '33', quantity: 1, material: 'Tôn mạ kẽm' },
-      params: vMod.createDefaultParams(),
-    },
-    {
-      id: 'init-u-34',
-      flangeType: 'bich-u-vuong',
-      meta: { lsx: '10016', itemNo: '34', quantity: 2, material: 'Tôn mạ kẽm' },
-      params: uMod.createDefaultParams(),
-    },
-    {
-      id: 'init-ring-35',
-      flangeType: 'vanh-v-tron',
-      meta: { lsx: '10016', itemNo: '35', quantity: 2, material: 'Tôn mạ kẽm' },
-      params: rMod.createDefaultParams(),
-    },
-    {
-      id: 'init-taiv-36',
-      flangeType: 'tai-treo-v',
-      meta: { lsx: '10016', itemNo: '36', quantity: 10, material: 'Tôn mạ kẽm' },
-      params: tvMod.createDefaultParams(),
-    },
-  ];
-}
 
 function makeUid(): string {
   return `fl-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 }
 
-function applySavedDefaultsToParams(
-  type: Phase1FlangeId,
-  base: AnyFlangeParams,
-  saved: BatchSavedDefaults | null,
-): AnyFlangeParams {
-  if (!saved) return base;
-  if (isRectFlangeId(type)) {
-    const p = structuredClone(base) as BichVParams;
-    p.thickness = saved.thickness;
-    if (saved.orientation) p.orientation = saved.orientation;
-    if (saved.ductType && (type === 'bich-v-vuong' || type === 'bich-v-tuy-chon')) {
-      p.ductType = saved.ductType;
+function createInitialBatch(settings: GlobalSettings): BatchFlangeItem[] {
+  const defaultType = settings.defaults.productType;
+  const fallbackPool: Phase1FlangeId[] = [
+    'bich-v-vuong',
+    'bich-u-vuong',
+    'vanh-v-tron',
+    'tai-treo-v',
+  ];
+  const types: Phase1FlangeId[] = [defaultType];
+  for (const t of fallbackPool) {
+    if (!types.includes(t) && types.length < 4) {
+      types.push(t);
     }
-    if (type === 'bich-v-vuong' && saved.wingA && saved.wingB) {
-      if (
-        (saved.wingA === 30 && saved.wingB === 30) ||
-        (saved.wingA === 40 && saved.wingB === 40) ||
-        (saved.wingA === 50 && saved.wingB === 50)
-      ) {
-        p.wingA = saved.wingA;
-        p.wingB = saved.wingB;
-      }
-    } else if (type === 'bich-v-tuy-chon' && saved.wingA && saved.wingB) {
-      p.wingA = saved.wingA;
-      p.wingB = saved.wingB;
-    }
-    if (saved.holes) p.holes = structuredClone(saved.holes);
-    if (saved.rivet) p.rivet = structuredClone(saved.rivet);
-    return p;
   }
-  if (type === 'vanh-v-tron') {
-    const p = structuredClone(base) as VanhVTronParams;
-    p.thickness = saved.thickness;
-    if (saved.holesEnabled !== undefined) p.holesEnabled = saved.holesEnabled;
-    if (saved.holeSpec) p.holeSpec = { ...saved.holeSpec };
-    return p;
-  }
-  const p = structuredClone(base) as TaiTreoVParams | TaiTreoUParams;
-  p.thickness = saved.thickness;
-  return p;
+
+  const itemNos = ['33', '34', '35', '36'];
+  return types.map((t, idx) => {
+    const mod = getFlangeModule(t);
+    return {
+      id: idx === 0 ? 'init-1' : `init-${idx + 1}`,
+      flangeType: t,
+      meta: {
+        lsx: '10016',
+        itemNo: itemNos[idx] ?? String(idx + 1),
+        quantity: t === 'tai-treo-v' || t === 'tai-treo-u' ? 10 : idx === 0 ? 1 : 2,
+      },
+      params: buildDefaultParamsWithSettings(t, mod.createDefaultParams(), settings),
+    };
+  });
 }
 
 export const App: React.FC = () => {
+  const [globalSettings, setGlobalSettings] = useState<GlobalSettings>(() => loadGlobalSettings());
   const [lsx, setLsx] = useState('10016');
-  const [items, setItems] = useState<BatchFlangeItem[]>(() => createInitialBatch());
-  const [activeId, setActiveId] = useState<string>('init-v-33');
-  const [viewportTab, setViewportTab] = useState<ViewportTab>('3d');
-  const [batchDefaults, setBatchDefaults] = useState<BatchSavedDefaults | null>(null);
+  const [items, setItems] = useState<BatchFlangeItem[]>(() => createInitialBatch(globalSettings));
+  const [activeId, setActiveId] = useState<string>('init-1');
 
-  // Trạng thái điều khiển 3D / DXF / PDF / Trải tấm (Nesting)
+  // UI v2.0 mặc định mở vào Không gian bản vẽ CAD 2D AutoCAD Model Space
+  const [viewportTab, setViewportTab] = useState<ViewportTab>('cad');
+  const [openPopover, setOpenPopover] = useState<RibbonPopoverId>(null);
+  const [smartMenu, setSmartMenu] = useState<SmartContextMenuState | null>(null);
+  const [fitSignal, setFitSignal] = useState(0);
+
+  // Modals & Dropdowns
+  const [pdfModalOpen, setPdfModalOpen] = useState(false);
+  const [settingsModalOpen, setSettingsModalOpen] = useState(false);
+  const [dxfMenuOpen, setDxfMenuOpen] = useState(false);
+
+  // Điều khiển 3D & Xuất file
   const [showDuct3D, setShowDuct3D] = useState(true);
   const [explode3D, setExplode3D] = useState(0);
-  const [resetCameraSignal, setResetCameraSignal] = useState(0);
-  const [menu3DPos, setMenu3DPos] = useState<{ x: number; y: number } | null>(null);
-  const [dxfOptions, setDxfOptions] = useState<DxfExportOptions>({
+  const [dxfOptions, setDxfOptions] = useState<DxfExportOptions>(() => ({
     includeDim: true,
-    includeMark: true,
-  });
-  const [pdfOptions, setPdfOptions] = useState<PdfExportOptions>({
-    roundSymmetricInteger: true,
-    itemsPerPage: 1,
-  });
-  const [nestingConfig, setNestingConfig] = useState<NestingSheetConfig>({
-    ...DEFAULT_NESTING_CONFIG,
-  });
+    includeMark: globalSettings.output.markDefaultEnabled,
+  }));
+  const [pdfOptions, setPdfOptions] = useState<PdfExportOptions>(() => ({
+    roundSymmetricInteger: globalSettings.output.pdfRoundSymmetricInteger,
+    itemsPerPage: globalSettings.output.pdfItemsPerPage,
+    breakPageOnLsxChange: globalSettings.output.pdfBreakOnLsxChange,
+  }));
+  const [nestingConfig, setNestingConfig] = useState<NestingSheetConfig>(() =>
+    createNestingConfigFromSettings(globalSettings),
+  );
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+
+  const viewportStageRef = useRef<HTMLDivElement | null>(null);
+  const last3DMeshHitRef = useRef<{ ts: number; target: ContextTargetKind } | null>(null);
+  const dxfSplitRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!dxfMenuOpen) return;
+    const onDown = (e: PointerEvent) => {
+      if (dxfSplitRef.current && !dxfSplitRef.current.contains(e.target as Node)) {
+        setDxfMenuOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setDxfMenuOpen(false);
+    };
+    window.addEventListener('pointerdown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('pointerdown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [dxfMenuOpen]);
 
   const notify = (msg: string) => {
     setToastMsg(msg);
@@ -222,7 +186,7 @@ export const App: React.FC = () => {
     return lsx.trim();
   }, [items, lsx]);
 
-  // Tính toán tất cả mục kèm LSX + ngữ cảnh khắc MARK
+  // Tính toán tất cả mục kèm LSX + Cài đặt chung
   const computedEntries = useMemo(
     () =>
       items.map((it, idx) => {
@@ -235,10 +199,11 @@ export const App: React.FC = () => {
             lsx: itemLsx,
             itemNo: it.meta.itemNo,
             autoIndex: idx + 1,
+            settings: globalSettings,
           }),
         };
       }),
-    [items, lsx],
+    [items, lsx, globalSettings],
   );
 
   const activeComputed = useMemo(
@@ -248,13 +213,12 @@ export const App: React.FC = () => {
         lsx: activeItemLsx,
         itemNo: activeItem.meta.itemNo,
         autoIndex: 1,
+        settings: globalSettings,
       }),
-    [computedEntries, activeItem, activeItemLsx, activeModule],
+    [computedEntries, activeItem, activeItemLsx, activeModule, globalSettings],
   );
 
-  // Tính toán Trải tấm (Nesting) cho toàn bộ danh sách đa LSX
-  // ĐỘC LẬP HOÀN TOÀN: DXF MARK lấy từ `nestingConfig.laserMarkEnabled` (mặc định TẮT),
-  // còn số mục in PDF (`pdfLabel`) luôn dùng nhãn phân biệt `tagMap`!
+  // Tính toán Trải tấm (Nesting) gom nhóm duy nhất theo độ dày tôn (t)
   const nestingResult = useMemo(() => {
     const tagMap = resolveNestingTagMap(
       items.map((it) => ({
@@ -273,6 +237,7 @@ export const App: React.FC = () => {
         autoIndex: idx + 1,
         markTagOverride: tagMap.get(it.id),
         forceMark: nestingConfig.laserMarkEnabled,
+        settings: globalSettings,
       });
       const metrics = computed.summary.metrics;
       let totalLengthL: number | undefined;
@@ -286,7 +251,6 @@ export const App: React.FC = () => {
         lsx: itemLsx,
         itemNo: tagMap.get(it.id) ?? it.meta.itemNo,
         flangeType: it.flangeType,
-        material: it.meta.material?.trim() || 'Tôn mạ kẽm',
         thickness: it.params.thickness,
         quantity: it.meta.quantity,
         totalLengthL,
@@ -294,7 +258,12 @@ export const App: React.FC = () => {
       };
     });
     return computeNestingLayout(nestingInputs, nestingConfig);
-  }, [items, lsx, nestingConfig]);
+  }, [items, lsx, nestingConfig, globalSettings]);
+
+  const createDefaultParamsForType = (type: Phase1FlangeId): AnyFlangeParams => {
+    const base = getFlangeModule(type).createDefaultParams();
+    return buildDefaultParamsWithSettings(type, base, globalSettings);
+  };
 
   const updateActiveParams = (nextParams: AnyFlangeParams) => {
     setItems((prev) =>
@@ -313,54 +282,39 @@ export const App: React.FC = () => {
     );
   };
 
-  const createDefaultParamsForType = (type: Phase1FlangeId): AnyFlangeParams => {
-    const base = getFlangeModule(type).createDefaultParams();
-    return applySavedDefaultsToParams(type, base, batchDefaults);
-  };
-
-  const handleSaveBatchDefaults = () => {
-    const mat = activeItem.meta.material?.trim() || 'Tôn mạ kẽm';
-    if (isRectFlangeId(activeItem.flangeType)) {
-      const p = activeItem.params as BichVParams;
-      setBatchDefaults({
-        thickness: p.thickness,
-        material: mat,
-        orientation: p.orientation,
-        ductType: p.ductType,
-        wingA: p.wingA,
-        wingB: p.wingB,
-        holes: structuredClone(p.holes),
-        rivet: structuredClone(p.rivet),
-        holeSpec: { ...p.holes.bodyHole },
-        holesEnabled: p.holes.enabled,
-      });
-    } else if (activeItem.flangeType === 'vanh-v-tron') {
-      const p = activeItem.params as VanhVTronParams;
-      setBatchDefaults({
-        thickness: p.thickness,
-        material: mat,
-        holeSpec: { ...p.holeSpec },
-        holesEnabled: p.holesEnabled !== false,
-      });
-    } else {
-      const p = activeItem.params as TaiTreoVParams | TaiTreoUParams;
-      setBatchDefaults({
-        thickness: p.thickness,
-        material: mat,
-        holeSpec: { ...p.holeSpec },
-        holesEnabled: p.holesEnabled !== false,
-      });
-    }
-    notify('Đã lưu cấu hình hiện tại làm mặc định cho các mục thêm mới.');
-  };
-
   const switchActiveFlangeType = (nextType: Phase1FlangeId) => {
+    setOpenPopover(null);
+    setSmartMenu(null);
+    if (viewportTab === 'table' || viewportTab === 'nesting') {
+      setViewportTab('cad');
+    }
     if (nextType === activeItem.flangeType) return;
+
+    const fresh = createDefaultParamsForType(nextType);
+    const prevType = activeItem.flangeType;
+    const prevParams = activeItem.params;
+
+    if (isRectFlangeId(prevType) && isRectFlangeId(nextType)) {
+      const oldRect = prevParams as BichVParams;
+      const newRect = fresh as BichVParams;
+      newRect.L = oldRect.L;
+      newRect.W = oldRect.W;
+      newRect.thickness = oldRect.thickness;
+    } else if (
+      (prevType === 'tai-treo-v' || prevType === 'tai-treo-u') &&
+      (nextType === 'tai-treo-v' || nextType === 'tai-treo-u')
+    ) {
+      const oldTai = prevParams as TaiTreoVParams | TaiTreoUParams;
+      const newTai = fresh as TaiTreoVParams | TaiTreoUParams;
+      newTai.L1 = oldTai.L1;
+      newTai.L2 = oldTai.L2;
+      newTai.W = oldTai.W;
+      newTai.thickness = oldTai.thickness;
+    }
+
     setItems((prev) =>
       prev.map((it) =>
-        it.id === activeItem.id
-          ? { ...it, flangeType: nextType, params: createDefaultParamsForType(nextType) }
-          : it,
+        it.id === activeItem.id ? { ...it, flangeType: nextType, params: fresh } : it,
       ),
     );
   };
@@ -379,7 +333,6 @@ export const App: React.FC = () => {
         lsx: currentLsx,
         itemNo: maxItemNum > 0 ? String(maxItemNum + 1) : String(items.length + 1),
         quantity: type === 'tai-treo-v' || type === 'tai-treo-u' ? 10 : 1,
-        material: batchDefaults?.material || activeItem.meta.material || 'Tôn mạ kẽm',
       },
       params: createDefaultParamsForType(type),
     };
@@ -408,6 +361,7 @@ export const App: React.FC = () => {
     };
     setItems((prev) => [...prev, copy]);
     setActiveId(copy.id);
+    notify('Đã nhân bản mục mới.');
   };
 
   const handleDeleteItem = (id: string) => {
@@ -435,7 +389,6 @@ export const App: React.FC = () => {
     notify(`Đã nhập ${normalized.length} mục.`);
   };
 
-  // Nút 1-click "Tự chia chiều L theo khổ tôn" khi phát hiện phôi vượt khổ tôn trong tab Trải tấm
   const handleAutoSplitOversize = (alert: OversizePartAlert) => {
     if (!isRectFlangeId(alert.flangeType)) return;
     setItems((prev) =>
@@ -460,7 +413,7 @@ export const App: React.FC = () => {
     );
   };
 
-  // === XUẤT DXF / PDF LẺ, GỘP & NESTING KIỂU B ===
+  // === XUẤT DXF / PDF / NESTING ===
   const handleExportSingleDxf = () => {
     const dxfContent = exportSingleItemToDxf(activeComputed, dxfOptions);
     const filename = buildSingleExportFilename(activeItemLsx, activeItem.meta.itemNo, 'dxf');
@@ -530,1029 +483,442 @@ export const App: React.FC = () => {
     notify(`Đã xuất PDF Trải tấm (${nestingResult.sheets.length} tấm): ${filename}`);
   };
 
+  const handleSaveGlobalSettings = (next: GlobalSettings) => {
+    setGlobalSettings(next);
+    setPdfOptions({
+      itemsPerPage: next.output.pdfItemsPerPage,
+      roundSymmetricInteger: next.output.pdfRoundSymmetricInteger,
+      breakPageOnLsxChange: next.output.pdfBreakOnLsxChange,
+    });
+    setNestingConfig(createNestingConfigFromSettings(next));
+    setDxfOptions((prev) => ({
+      ...prev,
+      includeMark: next.output.markDefaultEnabled,
+    }));
+    notify('Đã lưu Cài đặt chung hệ thống.');
+  };
+
+  const openSmartContextMenu = (x: number, y: number, target: ContextTargetKind) => {
+    setOpenPopover(null);
+    setSmartMenu({ x, y, target });
+  };
+
+  const handle3DMeshContextMenu = (_x: number, _y: number, target: ContextTargetKind) => {
+    last3DMeshHitRef.current = { ts: Date.now(), target };
+  };
+
+  const handleSwitchWorkspaceTab = (tab: ViewportTab) => {
+    setSmartMenu(null);
+    setOpenPopover(null);
+    setViewportTab(tab);
+  };
+
   const isActiveAccessory =
     activeItem.flangeType === 'tai-treo-v' || activeItem.flangeType === 'tai-treo-u';
   const ductAutoHiddenBySplit =
     isRectFlangeId(activeItem.flangeType) &&
     ((activeItem.params as BichVParams).moduleSplit?.count ?? 1) >= 2;
+  const showParamRibbon =
+    viewportTab === 'cad' || viewportTab === 'cnc2d' || viewportTab === '3d';
 
-  // === MENU CHUỘT PHẢI / ĐÚP CHUỘT 4 NHÓM DÙNG CHUNG CHO 3D + PHÔI 2D CNC + BẢN VẼ PDF ===
-  const contextMenuGroups: ContextMenuGroup[] = useMemo(() => {
-    const applyHolePreset = (spec: HoleSpec) => {
-      if (activeItem.flangeType === 'vanh-v-tron') {
-        const p = activeItem.params as VanhVTronParams;
-        updateActiveParams({ ...p, holesEnabled: true, holeSpec: { ...p.holeSpec, ...spec } });
-      } else if (activeItem.flangeType === 'tai-treo-v' || activeItem.flangeType === 'tai-treo-u') {
-        const p = activeItem.params as TaiTreoVParams | TaiTreoUParams;
-        updateActiveParams({ ...p, holesEnabled: true, holeSpec: { ...p.holeSpec, ...spec } });
-      } else {
-        const p = activeItem.params as BichVParams;
-        updateActiveParams({
-          ...p,
-          holes: {
-            ...p.holes,
-            enabled: true,
-            bodyHole: { ...p.holes.bodyHole, ...spec },
-            cornerHole: p.holes.independentCornerHoles
-              ? p.holes.cornerHole
-              : { ...p.holes.bodyHole, ...spec },
-          },
-        });
-      }
-    };
-
-    const group4DisplayExport: ContextMenuGroup = {
-      id: 'display-export',
-      title: '4. Hiển thị & Xuất nhanh',
-      items: [
-        ...(!isActiveAccessory
-          ? [
-              {
-                id: 'toggle-duct',
-                label: showDuct3D ? 'Tắt miệng ống 3D' : 'Bật miệng ống 3D',
-                active: showDuct3D && !ductAutoHiddenBySplit,
-                onSelect: () => setShowDuct3D((v) => !v),
-              },
-              {
-                id: 'explode-0',
-                label: 'Tách mảnh: 0% (Ghép kín)',
-                active: explode3D < 0.05,
-                onSelect: () => setExplode3D(0),
-              },
-              {
-                id: 'explode-50',
-                label: 'Tách mảnh: 50%',
-                active: explode3D >= 0.45 && explode3D <= 0.55,
-                onSelect: () => setExplode3D(0.5),
-              },
-              {
-                id: 'explode-100',
-                label: 'Tách mảnh: 100%',
-                active: explode3D > 0.95,
-                onSelect: () => setExplode3D(1),
-              },
-            ]
-          : []),
-        {
-          id: 'reset-cam',
-          label: 'Đặt lại góc nhìn 3D',
-          onSelect: () => {
-            setViewportTab('3d');
-            setResetCameraSignal((s) => s + 1);
-          },
-        },
-        {
-          id: 'go-3d',
-          label: 'Mở Mô phỏng 3D',
-          active: viewportTab === '3d',
-          onSelect: () => setViewportTab('3d'),
-        },
-        {
-          id: 'go-cnc2d',
-          label: 'Mở Phôi 2D CNC',
-          active: viewportTab === 'cnc2d',
-          onSelect: () => setViewportTab('cnc2d'),
-        },
-        {
-          id: 'go-pdf',
-          label: 'Mở Bản vẽ PDF A4',
-          active: viewportTab === 'punch2d',
-          onSelect: () => setViewportTab('punch2d'),
-        },
-        {
-          id: 'go-nesting',
-          label: 'Mở Trải tấm',
-          hint: `${nestingResult.sheets.length} tấm`,
-          active: viewportTab === 'nesting',
-          onSelect: () => setViewportTab('nesting'),
-        },
-        {
-          id: 'go-table',
-          label: 'Mở Bảng LSX',
-          hint: `${items.length} mục`,
-          active: viewportTab === 'table',
-          onSelect: () => setViewportTab('table'),
-        },
-        {
-          id: 'quick-dxf',
-          label: 'Xuất DXF mục này',
-          onSelect: handleExportSingleDxf,
-        },
-        {
-          id: 'quick-pdf',
-          label: 'Xuất PDF mục này',
-          onSelect: handleExportSinglePdf,
-        },
-        {
-          id: 'quick-dup',
-          label: 'Nhân bản mục này',
-          onSelect: () => handleDuplicateItem(activeItem.id),
-        },
-      ],
-    };
-
-    if (activeItem.flangeType === 'tai-treo-v' || activeItem.flangeType === 'tai-treo-u') {
-      const p = activeItem.params as TaiTreoVParams | TaiTreoUParams;
-      const holesOn = p.holesEnabled !== false;
-      const isOval = p.holeSpec.shape === 'oval';
-
-      return [
-        {
-          id: 'holes',
-          title: '1. Lỗ đột tai treo',
-          items: [
-            {
-              id: 'toggle-holes',
-              label: holesOn ? 'Tắt lỗ đột (Không đột)' : 'Bật lỗ đột',
-              active: !holesOn,
-              onSelect: () => updateActiveParams({ ...p, holesEnabled: !holesOn }),
-            },
-            {
-              id: 'hole-oval-10x14',
-              label: 'Oval D8 (10×14)',
-              active:
-                holesOn && isOval && p.holeSpec.ovalWidth === 10 && p.holeSpec.ovalLength === 14,
-              onSelect: () =>
-                applyHolePreset({ ...DEFAULT_OVAL_HOLE, ovalWidth: 10, ovalLength: 14 }),
-            },
-            {
-              id: 'hole-oval-11x15',
-              label: 'Oval D10 (11×15)',
-              hint: 'Mặc định',
-              active:
-                holesOn && isOval && p.holeSpec.ovalWidth === 11 && p.holeSpec.ovalLength === 15,
-              onSelect: () =>
-                applyHolePreset({ ...DEFAULT_OVAL_HOLE, ovalWidth: 11, ovalLength: 15 }),
-            },
-            {
-              id: 'hole-oval-13x17',
-              label: 'Oval D12 (13×17)',
-              active:
-                holesOn && isOval && p.holeSpec.ovalWidth === 13 && p.holeSpec.ovalLength === 17,
-              onSelect: () =>
-                applyHolePreset({ ...DEFAULT_OVAL_HOLE, ovalWidth: 13, ovalLength: 17 }),
-            },
-            {
-              id: 'hole-round-12',
-              label: 'Tròn Ø12',
-              active: holesOn && !isOval && p.holeSpec.diameter === 12,
-              onSelect: () => applyHolePreset({ ...DEFAULT_ROUND_HOLE, diameter: 12 }),
-            },
-          ],
-        },
-        {
-          id: 'acc-dims',
-          title: '2. Kích thước tai treo',
-          items: [
-            {
-              id: 'acc-t-2',
-              label: 'Dày tôn t = 2 mm',
-              active: p.thickness === 2,
-              onSelect: () => updateActiveParams({ ...p, thickness: 2 }),
-            },
-            {
-              id: 'acc-t-3',
-              label: 'Dày tôn t = 3 mm',
-              active: p.thickness === 3,
-              onSelect: () => updateActiveParams({ ...p, thickness: 3 }),
-            },
-            {
-              id: 'acc-w-40',
-              label: 'Rộng tai W = 40 mm',
-              active: p.W === 40,
-              onSelect: () => updateActiveParams({ ...p, W: 40 }),
-            },
-            {
-              id: 'acc-w-50',
-              label: 'Rộng tai W = 50 mm',
-              active: p.W === 50,
-              onSelect: () => updateActiveParams({ ...p, W: 50 }),
-            },
-            {
-              id: 'acc-kc-auto',
-              label: 'Tâm lỗ = L1/2 (Tự động)',
-              active: p.kcDinh === null,
-              onSelect: () => updateActiveParams({ ...p, kcDinh: null }),
-            },
-          ],
-        },
-        {
-          id: 'acc-switch',
-          title: '3. Chuyển loại tai treo',
-          items: [
-            {
-              id: 'sw-tai-v',
-              label: 'Chuyển sang Tai treo V',
-              active: activeItem.flangeType === 'tai-treo-v',
-              onSelect: () => switchActiveFlangeType('tai-treo-v'),
-            },
-            {
-              id: 'sw-tai-u',
-              label: 'Chuyển sang Tai treo U',
-              active: activeItem.flangeType === 'tai-treo-u',
-              onSelect: () => switchActiveFlangeType('tai-treo-u'),
-            },
-          ],
-        },
-        group4DisplayExport,
-      ];
-    }
-
-    if (activeItem.flangeType === 'vanh-v-tron') {
-      const p = activeItem.params as VanhVTronParams;
-      const holesOn = p.holesEnabled !== false;
-      const isOval = p.holeSpec.shape === 'oval';
-      const markState = p.mark?.enabled ?? null;
-
-      return [
-        {
-          id: 'holes',
-          title: '1. Lỗ đột',
-          items: [
-            {
-              id: 'toggle-holes',
-              label: holesOn ? 'Tắt lỗ đột (Không đột)' : 'Bật lỗ đột',
-              active: !holesOn,
-              onSelect: () => updateActiveParams({ ...p, holesEnabled: !holesOn }),
-            },
-            {
-              id: 'hole-oval-10x14',
-              label: 'Oval 10×14',
-              hint: 'D8',
-              active:
-                holesOn && isOval && p.holeSpec.ovalWidth === 10 && p.holeSpec.ovalLength === 14,
-              onSelect: () =>
-                applyHolePreset({ ...DEFAULT_OVAL_HOLE, ovalWidth: 10, ovalLength: 14 }),
-            },
-            {
-              id: 'hole-oval-11x15',
-              label: 'Oval 11×15',
-              hint: 'D10',
-              active:
-                holesOn && isOval && p.holeSpec.ovalWidth === 11 && p.holeSpec.ovalLength === 15,
-              onSelect: () =>
-                applyHolePreset({ ...DEFAULT_OVAL_HOLE, ovalWidth: 11, ovalLength: 15 }),
-            },
-            {
-              id: 'hole-oval-13x17',
-              label: 'Oval 13×17',
-              hint: 'D12',
-              active:
-                holesOn && isOval && p.holeSpec.ovalWidth === 13 && p.holeSpec.ovalLength === 17,
-              onSelect: () =>
-                applyHolePreset({ ...DEFAULT_OVAL_HOLE, ovalWidth: 13, ovalLength: 17 }),
-            },
-            {
-              id: 'hole-round-12',
-              label: 'Tròn Ø12',
-              active: holesOn && !isOval && p.holeSpec.diameter === 12,
-              onSelect: () => applyHolePreset({ ...DEFAULT_ROUND_HOLE, diameter: 12 }),
-            },
-          ],
-        },
-        {
-          id: 'flange-split',
-          title: '2. Vành & Chia mảnh Lego',
-          items: ([1, 2, 3, 4] as const).map((seg) => ({
-            id: `seg-${seg}`,
-            label: seg === 1 ? 'Nguyên vành (1 mảnh)' : `Chia ${seg} mảnh khớp Lego`,
-            active: p.segments === seg,
-            onSelect: () => updateActiveParams({ ...p, segments: seg }),
-          })),
-        },
-        {
-          id: 'fabrication',
-          title: '3. Gia công (MARK)',
-          items: [
-            {
-              id: 'mark-auto',
-              label: 'Khắc MARK: Tự động',
-              active: markState === null,
-              onSelect: () =>
-                updateActiveParams({ ...p, mark: { enabled: null, height: p.mark?.height ?? null } }),
-            },
-            {
-              id: 'mark-on',
-              label: 'Khắc MARK: Luôn bật',
-              active: markState === true,
-              onSelect: () =>
-                updateActiveParams({ ...p, mark: { enabled: true, height: p.mark?.height ?? null } }),
-            },
-            {
-              id: 'mark-off',
-              label: 'Khắc MARK: Tắt',
-              active: markState === false,
-              onSelect: () =>
-                updateActiveParams({
-                  ...p,
-                  mark: { enabled: false, height: p.mark?.height ?? null },
-                }),
-            },
-          ],
-        },
-        group4DisplayExport,
-      ];
-    }
-
-    const p = activeItem.params as BichVParams;
-    const isU = activeItem.flangeType === 'bich-u-vuong';
-    const isV8 = activeItem.flangeType === 'bich-v8';
-    const holesOn = p.holes.enabled;
-    const isOval = p.holes.bodyHole.shape === 'oval';
-    const bendOn = (p.bendNotch ?? DEFAULT_BEND_NOTCH).enabled;
-    const markState = (p.mark ?? DEFAULT_MARK_CONFIG).enabled;
-    const modCount = p.moduleSplit?.count ?? 1;
-
-    const setModuleCount = (nextCount: number) => {
-      const turningOn = modCount <= 1 && nextCount >= 2;
-      updateActiveParams({
-        ...p,
-        swapOuterBars: turningOn ? true : p.swapOuterBars,
-        moduleSplit: { count: nextCount, customLengths: [] },
-      });
-    };
-
-    return [
-      {
-        id: 'holes',
-        title: '1. Lỗ đột',
-        items: [
-          {
-            id: 'toggle-holes',
-            label: holesOn ? 'Tắt lỗ đột (Không đột)' : 'Bật lỗ đột',
-            active: !holesOn,
-            onSelect: () =>
-              updateActiveParams({ ...p, holes: { ...p.holes, enabled: !holesOn } }),
-          },
-          {
-            id: 'hole-oval-10x14',
-            label: 'Oval 10×14',
-            hint: 'D8',
-            active:
-              holesOn &&
-              isOval &&
-              p.holes.bodyHole.ovalWidth === 10 &&
-              p.holes.bodyHole.ovalLength === 14,
-            onSelect: () =>
-              applyHolePreset({ ...DEFAULT_OVAL_HOLE, ovalWidth: 10, ovalLength: 14 }),
-          },
-          {
-            id: 'hole-oval-11x15',
-            label: 'Oval 11×15',
-            hint: 'D10',
-            active:
-              holesOn &&
-              isOval &&
-              p.holes.bodyHole.ovalWidth === 11 &&
-              p.holes.bodyHole.ovalLength === 15,
-            onSelect: () =>
-              applyHolePreset({ ...DEFAULT_OVAL_HOLE, ovalWidth: 11, ovalLength: 15 }),
-          },
-          {
-            id: 'hole-oval-13x17',
-            label: 'Oval 13×17',
-            hint: 'D12',
-            active:
-              holesOn &&
-              isOval &&
-              p.holes.bodyHole.ovalWidth === 13 &&
-              p.holes.bodyHole.ovalLength === 17,
-            onSelect: () =>
-              applyHolePreset({ ...DEFAULT_OVAL_HOLE, ovalWidth: 13, ovalLength: 17 }),
-          },
-          {
-            id: 'hole-round-12',
-            label: 'Tròn Ø12',
-            active: holesOn && !isOval && p.holes.bodyHole.diameter === 12,
-            onSelect: () => applyHolePreset({ ...DEFAULT_ROUND_HOLE, diameter: 12 }),
-          },
-          {
-            id: 'hole-mode-std',
-            label: 'Chia lỗ: Tiêu chuẩn',
-            active: holesOn && p.holes.mode === 'standard',
-            onSelect: () =>
-              updateActiveParams({
-                ...p,
-                holes: { ...p.holes, enabled: true, mode: 'standard' },
-              }),
-          },
-          {
-            id: 'hole-mode-custom',
-            label: 'Chia lỗ: Theo yêu cầu',
-            active: holesOn && p.holes.mode === 'custom',
-            onSelect: () =>
-              updateActiveParams({
-                ...p,
-                holes: { ...p.holes, enabled: true, mode: 'custom' },
-              }),
-          },
-          {
-            id: 'hole-mode-center',
-            label: 'Chia lỗ: 1 lỗ giữa mỗi cạnh',
-            active: holesOn && p.holes.mode === 'center-one',
-            onSelect: () =>
-              updateActiveParams({
-                ...p,
-                holes: { ...p.holes, enabled: true, mode: 'center-one' },
-              }),
-          },
-          {
-            id: 'skip-corners',
-            label: p.holes.skipCornerHoles ? 'Hiện lại 4 lỗ góc' : 'Bỏ 4 lỗ góc',
-            active: p.holes.skipCornerHoles,
-            onSelect: () =>
-              updateActiveParams({
-                ...p,
-                holes: { ...p.holes, skipCornerHoles: !p.holes.skipCornerHoles },
-              }),
-          },
-          {
-            id: 'indep-corners',
-            label: 'Tách riêng 4 lỗ góc',
-            active: p.holes.independentCornerHoles,
-            onSelect: () =>
-              updateActiveParams({
-                ...p,
-                holes: {
-                  ...p.holes,
-                  independentCornerHoles: !p.holes.independentCornerHoles,
-                },
-              }),
-          },
-        ],
-      },
-      {
-        id: 'flange-split',
-        title: '2. Bích & Chia mảnh',
-        items: [
-          {
-            id: 'toggle-orient',
-            label: p.orientation === 'outward' ? 'Đổi sang Quay Trong' : 'Đổi sang Quay Ngoài',
-            hint: p.orientation === 'outward' ? 'Đang Ngoài' : 'Đang Trong',
-            onSelect: () =>
-              updateActiveParams({
-                ...p,
-                orientation: p.orientation === 'outward' ? 'inward' : 'outward',
-              }),
-          },
-          ...(!isV8
-            ? [
-                {
-                  id: 'wing-30',
-                  label: isU ? 'Cánh U30×30' : 'Cánh V3 (30×30)',
-                  active: p.wingA === 30 && p.wingB === 30,
-                  onSelect: () => updateActiveParams({ ...p, wingA: 30, wingB: 30 }),
-                },
-                {
-                  id: 'wing-40',
-                  label: isU ? 'Cánh U40×40' : 'Cánh V4 (40×40)',
-                  active: p.wingA === 40 && p.wingB === 40,
-                  onSelect: () => updateActiveParams({ ...p, wingA: 40, wingB: 40 }),
-                },
-                {
-                  id: 'wing-50',
-                  label: isU ? 'Cánh U50×50' : 'Cánh V5 (50×50)',
-                  active: p.wingA === 50 && p.wingB === 50,
-                  onSelect: () => updateActiveParams({ ...p, wingA: 50, wingB: 50 }),
-                },
-              ]
-            : []),
-          ...(isU
-            ? [
-                {
-                  id: 'u-corners',
-                  label: (p as BichUParams).closedCorners
-                    ? 'Đổi góc U: Hở 4 góc ngoài'
-                    : 'Đổi góc U: Kín 4 góc ngoài',
-                  active: (p as BichUParams).closedCorners,
-                  onSelect: () =>
-                    updateActiveParams({
-                      ...(p as BichUParams),
-                      closedCorners: !(p as BichUParams).closedCorners,
-                    }),
-                },
-              ]
-            : []),
-          {
-            id: 'swap-bars',
-            label: 'Đảo thanh phủ bì / lọt lòng',
-            active: p.swapOuterBars,
-            onSelect: () => updateActiveParams({ ...p, swapOuterBars: !p.swapOuterBars }),
-          },
-          {
-            id: 'mod-1',
-            label: 'Chiều L: Nguyên thanh (1)',
-            active: modCount === 1,
-            onSelect: () => setModuleCount(1),
-          },
-          {
-            id: 'mod-2',
-            label: 'Chia mảnh chiều L: Chia 2',
-            active: modCount === 2,
-            onSelect: () => setModuleCount(2),
-          },
-          {
-            id: 'mod-3',
-            label: 'Chia mảnh chiều L: Chia 3',
-            active: modCount === 3,
-            onSelect: () => setModuleCount(3),
-          },
-        ],
-      },
-      {
-        id: 'fabrication',
-        title: '3. Gia công',
-        items: [
-          {
-            id: 'toggle-rivet',
-            label: p.rivet.mode === 'weld' ? 'Đổi liên kết: Tán đinh' : 'Đổi liên kết: Hàn',
-            hint: p.rivet.mode === 'weld' ? 'Đang Hàn' : `Đang Tán Ø${p.rivet.diameter}`,
-            onSelect: () =>
-              updateActiveParams({
-                ...p,
-                rivet: { ...p.rivet, mode: p.rivet.mode === 'weld' ? 'rivet' : 'weld' },
-              }),
-          },
-          {
-            id: 'toggle-bend-notch',
-            label: bendOn ? 'Tắt dấu chấn V (1×2 mm)' : 'Bật dấu chấn V (1×2 mm)',
-            active: bendOn,
-            onSelect: () =>
-              updateActiveParams({
-                ...p,
-                bendNotch: { ...(p.bendNotch ?? DEFAULT_BEND_NOTCH), enabled: !bendOn },
-              }),
-          },
-          {
-            id: 'mark-auto',
-            label: 'Khắc MARK: Tự động',
-            active: markState === null,
-            onSelect: () =>
-              updateActiveParams({
-                ...p,
-                mark: { enabled: null, height: p.mark?.height ?? null },
-              }),
-          },
-          {
-            id: 'mark-on',
-            label: 'Khắc MARK: Luôn bật',
-            active: markState === true,
-            onSelect: () =>
-              updateActiveParams({
-                ...p,
-                mark: { enabled: true, height: p.mark?.height ?? null },
-              }),
-          },
-          {
-            id: 'mark-off',
-            label: 'Khắc MARK: Tắt',
-            active: markState === false,
-            onSelect: () =>
-              updateActiveParams({
-                ...p,
-                mark: { enabled: false, height: p.mark?.height ?? null },
-              }),
-          },
-        ],
-      },
-      group4DisplayExport,
-    ];
-  }, [
-    activeItem,
-    isActiveAccessory,
-    ductAutoHiddenBySplit,
-    showDuct3D,
-    explode3D,
-    viewportTab,
-    nestingResult.sheets.length,
-    items.length,
-  ]);
-
-  const ActiveParamForm = activeModule.ParamForm;
   const ActiveScene3D = activeModule.Scene3D;
 
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-slate-100 text-slate-900">
-      {/* === HEADER BAR — 2 NHÓM SẢN PHẨM (HỆ BÍCH | VẬT TƯ PHỤ) === */}
-      <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-3.5 py-2 shadow-2xs">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <div className="flex items-center gap-2">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-sky-800 text-xs font-black tracking-tight text-white shadow-xs">
-              EV
+    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#1E242B] text-slate-100">
+      {/* === HÀNG 1: THANH CÔNG CỤ CHÍNH TỪ TRÁI SANG PHẢI === */}
+      <header className="z-30 flex min-h-[42px] shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-700/80 bg-[#151A21] px-2.5 py-1 text-xs">
+        {/* BÊN TRÁI: Thương hiệu + 2 nhóm sản phẩm */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex items-center gap-1.5 pr-1">
+            <div className="flex h-6 w-6 items-center justify-center rounded bg-sky-600 text-[10px] font-black text-white shadow-inner">
+              V
             </div>
-            <div className="leading-tight">
-              <h1 className="text-sm font-extrabold tracking-tight text-slate-900">EUS-BichV</h1>
-              <p className="text-[10px] font-medium text-slate-500">
-                by VietEUSHP · EUSTEEL Hải Phòng
-              </p>
-            </div>
+            <span className="text-[12.5px] font-black tracking-tight text-white">EUS-BichV</span>
           </div>
 
-          <div className="hidden h-6 w-px bg-slate-200 md:block" />
+          <div className="h-5 w-px bg-slate-700/80" />
 
-          {/* Thanh điều hướng 2 nhóm gọn gàng */}
-          <nav className="flex flex-wrap items-center gap-1" aria-label="Loại sản phẩm">
-            <span className="mr-0.5 hidden text-[10px] font-bold uppercase tracking-wider text-slate-400 xl:inline">
-              Hệ Bích
-            </span>
+          {/* Nhóm 1: Hệ Bích */}
+          <div className="flex flex-wrap items-center gap-0.5 rounded-md border border-slate-700/80 bg-slate-900/80 p-0.5">
             {FLANGE_CATEGORY_MODULES.map((mod) => {
-              const active = mod.id === activeItem.flangeType;
+              const active =
+                activeItem.flangeType === mod.id &&
+                viewportTab !== 'table' &&
+                viewportTab !== 'nesting';
               return (
                 <button
                   key={mod.id}
                   type="button"
                   title={mod.description}
                   onClick={() => switchActiveFlangeType(mod.id)}
-                  className={`rounded-lg px-2.5 py-1.5 text-xs font-bold transition-all ${
+                  className={`rounded px-2 py-1 text-[11px] font-bold transition-colors ${
                     active
-                      ? 'bg-sky-700 text-white shadow-xs'
-                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                      ? 'bg-sky-600 text-white shadow-sm'
+                      : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                   }`}
                 >
                   {mod.shortName}
                 </button>
               );
             })}
+          </div>
 
-            <div className="mx-1 h-5 w-px bg-slate-300" />
+          <div className="h-5 w-px bg-slate-700/80" />
 
-            <span className="mr-0.5 hidden text-[10px] font-bold uppercase tracking-wider text-amber-600/80 xl:inline">
-              Vật tư phụ
-            </span>
+          {/* Nhóm 2: Tai treo V/U */}
+          <div className="flex items-center gap-0.5 rounded-md border border-slate-700/80 bg-slate-900/80 p-0.5">
             {ACCESSORY_CATEGORY_MODULES.map((mod) => {
-              const active = mod.id === activeItem.flangeType;
+              const active =
+                activeItem.flangeType === mod.id &&
+                viewportTab !== 'table' &&
+                viewportTab !== 'nesting';
               return (
                 <button
                   key={mod.id}
                   type="button"
                   title={mod.description}
                   onClick={() => switchActiveFlangeType(mod.id)}
-                  className={`rounded-lg px-2.5 py-1.5 text-xs font-bold transition-all ${
+                  className={`rounded px-2 py-1 text-[11px] font-bold transition-colors ${
                     active
-                      ? 'bg-amber-600 text-white shadow-xs'
-                      : 'text-amber-900/80 hover:bg-amber-50 hover:text-amber-950'
+                      ? 'bg-sky-600 text-white shadow-sm'
+                      : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                   }`}
                 >
                   {mod.shortName}
                 </button>
               );
             })}
-
-            {PHASE2_PLANNED_SLOTS.map((slot) => (
-              <span
-                key={slot.id}
-                title={`${slot.name} — ${slot.description}`}
-                className="hidden items-center gap-1 rounded-lg border border-dashed border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-medium text-slate-400 2xl:inline-flex"
-              >
-                <Lock className="h-2.5 w-2.5" />
-                {slot.shortName}
-              </span>
-            ))}
-          </nav>
+          </div>
         </div>
 
-        {/* Nút xuất lẻ 1 mục */}
-        <div className="flex flex-wrap items-center gap-2">
+        {/* BÊN PHẢI: Bảng LSX | Trải tấm | CAD/Phôi 2D/3D | PDF | DXF | Cài đặt */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          {/* Bảng LSX */}
           <button
             type="button"
-            onClick={handleExportSingleDxf}
-            title={`Tải phôi CNC: ${buildSingleExportFilename(activeItemLsx, activeItem.meta.itemNo, 'dxf')}`}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-sky-700 bg-white px-3 py-1.5 text-xs font-bold text-sky-800 transition-colors hover:bg-sky-50"
+            onClick={() =>
+              handleSwitchWorkspaceTab(viewportTab === 'table' ? 'cad' : 'table')
+            }
+            className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-bold transition-colors ${
+              viewportTab === 'table'
+                ? 'border-sky-400 bg-sky-600 text-white'
+                : 'border-slate-700 bg-slate-800/90 text-slate-200 hover:bg-slate-700'
+            }`}
           >
-            <Download className="h-3.5 w-3.5" />
-            Xuất DXF
+            <Table2 className="h-3.5 w-3.5 text-sky-400" />
+            <span>Bảng LSX ({items.length})</span>
           </button>
+
+          {/* Trải tấm */}
           <button
             type="button"
-            onClick={handleExportSinglePdf}
-            title={`Tải bản vẽ đột PDF: ${buildSingleExportFilename(activeItemLsx, activeItem.meta.itemNo, 'pdf')}`}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-sky-700 px-3 py-1.5 text-xs font-bold text-white shadow-xs transition-colors hover:bg-sky-800"
+            onClick={() =>
+              handleSwitchWorkspaceTab(viewportTab === 'nesting' ? 'cad' : 'nesting')
+            }
+            className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-bold transition-colors ${
+              viewportTab === 'nesting'
+                ? 'border-sky-400 bg-sky-600 text-white'
+                : 'border-slate-700 bg-slate-800/90 text-slate-200 hover:bg-slate-700'
+            }`}
+          >
+            <Layers className="h-3.5 w-3.5 text-emerald-400" />
+            <span>Trải tấm</span>
+            {nestingResult.oversizeAlerts.length > 0 && (
+              <span
+                className="inline-flex items-center gap-0.5 rounded bg-amber-500 px-1 py-0.2 text-[9.5px] font-black text-slate-950"
+                title="Có phôi vượt khổ tôn"
+              >
+                <AlertTriangle className="h-2.5 w-2.5" />
+                {nestingResult.oversizeAlerts.length}
+              </span>
+            )}
+          </button>
+
+          <div className="h-5 w-px bg-slate-700/80" />
+
+          {/* Chế độ hiển thị: CAD | Phôi 2D | 3D */}
+          <div className="inline-flex rounded-md border border-slate-700 bg-slate-900 p-0.5">
+            {(
+              [
+                { id: 'cad', label: 'CAD' },
+                { id: 'cnc2d', label: 'Phôi 2D' },
+                { id: '3d', label: '3D' },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => handleSwitchWorkspaceTab(tab.id)}
+                className={`inline-flex items-center gap-1 rounded px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                  viewportTab === tab.id
+                    ? 'bg-sky-600 text-white shadow-sm'
+                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                }`}
+              >
+                {tab.id === '3d' && <Box className="h-3 w-3" />}
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="h-5 w-px bg-slate-700/80" />
+
+          {/* Nút PDF mở Modal xem trước A4 */}
+          <button
+            type="button"
+            onClick={() => {
+              setOpenPopover(null);
+              setSmartMenu(null);
+              setPdfModalOpen(true);
+            }}
+            className="inline-flex items-center gap-1 rounded-md border border-slate-600 bg-slate-800 px-2.5 py-1 text-[11px] font-bold text-sky-300 hover:bg-slate-700 hover:text-white"
+            title="Xem trước bản vẽ PDF A4 ngang & tải file"
           >
             <FileText className="h-3.5 w-3.5" />
-            Xuất PDF
+            <span>PDF</span>
+          </button>
+
+          {/* Nút Split DXF */}
+          <div ref={dxfSplitRef} className="relative inline-flex items-center">
+            <div className="inline-flex overflow-hidden rounded-md bg-emerald-600 shadow-sm">
+              <button
+                type="button"
+                onClick={handleExportSingleDxf}
+                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-500"
+                title="Tải nhanh DXF AC1021 mục đang chọn"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>DXF</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setDxfMenuOpen((v) => !v)}
+                className="border-l border-emerald-500/80 px-1.5 py-1 text-white hover:bg-emerald-500"
+                title="Tùy chọn xuất DXF"
+              >
+                <ChevronDown className="h-3 w-3" />
+              </button>
+            </div>
+
+            {dxfMenuOpen && (
+              <div className="absolute right-0 top-8 z-50 w-48 overflow-hidden rounded-lg border border-slate-700 bg-slate-900 py-1 shadow-2xl">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDxfMenuOpen(false);
+                    handleExportSingleDxf();
+                  }}
+                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-[11.5px] font-semibold text-slate-200 hover:bg-slate-800 hover:text-white"
+                >
+                  <Download className="h-3.5 w-3.5 text-emerald-400" />
+                  <span>Xuất DXF mục này</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDxfMenuOpen(false);
+                    handleExportBatchDxf();
+                  }}
+                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-[11.5px] font-semibold text-slate-200 hover:bg-slate-800 hover:text-white"
+                >
+                  <Download className="h-3.5 w-3.5 text-sky-400" />
+                  <span>Xuất DXF cả LSX ({items.length})</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Nút Cài đặt */}
+          <button
+            type="button"
+            onClick={() => {
+              setOpenPopover(null);
+              setSmartMenu(null);
+              setSettingsModalOpen(true);
+            }}
+            className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800/90 px-2.5 py-1 text-[11px] font-bold text-slate-200 hover:bg-slate-700 hover:text-white"
+            title="Cài đặt chung hệ thống"
+          >
+            <Settings className="h-3.5 w-3.5 text-amber-300" />
+            <span className="hidden sm:inline">Cài đặt</span>
           </button>
         </div>
       </header>
 
-      {/* === MAIN WORKBENCH === */}
-      <main className="flex min-h-0 flex-1 flex-col lg:flex-row">
-        {/* Cột trái: Bảng thông số 2 tầng (ẩn khi mở Bảng LSX toàn màn hình) */}
-        {viewportTab !== 'table' && (
-          <aside className="flex w-full shrink-0 flex-col border-b border-slate-200 bg-slate-50 lg:h-full lg:w-[390px] lg:border-b-0 lg:border-r">
-            <div className="flex-1 space-y-2.5 overflow-y-auto p-3">
-              {/* Cụm gom chung: LSX | Mục số | Số lượng + Vật liệu + Lưu mặc định LSX */}
-              <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-2.5 shadow-2xs">
-                <div className="grid grid-cols-3 gap-2">
-                  <label className="block">
-                    <span className="mb-1 block text-[11px] font-medium text-slate-600">LSX</span>
-                    <input
-                      type="text"
-                      value={activeItem.meta.lsx ?? lsx}
-                      placeholder="Để trống"
-                      onChange={(e) => updateActiveMeta({ lsx: e.target.value })}
-                      className="w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm font-bold text-slate-900 placeholder:font-normal placeholder:text-slate-300 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20"
-                    />
-                  </label>
-                  <label className="block">
-                    <span className="mb-1 block text-[11px] font-medium text-slate-600">
-                      Mục số
-                    </span>
-                    <input
-                      type="text"
-                      value={activeItem.meta.itemNo}
-                      placeholder="Để trống"
-                      onChange={(e) => updateActiveMeta({ itemNo: e.target.value })}
-                      className="w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm font-bold text-slate-900 placeholder:font-normal placeholder:text-slate-300 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20"
-                    />
-                  </label>
-                  <label className="block">
-                    <span className="mb-1 block text-[11px] font-medium text-slate-600">
-                      Số lượng
-                    </span>
-                    <NumericDraftInput
-                      value={activeItem.meta.quantity}
-                      min={1}
-                      max={9999}
-                      integer
-                      ariaLabel="Số lượng"
-                      onCommit={(q) => {
-                        if (q !== null && q >= 1) updateActiveMeta({ quantity: q });
-                      }}
-                      className="w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm font-bold tabular-nums text-slate-900 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20"
-                    />
-                  </label>
-                </div>
+      {/* === HÀNG 2: DẢI THÔNG SỐ KỸ THUẬT L → R & 3 POPOVER === */}
+      {showParamRibbon && (
+        <TopParamRibbon
+          lsx={lsx}
+          activeItem={activeItem}
+          computed={activeComputed}
+          globalSettings={globalSettings}
+          openPopover={openPopover}
+          onChangePopover={setOpenPopover}
+          onUpdateParams={updateActiveParams}
+          onUpdateMeta={updateActiveMeta}
+        />
+      )}
 
-                <div className="flex items-center justify-between gap-1.5">
-                  <div className="flex flex-wrap gap-1">
-                    {MATERIAL_PRESETS.map((mat) => {
-                      const cur = activeItem.meta.material?.trim() || 'Tôn mạ kẽm';
-                      const active = cur === mat;
-                      return (
-                        <button
-                          key={mat}
-                          type="button"
-                          onClick={() => updateActiveMeta({ material: mat })}
-                          className={`rounded-md border px-2 py-0.5 text-[10.5px] font-semibold transition-colors ${
-                            active
-                              ? 'border-sky-600 bg-sky-50 text-sky-900'
-                              : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
-                          }`}
-                        >
-                          {mat}
-                        </button>
-                      );
-                    })}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={handleSaveBatchDefaults}
-                    title="Lưu độ dày, chiều quay, lỗ đột và vật liệu hiện tại làm mặc định khi thêm mục mới"
-                    className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-bold transition-colors ${
-                      batchDefaults
-                        ? 'border-emerald-400 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
-                        : 'border-slate-300 bg-white text-slate-600 hover:border-sky-400 hover:bg-sky-50 hover:text-sky-800'
-                    }`}
-                  >
-                    <BookmarkCheck className="h-3 w-3" />
-                    Lưu mặc định LSX
-                  </button>
-                </div>
-              </div>
-
-              {/* Khung tóm tắt kết quả tính nhanh */}
-              <div className="rounded-xl border border-sky-200 bg-sky-50/70 px-3 py-2">
-                <div className="text-xs font-extrabold text-sky-950">
-                  {activeComputed.summary.title}
-                </div>
-                <div className="mt-0.5 text-[11px] font-semibold text-sky-900 tabular-nums">
-                  {activeComputed.summary.primaryDims}
-                </div>
-                <div className="mt-0.5 flex flex-wrap items-center justify-between gap-1 text-[11px] text-sky-800/90">
-                  <span>{activeComputed.summary.blankSizeText}</span>
-                  <span className="font-bold tabular-nums">
-                    {activeComputed.summary.totalBoltHoles > 0
-                      ? `${activeComputed.summary.totalBoltHoles} lỗ`
-                      : 'Không đột lỗ'}
-                    {activeComputed.summary.totalRivetHoles > 0
-                      ? ` · ${activeComputed.summary.totalRivetHoles} tán`
-                      : ''}
-                  </span>
-                </div>
-              </div>
-
-              {/* Form thông số riêng của từng phân hệ */}
-              <ActiveParamForm
-                params={activeItem.params}
-                computed={activeComputed}
-                onChange={updateActiveParams}
-              />
-            </div>
-          </aside>
+      {/* === KHÔNG GIAN LÀM VIỆC TRUNG TÂM TOÀN MÀN HÌNH === */}
+      <main
+        ref={viewportStageRef}
+        className="relative min-h-0 flex-1 overflow-hidden bg-[#1E242B]"
+      >
+        {viewportTab === 'cad' && (
+          <Cad2DViewport
+            lsx={activeItemLsx}
+            activeItem={activeItem}
+            computed={activeComputed}
+            roundSymmetricInteger={pdfOptions.roundSymmetricInteger}
+            fitSignal={fitSignal}
+            onUpdateParams={updateActiveParams}
+            onContextMenuTarget={openSmartContextMenu}
+            onOpenPopover={(pop) => setOpenPopover(pop)}
+          />
         )}
 
-        {/* Cột phải: 5 tab Viewport — 3D / Phôi 2D CNC / Bản vẽ PDF / Trải tấm / Bảng LSX */}
-        <section className="flex min-h-[380px] min-w-0 flex-1 flex-col">
-          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 py-1.5">
-            <div className="inline-flex flex-wrap rounded-lg border border-slate-200 bg-slate-100 p-0.5">
-              <button
-                type="button"
-                onClick={() => setViewportTab('3d')}
-                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-bold transition-all ${
-                  viewportTab === '3d'
-                    ? 'bg-white text-sky-800 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <Box className="h-3.5 w-3.5" />
-                Mô phỏng 3D
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewportTab('cnc2d')}
-                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-bold transition-all ${
-                  viewportTab === 'cnc2d'
-                    ? 'bg-white text-sky-800 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <Scissors className="h-3.5 w-3.5" />
-                Phôi 2D CNC
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewportTab('punch2d')}
-                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-bold transition-all ${
-                  viewportTab === 'punch2d'
-                    ? 'bg-white text-sky-800 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <FileCheck2 className="h-3.5 w-3.5" />
-                Bản vẽ PDF A4
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewportTab('nesting')}
-                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-bold transition-all ${
-                  viewportTab === 'nesting'
-                    ? 'bg-white text-sky-800 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <LayoutGrid className="h-3.5 w-3.5" />
-                Trải tấm
-                <span
-                  className={`rounded-full px-1.5 py-0.5 text-[10px] font-extrabold tabular-nums ${
-                    nestingResult.oversizeAlerts.length > 0
-                      ? 'bg-red-600 text-white'
-                      : 'bg-sky-100 text-sky-800'
-                  }`}
-                >
-                  {nestingResult.oversizeAlerts.length > 0
-                    ? `!${nestingResult.oversizeAlerts.length}`
-                    : `${nestingResult.sheets.length} tấm`}
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewportTab('table')}
-                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-bold transition-all ${
-                  viewportTab === 'table'
-                    ? 'bg-white text-sky-800 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <Table2 className="h-3.5 w-3.5" />
-                Bảng LSX
-                <span className="rounded-full bg-slate-200 px-1.5 py-0.5 text-[10px] font-extrabold text-slate-700 tabular-nums">
-                  {items.length}
-                </span>
-              </button>
-            </div>
+        {viewportTab === 'cnc2d' && (
+          <Cnc2DViewport
+            computed={activeComputed}
+            includeDim={dxfOptions.includeDim}
+            onToggleDim={(includeDim) => setDxfOptions({ ...dxfOptions, includeDim })}
+            includeMark={dxfOptions.includeMark !== false}
+            onToggleMark={(includeMark) => setDxfOptions({ ...dxfOptions, includeMark })}
+            fitSignal={fitSignal}
+            onContextMenuTarget={openSmartContextMenu}
+            onOpenPopover={(pop) => setOpenPopover(pop)}
+          />
+        )}
 
-            <div className="hidden items-center gap-2 text-[11px] text-slate-500 xl:flex">
-              <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] text-slate-700">
-                {viewportTab === 'nesting'
-                  ? buildNestingArchiveFilename(batchLsxLabel, 'zip')
-                  : viewportTab === 'table'
-                    ? buildBatchExportFilename(batchLsxLabel, 'pdf')
-                    : buildSingleExportFilename(
-                        activeItemLsx,
-                        activeItem.meta.itemNo,
-                        viewportTab === 'punch2d' ? 'pdf' : 'dxf',
-                      )}
-              </code>
-            </div>
-          </div>
+        {viewportTab === '3d' && (
+          <Viewport3DFrame
+            showDuct={showDuct3D}
+            onToggleDuct={setShowDuct3D}
+            explode={explode3D}
+            onChangeExplode={setExplode3D}
+            ductLipMm={activeComputed.summary.ductLipMm}
+            showLipBadge={isRectFlangeId(activeItem.flangeType)}
+            isAccessory={isActiveAccessory}
+            ductAutoHiddenBySplit={ductAutoHiddenBySplit}
+            subtitle={activeComputed.summary.primaryDims}
+            lastMeshHitRef={last3DMeshHitRef}
+            onContextMenuTarget={openSmartContextMenu}
+            resetCameraSignal={fitSignal}
+          >
+            <ActiveScene3D
+              params={activeItem.params}
+              computed={activeComputed}
+              showDuct={showDuct3D}
+              explode={explode3D}
+              onQuickInteract={(_x, _y, target) =>
+                setOpenPopover(target === 'hole' ? 'holes' : 'spec')
+              }
+              onMeshContextMenu={handle3DMeshContextMenu}
+            />
+          </Viewport3DFrame>
+        )}
 
-          <div className="relative min-h-0 flex-1">
-            {viewportTab === '3d' && (
-              <Viewport3DFrame
-                showDuct={showDuct3D}
-                onToggleDuct={setShowDuct3D}
-                explode={explode3D}
-                onChangeExplode={setExplode3D}
-                ductLipMm={activeComputed.summary.ductLipMm}
-                showLipBadge={isRectFlangeId(activeItem.flangeType)}
-                isAccessory={isActiveAccessory}
-                ductAutoHiddenBySplit={ductAutoHiddenBySplit}
-                subtitle={activeComputed.summary.primaryDims}
-                contextMenuGroups={contextMenuGroups}
-                externalMenuPos={menu3DPos}
-                onOpenMenuAt={(x, y) => setMenu3DPos({ x, y })}
-                onCloseExternalMenu={() => setMenu3DPos(null)}
-                resetCameraSignal={resetCameraSignal}
-              >
-                <ActiveScene3D
-                  params={activeItem.params}
-                  computed={activeComputed}
-                  showDuct={showDuct3D}
-                  explode={explode3D}
-                  onQuickInteract={(x, y) => setMenu3DPos({ x, y })}
-                />
-              </Viewport3DFrame>
-            )}
+        {viewportTab === 'nesting' && (
+          <NestingViewport
+            lsx={batchLsxLabel}
+            config={nestingConfig}
+            sheetPresets={globalSettings.output.sheetPresets}
+            onChangeConfig={setNestingConfig}
+            nesting={nestingResult}
+            onAutoSplitOversize={handleAutoSplitOversize}
+            onDownloadSheetDxf={handleDownloadNestingSheetDxf}
+            onDownloadAllZip={handleDownloadNestingZip}
+            onExportNestingPdf={handleExportNestingPdf}
+          />
+        )}
 
-            {viewportTab === 'cnc2d' && (
-              <Cnc2DViewport
-                computed={activeComputed}
-                includeDim={dxfOptions.includeDim}
-                onToggleDim={(includeDim) => setDxfOptions({ ...dxfOptions, includeDim })}
-                includeMark={dxfOptions.includeMark !== false}
-                onToggleMark={(includeMark) => setDxfOptions({ ...dxfOptions, includeMark })}
-                contextMenuGroups={contextMenuGroups}
-              />
-            )}
+        {viewportTab === 'table' && (
+          <BatchTableViewport
+            items={items}
+            activeId={activeItem.id}
+            defaultLsx={lsx}
+            globalSettings={globalSettings}
+            createDefaultParamsForType={createDefaultParamsForType}
+            onUpdateItems={setItems}
+            onSelectAndInspect={(id) => {
+              setActiveId(id);
+              setViewportTab('cad');
+            }}
+            onAdd={handleAddItem}
+            onDuplicate={handleDuplicateItem}
+            onDelete={handleDeleteItem}
+            onBulkImport={handleBulkImport}
+            onExportBatchDxf={handleExportBatchDxf}
+            onExportBatchPdf={handleExportBatchPdf}
+            onNotify={notify}
+          />
+        )}
 
-            {viewportTab === 'punch2d' && (
-              <Punch2DViewport
-                lsx={batchLsxLabel}
-                activeItemId={activeItem.id}
-                entries={computedEntries}
-                pdfOptions={pdfOptions}
-                onChangePdfOptions={setPdfOptions}
-                onSelectEntry={setActiveId}
-                contextMenuGroups={contextMenuGroups}
-              />
-            )}
-
-            {viewportTab === 'nesting' && (
-              <NestingViewport
-                lsx={batchLsxLabel}
-                config={nestingConfig}
-                onChangeConfig={setNestingConfig}
-                nesting={nestingResult}
-                onAutoSplitOversize={handleAutoSplitOversize}
-                onDownloadSheetDxf={handleDownloadNestingSheetDxf}
-                onDownloadAllZip={handleDownloadNestingZip}
-                onExportNestingPdf={handleExportNestingPdf}
-              />
-            )}
-
-            {viewportTab === 'table' && (
-              <BatchTableViewport
-                items={items}
-                activeId={activeItem.id}
-                defaultLsx={lsx}
-                createDefaultParamsForType={createDefaultParamsForType}
-                onUpdateItems={setItems}
-                onSelectAndInspect={(id) => {
-                  setActiveId(id);
-                  setViewportTab('3d');
-                }}
-                onAdd={handleAddItem}
-                onDuplicate={handleDuplicateItem}
-                onDelete={handleDeleteItem}
-                onBulkImport={handleBulkImport}
-                onExportBatchDxf={handleExportBatchDxf}
-                onExportBatchPdf={handleExportBatchPdf}
-                onNotify={notify}
-              />
-            )}
-          </div>
-        </section>
+        {/* Menu chuột phải thông minh phân biệt Đột / Thân / Nền */}
+        {showParamRibbon && (
+          <SmartContextMenu
+            menu={smartMenu}
+            containerRef={viewportStageRef}
+            activeItem={activeItem}
+            viewportTab={viewportTab}
+            globalSettings={globalSettings}
+            onUpdateParams={updateActiveParams}
+            onSwitchType={switchActiveFlangeType}
+            onFit={() => setFitSignal((s) => s + 1)}
+            onSwitchViewport={(tab) => handleSwitchWorkspaceTab(tab)}
+            onOpenPopover={(pop) => setOpenPopover(pop)}
+            onOpenPdfPreview={() => setPdfModalOpen(true)}
+            onExportSingleDxf={handleExportSingleDxf}
+            onDuplicateActive={() => handleDuplicateItem(activeItem.id)}
+            onOpenSettings={() => setSettingsModalOpen(true)}
+            onClose={() => setSmartMenu(null)}
+          />
+        )}
       </main>
 
-      {/* === BOTTOM BATCH LSX DOCK === */}
+      {/* === THANH ĐÁY DẢI TAB MỤC ĐƠN HÀNG (~34px) === */}
       {viewportTab !== 'table' && (
         <BatchDock
           lsx={lsx}
           items={items}
           activeId={activeItem.id}
-          onSelect={setActiveId}
+          defaultAddType={globalSettings.defaults.productType}
+          onSelect={(id) => {
+            setActiveId(id);
+            setSmartMenu(null);
+          }}
           onAdd={handleAddItem}
           onDuplicate={handleDuplicateItem}
           onDelete={handleDeleteItem}
           onBulkImport={handleBulkImport}
-          onExportBatchDxf={handleExportBatchDxf}
-          onExportBatchPdf={handleExportBatchPdf}
-          onOpenTableTab={() => setViewportTab('table')}
         />
       )}
 
+      {/* === MODAL XEM TRƯỚC PDF A4 NGANG === */}
+      <PdfPreviewModal
+        open={pdfModalOpen}
+        lsx={batchLsxLabel}
+        activeItemId={activeItem.id}
+        entries={computedEntries}
+        pdfOptions={pdfOptions}
+        onChangePdfOptions={setPdfOptions}
+        onSelectEntry={setActiveId}
+        onDownloadSinglePdf={handleExportSinglePdf}
+        onDownloadBatchPdf={handleExportBatchPdf}
+        onClose={() => setPdfModalOpen(false)}
+      />
+
+      {/* === MODAL CÀI ĐẶT CHUNG === */}
+      <GlobalSettingsModal
+        open={settingsModalOpen}
+        settings={globalSettings}
+        onSave={handleSaveGlobalSettings}
+        onClose={() => setSettingsModalOpen(false)}
+      />
+
+      {/* Toast thông báo */}
       {toastMsg && (
-        <div className="fixed bottom-4 right-4 z-50 rounded-lg border border-sky-700 bg-slate-900 px-4 py-2.5 text-xs font-semibold text-white shadow-xl">
+        <div className="fixed bottom-11 right-4 z-50 rounded-lg border border-sky-500/60 bg-slate-900 px-4 py-2 text-xs font-semibold text-white shadow-2xl">
           {toastMsg}
         </div>
       )}

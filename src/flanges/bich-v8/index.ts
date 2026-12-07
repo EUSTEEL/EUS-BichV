@@ -7,7 +7,7 @@ export const bichV8Module: FlangeModule<BichVParams> = {
   id: 'bich-v8',
   category: 'flange',
   name: 'Bích V8 (V80×30)',
-  shortName: 'V8 (80×30)',
+  shortName: 'V8',
   description: 'Bích V80×30 cố định cánh ôm 30 × cánh lỗ 80, nhét trong lòng ống',
   phase: 1,
   createDefaultParams: createDefaultBichV8Params,

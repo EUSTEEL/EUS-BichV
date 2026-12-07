@@ -12,7 +12,13 @@ import {
   getSimulatedDuctLipMm,
   resolveModuleSplitPlan,
 } from '../thicknessGeometry';
-import type { BichUParams, BichVParams, HoleSpec, RectFlangeId } from '../types';
+import type {
+  BichUParams,
+  BichVParams,
+  ContextTargetKind,
+  HoleSpec,
+  RectFlangeId,
+} from '../types';
 
 const MM_TO_SCENE = 0.01;
 
@@ -140,6 +146,8 @@ interface HorizontalSegmentMeshData {
   botBoltGeo: THREE.ExtrudeGeometry;
   wingAGeo: THREE.ExtrudeGeometry | null;
   lipGeo: THREE.ExtrudeGeometry | null;
+  topHoles: Array<{ cx: number; cy: number; spec: HoleSpec; rot: number }>;
+  botHoles: Array<{ cx: number; cy: number; spec: HoleSpec; rot: number }>;
 }
 
 interface RectFlange3DMeshProps {
@@ -147,7 +155,8 @@ interface RectFlange3DMeshProps {
   params: BichVParams | BichUParams;
   showDuct: boolean;
   explode: number;
-  onQuickInteract?: (clientX: number, clientY: number) => void;
+  onQuickInteract?: (clientX: number, clientY: number, target?: ContextTargetKind) => void;
+  onMeshContextMenu?: (clientX: number, clientY: number, target: ContextTargetKind) => void;
 }
 
 /**
@@ -163,6 +172,7 @@ export const RectFlange3DMesh: React.FC<RectFlange3DMeshProps> = ({
   showDuct,
   explode,
   onQuickInteract,
+  onMeshContextMenu,
 }) => {
   const isU = flangeType === 'bich-u-vuong';
   const isV8 = flangeType === 'bich-v8';
@@ -387,7 +397,7 @@ export const RectFlange3DMesh: React.FC<RectFlange3DMeshProps> = ({
         }
       }
 
-      return { segIdx, topBoltGeo, botBoltGeo, wingAGeo, lipGeo };
+      return { segIdx, topBoltGeo, botBoltGeo, wingAGeo, lipGeo, topHoles, botHoles };
     });
 
     // 3. Dựng 2 thanh đứng W (Right & Left — luôn nguyên thanh)
@@ -495,6 +505,8 @@ export const RectFlange3DMesh: React.FC<RectFlange3DMeshProps> = ({
       horizSegments,
       rightBoltGeo,
       leftBoltGeo,
+      rightBoltHoles,
+      leftBoltHoles,
       vertWingAGeo,
       vertLipGeo,
       wingAY,
@@ -591,11 +603,51 @@ export const RectFlange3DMesh: React.FC<RectFlange3DMeshProps> = ({
 
   const handleDoubleClick = (e: ThreeEvent<MouseEvent>) => {
     e.stopPropagation();
-    onQuickInteract?.(e.nativeEvent.clientX, e.nativeEvent.clientY);
+    onQuickInteract?.(e.nativeEvent.clientX, e.nativeEvent.clientY, 'body');
   };
 
+  const handleGroupContextMenu = (e: ThreeEvent<MouseEvent>) => {
+    e.stopPropagation();
+    onMeshContextMenu?.(e.nativeEvent.clientX, e.nativeEvent.clientY, 'body');
+  };
+
+  const handleHoleDoubleClick = (e: ThreeEvent<MouseEvent>) => {
+    e.stopPropagation();
+    onQuickInteract?.(e.nativeEvent.clientX, e.nativeEvent.clientY, 'hole');
+  };
+
+  const handleHoleContextMenu = (e: ThreeEvent<MouseEvent>) => {
+    e.stopPropagation();
+    onMeshContextMenu?.(e.nativeEvent.clientX, e.nativeEvent.clientY, 'hole');
+  };
+
+  const renderHoleHitCylinders = (
+    holes: Array<{ cx: number; cy: number; spec: HoleSpec; rot: number }>,
+    keyPrefix: string,
+  ) =>
+    holes.map((h, hi) => {
+      const hitR =
+        (h.spec.shape === 'round'
+          ? h.spec.diameter / 2
+          : Math.max(h.spec.ovalWidth, h.spec.ovalLength) / 2) + 2;
+      return (
+        <mesh
+          key={`${keyPrefix}-${hi}`}
+          position={[h.cx * MM_TO_SCENE, h.cy * MM_TO_SCENE, -(thk / 2) * MM_TO_SCENE]}
+          rotation={[Math.PI / 2, 0, 0]}
+          onDoubleClick={handleHoleDoubleClick}
+          onContextMenu={handleHoleContextMenu}
+        >
+          <cylinderGeometry
+            args={[hitR * MM_TO_SCENE, hitR * MM_TO_SCENE, (thk + 1.5) * MM_TO_SCENE, 10]}
+          />
+          <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+        </mesh>
+      );
+    });
+
   return (
-    <group scale={fitScale} onDoubleClick={handleDoubleClick}>
+    <group scale={fitScale} onDoubleClick={handleDoubleClick} onContextMenu={handleGroupContextMenu}>
       {/* === 1 & 2. THANH NGANG L (TRÊN & DƯỚI — chia k đoạn khi bật Module chiều L) === */}
       {horizSegments.map((seg) => {
         const isMiddle = isSplitL && seg.segIdx > 0 && seg.segIdx < segCount - 1;
@@ -616,6 +668,7 @@ export const RectFlange3DMesh: React.FC<RectFlange3DMeshProps> = ({
               >
                 <meshStandardMaterial {...mat} />
               </mesh>
+              {renderHoleHitCylinders(seg.topHoles, `th-${seg.segIdx}`)}
               {seg.wingAGeo && (
                 <mesh
                   geometry={seg.wingAGeo}
@@ -649,6 +702,7 @@ export const RectFlange3DMesh: React.FC<RectFlange3DMeshProps> = ({
               >
                 <meshStandardMaterial {...mat} />
               </mesh>
+              {renderHoleHitCylinders(seg.botHoles, `bh-${seg.segIdx}`)}
               {seg.wingAGeo && (
                 <mesh
                   geometry={seg.wingAGeo}
@@ -685,6 +739,7 @@ export const RectFlange3DMesh: React.FC<RectFlange3DMeshProps> = ({
         >
           <meshStandardMaterial {...(swapOuterBars ? outerMat : innerMat)} />
         </mesh>
+        {renderHoleHitCylinders(sceneData.rightBoltHoles, 'rh')}
         <mesh
           geometry={sceneData.vertWingAGeo}
           position={[wingAX * MM_TO_SCENE, 0, -thk * MM_TO_SCENE]}
@@ -716,6 +771,7 @@ export const RectFlange3DMesh: React.FC<RectFlange3DMeshProps> = ({
         >
           <meshStandardMaterial {...(swapOuterBars ? outerMat : innerMat)} />
         </mesh>
+        {renderHoleHitCylinders(sceneData.leftBoltHoles, 'lh')}
         <mesh
           geometry={sceneData.vertWingAGeo}
           position={[-(wingAX + thk) * MM_TO_SCENE, 0, -thk * MM_TO_SCENE]}

@@ -109,9 +109,12 @@ export function getDefaultAssemblyOffset(
   orientation: FlangeOrientation,
   wingA: number,
   wingB: number,
+  overrides?: { outwardWrapOffset?: number; inwardInsertOffset?: number },
 ): number {
   const mode = getRectGeometryMode(flangeType, ductType, orientation, wingA, wingB);
-  return mode === 'outward-wrap' ? 5 : -3;
+  return mode === 'outward-wrap'
+    ? (overrides?.outwardWrapOffset ?? 5)
+    : (overrides?.inwardInsertOffset ?? -3);
 }
 
 /**
@@ -127,6 +130,7 @@ export function getDefaultHoleEdgeOffset(
   wingB: number,
   ductType: DuctType,
   orientation: FlangeOrientation,
+  overrides?: { ei120HoleEdgeV4?: number; ei120HoleEdgeV5?: number },
 ): number {
   if (
     (flangeType === 'bich-v-vuong' || flangeType === 'bich-v-tuy-chon') &&
@@ -134,8 +138,8 @@ export function getDefaultHoleEdgeOffset(
     orientation === 'outward' &&
     ductType === 'EI-120'
   ) {
-    if (wingA === 50 && wingB === 50) return 10;
-    return 8;
+    if (wingA === 50 && wingB === 50) return overrides?.ei120HoleEdgeV5 ?? 10;
+    return overrides?.ei120HoleEdgeV4 ?? 8;
   }
   return Math.floor(wingB / 2);
 }
@@ -376,6 +380,12 @@ export function computeRectAssemblyDimensions(input: {
   customOffset: number | null;
   holeEdgeOffset: number | null;
   swapOuterBars: boolean;
+  settingsOffsets?: {
+    outwardWrapOffset?: number;
+    inwardInsertOffset?: number;
+    ei120HoleEdgeV4?: number;
+    ei120HoleEdgeV5?: number;
+  };
 }): RectAssemblyDimensions {
   const {
     flangeType,
@@ -389,11 +399,19 @@ export function computeRectAssemblyDimensions(input: {
     customOffset,
     holeEdgeOffset,
     swapOuterBars,
+    settingsOffsets,
   } = input;
 
   const messages: ValidationMessage[] = [];
   const geometryMode = getRectGeometryMode(flangeType, ductType, orientation, wingA, wingB);
-  const defaultOffset = getDefaultAssemblyOffset(flangeType, ductType, orientation, wingA, wingB);
+  const defaultOffset = getDefaultAssemblyOffset(
+    flangeType,
+    ductType,
+    orientation,
+    wingA,
+    wingB,
+    settingsOffsets,
+  );
   const offsetUsed =
     customOffset !== null && Number.isFinite(customOffset) ? customOffset : defaultOffset;
 
@@ -403,6 +421,7 @@ export function computeRectAssemblyDimensions(input: {
     wingB,
     ductType,
     orientation,
+    settingsOffsets,
   );
   const resolvedHoleEdge =
     holeEdgeOffset !== null && Number.isFinite(holeEdgeOffset)

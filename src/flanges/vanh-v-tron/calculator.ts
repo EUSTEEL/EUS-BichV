@@ -53,11 +53,11 @@ export function createDefaultVanhVTronParams(): VanhVTronParams {
   };
 }
 
-/** Gợi ý số lỗ mặc định sao cho bước cung trên đường kính vòng lỗ luôn < 150 mm */
-export function suggestCircularHoleCount(pitchDia: number): number {
+/** Gợi ý số lỗ mặc định sao cho bước cung trên đường kính vòng lỗ luôn < maxStep (mặc định 150 mm) */
+export function suggestCircularHoleCount(pitchDia: number, maxStep = 150): number {
   if (pitchDia <= 0) return 4;
   const circ = Math.PI * pitchDia;
-  return Math.max(4, Math.floor(circ / 150) + 1);
+  return Math.max(4, Math.floor(circ / Math.max(30, maxStep)) + 1);
 }
 
 function normalizeAngle(rad: number): number {
@@ -435,7 +435,8 @@ export function computeVanhVTron(
         ? ctx.itemNo.trim()
         : String(ctx?.autoIndex ?? 1);
 
-  const suggestedHoles = suggestCircularHoleCount(bcd);
+  const maxStep = ctx?.settings?.holes.standardMaxStep ?? 150;
+  const suggestedHoles = suggestCircularHoleCount(bcd, maxStep);
   const rawHoleCount =
     params.holeCount !== null && Number.isFinite(params.holeCount)
       ? Math.max(0, Math.round(params.holeCount))
@@ -443,7 +444,8 @@ export function computeVanhVTron(
   const holeCount = holesEnabled ? rawHoleCount : 0;
 
   const segments = params.segments;
-  const defaultTab = rimWidth / 3;
+  const tabDivisor = ctx?.settings?.geometry.legoTabDivisor ?? 3;
+  const defaultTab = rimWidth / Math.max(2, tabDivisor);
   const rawTabW =
     params.legoTabWidth !== null && Number.isFinite(params.legoTabWidth)
       ? params.legoTabWidth

@@ -85,11 +85,14 @@ export function areHoleSpecsEqual(a: HoleSpec, b: HoleSpec): boolean {
  * - Oval tự do -> 'oval W×L'
  * - Tròn Ød -> 'Ød'
  */
-export function formatHoleBoltTag(spec: HoleSpec): string {
+export function formatHoleBoltTag(
+  spec: HoleSpec,
+  ovalPresets: OvalPreset[] = OVAL_PRESETS,
+): string {
   if (spec.shape === 'round') {
     return `Ø${formatCleanNumber(spec.diameter)}`;
   }
-  const matched = OVAL_PRESETS.find(
+  const matched = ovalPresets.find(
     (p) =>
       Math.abs(spec.ovalWidth - p.ovalWidth) < 1e-6 &&
       Math.abs(spec.ovalLength - p.ovalLength) < 1e-6,
@@ -101,11 +104,14 @@ export function formatHoleBoltTag(spec: HoleSpec): string {
 }
 
 /** Mô tả ngắn quy cách lỗ cho bản vẽ PDF / UI */
-export function formatHoleSpecShort(spec: HoleSpec): string {
+export function formatHoleSpecShort(
+  spec: HoleSpec,
+  ovalPresets: OvalPreset[] = OVAL_PRESETS,
+): string {
   if (spec.shape === 'round') {
     return `Tròn Ø${formatCleanNumber(spec.diameter)}`;
   }
-  const matched = OVAL_PRESETS.find(
+  const matched = ovalPresets.find(
     (p) =>
       Math.abs(spec.ovalWidth - p.ovalWidth) < 1e-6 &&
       Math.abs(spec.ovalLength - p.ovalLength) < 1e-6,
@@ -157,8 +163,9 @@ export function computeEdgeHoleDistribution(params: {
   holeEdgeOffset: number;
   config: RectBoltHoleConfig;
   axisLabel: string;
+  standardMaxStep?: number;
 }): EdgeHoleDistribution {
-  const { K_CAD, wingB, holeEdgeOffset: d_lo, config, axisLabel } = params;
+  const { K_CAD, wingB, holeEdgeOffset: d_lo, config, axisLabel, standardMaxStep = 150 } = params;
 
   if (!config.enabled) {
     return {
@@ -195,7 +202,7 @@ export function computeEdgeHoleDistribution(params: {
   } else if (config.mode === 'standard') {
     const span = K_CAD - 2 * d_lo;
     if (span > 0) {
-      const N = Math.max(1, Math.ceil(span / 150));
+      const N = Math.max(1, Math.ceil(span / Math.max(30, standardMaxStep)));
       const step = span / N;
       nominalStep = step;
       for (let i = 1; i < N; i++) {

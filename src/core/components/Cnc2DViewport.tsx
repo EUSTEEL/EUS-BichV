@@ -1,10 +1,14 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Maximize2, ZoomIn, ZoomOut } from 'lucide-react';
 import { arrangeSingleItemParts } from '../dxfExporter';
 import { computePolylinesBBox, polylineToSvgPath, translatePolyline } from '../geometry2d';
 import { formatCleanNumber } from '../holeDistribution';
-import type { ComputedFlangeResult, ContextMenuGroup, Dimension2D } from '../types';
-import { ContextMenuOverlay } from './ContextMenuOverlay';
+import type {
+  ComputedFlangeResult,
+  ContextTargetKind,
+  Dimension2D,
+  RibbonPopoverId,
+} from '../types';
 
 interface Cnc2DViewportProps {
   computed: ComputedFlangeResult;
@@ -12,7 +16,9 @@ interface Cnc2DViewportProps {
   onToggleDim: (val: boolean) => void;
   includeMark?: boolean;
   onToggleMark?: (val: boolean) => void;
-  contextMenuGroups?: ContextMenuGroup[];
+  fitSignal?: number;
+  onContextMenuTarget?: (clientX: number, clientY: number, target: ContextTargetKind) => void;
+  onOpenPopover?: (popover: RibbonPopoverId) => void;
 }
 
 export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
@@ -21,18 +27,26 @@ export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
   onToggleDim,
   includeMark = true,
   onToggleMark,
-  contextMenuGroups = [],
+  fitSignal = 0,
+  onContextMenuTarget,
+  onOpenPopover,
 }) => {
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [showBendGuides, setShowBendGuides] = useState(true);
   const [localShowMarks, setLocalShowMarks] = useState(true);
-  const [menuPos, setMenuPos] = useState<{ x: number; y: number } | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const rightDownPos = useRef<{ x: number; y: number } | null>(null);
   const dragging = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(
     null,
   );
+
+  useEffect(() => {
+    if (fitSignal > 0) {
+      setZoom(1);
+      setPan({ x: 0, y: 0 });
+    }
+  }, [fitSignal]);
 
   const showMarks = onToggleMark ? includeMark : localShowMarks;
   const toggleMarks = (val: boolean) => {
@@ -330,7 +344,7 @@ export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
         </div>
       </div>
 
-      {/* Vùng vẽ SVG tương tác + Chuột phải / Đúp chuột trái mở Menu nhanh */}
+      {/* Vùng vẽ SVG tương tác + Chuột phải theo đối tượng / Đúp chuột trái */}
       <div
         ref={containerRef}
         className="relative flex-1 overflow-hidden"
@@ -339,13 +353,24 @@ export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
           const start = rightDownPos.current;
           const moved = start ? Math.hypot(e.clientX - start.x, e.clientY - start.y) : 0;
           rightDownPos.current = null;
-          if (moved < 6 && contextMenuGroups.length > 0) {
-            setMenuPos({ x: e.clientX, y: e.clientY });
+          if (moved < 6) {
+            const el = e.target as Element | null;
+            const rawTarget = el?.closest('[data-ctx-target]')?.getAttribute('data-ctx-target');
+            const target: ContextTargetKind =
+              rawTarget === 'hole' ? 'hole' : rawTarget === 'body' ? 'body' : 'canvas';
+            onContextMenuTarget?.(e.clientX, e.clientY, target);
           }
         }}
         onDoubleClick={(e) => {
-          if (contextMenuGroups.length > 0) {
-            setMenuPos({ x: e.clientX, y: e.clientY });
+          const el = e.target as Element | null;
+          const rawTarget = el?.closest('[data-ctx-target]')?.getAttribute('data-ctx-target');
+          if (rawTarget === 'hole') {
+            onOpenPopover?.('holes');
+          } else if (rawTarget === 'body') {
+            onOpenPopover?.('spec');
+          } else {
+            setZoom(1);
+            setPan({ x: 0, y: 0 });
           }
         }}
       >
@@ -425,15 +450,17 @@ export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
                   {movedContours.map((poly, ci) => (
                     <path
                       key={`c-${ci}`}
+                      data-ctx-target="body"
                       d={polylineToSvgPath(poly, mapPt)}
                       fill="rgba(56, 189, 248, 0.06)"
                       stroke="#f8fafc"
                       strokeWidth={1.6}
                       vectorEffect="non-scaling-stroke"
+                      className="cursor-pointer"
                     />
                   ))}
 
-                  {/* Lỗ cắt CUT */}
+                  {/* Lỗ cắt CUT (kèm hit area vô hình để chuột phải trúng dễ dàng) */}
                   {part.holes.map((hole, hi) => {
                     const strokeColor =
                       hole.kind === 'hole-corner'
@@ -441,15 +468,24 @@ export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
                         : hole.kind === 'hole-rivet'
                           ? '#34d399'
                           : '#f8fafc';
+                    const holeD = polylineToSvgPath(translatePolyline(hole, offsetX, offsetY), mapPt);
                     return (
-                      <path
-                        key={`h-${hi}`}
-                        d={polylineToSvgPath(translatePolyline(hole, offsetX, offsetY), mapPt)}
-                        fill="#111827"
-                        stroke={strokeColor}
-                        strokeWidth={1.35}
-                        vectorEffect="non-scaling-stroke"
-                      />
+                      <g key={`h-${hi}`} data-ctx-target="hole" className="cursor-pointer">
+                        <path
+                          d={holeD}
+                          fill="transparent"
+                          stroke="transparent"
+                          strokeWidth={10}
+                          vectorEffect="non-scaling-stroke"
+                        />
+                        <path
+                          d={holeD}
+                          fill="#111827"
+                          stroke={strokeColor}
+                          strokeWidth={1.35}
+                          vectorEffect="non-scaling-stroke"
+                        />
+                      </g>
                     );
                   })}
 
@@ -478,14 +514,6 @@ export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
             })}
           </g>
         </svg>
-
-        <ContextMenuOverlay
-          containerRef={containerRef}
-          pos={menuPos}
-          groups={contextMenuGroups}
-          title="Thao tác nhanh trên Phôi 2D CNC"
-          onClose={() => setMenuPos(null)}
-        />
 
         {/* Chú giải gọn góc dưới */}
         <div className="pointer-events-none absolute bottom-2.5 left-3 flex flex-wrap items-center gap-3 rounded-md border border-slate-700/80 bg-slate-900/85 px-2.5 py-1 text-[11px] text-slate-300">

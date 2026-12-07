@@ -45,6 +45,7 @@ export const VanhVTronScene3D: React.FC<FlangeScene3DProps<VanhVTronParams>> = (
   showDuct,
   explode,
   onQuickInteract,
+  onMeshContextMenu,
 }) => {
   const drawing = computed.punchDrawing as CircularPunchDrawing;
 
@@ -58,6 +59,7 @@ export const VanhVTronScene3D: React.FC<FlangeScene3DProps<VanhVTronParams>> = (
       geometry: THREE.ExtrudeGeometry;
       bisectorAngle: number;
       color: string;
+      holePoints: Array<{ x: number; y: number }>;
     }> = [];
 
     if (drawing.segments === 1) {
@@ -65,11 +67,13 @@ export const VanhVTronScene3D: React.FC<FlangeScene3DProps<VanhVTronParams>> = (
       const innerPts = samplePolylinePoints(drawing.assembledContours[1], 28);
       const shape = polylineToShape(outerPts);
       shape.holes.push(polylineToHolePath(innerPts));
+      const holePoints: Array<{ x: number; y: number }> = [];
 
       if (drawing.holesEnabled) {
         for (const h of drawing.holes) {
           const hPoly = createHolePolylineFromSpec(h.cx, h.cy, h.spec, h.rotationRad, 'hole-body');
           shape.holes.push(polylineToHolePath(samplePolylinePoints(hPoly, 12)));
+          holePoints.push({ x: h.cx, y: h.cy });
         }
       }
 
@@ -78,7 +82,7 @@ export const VanhVTronScene3D: React.FC<FlangeScene3DProps<VanhVTronParams>> = (
         bevelEnabled: false,
         curveSegments: 24,
       });
-      segmentMeshes.push({ geometry: geo, bisectorAngle: 0, color: '#cbd5e1' });
+      segmentMeshes.push({ geometry: geo, bisectorAngle: 0, color: '#cbd5e1', holePoints });
     } else {
       const delta = (Math.PI * 2) / drawing.segments;
       const palette = ['#cbd5e1', '#94a3b8', '#b8c5d6', '#a3b3c6'];
@@ -87,6 +91,7 @@ export const VanhVTronScene3D: React.FC<FlangeScene3DProps<VanhVTronParams>> = (
         const startRad = drawing.seamAnglesRad[idx] ?? idx * delta;
         const pts = samplePolylinePoints(poly, 24);
         const shape = polylineToShape(pts);
+        const holePoints: Array<{ x: number; y: number }> = [];
 
         if (drawing.holesEnabled) {
           for (const h of drawing.holes) {
@@ -101,6 +106,7 @@ export const VanhVTronScene3D: React.FC<FlangeScene3DProps<VanhVTronParams>> = (
                 'hole-body',
               );
               shape.holes.push(polylineToHolePath(samplePolylinePoints(hPoly, 12)));
+              holePoints.push({ x: h.cx, y: h.cy });
             }
           }
         }
@@ -114,6 +120,7 @@ export const VanhVTronScene3D: React.FC<FlangeScene3DProps<VanhVTronParams>> = (
           geometry: geo,
           bisectorAngle: startRad + delta / 2,
           color: palette[idx % palette.length],
+          holePoints,
         });
       });
     }
@@ -127,24 +134,47 @@ export const VanhVTronScene3D: React.FC<FlangeScene3DProps<VanhVTronParams>> = (
 
   const handleDoubleClick = (e: ThreeEvent<MouseEvent>) => {
     e.stopPropagation();
-    onQuickInteract?.(e.nativeEvent.clientX, e.nativeEvent.clientY);
+    onQuickInteract?.(e.nativeEvent.clientX, e.nativeEvent.clientY, 'body');
+  };
+
+  const handleGroupContextMenu = (e: ThreeEvent<MouseEvent>) => {
+    e.stopPropagation();
+    onMeshContextMenu?.(e.nativeEvent.clientX, e.nativeEvent.clientY, 'body');
   };
 
   return (
-    <group scale={sceneData.fitScale} onDoubleClick={handleDoubleClick}>
+    <group scale={sceneData.fitScale} onDoubleClick={handleDoubleClick} onContextMenu={handleGroupContextMenu}>
       {sceneData.segmentMeshes.map((seg, idx) => {
         const dx = drawing.segments > 1 ? Math.cos(seg.bisectorAngle) * explodeRadius : 0;
         const dy = drawing.segments > 1 ? Math.sin(seg.bisectorAngle) * explodeRadius : 0;
         return (
-          <mesh
-            key={idx}
-            geometry={seg.geometry}
-            position={[dx, dy, -sceneData.t * MM_TO_SCENE]}
-            castShadow
-            receiveShadow
-          >
-            <meshStandardMaterial color={seg.color} metalness={0.74} roughness={0.28} />
-          </mesh>
+          <group key={idx} position={[dx, dy, 0]}>
+            <mesh
+              geometry={seg.geometry}
+              position={[0, 0, -sceneData.t * MM_TO_SCENE]}
+              castShadow
+              receiveShadow
+            >
+              <meshStandardMaterial color={seg.color} metalness={0.74} roughness={0.28} />
+            </mesh>
+            {seg.holePoints.map((hp, hi) => (
+              <mesh
+                key={hi}
+                position={[hp.x * MM_TO_SCENE, hp.y * MM_TO_SCENE, 0.005]}
+                onContextMenu={(e) => {
+                  e.stopPropagation();
+                  onMeshContextMenu?.(e.nativeEvent.clientX, e.nativeEvent.clientY, 'hole');
+                }}
+                onDoubleClick={(e) => {
+                  e.stopPropagation();
+                  onQuickInteract?.(e.nativeEvent.clientX, e.nativeEvent.clientY, 'hole');
+                }}
+              >
+                <circleGeometry args={[14 * MM_TO_SCENE, 12]} />
+                <meshBasicMaterial transparent opacity={0} depthWrite={false} side={THREE.DoubleSide} />
+              </mesh>
+            ))}
+          </group>
         );
       })}
 

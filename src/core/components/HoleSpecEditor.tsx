@@ -1,5 +1,5 @@
 import React from 'react';
-import { OVAL_PRESETS } from '../holeDistribution';
+import { OVAL_PRESETS, type OvalPreset } from '../holeDistribution';
 import type { HoleSpec } from '../types';
 import { NumericDraftInput } from './NumericDraftInput';
 
@@ -8,18 +8,27 @@ interface HoleSpecEditorProps {
   value: HoleSpec;
   mode?: 'rect' | 'circular' | 'accessory';
   disabled?: boolean;
+  ovalPresets?: OvalPreset[];
+  roundPresets?: Array<{ id: string; label: string; diameter: number }>;
   onChange: (next: HoleSpec) => void;
 }
+
+const FALLBACK_ROUND = [
+  { id: '8', label: 'Ø8', diameter: 8 },
+  { id: '10', label: 'Ø10', diameter: 10 },
+  { id: '12', label: 'Ø12', diameter: 12 },
+  { id: '14', label: 'Ø14', diameter: 14 },
+];
 
 export const HoleSpecEditor: React.FC<HoleSpecEditorProps> = ({
   title,
   value,
-  mode = 'rect',
   disabled = false,
+  ovalPresets = OVAL_PRESETS,
+  roundPresets = FALLBACK_ROUND,
   onChange,
 }) => {
   const isOval = value.shape === 'oval';
-  const roundPresets = mode === 'accessory' ? [8, 10, 12, 14] : [8, 10, 12, 14];
 
   return (
     <div
@@ -57,7 +66,7 @@ export const HoleSpecEditor: React.FC<HoleSpecEditorProps> = ({
       {isOval ? (
         <div className="space-y-2">
           <div className="grid grid-cols-3 gap-1">
-            {OVAL_PRESETS.map((p) => {
+            {ovalPresets.map((p) => {
               const active =
                 Math.abs(value.ovalWidth - p.ovalWidth) < 1e-6 &&
                 Math.abs(value.ovalLength - p.ovalLength) < 1e-6;
@@ -128,21 +137,21 @@ export const HoleSpecEditor: React.FC<HoleSpecEditorProps> = ({
           </div>
         </div>
       ) : (
-        <div className="flex items-center gap-1.5">
-          {roundPresets.map((d) => {
-            const active = Math.abs(value.diameter - d) < 1e-6;
+        <div className="flex flex-wrap items-center gap-1.5">
+          {roundPresets.map((rp) => {
+            const active = Math.abs(value.diameter - rp.diameter) < 1e-6;
             return (
               <button
-                key={d}
+                key={rp.id}
                 type="button"
-                onClick={() => onChange({ ...value, diameter: d })}
+                onClick={() => onChange({ ...value, diameter: rp.diameter })}
                 className={`rounded border px-2 py-1 text-[11px] font-semibold tabular-nums transition-colors ${
                   active
                     ? 'border-sky-700 bg-sky-50 text-sky-800'
                     : 'border-slate-300 bg-white text-slate-600 hover:border-slate-400'
                 }`}
               >
-                Ø{d}
+                {rp.label}
               </button>
             );
           })}

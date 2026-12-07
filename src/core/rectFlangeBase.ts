@@ -3,6 +3,7 @@ import {
   cleanCoord,
   createHolePolylineFromSpec,
 } from './geometry2d';
+import { getDynamicOvalPresets } from './globalSettings';
 import {
   areHoleSpecsEqual,
   computeEdgeHoleDistribution,
@@ -456,6 +457,14 @@ export function computeRectangularFlange(
     customOffset: params.customOffset,
     holeEdgeOffset: params.holeEdgeOffset,
     swapOuterBars,
+    settingsOffsets: ctx?.settings
+      ? {
+          outwardWrapOffset: ctx.settings.geometry.outwardWrapOffset,
+          inwardInsertOffset: ctx.settings.geometry.inwardInsertOffset,
+          ei120HoleEdgeV4: ctx.settings.geometry.ei120HoleEdgeV4,
+          ei120HoleEdgeV5: ctx.settings.geometry.ei120HoleEdgeV5,
+        }
+      : undefined,
   });
 
   const mode = dims.geometryMode;
@@ -500,6 +509,8 @@ export function computeRectangularFlange(
         ? markCfg.enabled
         : isSplitL;
   const markHeight = Math.max(5, Math.min(10, markCfg.height ?? getAutoMarkHeight(A)));
+  const markPreferredOffset = ctx?.settings?.output.markEdgeOffset ?? 25;
+  const standardMaxStep = ctx?.settings?.holes.standardMaxStep ?? 150;
 
   // =========================================================================
   // 2. PHÂN BỐ LỖ ĐỘT (tự động bỏ lỗ cách vết cắt chia module < 5 mm!)
@@ -510,6 +521,7 @@ export function computeRectangularFlange(
     holeEdgeOffset: dims.holeEdgeOffset,
     config: params.holes,
     axisLabel: 'L',
+    standardMaxStep,
   });
   const distW = computeEdgeHoleDistribution({
     K_CAD: dims.W_CAD,
@@ -517,6 +529,7 @@ export function computeRectangularFlange(
     holeEdgeOffset: dims.holeEdgeOffset,
     config: params.holes,
     axisLabel: 'W',
+    standardMaxStep,
   });
   messages.push(...rawDistL.warnings, ...distW.warnings);
 
@@ -719,7 +732,7 @@ export function computeRectangularFlange(
         markWidth: mW,
         rivetXs: localRivetXs,
         rivetDiameter: params.rivet.diameter,
-        preferredOffset: 25,
+        preferredOffset: markPreferredOffset,
         minHoleGap: 5,
       });
       if (safeX !== null) {
@@ -1013,7 +1026,7 @@ export function computeRectangularFlange(
         markWidth: mW,
         rivetXs: localRivetXs,
         rivetDiameter: params.rivet.diameter,
-        preferredOffset: 25,
+        preferredOffset: markPreferredOffset,
         minHoleGap: 5,
       });
       if (safeX !== null) {
@@ -1315,8 +1328,9 @@ export function computeRectangularFlange(
 
   const cornerDiffers =
     params.holes.independentCornerHoles && !areHoleSpecsEqual(cornerSpec, bodySpec);
-  const bodyBoltTag = formatHoleBoltTag(bodySpec);
-  const cornerBoltTag = formatHoleBoltTag(cornerSpec);
+  const ovalPresets = ctx?.settings ? getDynamicOvalPresets(ctx.settings) : undefined;
+  const bodyBoltTag = formatHoleBoltTag(bodySpec, ovalPresets);
+  const cornerBoltTag = formatHoleBoltTag(cornerSpec, ovalPresets);
 
   const formatBarHoleCount = (bodyCnt: number, cornerCnt: number): string => {
     if (bodyCnt + cornerCnt === 0) return '0 lỗ';

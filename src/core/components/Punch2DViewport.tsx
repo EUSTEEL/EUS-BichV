@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useMemo } from 'react';
 import { createOvalHolePolyline, polylineToSvgPath } from '../geometry2d';
 import { formatCleanNumber, formatPdfStepDim } from '../holeDistribution';
 import { paginatePdfEntries, selectVisibleStepIndices } from '../pdfExporter';
@@ -6,13 +6,11 @@ import type {
   AccessoryPunchDrawing,
   CircularPunchDrawing,
   ComputedFlangeResult,
-  ContextMenuGroup,
   FlangeItemMeta,
   PdfExportOptions,
   PlacedHole2D,
   RectPunchDrawing,
 } from '../types';
-import { ContextMenuOverlay } from './ContextMenuOverlay';
 
 export interface PunchPreviewEntry {
   id: string;
@@ -28,7 +26,6 @@ interface Punch2DViewportProps {
   pdfOptions: PdfExportOptions;
   onChangePdfOptions: (next: PdfExportOptions) => void;
   onSelectEntry?: (id: string) => void;
-  contextMenuGroups?: ContextMenuGroup[];
 }
 
 const DimTick: React.FC<{ x: number; y: number }> = ({ x, y }) => (
@@ -532,7 +529,7 @@ const AccessoryDrawingSvg: React.FC<{ drawing: AccessoryPunchDrawing; compact: b
   );
 };
 
-const PreviewSlotCard: React.FC<{
+export const PreviewSlotCard: React.FC<{
   lsx: string;
   entry: PunchPreviewEntry;
   isActive: boolean;
@@ -615,15 +612,11 @@ export const Punch2DViewport: React.FC<Punch2DViewportProps> = ({
   pdfOptions,
   onChangePdfOptions,
   onSelectEntry,
-  contextMenuGroups = [],
 }) => {
-  const [menuPos, setMenuPos] = useState<{ x: number; y: number } | null>(null);
-  const containerRef = useRef<HTMLDivElement | null>(null);
-
   const perPage = pdfOptions.itemsPerPage;
   const pages = useMemo(
-    () => paginatePdfEntries(entries, perPage, lsx),
-    [entries, perPage, lsx],
+    () => paginatePdfEntries(entries, perPage, lsx, pdfOptions.breakPageOnLsxChange !== false),
+    [entries, perPage, lsx, pdfOptions.breakPageOnLsxChange],
   );
   const pageIndex = Math.max(
     0,
@@ -686,26 +679,12 @@ export const Punch2DViewport: React.FC<Punch2DViewportProps> = ({
         </div>
 
         <span className="text-[11px] font-medium text-slate-500">
-          Trang {pageIndex + 1} / {totalPages} · A4 ngang (tự ngắt trang khi đổi LSX)
+          Trang {pageIndex + 1} / {totalPages} · A4 ngang
         </span>
       </div>
 
-      {/* Tờ giấy A4 ngang + Chuột phải / Đúp chuột trái mở Menu nhanh */}
-      <div
-        ref={containerRef}
-        className="relative flex flex-1 items-center justify-center overflow-auto p-4"
-        onContextMenu={(e) => {
-          e.preventDefault();
-          if (contextMenuGroups.length > 0) {
-            setMenuPos({ x: e.clientX, y: e.clientY });
-          }
-        }}
-        onDoubleClick={(e) => {
-          if (contextMenuGroups.length > 0) {
-            setMenuPos({ x: e.clientX, y: e.clientY });
-          }
-        }}
-      >
+      {/* Tờ giấy A4 ngang */}
+      <div className="relative flex flex-1 items-center justify-center overflow-auto p-4">
         <div className="flex aspect-[297/210] w-full max-w-[1040px] flex-col overflow-hidden rounded-sm border border-slate-300 bg-white shadow-lg">
           {perPage === 1 ? (
             topEntry && (
@@ -772,14 +751,6 @@ export const Punch2DViewport: React.FC<Punch2DViewportProps> = ({
             </span>
           </div>
         </div>
-
-        <ContextMenuOverlay
-          containerRef={containerRef}
-          pos={menuPos}
-          groups={contextMenuGroups}
-          title="Thao tác nhanh trên Bản vẽ PDF"
-          onClose={() => setMenuPos(null)}
-        />
       </div>
     </div>
   );

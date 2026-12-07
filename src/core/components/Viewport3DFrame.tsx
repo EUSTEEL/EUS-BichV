@@ -3,8 +3,7 @@ import { Canvas } from '@react-three/fiber';
 import { Environment, Grid, Lightformer, OrbitControls } from '@react-three/drei';
 import { Box, Eye, EyeOff, RotateCcw, SlidersHorizontal } from 'lucide-react';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
-import type { ContextMenuGroup } from '../types';
-import { ContextMenuOverlay } from './ContextMenuOverlay';
+import type { ContextTargetKind } from '../types';
 
 class CanvasErrorBoundary extends Component<
   { children: React.ReactNode },
@@ -25,7 +24,7 @@ class CanvasErrorBoundary extends Component<
         <div className="flex h-full w-full flex-col items-center justify-center bg-slate-900 p-6 text-center text-slate-300">
           <p className="text-sm font-bold text-white">Không thể khởi tạo khung hình 3D WebGL</p>
           <p className="mt-1 max-w-md text-xs text-slate-400">
-            {this.state.message} — Bạn vẫn có thể sử dụng đầy đủ chế độ Phôi 2D CNC, Bản vẽ PDF và
+            {this.state.message} — Bạn vẫn có thể sử dụng đầy đủ chế độ CAD, Phôi 2D CNC và
             Trải tấm.
           </p>
         </div>
@@ -47,10 +46,8 @@ interface Viewport3DFrameProps {
   /** Thông báo tự động ẩn ống khi đang bật chia module chiều L */
   ductAutoHiddenBySplit?: boolean;
   subtitle?: string;
-  contextMenuGroups?: ContextMenuGroup[];
-  externalMenuPos?: { x: number; y: number } | null;
-  onCloseExternalMenu?: () => void;
-  onOpenMenuAt?: (x: number, y: number) => void;
+  lastMeshHitRef?: React.MutableRefObject<{ ts: number; target: ContextTargetKind } | null>;
+  onContextMenuTarget?: (clientX: number, clientY: number, target: ContextTargetKind) => void;
   resetCameraSignal?: number;
   children: React.ReactNode;
 }
@@ -65,10 +62,8 @@ export const Viewport3DFrame: React.FC<Viewport3DFrameProps> = ({
   isAccessory = false,
   ductAutoHiddenBySplit = false,
   subtitle,
-  contextMenuGroups = [],
-  externalMenuPos,
-  onCloseExternalMenu,
-  onOpenMenuAt,
+  lastMeshHitRef,
+  onContextMenuTarget,
   resetCameraSignal = 0,
   children,
 }) => {
@@ -165,7 +160,7 @@ export const Viewport3DFrame: React.FC<Viewport3DFrameProps> = ({
         </button>
       </div>
 
-      {/* Canvas Three.js + chuột phải / đúp chuột trái */}
+      {/* Canvas Three.js + chuột phải thông minh theo mesh */}
       <div
         ref={containerRef}
         className="relative flex-1"
@@ -179,8 +174,11 @@ export const Viewport3DFrame: React.FC<Viewport3DFrameProps> = ({
           const start = rightDownPos.current;
           const moved = start ? Math.hypot(e.clientX - start.x, e.clientY - start.y) : 0;
           rightDownPos.current = null;
-          if (moved < 6 && contextMenuGroups.length > 0) {
-            onOpenMenuAt?.(e.clientX, e.clientY);
+          if (moved < 6) {
+            const hit = lastMeshHitRef?.current;
+            const target: ContextTargetKind =
+              hit && Date.now() - hit.ts < 80 ? hit.target : 'canvas';
+            onContextMenuTarget?.(e.clientX, e.clientY, target);
           }
         }}
       >
@@ -222,21 +220,13 @@ export const Viewport3DFrame: React.FC<Viewport3DFrameProps> = ({
           </Canvas>
         </CanvasErrorBoundary>
 
-        <ContextMenuOverlay
-          containerRef={containerRef}
-          pos={externalMenuPos ?? null}
-          groups={contextMenuGroups}
-          title="Thao tác nhanh trên 3D"
-          onClose={() => onCloseExternalMenu?.()}
-        />
-
         {/* Gợi ý thao tác 3D */}
         <div className="pointer-events-none absolute bottom-2.5 left-3 flex flex-wrap items-center gap-2 rounded-md border border-slate-700/80 bg-slate-900/80 px-2.5 py-1 text-[11px] text-slate-300">
           <span>Kéo trái: Xoay</span>
           <span className="text-slate-600">·</span>
           <span>Kéo phải: Di chuyển</span>
           <span className="text-slate-600">·</span>
-          <span className="text-sky-300">Chuột phải / Đúp chuột: Menu nhanh</span>
+          <span className="text-sky-300">Chuột phải lên lỗ/bích/nền: Menu ngữ cảnh</span>
           {subtitle && (
             <>
               <span className="text-slate-600">|</span>

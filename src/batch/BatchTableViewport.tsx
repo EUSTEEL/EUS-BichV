@@ -12,6 +12,11 @@ import {
 } from 'lucide-react';
 import { NumericDraftInput } from '../core/components/NumericDraftInput';
 import {
+  DEFAULT_GLOBAL_SETTINGS,
+  getDynamicOvalPresets,
+  getDynamicRoundPresets,
+} from '../core/globalSettings';
+import {
   DEFAULT_OVAL_HOLE,
   DEFAULT_ROUND_HOLE,
   formatCleanNumber,
@@ -25,6 +30,7 @@ import type {
   ConnectionMode,
   DuctType,
   FlangeOrientation,
+  GlobalSettings,
   HoleMode,
   HoleSpec,
   Phase1FlangeId,
@@ -39,6 +45,7 @@ interface BatchTableViewportProps {
   items: BatchFlangeItem[];
   activeId: string;
   defaultLsx: string;
+  globalSettings?: GlobalSettings;
   createDefaultParamsForType: (type: Phase1FlangeId) => AnyFlangeParams;
   onUpdateItems: (updater: (prev: BatchFlangeItem[]) => BatchFlangeItem[]) => void;
   onSelectAndInspect: (id: string) => void;
@@ -53,12 +60,12 @@ interface BatchTableViewportProps {
 
 const TYPE_OPTIONS: Array<{ id: Phase1FlangeId; label: string; group: 'flange' | 'accessory' }> = [
   { id: 'bich-v-vuong', label: 'V Chuẩn', group: 'flange' },
-  { id: 'bich-v8', label: 'V8 (80×30)', group: 'flange' },
+  { id: 'bich-v8', label: 'V8', group: 'flange' },
   { id: 'bich-u-vuong', label: 'Bích U', group: 'flange' },
-  { id: 'vanh-v-tron', label: 'Vành tròn', group: 'flange' },
-  { id: 'bich-v-tuy-chon', label: 'V Tùy chọn', group: 'flange' },
-  { id: 'tai-treo-v', label: 'Tai treo V', group: 'accessory' },
-  { id: 'tai-treo-u', label: 'Tai treo U', group: 'accessory' },
+  { id: 'vanh-v-tron', label: 'Vành Tròn', group: 'flange' },
+  { id: 'bich-v-tuy-chon', label: 'V Tự Chọn', group: 'flange' },
+  { id: 'tai-treo-v', label: 'Tai V', group: 'accessory' },
+  { id: 'tai-treo-u', label: 'Tai U', group: 'accessory' },
 ];
 
 const DUCT_OPTIONS: Array<{ id: DuctType; label: string }> = [
@@ -69,51 +76,71 @@ const DUCT_OPTIONS: Array<{ id: DuctType; label: string }> = [
   { id: 'EI-120', label: 'EI-120' },
 ];
 
-const MATERIAL_OPTIONS = ['Tôn mạ kẽm', 'Inox 304', 'Thép đen'];
-
 type HolePresetKey =
   | 'off'
-  | 'oval-10x14'
-  | 'oval-11x15'
-  | 'oval-13x17'
-  | 'round-10'
-  | 'round-12'
+  | 'oval-D8'
+  | 'oval-D10'
+  | 'oval-D12'
+  | 'round-D8'
+  | 'round-D10'
+  | 'round-D12'
   | 'custom';
 
-function getHolePresetKey(enabled: boolean, spec: HoleSpec): HolePresetKey {
+function getHolePresetKey(
+  enabled: boolean,
+  spec: HoleSpec,
+  settings: GlobalSettings,
+): HolePresetKey {
   if (!enabled) return 'off';
+  const ov = settings.holes.ovalSizes;
+  const rd = settings.holes.roundSizes;
   if (spec.shape === 'oval') {
-    if (spec.ovalWidth === 10 && spec.ovalLength === 14) return 'oval-10x14';
-    if (spec.ovalWidth === 11 && spec.ovalLength === 15) return 'oval-11x15';
-    if (spec.ovalWidth === 13 && spec.ovalLength === 17) return 'oval-13x17';
+    if (Math.abs(spec.ovalWidth - ov.D8.width) < 1e-4 && Math.abs(spec.ovalLength - ov.D8.length) < 1e-4) {
+      return 'oval-D8';
+    }
+    if (Math.abs(spec.ovalWidth - ov.D10.width) < 1e-4 && Math.abs(spec.ovalLength - ov.D10.length) < 1e-4) {
+      return 'oval-D10';
+    }
+    if (Math.abs(spec.ovalWidth - ov.D12.width) < 1e-4 && Math.abs(spec.ovalLength - ov.D12.length) < 1e-4) {
+      return 'oval-D12';
+    }
     return 'custom';
   }
-  if (spec.diameter === 10) return 'round-10';
-  if (spec.diameter === 12) return 'round-12';
+  if (Math.abs(spec.diameter - rd.D8) < 1e-4) return 'round-D8';
+  if (Math.abs(spec.diameter - rd.D10) < 1e-4) return 'round-D10';
+  if (Math.abs(spec.diameter - rd.D12) < 1e-4) return 'round-D12';
   return 'custom';
 }
 
-function holePresetToSpec(key: Exclude<HolePresetKey, 'off' | 'custom'>): HoleSpec {
+function holePresetToSpec(
+  key: Exclude<HolePresetKey, 'off' | 'custom'>,
+  settings: GlobalSettings,
+): HoleSpec {
+  const ov = settings.holes.ovalSizes;
+  const rd = settings.holes.roundSizes;
   switch (key) {
-    case 'oval-10x14':
-      return { ...DEFAULT_OVAL_HOLE, ovalWidth: 10, ovalLength: 14 };
-    case 'oval-11x15':
-      return { ...DEFAULT_OVAL_HOLE, ovalWidth: 11, ovalLength: 15 };
-    case 'oval-13x17':
-      return { ...DEFAULT_OVAL_HOLE, ovalWidth: 13, ovalLength: 17 };
-    case 'round-10':
-      return { ...DEFAULT_ROUND_HOLE, diameter: 10 };
-    case 'round-12':
-      return { ...DEFAULT_ROUND_HOLE, diameter: 12 };
+    case 'oval-D8':
+      return { ...DEFAULT_OVAL_HOLE, ovalWidth: ov.D8.width, ovalLength: ov.D8.length };
+    case 'oval-D10':
+      return { ...DEFAULT_OVAL_HOLE, ovalWidth: ov.D10.width, ovalLength: ov.D10.length };
+    case 'oval-D12':
+      return { ...DEFAULT_OVAL_HOLE, ovalWidth: ov.D12.width, ovalLength: ov.D12.length };
+    case 'round-D8':
+      return { ...DEFAULT_ROUND_HOLE, diameter: rd.D8 };
+    case 'round-D10':
+      return { ...DEFAULT_ROUND_HOLE, diameter: rd.D10 };
+    case 'round-D12':
+      return { ...DEFAULT_ROUND_HOLE, diameter: rd.D12 };
   }
 }
 
 function applyHoleChoiceToItem(
   item: BatchFlangeItem,
   key: Exclude<HolePresetKey, 'custom'>,
+  settings: GlobalSettings,
 ): BatchFlangeItem {
   const enabled = key !== 'off';
-  const spec = key === 'off' ? null : holePresetToSpec(key);
+  const spec = key === 'off' ? null : holePresetToSpec(key, settings);
 
   if (isRectFlangeId(item.flangeType)) {
     const p = item.params as BichVParams;
@@ -192,6 +219,7 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
   items,
   activeId,
   defaultLsx,
+  globalSettings = DEFAULT_GLOBAL_SETTINGS,
   createDefaultParamsForType,
   onUpdateItems,
   onSelectAndInspect,
@@ -207,6 +235,15 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
   const [pasteOpen, setPasteOpen] = useState(false);
   const [addType, setAddType] = useState<Phase1FlangeId>('bich-v-vuong');
   const [bulkLsx, setBulkLsx] = useState('');
+
+  const dynamicOvalPresets = useMemo(
+    () => getDynamicOvalPresets(globalSettings),
+    [globalSettings],
+  );
+  const dynamicRoundPresets = useMemo(
+    () => getDynamicRoundPresets(globalSettings),
+    [globalSettings],
+  );
 
   const validSelectedIds = useMemo(() => {
     const existing = new Set(items.map((it) => it.id));
@@ -427,7 +464,10 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
               onChange={(e) => {
                 const k = e.target.value as Exclude<HolePresetKey, 'custom'> | '';
                 if (k) {
-                  applyBulk((it) => applyHoleChoiceToItem(it, k), `Lỗ: ${e.target.selectedOptions[0].text}`);
+                  applyBulk(
+                    (it) => applyHoleChoiceToItem(it, k, globalSettings),
+                    `Lỗ: ${e.target.selectedOptions[0].text}`,
+                  );
                 }
                 e.target.value = '';
               }}
@@ -435,11 +475,16 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
             >
               <option value="">Lỗ đột...</option>
               <option value="off">Không đột lỗ</option>
-              <option value="oval-10x14">Oval D8 (10×14)</option>
-              <option value="oval-11x15">Oval D10 (11×15)</option>
-              <option value="oval-13x17">Oval D12 (13×17)</option>
-              <option value="round-10">Tròn Ø10</option>
-              <option value="round-12">Tròn Ø12</option>
+              {dynamicOvalPresets.map((ov) => (
+                <option key={`ov-${ov.id}`} value={`oval-${ov.id}`}>
+                  Oval {ov.label}
+                </option>
+              ))}
+              {dynamicRoundPresets.map((rd) => (
+                <option key={`rd-${rd.id}`} value={`round-${rd.id}`}>
+                  {rd.label}
+                </option>
+              ))}
             </select>
 
             {/* Đổi liên kết Hàn / Tán */}
@@ -466,26 +511,6 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
               <option value="rivet">Tán đinh</option>
             </select>
 
-            {/* Đổi vật liệu */}
-            <select
-              defaultValue=""
-              onChange={(e) => {
-                const mat = e.target.value;
-                if (mat) {
-                  applyBulk((it) => ({ ...it, meta: { ...it.meta, material: mat } }), mat);
-                }
-                e.target.value = '';
-              }}
-              className="rounded border border-sky-300 bg-white px-2 py-0.5 text-[11px] font-bold text-slate-800"
-            >
-              <option value="">Vật liệu...</option>
-              {MATERIAL_OPTIONS.map((m) => (
-                <option key={m} value={m}>
-                  {m}
-                </option>
-              ))}
-            </select>
-
             <button
               type="button"
               onClick={() => setSelectedIds(new Set())}
@@ -499,7 +524,7 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
         {/* Bảng nhập liệu nhanh kiểu lưới Excel */}
         <div className="min-h-0 flex-1 overflow-auto p-2">
           <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-2xs">
-            <table className="w-full min-w-[1240px] border-collapse text-left text-[11px]">
+            <table className="w-full min-w-[1160px] border-collapse text-left text-[11px]">
               <thead className="sticky top-0 z-10 bg-slate-100 text-[10.5px] font-bold uppercase tracking-wide text-slate-600">
                 <tr className="border-b border-slate-200">
                   <th className="w-8 px-2 py-2 text-center">
@@ -521,11 +546,10 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
                   <th className="w-24 px-1.5 py-2">Hệ ống</th>
                   <th className="w-22 px-1.5 py-2">Quay</th>
                   <th className="w-16 px-1.5 py-2">SL</th>
-                  <th className="w-34 px-1.5 py-2">Lỗ đột</th>
+                  <th className="w-36 px-1.5 py-2">Lỗ đột</th>
                   <th className="w-28 px-1.5 py-2">Chia lỗ</th>
                   <th className="w-22 px-1.5 py-2">Liên kết</th>
                   <th className="w-18 px-1.5 py-2">Chia L</th>
-                  <th className="w-28 px-1.5 py-2">Vật liệu</th>
                   <th className="w-28 px-1.5 py-2 text-right">Thao tác</th>
                 </tr>
               </thead>
@@ -537,7 +561,7 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
                   const hasDuctType =
                     item.flangeType === 'bich-v-vuong' || item.flangeType === 'bich-v-tuy-chon';
                   const holeInfo = getItemHoleInfo(item);
-                  const holeKey = getHolePresetKey(holeInfo.enabled, holeInfo.spec);
+                  const holeKey = getHolePresetKey(holeInfo.enabled, holeInfo.spec, globalSettings);
                   const rowLsx = item.meta.lsx ?? defaultLsx;
 
                   return (
@@ -996,7 +1020,7 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
                           onChange={(e) => {
                             const k = e.target.value as HolePresetKey;
                             if (k === 'custom') return;
-                            patchItem(item.id, (it) => applyHoleChoiceToItem(it, k));
+                            patchItem(item.id, (it) => applyHoleChoiceToItem(it, k, globalSettings));
                           }}
                           className={`w-full rounded border px-1.5 py-1 font-semibold ${
                             holeKey === 'off'
@@ -1005,11 +1029,16 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
                           }`}
                         >
                           <option value="off">Không đột</option>
-                          <option value="oval-10x14">Oval D8 (10×14)</option>
-                          <option value="oval-11x15">Oval D10 (11×15)</option>
-                          <option value="oval-13x17">Oval D12 (13×17)</option>
-                          <option value="round-10">Tròn Ø10</option>
-                          <option value="round-12">Tròn Ø12</option>
+                          {dynamicOvalPresets.map((ov) => (
+                            <option key={`ov-${ov.id}`} value={`oval-${ov.id}`}>
+                              Oval {ov.label}
+                            </option>
+                          ))}
+                          {dynamicRoundPresets.map((rd) => (
+                            <option key={`rd-${rd.id}`} value={`round-${rd.id}`}>
+                              {rd.label}
+                            </option>
+                          ))}
                           {holeKey === 'custom' && (
                             <option value="custom">
                               {holeInfo.spec.shape === 'oval'
@@ -1113,33 +1142,13 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
                         )}
                       </td>
 
-                      {/* Vật liệu */}
-                      <td className="px-1.5 py-1.5">
-                        <select
-                          value={item.meta.material?.trim() || 'Tôn mạ kẽm'}
-                          onChange={(e) =>
-                            patchItem(item.id, (it) => ({
-                              ...it,
-                              meta: { ...it.meta, material: e.target.value },
-                            }))
-                          }
-                          className="w-full rounded border border-slate-200 bg-white px-1.5 py-1 font-medium text-slate-700"
-                        >
-                          {MATERIAL_OPTIONS.map((m) => (
-                            <option key={m} value={m}>
-                              {m}
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-
                       {/* Thao tác */}
                       <td className="px-1.5 py-1.5 text-right">
                         <div className="inline-flex items-center gap-0.5">
                           <button
                             type="button"
                             onClick={() => onSelectAndInspect(item.id)}
-                            title="Mở mục này sang màn 3D để sửa chi tiết"
+                            title="Mở mục này sang màn CAD để sửa chi tiết"
                             className="inline-flex items-center gap-0.5 rounded bg-sky-100 px-1.5 py-1 text-[10px] font-bold text-sky-900 hover:bg-sky-200"
                           >
                             <SlidersHorizontal className="h-3 w-3" />

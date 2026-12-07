@@ -21,12 +21,14 @@ import type {
   NestingResult,
   NestingSheetConfig,
   OversizePartAlert,
+  SheetSizePreset,
 } from '../types';
 import { NumericDraftInput } from './NumericDraftInput';
 
 interface NestingViewportProps {
   lsx: string;
   config: NestingSheetConfig;
+  sheetPresets?: SheetSizePreset[];
   onChangeConfig: (next: NestingSheetConfig) => void;
   nesting: NestingResult;
   onAutoSplitOversize: (alert: OversizePartAlert) => void;
@@ -38,6 +40,7 @@ interface NestingViewportProps {
 export const NestingViewport: React.FC<NestingViewportProps> = ({
   lsx,
   config,
+  sheetPresets = SHEET_SIZE_PRESETS,
   onChangeConfig,
   nesting,
   onAutoSplitOversize,
@@ -114,7 +117,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
         <div className="flex flex-wrap items-center gap-2">
           {/* Preset khổ tôn */}
           <div className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800/80 p-0.5">
-            {SHEET_SIZE_PRESETS.map((preset) => {
+            {sheetPresets.map((preset) => {
               const active =
                 config.sheetWidth === preset.sheetWidth &&
                 config.sheetLength === preset.sheetLength;
@@ -330,11 +333,11 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
           <div className="flex flex-wrap items-center gap-1.5">
             {nesting.groupSummaries.map((grp) => (
               <span
-                key={`${grp.material}-${grp.thickness}`}
+                key={`thk-${grp.thickness}`}
                 className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800/90 px-2 py-0.5 font-semibold text-slate-200"
               >
                 <Layers className="h-3 w-3 text-sky-400" />
-                {grp.material} · t={formatCleanNumber(grp.thickness)}mm: {grp.sheetCount} tấm ({grp.avgUtilizationPct}%)
+                Tôn t={formatCleanNumber(grp.thickness)}mm: {grp.sheetCount} tấm ({grp.avgUtilizationPct}%)
               </span>
             ))}
           </div>
@@ -469,7 +472,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                 fontWeight={700}
                 textAnchor="middle"
               >
-                Tấm #{activeSheet.sheetIndex}/{nesting.sheets.length} · {activeSheet.material} t={formatCleanNumber(activeSheet.thickness)}mm ·{' '}
+                Tấm #{activeSheet.sheetIndex}/{nesting.sheets.length} · Tôn t={formatCleanNumber(activeSheet.thickness)}mm ·{' '}
                 {formatCleanNumber(sheetL)} × {formatCleanNumber(sheetW)} mm
               </text>
               <text

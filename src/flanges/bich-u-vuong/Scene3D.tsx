@@ -7,6 +7,7 @@ export const BichUScene3D: React.FC<FlangeScene3DProps<BichUParams>> = ({
   showDuct,
   explode,
   onQuickInteract,
+  onMeshContextMenu,
 }) => {
   return (
     <RectFlange3DMesh
@@ -15,6 +16,7 @@ export const BichUScene3D: React.FC<FlangeScene3DProps<BichUParams>> = ({
       showDuct={showDuct}
       explode={explode}
       onQuickInteract={onQuickInteract}
+      onMeshContextMenu={onMeshContextMenu}
     />
   );
 };

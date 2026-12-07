@@ -1,17 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import {
-  ChevronDown,
-  ChevronUp,
-  Copy,
-  Download,
-  FileSpreadsheet,
-  FileText,
-  Layers,
-  Plus,
-  Table2,
-  Trash2,
-} from 'lucide-react';
-import { buildBatchExportFilename } from '../core/fileNaming';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronDown, Copy, FileSpreadsheet, Plus, Trash2 } from 'lucide-react';
 import type {
   BatchFlangeItem,
   BichUParams,
@@ -27,80 +15,76 @@ interface BatchDockProps {
   lsx: string;
   items: BatchFlangeItem[];
   activeId: string;
+  defaultAddType?: Phase1FlangeId;
   onSelect: (id: string) => void;
   onAdd: (type: Phase1FlangeId) => void;
   onDuplicate: (id: string) => void;
   onDelete: (id: string) => void;
   onBulkImport: (items: BatchFlangeItem[], mode: 'append' | 'replace') => void;
-  onExportBatchDxf: () => void;
-  onExportBatchPdf: () => void;
-  onOpenTableTab?: () => void;
 }
 
-function getBadgeInfo(type: Phase1FlangeId): { label: string; cls: string } {
-  switch (type) {
-    case 'bich-v-vuong':
-      return { label: 'V Chuẩn', cls: 'bg-sky-100 text-sky-800' };
+const ADD_MENU_ITEMS: Array<{ id: Phase1FlangeId; label: string }> = [
+  { id: 'bich-v-vuong', label: 'V Chuẩn' },
+  { id: 'bich-v8', label: 'V8 (80×30)' },
+  { id: 'bich-u-vuong', label: 'Bích U' },
+  { id: 'vanh-v-tron', label: 'Vành Tròn' },
+  { id: 'bich-v-tuy-chon', label: 'V Tự Chọn' },
+  { id: 'tai-treo-v', label: 'Tai V' },
+  { id: 'tai-treo-u', label: 'Tai U' },
+];
+
+function getShortTypeTag(item: BatchFlangeItem): string {
+  switch (item.flangeType) {
+    case 'bich-v-vuong': {
+      const p = item.params as BichVParams;
+      if (p.wingA === 30 && p.wingB === 30) return 'V3';
+      if (p.wingA === 40 && p.wingB === 40) return 'V4';
+      if (p.wingA === 50 && p.wingB === 50) return 'V5';
+      return `V${p.wingA}`;
+    }
     case 'bich-v8':
-      return { label: 'V8', cls: 'bg-cyan-100 text-cyan-800' };
+      return 'V8';
     case 'bich-u-vuong':
-      return { label: 'Bích U', cls: 'bg-indigo-100 text-indigo-800' };
+      return `U${(item.params as BichUParams).wingA}`;
     case 'vanh-v-tron':
-      return { label: 'Vành Tròn', cls: 'bg-emerald-100 text-emerald-800' };
+      return `Ø${(item.params as VanhVTronParams).dIn}`;
     case 'bich-v-tuy-chon':
-      return { label: 'V Tùy chọn', cls: 'bg-violet-100 text-violet-800' };
+      return `V${(item.params as BichVParams).wingA}×${(item.params as BichVParams).wingB}`;
     case 'tai-treo-v':
-      return { label: 'Tai V', cls: 'bg-amber-100 text-amber-900' };
+      return `TaiV ${(item.params as TaiTreoVParams).W}`;
     case 'tai-treo-u':
-      return { label: 'Tai U', cls: 'bg-orange-100 text-orange-900' };
+      return `TaiU ${(item.params as TaiTreoUParams).W}`;
   }
 }
 
-function getCompactSpec(item: BatchFlangeItem): string {
-  if (item.flangeType === 'tai-treo-v') {
-    const p = item.params as TaiTreoVParams;
-    return `${p.L1}/${p.L2} · W${p.W} · t${p.thickness}`;
-  }
-  if (item.flangeType === 'tai-treo-u') {
-    const p = item.params as TaiTreoUParams;
-    return `${p.L1}/${p.L2}/${p.L3} · W${p.W} · t${p.thickness}`;
-  }
-  if (item.flangeType === 'vanh-v-tron') {
-    const p = item.params as VanhVTronParams;
-    return `Ø${p.dIn}/Ø${p.dIn + 2 * p.rimWidth} · t${p.thickness} · ${p.segments} mảnh`;
-  }
-  const p = item.params as BichVParams;
-  const wingTag =
-    item.flangeType === 'bich-v8' || (p.wingA === 30 && p.wingB === 80)
-      ? '80×30'
-      : `${p.wingA}×${p.wingB}`;
-  const spec =
-    item.flangeType === 'bich-u-vuong'
-      ? `U${wingTag}×${(p as BichUParams).lipG}`
-      : `V${wingTag}`;
-  const orient = p.orientation === 'inward' ? 'Trong' : 'Ngoài';
-  const splitNote = (p.moduleSplit?.count ?? 1) >= 2 ? ` · /${p.moduleSplit?.count}L` : '';
-  return `${p.L}×${p.W} · ${spec}×${p.thickness} · ${orient}${splitNote}`;
-}
-
+/**
+ * Dải tab mỏng (~34px) dưới đáy màn hình phong cách Layout Tabs AutoCAD.
+ */
 export const BatchDock: React.FC<BatchDockProps> = ({
   lsx,
   items,
   activeId,
+  defaultAddType = 'bich-v-vuong',
   onSelect,
   onAdd,
   onDuplicate,
   onDelete,
   onBulkImport,
-  onExportBatchDxf,
-  onExportBatchPdf,
-  onOpenTableTab,
 }) => {
-  const [collapsed, setCollapsed] = useState(false);
   const [pasteOpen, setPasteOpen] = useState(false);
+  const [addMenuOpen, setAddMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement | null>(null);
 
-  const nextNum = items.length + 1;
-  const totalSets = items.reduce((acc, it) => acc + Math.max(1, it.meta.quantity), 0);
+  useEffect(() => {
+    if (!addMenuOpen) return;
+    const onDown = (e: PointerEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setAddMenuOpen(false);
+      }
+    };
+    window.addEventListener('pointerdown', onDown);
+    return () => window.removeEventListener('pointerdown', onDown);
+  }, [addMenuOpen]);
 
   const distinctLsxs = useMemo(() => {
     const s = new Set<string>();
@@ -108,204 +92,137 @@ export const BatchDock: React.FC<BatchDockProps> = ({
       const code = (it.meta.lsx ?? lsx).trim();
       if (code) s.add(code);
     });
-    return Array.from(s);
+    return s.size;
   }, [items, lsx]);
 
-  const multiLsx = distinctLsxs.length > 1;
-  const headerTitle =
-    distinctLsxs.length > 1
-      ? `Danh sách đa LSX (${distinctLsxs.length})`
-      : distinctLsxs.length === 1
-        ? `Danh sách LSX ${distinctLsxs[0]}`
-        : 'Danh sách mục';
+  const multiLsx = distinctLsxs > 1;
 
   return (
     <>
-      <div className="border-t border-slate-300 bg-white shadow-[0_-2px_10px_rgba(15,23,42,0.06)]">
-        {/* Thanh tiêu đề Batch LSX */}
-        <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 px-3 py-1.5">
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setCollapsed((c) => !c)}
-              className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 text-xs font-bold text-slate-800 hover:bg-slate-200/70"
-            >
-              <Layers className="h-3.5 w-3.5 text-sky-700" />
-              <span>{headerTitle}</span>
-              <span className="rounded-full bg-sky-100 px-1.5 py-0.5 text-[10px] font-bold text-sky-800 tabular-nums">
-                {items.length} mục · {totalSets} bộ
-              </span>
-              {collapsed ? (
-                <ChevronUp className="h-3.5 w-3.5 text-slate-500" />
-              ) : (
-                <ChevronDown className="h-3.5 w-3.5 text-slate-500" />
-              )}
-            </button>
+      <div className="flex h-[34px] shrink-0 items-center justify-between gap-2 border-t border-slate-700/80 bg-[#151A21] px-2 text-[11px] text-slate-300 select-none">
+        {/* Danh sách các tab mục cuộn ngang */}
+        <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto">
+          {items.map((item, idx) => {
+            const active = item.id === activeId;
+            const itemLsx = (item.meta.lsx ?? lsx).trim();
+            const titleText = item.meta.itemNo.trim()
+              ? `Mục ${item.meta.itemNo.trim()}`
+              : `#${idx + 1}`;
+            const tag = getShortTypeTag(item);
 
-            <div className="hidden h-4 w-px bg-slate-300 sm:block" />
+            return (
+              <div
+                key={item.id}
+                role="button"
+                tabIndex={0}
+                onClick={() => onSelect(item.id)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') onSelect(item.id);
+                }}
+                className={`group relative flex h-[27px] shrink-0 cursor-pointer items-center gap-1.5 rounded-t border-x border-t px-2.5 transition-colors ${
+                  active
+                    ? 'border-slate-600 border-t-sky-400 bg-[#1E242B] font-bold text-white'
+                    : 'border-transparent bg-slate-800/40 font-medium text-slate-400 hover:bg-slate-800 hover:text-slate-200'
+                }`}
+              >
+                {multiLsx && itemLsx && (
+                  <span className="rounded bg-slate-700 px-1 py-0.2 font-mono text-[9.5px] text-slate-300">
+                    {itemLsx}
+                  </span>
+                )}
+                <span>{titleText}</span>
+                <span className="text-[10px] font-semibold text-sky-400/90">{tag}</span>
+                <span className="text-[10px] text-slate-400 tabular-nums">
+                  ×{item.meta.quantity}
+                </span>
 
-            <div className="flex flex-wrap items-center gap-1">
+                <span className="ml-0.5 hidden items-center gap-0.5 group-hover:inline-flex">
+                  <button
+                    type="button"
+                    title="Nhân bản mục"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onDuplicate(item.id);
+                    }}
+                    className="rounded p-0.5 text-slate-400 hover:bg-slate-700 hover:text-white"
+                  >
+                    <Copy className="h-2.5 w-2.5" />
+                  </button>
+                  {items.length > 1 && (
+                    <button
+                      type="button"
+                      title="Xóa mục"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onDelete(item.id);
+                      }}
+                      className="rounded p-0.5 text-slate-400 hover:bg-red-900/70 hover:text-red-300"
+                    >
+                      <Trash2 className="h-2.5 w-2.5" />
+                    </button>
+                  )}
+                </span>
+              </div>
+            );
+          })}
+
+          {/* Nút + Thêm mục kèm mũi tên chọn nhanh 7 loại */}
+          <div ref={menuRef} className="relative ml-1 flex shrink-0 items-center">
+            <div className="inline-flex items-center overflow-hidden rounded border border-slate-700 bg-slate-800/80">
               <button
                 type="button"
-                onClick={() => onAdd('bich-v-vuong')}
-                className="inline-flex items-center gap-0.5 rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:border-sky-400 hover:bg-sky-50 hover:text-sky-800"
+                onClick={() => onAdd(defaultAddType)}
+                className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-bold text-sky-300 hover:bg-slate-700 hover:text-white"
+                title="Thêm mục mới theo Cài đặt mặc định"
               >
-                <Plus className="h-3 w-3" /> V
+                <Plus className="h-3 w-3" /> Thêm mục
               </button>
               <button
                 type="button"
-                onClick={() => onAdd('bich-v8')}
-                className="inline-flex items-center gap-0.5 rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:border-cyan-400 hover:bg-cyan-50 hover:text-cyan-800"
+                onClick={() => setAddMenuOpen((v) => !v)}
+                className="border-l border-slate-700 px-1 py-1 text-slate-400 hover:bg-slate-700 hover:text-white"
+                title="Chọn loại sản phẩm thêm mới"
               >
-                <Plus className="h-3 w-3" /> V8
+                <ChevronDown className="h-3 w-3" />
               </button>
-              <button
-                type="button"
-                onClick={() => onAdd('bich-u-vuong')}
-                className="inline-flex items-center gap-0.5 rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:border-indigo-400 hover:bg-indigo-50 hover:text-indigo-800"
-              >
-                <Plus className="h-3 w-3" /> U
-              </button>
-              <button
-                type="button"
-                onClick={() => onAdd('vanh-v-tron')}
-                className="inline-flex items-center gap-0.5 rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:border-emerald-400 hover:bg-emerald-50 hover:text-emerald-800"
-              >
-                <Plus className="h-3 w-3" /> Tròn
-              </button>
-              <button
-                type="button"
-                onClick={() => onAdd('tai-treo-v')}
-                className="inline-flex items-center gap-0.5 rounded-md border border-amber-300 bg-amber-50/70 px-2 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-100"
-              >
-                <Plus className="h-3 w-3" /> Tai V
-              </button>
-              <button
-                type="button"
-                onClick={() => onAdd('tai-treo-u')}
-                className="inline-flex items-center gap-0.5 rounded-md border border-orange-300 bg-orange-50/70 px-2 py-1 text-[11px] font-semibold text-orange-900 hover:bg-orange-100"
-              >
-                <Plus className="h-3 w-3" /> Tai U
-              </button>
-              <button
-                type="button"
-                onClick={() => setPasteOpen(true)}
-                className="inline-flex items-center gap-1 rounded-md border border-sky-300 bg-sky-50 px-2 py-1 text-[11px] font-semibold text-sky-800 hover:bg-sky-100"
-              >
-                <FileSpreadsheet className="h-3 w-3" /> Dán Excel
-              </button>
-              {onOpenTableTab && (
-                <button
-                  type="button"
-                  onClick={onOpenTableTab}
-                  className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
-                >
-                  <Table2 className="h-3 w-3 text-sky-700" /> Bảng LSX
-                </button>
-              )}
             </div>
-          </div>
 
-          {/* Nút xuất gộp cả DS */}
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={onExportBatchDxf}
-              title={`Xuất file gộp ${buildBatchExportFilename(lsx, 'dxf')}`}
-              className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-800 hover:border-slate-400 hover:bg-slate-100"
-            >
-              <Download className="h-3 w-3 text-sky-700" /> DXF cả LSX
-            </button>
-            <button
-              type="button"
-              onClick={onExportBatchPdf}
-              title={`Xuất file gộp ${buildBatchExportFilename(lsx, 'pdf')}`}
-              className="inline-flex items-center gap-1 rounded-md bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-slate-800"
-            >
-              <FileText className="h-3 w-3 text-sky-300" /> PDF cả LSX
-            </button>
+            {addMenuOpen && (
+              <div className="absolute bottom-8 left-0 z-40 w-36 rounded-lg border border-slate-700 bg-slate-900 py-1 shadow-xl">
+                {ADD_MENU_ITEMS.map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => {
+                      onAdd(m.id);
+                      setAddMenuOpen(false);
+                    }}
+                    className="flex w-full items-center gap-1.5 px-3 py-1.5 text-left text-[11px] font-semibold text-slate-200 hover:bg-sky-700/40 hover:text-white"
+                  >
+                    <Plus className="h-3 w-3 text-sky-400" />
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         </div>
 
-        {/* Danh sách mục ngang cuộn mượt */}
-        {!collapsed && (
-          <div className="flex gap-2 overflow-x-auto px-3 py-2">
-            {items.map((item, idx) => {
-              const active = item.id === activeId;
-              const badge = getBadgeInfo(item.flangeType);
-              const itemLsx = (item.meta.lsx ?? lsx).trim();
-              return (
-                <div
-                  key={item.id}
-                  onClick={() => onSelect(item.id)}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') onSelect(item.id);
-                  }}
-                  className={`group flex min-w-[232px] max-w-[268px] shrink-0 cursor-pointer flex-col justify-between rounded-lg border px-2.5 py-2 transition-all ${
-                    active
-                      ? 'border-sky-600 bg-sky-50/70 ring-1 ring-sky-600/30'
-                      : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-1.5">
-                    <div className="flex items-center gap-1">
-                      {multiLsx && itemLsx && (
-                        <span className="rounded bg-slate-200 px-1 py-0.5 font-mono text-[9.5px] font-bold text-slate-700">
-                          {itemLsx}
-                        </span>
-                      )}
-                      <span className="text-xs font-extrabold text-slate-900">
-                        {item.meta.itemNo.trim() ? `Mục ${item.meta.itemNo.trim()}` : `#${idx + 1}`}
-                      </span>
-                      <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${badge.cls}`}>
-                        {badge.label}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-0.5 opacity-75 group-hover:opacity-100">
-                      <button
-                        type="button"
-                        title="Nhân bản mục"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onDuplicate(item.id);
-                        }}
-                        className="rounded p-1 text-slate-500 hover:bg-slate-200 hover:text-slate-900"
-                      >
-                        <Copy className="h-3 w-3" />
-                      </button>
-                      <button
-                        type="button"
-                        title="Xóa mục"
-                        disabled={items.length <= 1}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onDelete(item.id);
-                        }}
-                        className="rounded p-1 text-slate-500 hover:bg-red-100 hover:text-red-700 disabled:opacity-30"
-                      >
-                        <Trash2 className="h-3 w-3" />
-                      </button>
-                    </div>
-                  </div>
-                  <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-slate-600">
-                    <span className="truncate font-medium">{getCompactSpec(item)}</span>
-                    <span className="shrink-0 font-bold text-slate-800 tabular-nums">
-                      ×{item.meta.quantity}
-                    </span>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
+        {/* Nút Dán Excel gọn bên phải */}
+        <button
+          type="button"
+          onClick={() => setPasteOpen(true)}
+          className="inline-flex shrink-0 items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] font-semibold text-sky-300 hover:bg-slate-700 hover:text-white"
+        >
+          <FileSpreadsheet className="h-3 w-3" />
+          Dán Excel
+        </button>
       </div>
 
       <ExcelPasteModal
         open={pasteOpen}
         defaultLsx={lsx}
-        nextItemNumber={nextNum}
+        nextItemNumber={items.length + 1}
         onClose={() => setPasteOpen(false)}
         onImport={onBulkImport}
       />
