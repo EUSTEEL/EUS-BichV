@@ -164,7 +164,7 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
           <div className="flex items-center gap-2">
             <Settings className="h-4 w-4 text-sky-400" />
             <div>
-              <h2 className="text-sm font-bold text-white">Cài đặt hệ thống — EUS-BichV</h2>
+              <h2 className="text-sm font-semibold text-white">Cài đặt hệ thống — EUS-BichV</h2>
               <p className="text-[11px] text-slate-400">
                 Lưu tự động trên trình duyệt (localStorage) · Hỗ trợ xuất/nhập file JSON đồng bộ giữa các máy xưởng
               </p>
@@ -187,7 +187,7 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
               key={tab.id}
               type="button"
               onClick={() => setActiveTab(tab.id)}
-              className={`inline-flex items-center gap-1.5 rounded-t-lg border-x border-t px-3 py-2 text-xs font-bold transition-colors ${
+              className={`inline-flex items-center gap-1.5 rounded-t-lg border-x border-t px-3 py-2 text-xs font-medium transition-colors ${
                 activeTab === tab.id
                   ? 'border-slate-700 bg-slate-900 text-sky-300'
                   : 'border-transparent bg-transparent text-slate-400 hover:bg-slate-800/50 hover:text-slate-200'
@@ -196,7 +196,7 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
               {tab.icon}
               <span>{tab.label}</span>
               {tab.soon && (
-                <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-extrabold text-amber-300">
+                <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-semibold text-amber-300">
                   Sắp ra mắt
                 </span>
               )}
@@ -221,7 +221,7 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
           {activeTab === 'holes' && (
             <div className="space-y-5">
               <div className="overflow-hidden rounded-lg border border-slate-700 bg-slate-950/60">
-                <div className="border-b border-slate-800 px-3 py-2 text-xs font-bold text-sky-300">
+                <div className="border-b border-slate-800 px-3 py-2 text-xs font-medium text-sky-300">
                   Bảng kích thước lỗ đột động theo cỡ Bulong (Ø8 / Ø10 / Ø12)
                 </div>
                 <table className="w-full text-left text-xs">
@@ -239,7 +239,7 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
                       const rd = draft.holes.roundSizes[code];
                       return (
                         <tr key={code}>
-                          <td className="px-3 py-2 font-bold text-slate-200">
+                          <td className="px-3 py-2 font-medium text-slate-200">
                             {code === 'D8' ? 'Ø8 (D8)' : code === 'D10' ? 'Ø10 (D10)' : 'Ø12 (D12)'}
                           </td>
                           <td className="px-3 py-2">
@@ -353,7 +353,7 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
             <div className="space-y-5">
               {/* Bù trừ lắp ghép (Chuyển từ bảng vẽ vào Cài đặt) */}
               <div className="rounded-lg border border-sky-500/40 bg-sky-950/25 p-3">
-                <div className="mb-1 text-xs font-bold text-sky-300">
+                <div className="mb-1 text-xs font-medium text-sky-300">
                   Bù trừ lắp ghép (Áp dụng toàn hệ thống)
                 </div>
                 <p className="mb-2.5 text-[11px] text-slate-400">
@@ -440,7 +440,7 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
 
               {/* Ngưỡng tự động chọn Cạnh ngắn phủ */}
               <div className="rounded-lg border border-indigo-500/30 bg-slate-950/60 p-3">
-                <div className="mb-1 text-xs font-bold text-indigo-300">
+                <div className="mb-1 text-xs font-medium text-indigo-300">
                   Ngưỡng tự động chọn Cạnh ngắn phủ
                 </div>
                 <p className="mb-2.5 text-[11px] text-slate-400">
@@ -476,11 +476,11 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
                 </div>
               </div>
 
-              {/* Dấu chấn chữ V */}
+              {/* Khấu Chấn */}
               <div className="rounded-lg border border-slate-700 bg-slate-950/60 p-3">
                 <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-amber-300">
-                    Dấu chấn cắt chữ V trên biên phôi
+                  <span className="text-xs font-semibold text-amber-300">
+                    Khấu Chấn trên biên phôi
                   </span>
                   <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-slate-300">
                     <input
@@ -489,12 +489,12 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
                       onChange={(e) => updateGeometry({ bendNotchEnabled: e.target.checked })}
                       className="accent-amber-500"
                     />
-                    Bật dấu chấn mặc định
+                    Bật Khấu Chấn mặc định
                   </label>
                 </div>
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className={labelCls}>Rộng miệng V (mm)</label>
+                    <label className={labelCls}>Rộng miệng Khấu Chấn (mm)</label>
                     <NumericDraftInput
                       value={draft.geometry.bendNotchWidth}
                       min={0.2}
@@ -504,7 +504,7 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
                     />
                   </div>
                   <div>
-                    <label className={labelCls}>Chiều sâu khía V (mm)</label>
+                    <label className={labelCls}>Chiều sâu Khấu Chấn (mm)</label>
                     <NumericDraftInput
                       value={draft.geometry.bendNotchDepth}
                       min={0.5}
@@ -519,7 +519,7 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
               {/* Mặc định Tai treo V & U */}
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div className="rounded-lg border border-slate-700 bg-slate-950/60 p-3">
-                  <div className="mb-2 text-xs font-bold text-sky-300">
+                  <div className="mb-2 text-xs font-medium text-sky-300">
                     Thông số mặc định Tai V (chữ L)
                   </div>
                   <div className="grid grid-cols-3 gap-2">
@@ -592,7 +592,7 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
                 </div>
 
                 <div className="rounded-lg border border-slate-700 bg-slate-950/60 p-3">
-                  <div className="mb-2 text-xs font-bold text-sky-300">
+                  <div className="mb-2 text-xs font-medium text-sky-300">
                     Thông số mặc định Tai U (chữ U)
                   </div>
                   <div className="grid grid-cols-3 gap-2">
@@ -685,7 +685,7 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
             <div className="space-y-5">
               {/* Khổ tôn thư viện xưởng */}
               <div className="rounded-lg border border-slate-700 bg-slate-950/60 p-3">
-                <div className="mb-2 text-xs font-bold text-sky-300">
+                <div className="mb-2 text-xs font-medium text-sky-300">
                   Danh sách Khổ tôn Trải tấm & Khổ mặc định
                 </div>
                 <div className="space-y-1.5">
@@ -769,7 +769,7 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
                   <button
                     type="button"
                     onClick={handleAddSheetPreset}
-                    className="rounded border border-sky-500/60 bg-sky-700/70 px-3 py-1.5 text-xs font-bold text-white hover:bg-sky-600"
+                    className="rounded border border-sky-500/60 bg-sky-700/70 px-3 py-1.5 text-xs font-medium text-white hover:bg-sky-600"
                   >
                     + Thêm khổ tôn
                   </button>
@@ -809,7 +809,7 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
                 </label>
                 <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-2 rounded border border-slate-800 bg-slate-900/70 px-3 py-2">
                   <div>
-                    <div className="text-[11px] font-bold text-slate-200">
+                    <div className="text-[11px] font-medium text-slate-200">
                       Chế độ xoay phôi mặc định khi Trải tấm
                     </div>
                     <div className="text-[10px] text-slate-400">
@@ -838,7 +838,7 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
                               nestingSmartRotate: rm.id === 'smart',
                             })
                           }
-                          className={`rounded border px-2.5 py-1 text-[11px] font-bold ${
+                          className={`rounded border px-2.5 py-1 text-[11px] font-medium ${
                             curMode === rm.id
                               ? 'border-sky-400 bg-sky-600 text-white'
                               : 'border-slate-700 bg-slate-800 text-slate-300'
@@ -852,7 +852,7 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
                 </div>
                 <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-2 rounded border border-slate-800 bg-slate-900/70 px-3 py-2">
                   <div>
-                    <div className="text-[11px] font-bold text-slate-200">
+                    <div className="text-[11px] font-medium text-slate-200">
                       Hướng xếp phôi mặc định
                     </div>
                     <div className="text-[10px] text-slate-400">
@@ -870,7 +870,7 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
                         key={dir.id}
                         type="button"
                         onClick={() => updateOutput({ nestingPackDirection: dir.id })}
-                        className={`rounded border px-2.5 py-1 text-[11px] font-bold ${
+                        className={`rounded border px-2.5 py-1 text-[11px] font-medium ${
                           (draft.output.nestingPackDirection ?? 'left-to-right') === dir.id
                             ? 'border-sky-400 bg-sky-600 text-white'
                             : 'border-slate-700 bg-slate-800 text-slate-300'
@@ -886,7 +886,7 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
               {/* Khắc Số Mục (Laser DXF) & PDF */}
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div className="space-y-2.5 rounded-lg border border-slate-700 bg-slate-950/60 p-3">
-                  <div className="text-xs font-bold text-amber-300">Khắc Số Mục (Laser DXF)</div>
+                  <div className="text-xs font-medium text-amber-300">Khắc Số Mục (Laser DXF)</div>
                   <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-300">
                     <input
                       type="checkbox"
@@ -939,14 +939,14 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
                 </div>
 
                 <div className="space-y-2.5 rounded-lg border border-slate-700 bg-slate-950/60 p-3">
-                  <div className="text-xs font-bold text-sky-300">Bản vẽ Đột PDF A4</div>
+                  <div className="text-xs font-medium text-sky-300">Bản vẽ Đột PDF A4</div>
                   <div>
                     <label className={labelCls}>Bố cục trang mặc định</label>
                     <div className="grid grid-cols-2 gap-1.5">
                       <button
                         type="button"
                         onClick={() => updateOutput({ pdfItemsPerPage: 1 })}
-                        className={`rounded border py-1 text-xs font-bold ${
+                        className={`rounded border py-1 text-xs font-medium ${
                           draft.output.pdfItemsPerPage === 1
                             ? 'border-sky-400 bg-sky-600 text-white'
                             : 'border-slate-700 bg-slate-800 text-slate-300'
@@ -957,7 +957,7 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
                       <button
                         type="button"
                         onClick={() => updateOutput({ pdfItemsPerPage: 2 })}
-                        className={`rounded border py-1 text-xs font-bold ${
+                        className={`rounded border py-1 text-xs font-medium ${
                           draft.output.pdfItemsPerPage === 2
                             ? 'border-sky-400 bg-sky-600 text-white'
                             : 'border-slate-700 bg-slate-800 text-slate-300'
@@ -994,7 +994,7 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
               <div className="space-y-2.5 rounded-lg border border-yellow-500/30 bg-slate-950/60 p-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <div className="text-xs font-bold text-yellow-300">
+                    <div className="text-xs font-medium text-yellow-300">
                       Bảng màu Layer DXF (Bodor Thinker 3.0)
                     </div>
                     <div className="text-[11px] text-slate-400">
@@ -1071,10 +1071,10 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
               <div className="rounded-xl border border-amber-500/40 bg-amber-950/20 p-5">
                 <div className="mb-2 flex items-center gap-2">
                   <Terminal className="h-4 w-4 text-amber-300" />
-                  <h3 className="text-sm font-bold text-amber-200">
+                  <h3 className="text-sm font-semibold text-amber-200">
                     Cấu hình Từ khóa Vẽ nhanh bằng đoạn Text
                   </h3>
-                  <span className="rounded bg-amber-500/20 px-2 py-0.5 text-[10px] font-extrabold text-amber-300">
+                  <span className="rounded bg-amber-500/20 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
                     Sắp ra mắt
                   </span>
                 </div>
@@ -1091,11 +1091,11 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
                 </p>
                 <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2 text-[11px] text-slate-400">
                   <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-3">
-                    <div className="font-bold text-slate-200 mb-1">Nhóm từ khóa Sản phẩm &amp; Chiều quay</div>
+                    <div className="font-medium text-slate-200 mb-1">Nhóm từ khóa Sản phẩm &amp; Chiều quay</div>
                     <div>Ví dụ dự kiến: V3, V4, V5, V8, U, QN (Quay Ngoài), QT (Quay Trong)...</div>
                   </div>
                   <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-3">
-                    <div className="font-bold text-slate-200 mb-1">Nhóm từ khóa Lỗ &amp; Gia Công</div>
+                    <div className="font-medium text-slate-200 mb-1">Nhóm từ khóa Lỗ &amp; Gia Công</div>
                     <div>Ví dụ dự kiến: Ø8, D10, OVAL, TRON, HAN, TAN...</div>
                   </div>
                 </div>
@@ -1109,10 +1109,10 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
               <div className="rounded-xl border border-emerald-500/40 bg-emerald-950/20 p-5">
                 <div className="mb-2 flex items-center gap-2">
                   <Table2 className="h-4 w-4 text-emerald-300" />
-                  <h3 className="text-sm font-bold text-emerald-200">
+                  <h3 className="text-sm font-semibold text-emerald-200">
                     Đồng bộ Lịch sử vẽ với Google Sheet xưởng
                   </h3>
-                  <span className="rounded bg-emerald-500/20 px-2 py-0.5 text-[10px] font-extrabold text-emerald-300">
+                  <span className="rounded bg-emerald-500/20 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
                     Sắp ra mắt
                   </span>
                 </div>
@@ -1120,7 +1120,7 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
                   Khu vực này được chừa sẵn để kết nối trực tiếp tới bảng tính Google Sheet lưu nhật ký LSX, lịch sử xuất phôi DXF và tra cứu nhanh các đơn hàng đã cắt tại xưởng EUSTEEL.
                 </p>
                 <div className="mt-4 rounded-lg border border-slate-800 bg-slate-900/70 p-3 text-[11px] text-slate-400 space-y-1.5">
-                  <div className="font-bold text-slate-200">Chức năng dự kiến:</div>
+                  <div className="font-medium text-slate-200">Chức năng dự kiến:</div>
                   <div>• Tự động ghi log ngày xuất, mã LSX, Số mục, quy cách và số tấm tôn đã trải.</div>
                   <div>• Tìm kiếm &amp; nạp lại danh sách mục cũ từ Google Sheet vào Vẽ Hàng Loạt chỉ bằng 1 bấm.</div>
                 </div>
@@ -1176,7 +1176,7 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
             <button
               type="button"
               onClick={handleSave}
-              className="inline-flex items-center gap-1.5 rounded-md bg-sky-600 px-4 py-1.5 font-bold text-white shadow hover:bg-sky-500"
+              className="inline-flex items-center gap-1.5 rounded-md bg-sky-600 px-4 py-1.5 font-medium text-white shadow hover:bg-sky-500"
             >
               <Save className="h-3.5 w-3.5" />
               Lưu cài đặt

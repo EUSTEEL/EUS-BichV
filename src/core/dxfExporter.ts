@@ -378,7 +378,7 @@ function extractSheetCutPolylines(
 
 /**
  * Tạo nội dung file `.DXF` chuẩn AC1021 cho 1 mục hoặc gộp LSX:
- * - `CUT`: chỉ `LWPOLYLINE` khép kín biên phôi (có sẵn dấu chấn V 1×2 mm) + lỗ (`bulge = 1`),
+ * - `CUT`: chỉ `LWPOLYLINE` khép kín biên phôi (có sẵn Khấu Chấn 1×2 mm) + lỗ (`bulge = 1`),
  *   gán màu ACI mặc định 2 (Vàng — Bodor Thinker 3.0 Ô 1 Big Graph) cả ở Layer lẫn từng Entity.
  * - `DIM`: chỉ `DIMENSION` gốc AutoCAD (bật/tắt qua `options.includeDim`).
  * - `MARK`: chỉ xuất khi phôi có nét khắc số 1 nét `txt.shx` (`LWPOLYLINE` hở, không dùng TEXT).

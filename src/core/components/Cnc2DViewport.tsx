@@ -472,7 +472,7 @@ export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
                       );
                     })}
 
-                  {/* Biên cắt CUT (đã bao gồm mũi V dấu chấn 1×2 mm) */}
+                  {/* Biên cắt CUT (đã bao gồm Khấu Chấn 1×2 mm) */}
                   {movedContours.map((poly, ci) => (
                     <path
                       key={`c-${ci}`}

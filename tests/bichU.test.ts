@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { computeBichU, createDefaultBichUParams } from '../src/flanges/bich-u-vuong/calculator';
 
-describe('Bích U vuông — Dồn trừ 2*t sang thanh phủ bì (khấu B+t), giữ thanh lọt lòng vuông trơn & dấu chấn V', () => {
-  it('Bích U mặc định Hở 4 góc: thanh phủ bì gờ G suốt L_CAD & khấu cánh ôm B+t; thanh lọt lòng vuông trơn W_in × (A+B+G) có dấu chấn V', () => {
+describe('Bích U vuông — Dồn trừ 2*t sang thanh phủ bì (khấu B+t), giữ thanh lọt lòng vuông trơn & Khấu Chấn', () => {
+  it('Bích U mặc định Hở 4 góc: thanh phủ bì gờ G suốt L_CAD & khấu cánh ôm B+t; thanh lọt lòng vuông trơn W_in × (A+B+G) có Khấu Chấn', () => {
     const params = createDefaultBichUParams();
     params.L = 1000;
     params.W = 500;
@@ -30,7 +30,7 @@ describe('Bích U vuông — Dồn trừ 2*t sang thanh phủ bì (khấu B+t), 
     expect(res.summary.ductLipMm).toBe(0);
 
     // Thanh phủ bì (cạnh L):
-    // - Gờ G tại y=0 chạy THẲNG SUỐT 0..1077, có dấu chấn V tại y=10 (2 bên = +6 đỉnh -> 8+6=14 đỉnh)
+    // - Gờ G tại y=0 chạy THẲNG SUỐT 0..1077, có Khấu Chấn tại y=10 (2 bên = +6 đỉnh -> 8+6=14 đỉnh)
     // - Cánh ôm A (y=50..90) khấu vuông bỏ mỗi đầu đúng B+t=42 -> x ∈ [42, 1035]
     const outerVerts = res.cncParts[0].contours[0].vertices;
     expect(outerVerts).toHaveLength(14);
@@ -58,7 +58,7 @@ describe('Bích U vuông — Dồn trừ 2*t sang thanh phủ bì (khấu B+t), 
     expect(innerVerts).toContainEqual({ x: 495, y: 10 });
     expect(innerVerts).toContainEqual({ x: 495, y: 50 });
 
-    // Khi tắt dấu chấn V -> thanh lọt lòng đúng 4 đỉnh chữ nhật hoàn hảo
+    // Khi tắt Khấu Chấn -> thanh lọt lòng đúng 4 đỉnh chữ nhật hoàn hảo
     const noNotchRes = computeBichU({
       ...params,
       bendNotch: { enabled: false, width: 1, depth: 2 },
@@ -92,7 +92,7 @@ describe('Bích U vuông — Dồn trừ 2*t sang thanh phủ bì (khấu B+t), 
 
     // Thanh lọt lòng: gờ G dài W_CAD - 2*t = 577 - 4 = 573; tai mỗi đầu B - t = 38 (cao G-t = 10);
     // cánh lỗ B & cánh ôm A đều thẳng bằng W_in = 497 (x ∈ [38, 535]);
-    // 8 đỉnh cơ bản + 2 dấu chấn V tại G-B (y = 12) + 2 dấu chấn V tại B-A (y = 52) = 20 đỉnh
+    // 8 đỉnh cơ bản + 2 Khấu Chấn tại G-B (y = 12) + 2 Khấu Chấn tại B-A (y = 52) = 20 đỉnh
     const innerBar = res.cncParts[2];
     expect(innerBar.width).toBe(573);
     expect(innerBar.height).toBe(92);

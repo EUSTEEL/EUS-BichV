@@ -36,7 +36,7 @@ export function createDefaultTaiTreoUParams(): TaiTreoUParams {
 /**
  * Tính hình học phôi phẳng Tai treo U chuẩn Lisp `TAITREOU`:
  * - Đúng 20 đỉnh khép kín CCW vào layer CUT
- * - 2 đường chấn tại y = L3 và y = L3 + L2, mỗi đường chấn có 2 vết khấu dấu chấn V (1.0 × 2.0 mm) ở 2 mép
+ * - 2 đường chấn tại y = L3 và y = L3 + L2, mỗi đường chấn có 2 vết Khấu Chấn (1.0 × 2.0 mm) ở 2 mép
  * - 2 góc đỉnh L1 bo tròn R5 (bulge = +0.414213562373095), 2 góc đáy đuôi hàn L3 vát 5×5 mm
  * - Lỗ Oval nằm ngang theo chiều rộng W (bulge = 1)
  * - Tuyệt đối không khắc số laser MARK (noLaserMark = true)

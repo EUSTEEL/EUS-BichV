@@ -248,7 +248,7 @@ describe('Nâng cấp v1.3 — 7 sản phẩm, EI-120 V4/V5, Oval chuẩn, 1 l�
       (v) => v.bulge !== undefined && Math.abs(v.bulge - 0.414213562373095) < 1e-6,
     );
     expect(bulgeVertsV).toHaveLength(2);
-    // Kiểm tra 2 mũi dấu chấn V tại y = L2 = 45 (sâu 2 mm vào phôi)
+    // Kiểm tra 2 mũi Khấu Chấn tại y = L2 = 45 (sâu 2 mm vào phôi)
     expect(tvPart.contours[0].vertices).toContainEqual({ x: 38, y: 45 });
     expect(tvPart.contours[0].vertices).toContainEqual({ x: 2, y: 45 });
     // Kiểm tra vát 5×5 dưới đáy

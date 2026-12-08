@@ -136,7 +136,7 @@ export function rotatePolylineCCW90(poly: Polyline2D): Polyline2D {
 }
 
 /**
- * Khoét vết dấu chấn chữ V (`width × depth`, mặc định `1.0 × 2.0 mm`) liền trực tiếp vào
+ * Khoét vết Khấu Chấn (`width × depth`, mặc định `1.0 × 2.0 mm`) liền trực tiếp vào
  * đường biên kín `LWPOLYLINE` (layer CUT) tại mọi vị trí đường chấn ngang `yBend` cắt qua
  * cạnh ngoài thẳng đứng — TỰ ĐỘNG bỏ qua góc bậc khấu vuông đã tự định vị sẵn đường chấn!
  *
@@ -316,7 +316,7 @@ export interface DeduplicatedEdge {
 /**
  * Thuật toán tách và khử trùng mọi đoạn biên thẳng trùng nhau giữa các phôi tiếp giáp khi bật Co-Edge (`gap = 0 mm`).
  * - Mọi đoạn ngang (cùng Y) và đoạn dọc (cùng X) chồng lấn sẽ được chia tại mọi điểm gãy và chỉ xuất ĐÚNG 1 LẦN duy nhất.
- * - Các cạnh chéo / mũi dấu chấn V / cung tròn giữ nguyên không bị cắt sót.
+ * - Các cạnh chéo / mũi Khấu Chấn / cung tròn giữ nguyên không bị cắt sót.
  * Nhờ đó đầu cắt laser Bodor Thinker 3.0 tuyệt đối không chạy cắt lặp 2 lần trên đường biên chung!
  */
 export function deduplicateCoEdgeContours(

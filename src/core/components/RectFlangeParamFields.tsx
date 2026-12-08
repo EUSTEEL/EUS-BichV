@@ -212,7 +212,7 @@ export function RectFlangeParamFields<T extends BichVParams>({
           <button
             type="button"
             onClick={() => onChange({ ...params, orientation: 'outward' })}
-            className={`rounded-lg border px-2.5 py-1.5 text-xs font-bold transition-all ${
+            className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-all ${
               params.orientation === 'outward'
                 ? 'border-sky-700 bg-sky-700 text-white shadow-xs'
                 : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
@@ -223,7 +223,7 @@ export function RectFlangeParamFields<T extends BichVParams>({
           <button
             type="button"
             onClick={() => onChange({ ...params, orientation: 'inward' })}
-            className={`rounded-lg border px-2.5 py-1.5 text-xs font-bold transition-all ${
+            className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-all ${
               params.orientation === 'inward'
                 ? 'border-sky-700 bg-sky-700 text-white shadow-xs'
                 : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
@@ -282,7 +282,7 @@ export function RectFlangeParamFields<T extends BichVParams>({
                         holeEdgeOffset: null,
                       })
                     }
-                    className={`rounded-md border px-2 py-1.5 text-xs font-bold tabular-nums transition-all ${
+                    className={`rounded-md border px-2 py-1.5 text-xs font-medium tabular-nums transition-all ${
                       active
                         ? lockedByEi120
                           ? 'border-red-600 bg-red-600 text-white shadow-xs'
@@ -302,7 +302,7 @@ export function RectFlangeParamFields<T extends BichVParams>({
 
         {isV8 && (
           <div className="flex items-center justify-between rounded-lg border border-sky-200 bg-sky-50/70 px-2.5 py-1.5 text-xs">
-            <span className="font-bold text-sky-900">Quy cách cố định: V80×30</span>
+            <span className="font-medium text-sky-900">Quy cách cố định: V80×30</span>
             <span className="text-[11px] font-medium text-sky-700">Ôm A=30 · Lỗ B=80 mm</span>
           </div>
         )}
@@ -425,7 +425,7 @@ export function RectFlangeParamFields<T extends BichVParams>({
                 <CircleOff className="h-4.5 w-4.5 text-amber-700" />
               )}
               <div>
-                <div className="text-xs font-extrabold tracking-tight">
+                <div className="text-xs font-semibold tracking-tight">
                   {params.holes.enabled ? 'ĐỘT LỖ: ĐANG BẬT' : 'KHÔNG ĐỘT LỖ (ĐANG TẮT)'}
                 </div>
               </div>
@@ -462,7 +462,7 @@ export function RectFlangeParamFields<T extends BichVParams>({
                         ovalLength: preset.ovalLength,
                       })
                     }
-                    className={`rounded-md border px-1 py-1.5 text-[11px] font-bold transition-all ${
+                    className={`rounded-md border px-1 py-1.5 text-[11px] font-medium transition-all ${
                       active
                         ? 'border-sky-700 bg-sky-700 text-white shadow-xs'
                         : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
@@ -476,7 +476,7 @@ export function RectFlangeParamFields<T extends BichVParams>({
                 type="button"
                 title="Lỗ tròn Ø12 mm"
                 onClick={() => applyQuickHoleSpec({ ...DEFAULT_ROUND_HOLE, diameter: 12 })}
-                className={`rounded-md border px-1 py-1.5 text-[11px] font-bold transition-all ${
+                className={`rounded-md border px-1 py-1.5 text-[11px] font-medium transition-all ${
                   bodyHole.shape === 'round' && Math.abs(bodyHole.diameter - 12) < 1e-6
                     ? 'border-sky-700 bg-sky-700 text-white shadow-xs'
                     : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
@@ -498,7 +498,7 @@ export function RectFlangeParamFields<T extends BichVParams>({
           onClick={() => setOpenHoleSection((o) => !o)}
           className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left transition-colors hover:bg-slate-50"
         >
-          <span className="flex items-center gap-1.5 text-xs font-bold text-slate-800">
+          <span className="flex items-center gap-1.5 text-xs font-medium text-slate-800">
             {openHoleSection ? (
               <ChevronDown className="h-3.5 w-3.5 text-sky-700" />
             ) : (
@@ -734,7 +734,7 @@ export function RectFlangeParamFields<T extends BichVParams>({
           onClick={() => setOpenFabSection((o) => !o)}
           className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left transition-colors hover:bg-slate-50"
         >
-          <span className="flex items-center gap-1.5 text-xs font-bold text-slate-800">
+          <span className="flex items-center gap-1.5 text-xs font-medium text-slate-800">
             {openFabSection ? (
               <ChevronDown className="h-3.5 w-3.5 text-sky-700" />
             ) : (
@@ -790,7 +790,7 @@ export function RectFlangeParamFields<T extends BichVParams>({
                     integer
                     ariaLabel="Số đoạn chia chiều L"
                     onCommit={(v) => v !== null && setModuleCount(v)}
-                    className="w-full rounded-md border border-slate-300 bg-white px-1.5 py-1 text-center text-xs font-bold tabular-nums focus:border-sky-600 focus:outline-none"
+                    className="w-full rounded-md border border-slate-300 bg-white px-1.5 py-1 text-center text-xs font-medium tabular-nums focus:border-sky-600 focus:outline-none"
                   />
                 </div>
               </div>
@@ -806,7 +806,7 @@ export function RectFlangeParamFields<T extends BichVParams>({
                             Ống Đ{idx + 1} {isLast ? '(tự cân)' : ''}
                           </span>
                           {isLast ? (
-                            <div className="rounded border border-slate-200 bg-slate-100 px-2 py-1 text-xs font-bold tabular-nums text-slate-700">
+                            <div className="rounded border border-slate-200 bg-slate-100 px-2 py-1 text-xs font-medium tabular-nums text-slate-700">
                               {formatCleanNumber(nomLen, 1)}
                             </div>
                           ) : (
@@ -909,10 +909,10 @@ export function RectFlangeParamFields<T extends BichVParams>({
               </div>
             </div>
 
-            {/* Dấu chấn chữ V 1.0 × 2.0 mm */}
+            {/* Khấu Chấn 1.0 × 2.0 mm */}
             <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-2.5">
               <label className="flex cursor-pointer items-center justify-between text-xs">
-                <span className="font-semibold text-slate-800">Dấu chấn V tại đường chấn</span>
+                <span className="font-semibold text-slate-800">Khấu Chấn tại đường chấn</span>
                 <input
                   type="checkbox"
                   checked={bendNotch.enabled}

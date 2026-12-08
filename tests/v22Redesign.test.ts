@@ -188,7 +188,7 @@ describe('Nâng cấp v2.2-preview — Tai Treo tùy chọn, Wizard Vẽ là Ph�
     expect(blank.thickness).toBeNull();
     expect(buildItemFromWizardState(blank, settings)).toBeNull();
 
-    const stepState = {
+    const partialAtDimensions = {
       ...blank,
       lsx: '10120',
       itemNo: '5',
@@ -201,7 +201,18 @@ describe('Nâng cấp v2.2-preview — Tai Treo tùy chọn, Wizard Vẽ là Ph�
       L: 800,
       W: 500,
     };
-    expect(resolveFlangeTypeFromWizard(stepState)).toBe('bich-v-vuong');
+    expect(resolveFlangeTypeFromWizard(partialAtDimensions)).toBe('bich-v-vuong');
+    // Chưa chọn Đột Lỗ & Gia Công -> chưa cho phép dựng hình / lưu
+    expect(isWizardReady(partialAtDimensions)).toBe(false);
+
+    const stepState = {
+      ...partialAtDimensions,
+      holesChoice: 'punch' as const,
+      holeDistChoice: 'standard' as const,
+      holeShapeChoice: 'oval' as const,
+      holeSpecChosen: true,
+      fabricationChoice: 'weld' as const,
+    };
     expect(isWizardReady(stepState)).toBe(true);
 
     const built = buildItemFromWizardState(stepState, settings, 'row-5');

@@ -22,7 +22,7 @@ export const TaiTreoTuyChonParamForm: React.FC<FlangeParamFormProps<TaiTreoTuyCh
       <ValidationBanner messages={computed.messages} />
 
       <section className="space-y-2.5 rounded-xl border border-slate-200 bg-white p-3 shadow-2xs">
-        <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+        <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
           1. Dáng nền & Kích thước Tai Treo tùy chọn
         </h3>
 
@@ -30,7 +30,7 @@ export const TaiTreoTuyChonParamForm: React.FC<FlangeParamFormProps<TaiTreoTuyCh
           <button
             type="button"
             onClick={() => onChange({ ...params, baseShape: 'v' })}
-            className={`rounded-lg border py-1.5 text-xs font-bold transition-colors ${
+            className={`rounded-lg border py-1.5 text-xs font-medium transition-colors ${
               !isU
                 ? 'border-sky-600 bg-sky-600 text-white'
                 : 'border-slate-300 bg-slate-50 text-slate-700 hover:bg-slate-100'
@@ -41,7 +41,7 @@ export const TaiTreoTuyChonParamForm: React.FC<FlangeParamFormProps<TaiTreoTuyCh
           <button
             type="button"
             onClick={() => onChange({ ...params, baseShape: 'u' })}
-            className={`rounded-lg border py-1.5 text-xs font-bold transition-colors ${
+            className={`rounded-lg border py-1.5 text-xs font-medium transition-colors ${
               isU
                 ? 'border-sky-600 bg-sky-600 text-white'
                 : 'border-slate-300 bg-slate-50 text-slate-700 hover:bg-slate-100'
@@ -95,7 +95,7 @@ export const TaiTreoTuyChonParamForm: React.FC<FlangeParamFormProps<TaiTreoTuyCh
       </section>
 
       <section className="space-y-2.5 rounded-xl border border-slate-200 bg-white p-3 shadow-2xs">
-        <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+        <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
           2. Lỗ đinh tán cánh ôm thân ống
         </h3>
 
@@ -108,7 +108,7 @@ export const TaiTreoTuyChonParamForm: React.FC<FlangeParamFormProps<TaiTreoTuyCh
                   key={d}
                   type="button"
                   onClick={() => onChange({ ...params, tailRivets: { ...tr, diameter: d } })}
-                  className={`flex-1 rounded border py-1 text-[11px] font-bold ${
+                  className={`flex-1 rounded border py-1 text-[11px] font-medium ${
                     Math.abs(tr.diameter - d) < 1e-4
                       ? 'border-emerald-600 bg-emerald-600 text-white'
                       : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
@@ -136,7 +136,7 @@ export const TaiTreoTuyChonParamForm: React.FC<FlangeParamFormProps<TaiTreoTuyCh
                   key={c}
                   type="button"
                   onClick={() => onChange({ ...params, tailRivets: { ...tr, count: c } })}
-                  className={`flex-1 rounded border py-1 text-[11px] font-bold ${
+                  className={`flex-1 rounded border py-1 text-[11px] font-medium ${
                     tr.count === c
                       ? 'border-sky-600 bg-sky-600 text-white'
                       : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
@@ -215,7 +215,7 @@ export const TaiTreoTuyChonParamForm: React.FC<FlangeParamFormProps<TaiTreoTuyCh
           <button
             type="button"
             onClick={() => onChange({ ...params, tailRivets: { ...tr, lengthAnchor: 'from-end' } })}
-            className={`rounded border py-1 text-[11px] font-bold ${
+            className={`rounded border py-1 text-[11px] font-medium ${
               tr.lengthAnchor === 'from-end'
                 ? 'border-sky-600 bg-sky-600 text-white'
                 : 'border-slate-300 bg-white text-slate-700'
@@ -226,7 +226,7 @@ export const TaiTreoTuyChonParamForm: React.FC<FlangeParamFormProps<TaiTreoTuyCh
           <button
             type="button"
             onClick={() => onChange({ ...params, tailRivets: { ...tr, lengthAnchor: 'from-bend' } })}
-            className={`rounded border py-1 text-[11px] font-bold ${
+            className={`rounded border py-1 text-[11px] font-medium ${
               tr.lengthAnchor === 'from-bend'
                 ? 'border-sky-600 bg-sky-600 text-white'
                 : 'border-slate-300 bg-white text-slate-700'
@@ -249,7 +249,7 @@ export const TaiTreoTuyChonParamForm: React.FC<FlangeParamFormProps<TaiTreoTuyCh
       </section>
 
       <section className="space-y-2.5 rounded-xl border border-slate-200 bg-white p-3 shadow-2xs">
-        <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+        <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
           3. Lỗ treo tyren (trên L1)
         </h3>
 
@@ -268,7 +268,7 @@ export const TaiTreoTuyChonParamForm: React.FC<FlangeParamFormProps<TaiTreoTuyCh
             ) : (
               <CircleOff className="h-4.5 w-4.5 text-amber-700" />
             )}
-            <span className="text-xs font-extrabold">
+            <span className="text-xs font-semibold">
               {holesOn ? 'ĐỘT LỖ TREO: ĐANG BẬT' : 'KHÔNG ĐỘT LỖ TREO'}
             </span>
           </div>

@@ -230,13 +230,13 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
         {/* Top bar */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-950 px-4 py-2.5 text-xs">
           <div className="flex flex-wrap items-center gap-2.5">
-            <div className="flex items-center gap-1.5 font-extrabold text-white">
+            <div className="flex items-center gap-1.5 font-semibold text-white">
               <Layers className="h-4 w-4 text-yellow-400" />
               <span>Xem trước DXF AC1021 (Bodor Thinker 3.0)</span>
             </div>
 
             <span
-              className="inline-flex items-center gap-1.5 rounded-full border border-slate-700 bg-slate-900 px-2.5 py-0.5 text-[11px] font-bold"
+              className="inline-flex items-center gap-1.5 rounded-full border border-slate-700 bg-slate-900 px-2.5 py-0.5 text-[11px] font-medium"
               style={{ color: cutHex }}
             >
               <span
@@ -248,7 +248,7 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
             </span>
 
             {sheet?.coEdge && (
-              <span className="rounded-full border border-emerald-500/40 bg-emerald-950/60 px-2.5 py-0.5 text-[11px] font-bold text-emerald-300">
+              <span className="rounded-full border border-emerald-500/40 bg-emerald-950/60 px-2.5 py-0.5 text-[11px] font-medium text-emerald-300">
                 Cắt Trùng Đường: đã khử {sheet.removedCoEdgeOverlaps} cạnh trùng
               </span>
             )}
@@ -386,7 +386,7 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
                   setZoom(1);
                   setPan({ x: 0, y: 0 });
                 }}
-                className={`rounded-md border px-2.5 py-0.5 font-bold transition-colors ${
+                className={`rounded-md border px-2.5 py-0.5 font-medium transition-colors ${
                   idx === safeIdx
                     ? 'border-yellow-400/80 bg-yellow-500/20 text-yellow-200'
                     : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
@@ -503,7 +503,7 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
           <div className="flex flex-wrap items-center gap-3 text-slate-300">
             {sheet && (
               <>
-                <span className="font-mono font-bold text-white">{sheet.filename}</span>
+                <span className="font-mono font-medium text-white">{sheet.filename}</span>
                 <span className="text-slate-600">·</span>
                 <span>
                   {formatCleanNumber(sheet.width, 1)} × {formatCleanNumber(sheet.height, 1)} mm
@@ -527,7 +527,7 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
               type="button"
               disabled={!sheet}
               onClick={() => onDownloadCurrent(safeIdx)}
-              className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-3.5 py-1.5 text-xs font-bold text-white shadow hover:bg-emerald-500 disabled:opacity-40"
+              className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-3.5 py-1.5 text-xs font-medium text-white shadow hover:bg-emerald-500 disabled:opacity-40"
             >
               <Download className="h-3.5 w-3.5" />
               <span>{sheet ? `Tải ${sheet.filename}` : 'Tải DXF'}</span>
@@ -537,7 +537,7 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
               <button
                 type="button"
                 onClick={onDownloadAll}
-                className="inline-flex items-center gap-1.5 rounded-md border border-sky-500/60 bg-sky-700/85 px-3.5 py-1.5 text-xs font-bold text-white shadow hover:bg-sky-600"
+                className="inline-flex items-center gap-1.5 rounded-md border border-sky-500/60 bg-sky-700/85 px-3.5 py-1.5 text-xs font-medium text-white shadow hover:bg-sky-600"
               >
                 <Download className="h-3.5 w-3.5" />
                 <span>Tải gói .ZIP ({sheets.length} file DXF)</span>

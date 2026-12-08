@@ -53,7 +53,7 @@ export function createDefaultTaiTreoTuyChonParams(
 /**
  * Tính hình học phôi phẳng Tai Treo tùy chọn:
  * - Kế thừa chuẩn Dáng V (`TAITREOV`, 14 đỉnh, 1 đường chấn) hoặc Dáng U (`TAITREOU`, 20 đỉnh, 2 đường chấn)
- * - Giữ nguyên bo R5, vát 5×5 mm, dấu chấn V 1.0 × 2.0 mm, lỗ treo chính trên L1
+ * - Giữ nguyên bo R5, vát 5×5 mm, Khấu Chấn 1.0 × 2.0 mm, lỗ treo chính trên L1
  * - Bổ sung hàng lỗ đinh tán tròn (>= 2 lỗ) trên cánh ôm thân ống (L2 với Dáng V, L3 với Dáng U)
  * - Tuyệt đối không khắc Số Mục laser MARK (noLaserMark = true)
  */

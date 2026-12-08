@@ -104,7 +104,7 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
         {/* Top bar điều khiển in & xuất PDF */}
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-700 bg-slate-950 px-4 py-2.5 text-xs text-slate-200">
           <div className="flex flex-wrap items-center gap-3">
-            <div className="flex items-center gap-1.5 font-bold text-white">
+            <div className="flex items-center gap-1.5 font-semibold text-white">
               {isNesting ? (
                 <Layers className="h-4 w-4 text-emerald-400" />
               ) : (
@@ -121,7 +121,7 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
                   <button
                     type="button"
                     onClick={() => onChangePdfOptions({ ...pdfOptions, itemsPerPage: 1 })}
-                    className={`rounded px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                    className={`rounded px-2.5 py-1 text-[11px] font-medium transition-colors ${
                       perPage === 1
                         ? 'bg-sky-600 text-white'
                         : 'text-slate-300 hover:bg-slate-800 hover:text-white'
@@ -132,7 +132,7 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
                   <button
                     type="button"
                     onClick={() => onChangePdfOptions({ ...pdfOptions, itemsPerPage: 2 })}
-                    className={`rounded px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                    className={`rounded px-2.5 py-1 text-[11px] font-medium transition-colors ${
                       perPage === 2
                         ? 'bg-sky-600 text-white'
                         : 'text-slate-300 hover:bg-slate-800 hover:text-white'
@@ -185,7 +185,7 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
                 type="button"
                 disabled={nestingSheets.length === 0 || !onDownloadNestingPdf}
                 onClick={onDownloadNestingPdf}
-                className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-3.5 py-1.5 text-[11px] font-bold text-white shadow hover:bg-emerald-500 disabled:opacity-40"
+                className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-3.5 py-1.5 text-[11px] font-medium text-white shadow hover:bg-emerald-500 disabled:opacity-40"
               >
                 <Download className="h-3.5 w-3.5" />
                 Tải PDF Trải tấm ({nestingSheets.length} tấm)
@@ -195,7 +195,7 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
                 <button
                   type="button"
                   onClick={onDownloadSinglePdf}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-sky-500/60 bg-sky-700/80 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-sky-600"
+                  className="inline-flex items-center gap-1.5 rounded-md border border-sky-500/60 bg-sky-700/80 px-3 py-1.5 text-[11px] font-medium text-white hover:bg-sky-600"
                 >
                   <Download className="h-3.5 w-3.5" />
                   Tải PDF mục này
@@ -205,7 +205,7 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
                   type="button"
                   disabled={!canDownloadBatch}
                   onClick={onDownloadBatchPdf}
-                  className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-3 py-1.5 text-[11px] font-bold text-white shadow hover:bg-emerald-500 disabled:opacity-40"
+                  className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-3 py-1.5 text-[11px] font-medium text-white shadow hover:bg-emerald-500 disabled:opacity-40"
                 >
                   <Download className="h-3.5 w-3.5" />
                   Tải PDF cả DS ({entries.length})
@@ -238,7 +238,7 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
                     className="w-full"
                   >
                     <div className="mb-1.5 flex items-center justify-end">
-                      <span className="rounded bg-slate-900/90 px-2 py-0.5 text-[10.5px] font-bold tabular-nums text-slate-200 border border-slate-700">
+                      <span className="rounded bg-slate-900/90 px-2 py-0.5 text-[10.5px] font-medium tabular-nums text-slate-200 border border-slate-700">
                         Tấm {sIdx + 1} / {nestingSheets.length}
                       </span>
                     </div>
@@ -265,7 +265,7 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
                     className="w-full"
                   >
                     <div className="mb-1.5 flex items-center justify-end">
-                      <span className="rounded border border-slate-700 bg-slate-900/90 px-2 py-0.5 text-[10.5px] font-bold tabular-nums text-slate-200">
+                      <span className="rounded border border-slate-700 bg-slate-900/90 px-2 py-0.5 text-[10.5px] font-medium tabular-nums text-slate-200">
                         Trang {pIdx + 1} / {totalPages}
                       </span>
                     </div>

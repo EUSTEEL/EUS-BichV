@@ -89,9 +89,9 @@ describe('Bích V vuông — Mặc định, 3 nhóm hình học, vát A/2, V80×
     expect(res.summary.metrics.L_CAD).toBe(1085);
     expect(res.summary.metrics.W_CAD).toBe(585);
     expect(res.cncParts[2].width).toBe(505);
-    // Thanh lọt lòng vuông trơn 505×80 + 2 dấu chấn V mặc định (mỗi bên 3 đỉnh) = 10 đỉnh
+    // Thanh lọt lòng vuông trơn 505×80 + 2 Khấu Chấn mặc định (mỗi bên 3 đỉnh) = 10 đỉnh
     expect(res.cncParts[2].contours[0].vertices).toHaveLength(10);
-    // Khi tắt dấu chấn V -> đúng 4 đỉnh chữ nhật trơn
+    // Khi tắt Khấu Chấn -> đúng 4 đỉnh chữ nhật trơn
     const resNoNotch = computeBichV({
       ...customParams,
       bendNotch: { enabled: false, width: 1, depth: 2 },
@@ -145,7 +145,7 @@ describe('Bích V vuông — Mặc định, 3 nhóm hình học, vát A/2, V80×
     expect(outerVerts).toContainEqual({ x: 85, y: 110 });
     expect(outerVerts).toContainEqual({ x: 85, y: 80 });
 
-    // Thanh lọt lòng vuông trơn 497 × 110 có 2 dấu chấn V 1×2mm tại y=80 ở 2 mép đứng (4 + 6 = 10 đỉnh)
+    // Thanh lọt lòng vuông trơn 497 × 110 có 2 Khấu Chấn 1×2mm tại y=80 ở 2 mép đứng (4 + 6 = 10 đỉnh)
     const innerVerts = res.cncParts[2].contours[0].vertices;
     expect(innerVerts).toHaveLength(10);
     expect(innerVerts).toContainEqual({ x: 0, y: 0 });

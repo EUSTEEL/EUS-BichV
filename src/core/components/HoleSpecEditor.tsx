@@ -12,7 +12,10 @@ interface HoleSpecEditorProps {
   ovalPresets?: OvalPreset[];
   roundPresets?: Array<{ id: string; label: string; diameter: number }>;
   quickSmallRoundSizes?: number[];
-  onChange: (next: HoleSpec) => void;
+  selectedShape?: 'oval' | 'round' | null;
+  sizeSelected?: boolean;
+  onSelectShape?: (shape: 'oval' | 'round') => void;
+  onChange: (next: HoleSpec, source?: 'preset' | 'manual' | 'shape') => void;
 }
 
 const FALLBACK_ROUND = [
@@ -30,9 +33,13 @@ export const HoleSpecEditor: React.FC<HoleSpecEditorProps> = ({
   ovalPresets = OVAL_PRESETS,
   roundPresets = FALLBACK_ROUND,
   quickSmallRoundSizes,
+  selectedShape,
+  sizeSelected,
+  onSelectShape,
   onChange,
 }) => {
-  const isOval = value.shape === 'oval';
+  const effectiveShape = selectedShape !== undefined ? selectedShape : value.shape;
+  const effectiveSizeSelected = sizeSelected ?? true;
   const dark = theme === 'dark';
 
   const cardCls = dark
@@ -44,8 +51,16 @@ export const HoleSpecEditor: React.FC<HoleSpecEditorProps> = ({
       : 'border-slate-200 bg-slate-50/70';
 
   const inputCls = dark
-    ? 'w-full rounded border border-slate-600 bg-slate-900 px-2 py-1 text-xs font-semibold tabular-nums text-white focus:border-sky-500 focus:outline-none'
-    : 'w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs font-semibold tabular-nums focus:border-sky-600 focus:outline-none';
+    ? 'w-full rounded border border-slate-600 bg-slate-900 px-2 py-1 text-xs font-medium tabular-nums text-white placeholder:text-slate-500 focus:border-sky-500 focus:outline-none'
+    : 'w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs font-medium tabular-nums placeholder:text-slate-400 focus:border-sky-600 focus:outline-none';
+
+  const handleShapeClick = (shape: 'oval' | 'round') => {
+    if (onSelectShape) {
+      onSelectShape(shape);
+    } else {
+      onChange({ ...value, shape }, 'shape');
+    }
+  };
 
   return (
     <div className={`rounded-lg border p-2.5 transition-opacity ${cardCls}`}>
@@ -61,9 +76,9 @@ export const HoleSpecEditor: React.FC<HoleSpecEditorProps> = ({
         >
           <button
             type="button"
-            onClick={() => onChange({ ...value, shape: 'oval' })}
-            className={`rounded px-2.5 py-0.5 font-semibold transition-colors ${
-              isOval
+            onClick={() => handleShapeClick('oval')}
+            className={`rounded px-2.5 py-0.5 font-medium transition-colors ${
+              effectiveShape === 'oval'
                 ? 'bg-sky-600 text-white'
                 : dark
                   ? 'text-slate-400 hover:text-white'
@@ -74,9 +89,9 @@ export const HoleSpecEditor: React.FC<HoleSpecEditorProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => onChange({ ...value, shape: 'round' })}
-            className={`rounded px-2.5 py-0.5 font-semibold transition-colors ${
-              !isOval
+            onClick={() => handleShapeClick('round')}
+            className={`rounded px-2.5 py-0.5 font-medium transition-colors ${
+              effectiveShape === 'round'
                 ? 'bg-sky-600 text-white'
                 : dark
                   ? 'text-slate-400 hover:text-white'
@@ -88,7 +103,7 @@ export const HoleSpecEditor: React.FC<HoleSpecEditorProps> = ({
         </div>
       </div>
 
-      {quickSmallRoundSizes && quickSmallRoundSizes.length > 0 && (
+      {effectiveShape !== null && quickSmallRoundSizes && quickSmallRoundSizes.length > 0 && (
         <div
           className={`mb-2 flex flex-wrap items-center gap-1 rounded border px-2 py-1 ${
             dark
@@ -97,20 +112,23 @@ export const HoleSpecEditor: React.FC<HoleSpecEditorProps> = ({
           }`}
         >
           <span
-            className={`mr-1 text-[10px] font-bold ${
+            className={`mr-1 text-[10px] font-medium ${
               dark ? 'text-emerald-300' : 'text-emerald-800'
             }`}
           >
             Lỗ nhỏ nhanh:
           </span>
           {quickSmallRoundSizes.map((d) => {
-            const active = value.shape === 'round' && Math.abs(value.diameter - d) < 1e-6;
+            const active =
+              effectiveSizeSelected &&
+              value.shape === 'round' &&
+              Math.abs(value.diameter - d) < 1e-6;
             return (
               <button
                 key={d}
                 type="button"
-                onClick={() => onChange({ ...value, shape: 'round', diameter: d })}
-                className={`rounded border px-2 py-0.5 text-[10.5px] font-bold tabular-nums transition-colors ${
+                onClick={() => onChange({ ...value, shape: 'round', diameter: d }, 'preset')}
+                className={`rounded border px-2 py-0.5 text-[10.5px] font-medium tabular-nums transition-colors ${
                   active
                     ? 'border-emerald-500 bg-emerald-600 text-white'
                     : dark
@@ -125,11 +143,16 @@ export const HoleSpecEditor: React.FC<HoleSpecEditorProps> = ({
         </div>
       )}
 
-      {isOval ? (
+      {effectiveShape === null ? (
+        <p className={`text-[11px] ${dark ? 'text-slate-400' : 'text-slate-500'}`}>
+          Chọn dạng lỗ Oval hoặc Tròn để chọn cỡ lỗ.
+        </p>
+      ) : effectiveShape === 'oval' ? (
         <div className="space-y-2">
           <div className="grid grid-cols-3 gap-1">
             {ovalPresets.map((p) => {
               const active =
+                effectiveSizeSelected &&
                 Math.abs(value.ovalWidth - p.ovalWidth) < 1e-6 &&
                 Math.abs(value.ovalLength - p.ovalLength) < 1e-6;
               return (
@@ -137,14 +160,18 @@ export const HoleSpecEditor: React.FC<HoleSpecEditorProps> = ({
                   key={p.id}
                   type="button"
                   onClick={() =>
-                    onChange({
-                      ...value,
-                      ovalWidth: p.ovalWidth,
-                      ovalLength: p.ovalLength,
-                      ovalOrientation: 'along',
-                    })
+                    onChange(
+                      {
+                        ...value,
+                        shape: 'oval',
+                        ovalWidth: p.ovalWidth,
+                        ovalLength: p.ovalLength,
+                        ovalOrientation: 'along',
+                      },
+                      'preset',
+                    )
                   }
-                  className={`rounded border px-1.5 py-1 text-[11px] font-semibold transition-colors ${
+                  className={`rounded border px-1.5 py-1 text-[11px] font-medium transition-colors ${
                     active
                       ? dark
                         ? 'border-sky-400 bg-sky-900/60 text-sky-200'
@@ -165,17 +192,22 @@ export const HoleSpecEditor: React.FC<HoleSpecEditorProps> = ({
                 Rộng (mm)
               </span>
               <NumericDraftInput
-                value={value.ovalWidth}
+                value={effectiveSizeSelected ? value.ovalWidth : null}
                 min={2}
                 max={40}
+                placeholder={String(value.ovalWidth)}
                 onCommit={(w) => {
                   if (w !== null) {
-                    onChange({
-                      ...value,
-                      ovalWidth: w,
-                      ovalLength: Math.max(w, value.ovalLength),
-                      ovalOrientation: 'along',
-                    });
+                    onChange(
+                      {
+                        ...value,
+                        shape: 'oval',
+                        ovalWidth: w,
+                        ovalLength: Math.max(w, value.ovalLength),
+                        ovalOrientation: 'along',
+                      },
+                      'manual',
+                    );
                   }
                 }}
                 ariaLabel={`${title} rộng oval`}
@@ -187,16 +219,21 @@ export const HoleSpecEditor: React.FC<HoleSpecEditorProps> = ({
                 Dài (mm)
               </span>
               <NumericDraftInput
-                value={value.ovalLength}
+                value={effectiveSizeSelected ? value.ovalLength : null}
                 min={value.ovalWidth}
                 max={80}
+                placeholder={String(value.ovalLength)}
                 onCommit={(l) => {
                   if (l !== null) {
-                    onChange({
-                      ...value,
-                      ovalLength: Math.max(value.ovalWidth, l),
-                      ovalOrientation: 'along',
-                    });
+                    onChange(
+                      {
+                        ...value,
+                        shape: 'oval',
+                        ovalLength: Math.max(value.ovalWidth, l),
+                        ovalOrientation: 'along',
+                      },
+                      'manual',
+                    );
                   }
                 }}
                 ariaLabel={`${title} dài oval`}
@@ -208,13 +245,16 @@ export const HoleSpecEditor: React.FC<HoleSpecEditorProps> = ({
       ) : (
         <div className="flex flex-wrap items-center gap-1.5">
           {roundPresets.map((rp) => {
-            const active = Math.abs(value.diameter - rp.diameter) < 1e-6;
+            const active =
+              effectiveSizeSelected && Math.abs(value.diameter - rp.diameter) < 1e-6;
             return (
               <button
                 key={rp.id}
                 type="button"
-                onClick={() => onChange({ ...value, diameter: rp.diameter })}
-                className={`rounded border px-2 py-1 text-[11px] font-semibold tabular-nums transition-colors ${
+                onClick={() =>
+                  onChange({ ...value, shape: 'round', diameter: rp.diameter }, 'preset')
+                }
+                className={`rounded border px-2 py-1 text-[11px] font-medium tabular-nums transition-colors ${
                   active
                     ? dark
                       ? 'border-sky-400 bg-sky-900/60 text-sky-200'
@@ -230,11 +270,14 @@ export const HoleSpecEditor: React.FC<HoleSpecEditorProps> = ({
           })}
           <div className="relative ml-auto w-20">
             <NumericDraftInput
-              value={value.diameter}
+              value={effectiveSizeSelected ? value.diameter : null}
               min={1}
               max={60}
+              placeholder="Ø"
               onCommit={(v) => {
-                if (v !== null) onChange({ ...value, diameter: v });
+                if (v !== null) {
+                  onChange({ ...value, shape: 'round', diameter: v }, 'manual');
+                }
               }}
               ariaLabel={`${title} đường kính`}
               className={`${inputCls} pr-6`}

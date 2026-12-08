@@ -193,7 +193,7 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
       className="absolute z-50 overflow-hidden rounded-xl border border-slate-600 bg-slate-900/96 text-xs text-slate-100 shadow-2xl backdrop-blur-md"
     >
       <div className="flex items-center justify-between border-b border-slate-800 bg-slate-950/75 px-3 py-1.5">
-        <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-sky-400">
+        <span className="text-[10.5px] font-semibold uppercase tracking-wider text-sky-400">
           {targetTitle}
         </span>
         <span className="text-[10px] text-slate-500">ESC để đóng</span>
@@ -206,7 +206,7 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
             <button
               type="button"
               onClick={toggleAllHoles}
-              className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left font-bold text-amber-300 hover:bg-slate-800"
+              className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left font-medium text-amber-300 hover:bg-slate-800"
             >
               <span className="inline-flex items-center gap-1.5">
                 <Circle className="h-3.5 w-3.5" />
@@ -237,7 +237,7 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
                           ovalLength: ov.ovalLength,
                         })
                       }
-                      className={`rounded border px-1.5 py-1 text-[11px] font-bold ${
+                      className={`rounded border px-1.5 py-1 text-[11px] font-medium ${
                         active
                           ? 'border-sky-400 bg-sky-600 text-white'
                           : 'border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700'
@@ -250,7 +250,7 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
                 <button
                   type="button"
                   onClick={() => applyHoleSpec({ ...DEFAULT_ROUND_HOLE, diameter: roundD10 })}
-                  className={`rounded border px-1 py-1 text-[11px] font-bold ${
+                  className={`rounded border px-1 py-1 text-[11px] font-medium ${
                     holesEnabled &&
                     curHoleSpec.shape === 'round' &&
                     Math.abs(curHoleSpec.diameter - roundD10) < 1e-4
@@ -288,7 +288,7 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
                           }
                           onClose();
                         }}
-                        className={`rounded border px-1.5 py-1 text-[10.5px] font-bold ${
+                        className={`rounded border px-1.5 py-1 text-[10.5px] font-medium ${
                           holesEnabled && rectP.holes.mode === m.id
                             ? 'border-sky-400 bg-sky-600 text-white'
                             : 'border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700'
@@ -377,7 +377,7 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
                           onUpdateParams({ ...rectP, wingA: wp.wingA, wingB: wp.wingB });
                           onClose();
                         }}
-                        className={`rounded border px-2 py-1 text-[11px] font-bold ${
+                        className={`rounded border px-2 py-1 text-[11px] font-medium ${
                           active
                             ? 'border-sky-400 bg-sky-600 text-white'
                             : 'border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700'
@@ -404,7 +404,7 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
                         onUpdateParams({ ...activeItem.params, thickness: t });
                         onClose();
                       }}
-                      className={`rounded border px-1 py-1 text-[11px] font-bold tabular-nums ${
+                      className={`rounded border px-1 py-1 text-[11px] font-medium tabular-nums ${
                         active
                           ? 'border-sky-400 bg-sky-600 text-white'
                           : 'border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700'
@@ -465,7 +465,7 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
                             });
                             onClose();
                           }}
-                          className={`rounded border px-1 py-1 text-[10.5px] font-bold ${
+                          className={`rounded border px-1 py-1 text-[10.5px] font-medium ${
                             active
                               ? 'border-indigo-400 bg-indigo-600 text-white'
                               : 'border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700'
@@ -543,7 +543,7 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
                             });
                             onClose();
                           }}
-                          className={`rounded border px-1.5 py-1 text-[10.5px] font-bold ${
+                          className={`rounded border px-1.5 py-1 text-[10.5px] font-medium ${
                             cur === m.c
                               ? 'border-amber-400 bg-amber-600 text-white'
                               : 'border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700'
@@ -585,7 +585,7 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
                               });
                               onClose();
                             }}
-                            className={`rounded border px-1.5 py-1 text-[10.5px] font-bold ${
+                            className={`rounded border px-1.5 py-1 text-[10.5px] font-medium ${
                               curW === m.c
                                 ? 'border-cyan-400 bg-cyan-600 text-white'
                                 : 'border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700'
@@ -615,7 +615,7 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
                         onUpdateParams({ ...circP, segments: seg });
                         onClose();
                       }}
-                      className={`rounded border px-1.5 py-1 text-[11px] font-bold ${
+                      className={`rounded border px-1.5 py-1 text-[11px] font-medium ${
                         circP.segments === seg
                           ? 'border-sky-400 bg-sky-600 text-white'
                           : 'border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700'
@@ -645,7 +645,7 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
                         onSwitchType(acc.id);
                         onClose();
                       }}
-                      className={`rounded border px-1.5 py-1 text-[10.5px] font-bold ${
+                      className={`rounded border px-1.5 py-1 text-[10.5px] font-medium ${
                         fType === acc.id
                           ? 'border-sky-400 bg-sky-600 text-white'
                           : 'border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700'
@@ -679,7 +679,7 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
                 onFit();
                 onClose();
               }}
-              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left font-bold text-sky-300 hover:bg-slate-800"
+              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left font-medium text-sky-300 hover:bg-slate-800"
             >
               <Maximize2 className="h-3.5 w-3.5" />
               Zoom vừa khung (Fit)
@@ -702,7 +702,7 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
                       onSwitchViewport(v.id);
                       onClose();
                     }}
-                    className={`inline-flex items-center justify-center gap-1 rounded border px-2 py-1 text-[11px] font-bold ${
+                    className={`inline-flex items-center justify-center gap-1 rounded border px-2 py-1 text-[11px] font-medium ${
                       viewportTab === v.id
                         ? 'border-sky-400 bg-sky-600 text-white'
                         : 'border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700'
@@ -729,7 +729,7 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
                         onChangeMultiView(cnt);
                         onClose();
                       }}
-                      className={`rounded border px-1.5 py-1 text-[10.5px] font-bold ${
+                      className={`rounded border px-1.5 py-1 text-[10.5px] font-medium ${
                         multiViewCount === cnt
                           ? 'border-sky-400 bg-sky-600 text-white'
                           : 'border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700'
@@ -789,7 +789,7 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
                 onFit();
                 onClose();
               }}
-              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left font-bold text-sky-300 hover:bg-slate-800"
+              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left font-medium text-sky-300 hover:bg-slate-800"
             >
               <Maximize2 className="h-3.5 w-3.5" />
               Zoom vừa khung (Fit)
@@ -802,7 +802,7 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
                   onChangeNestingConfig({ ...nestingConfig, coEdge: !nestingConfig.coEdge });
                   onClose();
                 }}
-                className={`inline-flex items-center justify-center gap-1 rounded border px-1.5 py-1 text-[10px] font-bold ${
+                className={`inline-flex items-center justify-center gap-1 rounded border px-1.5 py-1 text-[10px] font-medium ${
                   nestingConfig.coEdge
                     ? 'border-emerald-400 bg-emerald-700 text-white'
                     : 'border-slate-700 bg-slate-800 text-slate-300'
@@ -820,7 +820,7 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
                   });
                   onClose();
                 }}
-                className={`rounded border px-1.5 py-1 text-[10px] font-bold ${
+                className={`rounded border px-1.5 py-1 text-[10px] font-medium ${
                   nestingConfig.laserMarkEnabled
                     ? 'border-yellow-400 bg-yellow-600/30 text-yellow-200'
                     : 'border-slate-700 bg-slate-800 text-slate-400'
@@ -858,7 +858,7 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
                         });
                         onClose();
                       }}
-                      className={`rounded border px-1 py-1 text-[10px] font-bold ${
+                      className={`rounded border px-1 py-1 text-[10px] font-medium ${
                         curMode === rm.id
                           ? 'border-sky-400 bg-sky-600 text-white'
                           : 'border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700'
@@ -887,7 +887,7 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
                       onChangeNestingConfig({ ...nestingConfig, packDirection: d.id });
                       onClose();
                     }}
-                    className={`rounded border px-2 py-1 text-[10.5px] font-bold ${
+                    className={`rounded border px-2 py-1 text-[10.5px] font-medium ${
                       (nestingConfig.packDirection ?? 'left-to-right') === d.id
                         ? 'border-sky-400 bg-sky-600 text-white'
                         : 'border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700'

@@ -37,7 +37,7 @@ export const VanhVTronParamForm: React.FC<FlangeParamFormProps<VanhVTronParams>>
 
       {/* 1. Kích thước vành phẳng */}
       <section className="space-y-2.5 rounded-xl border border-slate-200 bg-white p-3 shadow-2xs">
-        <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+        <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
           1. Kích thước Vành phẳng & Tôn
         </h3>
 
@@ -80,7 +80,7 @@ export const VanhVTronParamForm: React.FC<FlangeParamFormProps<VanhVTronParams>>
 
       {/* 2. Chia mảnh & Khớp nối Lego hình thang loe */}
       <section className="space-y-2.5 rounded-xl border border-slate-200 bg-white p-3 shadow-2xs">
-        <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+        <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
           2. Chia mảnh & Khớp nối Lego
         </h3>
 
@@ -92,7 +92,7 @@ export const VanhVTronParamForm: React.FC<FlangeParamFormProps<VanhVTronParams>>
                 key={seg}
                 type="button"
                 onClick={() => onChange({ ...params, segments: seg })}
-                className={`rounded-lg border px-2 py-2 text-xs font-bold transition-all ${
+                className={`rounded-lg border px-2 py-2 text-xs font-medium transition-all ${
                   active
                     ? 'border-sky-700 bg-sky-700 text-white shadow-xs'
                     : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
@@ -140,7 +140,7 @@ export const VanhVTronParamForm: React.FC<FlangeParamFormProps<VanhVTronParams>>
 
       {/* 3. Lỗ đột trên vành */}
       <section className="space-y-2.5 rounded-xl border border-slate-200 bg-white p-3 shadow-2xs">
-        <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+        <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
           3. Lỗ đột vòng tròn
         </h3>
 
@@ -161,7 +161,7 @@ export const VanhVTronParamForm: React.FC<FlangeParamFormProps<VanhVTronParams>>
               <CircleOff className="h-5 w-5 text-amber-700" />
             )}
             <div>
-              <div className="text-xs font-extrabold tracking-tight">
+              <div className="text-xs font-semibold tracking-tight">
                 {holesEnabled ? 'ĐỘT LỖ: ĐANG BẬT' : 'KHÔNG ĐỘT LỖ (ĐANG TẮT)'}
               </div>
               <div className="text-[11px] opacity-80">
@@ -257,7 +257,7 @@ export const VanhVTronParamForm: React.FC<FlangeParamFormProps<VanhVTronParams>>
 
       {/* 4. Khắc số phôi 1 nét (Layer MARK) */}
       <section className="space-y-2 rounded-xl border border-slate-200 bg-white p-3 shadow-2xs">
-        <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+        <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
           4. Khắc số phôi (Layer MARK)
         </h3>
         <div className="grid grid-cols-3 gap-1">
@@ -278,7 +278,7 @@ export const VanhVTronParamForm: React.FC<FlangeParamFormProps<VanhVTronParams>>
                     mark: { enabled: opt.val, height: params.mark?.height ?? null },
                   })
                 }
-                className={`rounded-md border px-2 py-1 text-[11px] font-bold transition-colors ${
+                className={`rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
                   active
                     ? 'border-sky-700 bg-sky-700 text-white'
                     : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'

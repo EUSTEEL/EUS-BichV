@@ -5,6 +5,9 @@
   body,
   #root {
     height: 100%;
+    font-weight: 400;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
     font-family:
       'Inter',
       'Roboto',
@@ -13,6 +16,11 @@
       BlinkMacSystemFont,
       'Segoe UI',
       sans-serif;
+  }
+
+  b,
+  strong {
+    font-weight: 600;
   }
 
   /* Thanh cuộn mảnh, gọn kiểu ứng dụng kỹ thuật */

@@ -8,7 +8,7 @@ export const taiTreoVModule: FlangeModule<TaiTreoVParams> = {
   category: 'accessory',
   name: 'Tai treo V (TAITREOV)',
   shortName: 'Tai V',
-  description: 'Tai treo ống gió chữ L chấn 1 góc 90° (14 đỉnh, bo R5, vát 5×5, dấu chấn V)',
+  description: 'Tai treo ống gió chữ L chấn 1 góc 90° (14 đỉnh, bo R5, vát 5×5, Khấu Chấn)',
   phase: 1,
   createDefaultParams: createDefaultTaiTreoVParams,
   compute: computeTaiTreoV,

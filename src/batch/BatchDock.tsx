@@ -85,7 +85,7 @@ export const BatchDock: React.FC<BatchDockProps> = ({
         <button
           type="button"
           onClick={onOpenBatchTab}
-          className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] font-bold text-slate-200 hover:border-sky-500 hover:text-sky-300"
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:border-sky-500 hover:text-sky-300"
           title="Mở bảng Vẽ Hàng Loạt 17 cột"
         >
           <ListChecks className="h-3.5 w-3.5 text-sky-400" />
@@ -94,7 +94,7 @@ export const BatchDock: React.FC<BatchDockProps> = ({
 
         {items.length === 0 ? (
           <span className="truncate text-[11px] text-slate-500">
-            Chưa có mục nào trong danh sách — hãy chọn thông số ở cột phải và bấm &ldquo;Lưu vẽ hàng loạt&rdquo;.
+            Chưa có mục nào trong danh sách — hãy chọn thông số ở cột trái và bấm &ldquo;Lưu vẽ hàng loạt&rdquo;.
           </span>
         ) : (
           <div className="flex items-center gap-1.5">
@@ -114,21 +114,31 @@ export const BatchDock: React.FC<BatchDockProps> = ({
                     type="button"
                     onClick={() => onSelectEditItem(item.id)}
                     className="inline-flex items-center gap-1.5 text-left"
-                    title="Bấm để mở lại mục này vào cột thông số bên phải"
+                    title="Bấm để mở lại mục này vào cột thông số bên trái"
                   >
-                    <span className="font-mono text-[10px] font-bold text-slate-400">
+                    <span className="font-mono text-[10px] font-medium text-slate-400">
                       #{idx + 1}
                     </span>
                     {item.meta.itemNo.trim() && (
-                      <span className="rounded bg-amber-500/20 px-1 py-0.2 text-[10px] font-extrabold text-amber-300">
+                      <span className="rounded bg-amber-500/20 px-1 py-0.2 text-[10px] font-semibold text-amber-300">
                         {item.meta.itemNo.trim()}
                       </span>
                     )}
-                    <span className="font-bold text-white">{productLbl}</span>
+                    <span className="font-medium text-white">{productLbl}</span>
+                    {(item.meta.vMaterial === 'electro' || item.meta.vMaterial === 'hot-dip') && (
+                      <span
+                        className="rounded bg-sky-500/20 px-1 text-[9.5px] font-medium text-sky-200"
+                        title={
+                          item.meta.vMaterial === 'electro' ? 'Mạ Điện Phân' : 'Mạ Nhúng Nóng'
+                        }
+                      >
+                        {item.meta.vMaterial === 'electro' ? 'Mạ ĐP' : 'Mạ NN'}
+                      </span>
+                    )}
                     <span className="text-[10.5px] text-slate-400 tabular-nums">
                       {formatDockDims(item)}
                     </span>
-                    <span className="rounded bg-slate-800 px-1 text-[10px] font-bold text-emerald-300 tabular-nums">
+                    <span className="rounded bg-slate-800 px-1 text-[10px] font-medium text-emerald-300 tabular-nums">
                       ×{item.meta.quantity}
                     </span>
                   </button>
@@ -147,13 +157,13 @@ export const BatchDock: React.FC<BatchDockProps> = ({
         )}
       </div>
 
-      {/* Cụm thao tác nhanh bên phải */}
+      {/* Cụm thao tác nhanh */}
       <div className="flex shrink-0 items-center gap-1.5">
         <button
           type="button"
           onClick={onNewBlank}
-          className="inline-flex items-center gap-1 rounded-md border border-sky-500/60 bg-sky-950/60 px-2.5 py-1 text-[11px] font-bold text-sky-200 hover:bg-sky-900"
-          title="Đưa cột phải về trạng thái trống để vẽ mục mới"
+          className="inline-flex items-center gap-1 rounded-md border border-sky-500/60 bg-sky-950/60 px-2.5 py-1 text-[11px] font-medium text-sky-200 hover:bg-sky-900"
+          title="Đưa cột trái về trạng thái trống để vẽ mục mới"
         >
           <Plus className="h-3.5 w-3.5" />
           <span>Tạo mới</span>
@@ -170,7 +180,7 @@ export const BatchDock: React.FC<BatchDockProps> = ({
           type="button"
           disabled={importing}
           onClick={() => fileInputRef.current?.click()}
-          className="inline-flex items-center gap-1 rounded-md border border-emerald-500/60 bg-emerald-950/60 px-2.5 py-1 text-[11px] font-bold text-emerald-200 hover:bg-emerald-900 disabled:opacity-50"
+          className="inline-flex items-center gap-1 rounded-md border border-emerald-500/60 bg-emerald-950/60 px-2.5 py-1 text-[11px] font-medium text-emerald-200 hover:bg-emerald-900 disabled:opacity-50"
           title="Nhập danh sách từ file Excel (.xlsx, .xls, .csv)"
         >
           <FileSpreadsheet className="h-3.5 w-3.5" />

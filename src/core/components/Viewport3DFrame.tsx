@@ -22,7 +22,7 @@ class CanvasErrorBoundary extends Component<
     if (this.state.hasError) {
       return (
         <div className="flex h-full w-full flex-col items-center justify-center bg-slate-900 p-6 text-center text-slate-300">
-          <p className="text-sm font-bold text-white">Không thể khởi tạo khung hình 3D WebGL</p>
+          <p className="text-sm font-medium text-white">Không thể khởi tạo khung hình 3D WebGL</p>
           <p className="mt-1 max-w-md text-xs text-slate-400">
             {this.state.message} — Bạn vẫn có thể sử dụng đầy đủ chế độ Bản Vẽ, Phôi 2D CNC và
             Trải tấm.

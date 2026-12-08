@@ -3,12 +3,9 @@ import {
   AlertTriangle,
   Check,
   ChevronDown,
-  ChevronLeft,
   ChevronRight,
-  CircleDot,
-  CircleOff,
   Dices,
-  PanelRightClose,
+  PanelLeftClose,
   RotateCcw,
   Save,
   Settings,
@@ -39,10 +36,10 @@ import type {
   ComputedFlangeResult,
   DuctType,
   GlobalSettings,
-  HoleMode,
   OuterBarMode,
   RectFlangeId,
 } from '../types';
+import { V_MATERIAL_OPTIONS } from '../vMaterial';
 import { HoleSpecEditor } from './HoleSpecEditor';
 import { NumericDraftInput } from './NumericDraftInput';
 
@@ -53,6 +50,7 @@ interface RightParamDrawerProps {
   collapsed: boolean;
   onToggleCollapse: () => void;
   onChangeState: (updater: (prev: WizardState) => WizardState) => void;
+  onResetCurrent: () => void;
   onRandomize: () => void;
   onSaveOrUpdate: () => void;
   onCancelEdit: () => void;
@@ -60,8 +58,8 @@ interface RightParamDrawerProps {
 }
 
 const INPUT_DARK =
-  'w-full rounded border border-slate-600 bg-slate-900 px-2 py-1 text-xs font-bold text-white tabular-nums placeholder:text-slate-500 focus:border-sky-400 focus:outline-none';
-const LBL_DARK = 'mb-1 block text-[10.5px] font-semibold text-slate-400';
+  'w-full rounded border border-slate-600 bg-slate-900 px-2 py-1 text-xs font-medium text-white tabular-nums placeholder:text-slate-500 focus:border-sky-400 focus:outline-none';
+const LBL_DARK = 'mb-1 block text-[10.5px] font-medium text-slate-400';
 
 interface SummaryAccordionProps {
   title: string;
@@ -88,7 +86,7 @@ const SummaryAccordion: React.FC<SummaryAccordionProps> = ({
       : 'border-sky-500/70 bg-[#111720]'
     : completed
       ? 'border-slate-700/80 bg-[#111720]/85 hover:border-slate-500'
-      : 'border-slate-800 bg-[#0F1318] opacity-75';
+      : 'border-slate-800 bg-[#0F1318] opacity-80';
 
   return (
     <div className={`rounded-lg border transition-colors ${borderCls}`}>
@@ -99,21 +97,21 @@ const SummaryAccordion: React.FC<SummaryAccordionProps> = ({
       >
         <div className="flex min-w-0 flex-1 items-center gap-1.5 text-[11.5px]">
           <span
-            className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[9.5px] font-black ${
+            className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[9.5px] font-semibold ${
               completed
-                ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/50'
+                ? 'border border-emerald-500/50 bg-emerald-500/20 text-emerald-300'
                 : isOpen
-                  ? 'bg-sky-500/25 text-sky-300 border border-sky-400'
-                  : 'bg-slate-800 text-slate-500 border border-slate-700'
+                  ? 'border border-sky-400 bg-sky-500/25 text-sky-300'
+                  : 'border border-slate-700 bg-slate-800 text-slate-500'
             }`}
           >
             {completed ? <Check className="h-2.5 w-2.5" /> : '•'}
           </span>
-          <span className="shrink-0 font-semibold text-slate-300">{title}</span>
+          <span className="shrink-0 font-medium text-slate-300">{title}</span>
           <span className="text-slate-500">:</span>
           <span
-            className={`truncate font-extrabold ${
-              summaryValue ? 'text-sky-300' : 'font-medium italic text-slate-500'
+            className={`truncate ${
+              summaryValue ? 'font-medium text-sky-300' : 'font-normal italic text-slate-500'
             }`}
           >
             {summaryValue ?? 'Chưa chọn'}
@@ -133,6 +131,13 @@ const SummaryAccordion: React.FC<SummaryAccordionProps> = ({
   );
 };
 
+function getProductGroup(choice: ProductChoiceId | null): 'rect' | 'circ' | 'tai' | null {
+  if (!choice) return null;
+  if (choice === 'vanh-v-tron') return 'circ';
+  if (choice === 'tai-treo') return 'tai';
+  return 'rect';
+}
+
 export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
   state,
   globalSettings,
@@ -140,6 +145,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
   collapsed,
   onToggleCollapse,
   onChangeState,
+  onResetCurrent,
   onRandomize,
   onSaveOrUpdate,
   onCancelEdit,
@@ -182,13 +188,36 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
     });
   };
 
+  const commitDimensionAndMaybeAdvance = (updater: (prev: WizardState) => WizardState) => {
+    onChangeState((prev) => {
+      const updated = updater(prev);
+      if (isStepCompleted(updated, 'dimensions')) {
+        return { ...updated, expandedStep: getNextIncompleteRequiredStep(updated) };
+      }
+      return updated;
+    });
+  };
+
   const selectProductChoice = (choice: ProductChoiceId) => {
     completeAndAdvance((prev) => {
+      const groupChanged =
+        prev.productChoice !== null && getProductGroup(prev.productChoice) !== getProductGroup(choice);
       const next: WizardState = {
         ...prev,
         productChoice: choice,
         accessoryType: choice === 'tai-treo' ? prev.accessoryType : null,
         taiBaseShape: choice === 'tai-treo' ? prev.taiBaseShape : null,
+        vMaterial:
+          choice === 'bich-u-vuong' || choice === 'tai-treo' ? 'default' : prev.vMaterial,
+        ...(groupChanged
+          ? {
+              holesChoice: null,
+              holeDistChoice: null,
+              holeShapeChoice: null,
+              holeSpecChosen: false,
+              fabricationChoice: null,
+            }
+          : {}),
       };
       if (choice === 'v3') {
         next.wingA = 30;
@@ -225,38 +254,47 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
       ...prev,
       productChoice: 'tai-treo',
       accessoryType: accType,
+      vMaterial: 'default',
       taiBaseShape: accType === 'tai-treo-tuy-chon' ? prev.taiBaseShape : null,
     }));
   };
 
-  // Summary helpers cho nhóm tùy chỉnh sau khi đủ bước bắt buộc
   const holesSummary = useMemo(() => {
-    if (!fType) return null;
+    if (!fType || state.holesChoice === null) return null;
+    if (state.holesChoice === 'none') return 'Không Đột';
     if (isRect) {
-      if (!state.holes.enabled) return 'Không đột lỗ';
-      const modeLabel =
-        state.holes.mode === 'custom'
-          ? 'Theo yêu cầu'
-          : state.holes.mode === 'center-one'
-            ? '1 lỗ giữa'
-            : 'Tiêu chuẩn';
-      return `${formatHoleSpecShort(state.holes.bodyHole, dynamicOvals)} · ${modeLabel}`;
+      const distLabel =
+        state.holes.mode === 'center-one'
+          ? '1 lỗ giữa'
+          : state.holeDistChoice === 'custom'
+            ? 'Theo yêu cầu'
+            : state.holeDistChoice === 'standard'
+              ? 'Tiêu chuẩn'
+              : null;
+      const specLabel = state.holeSpecChosen
+        ? formatHoleSpecShort(state.holes.bodyHole, dynamicOvals)
+        : null;
+      if (!distLabel && !specLabel) return 'Đột Lỗ · Chọn chia lỗ & cỡ lỗ';
+      if (!distLabel) return `Đột Lỗ · ${specLabel} (chưa chọn chia lỗ)`;
+      if (!specLabel) return `Đột Lỗ · ${distLabel} (chưa chọn cỡ lỗ)`;
+      return `Đột Lỗ · ${distLabel} · ${specLabel}`;
     }
     if (fType === 'vanh-v-tron') {
-      return state.circularHolesEnabled
-        ? formatHoleSpecShort(state.circularHoleSpec, dynamicOvals)
-        : 'Không đột lỗ';
+      return state.holeSpecChosen
+        ? `Đột Lỗ · ${formatHoleSpecShort(state.circularHoleSpec, dynamicOvals)}`
+        : 'Đột Lỗ · Chưa chọn cỡ lỗ';
     }
-    return state.taiHolesEnabled
-      ? formatHoleSpecShort(state.taiHoleSpec, dynamicOvals)
-      : 'Không đột lỗ treo';
+    return state.holeSpecChosen
+      ? `Đột Lỗ · ${formatHoleSpecShort(state.taiHoleSpec, dynamicOvals)}`
+      : 'Đột Lỗ · Chưa chọn cỡ lỗ';
   }, [
     fType,
     isRect,
+    state.holesChoice,
+    state.holeDistChoice,
+    state.holeSpecChosen,
     state.holes,
-    state.circularHolesEnabled,
     state.circularHoleSpec,
-    state.taiHolesEnabled,
     state.taiHoleSpec,
     dynamicOvals,
   ]);
@@ -288,7 +326,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
 
   const holePosSummary = useMemo(() => {
     if (state.holeEdgeOffset !== null) {
-      return `Tự nhập (${formatCleanNumber(state.holeEdgeOffset)}mm)`;
+      return `Cách mép ${formatCleanNumber(state.holeEdgeOffset)}mm`;
     }
     if (state.wingB !== null) {
       const rectType: RectFlangeId =
@@ -308,23 +346,11 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
     return 'Mặc định';
   }, [fType, state.holeEdgeOffset, state.wingA, state.wingB, state.ductType, state.orientation, globalSettings]);
 
-  const fabSummary = useMemo(() => {
-    if (fType === 'vanh-v-tron') {
-      const tabW = state.legoTabWidth ?? Number(((state.rimWidth ?? 40) / 3).toFixed(1));
-      const tabD = state.legoTabDepth ?? Number(((state.rimWidth ?? 40) / 3).toFixed(1));
-      return `Mộng ${formatCleanNumber(tabW)}×${formatCleanNumber(tabD)}mm · Khe ${formatCleanNumber(state.legoClearance)}mm`;
-    }
-    const conn = state.rivet.mode === 'rivet' ? `Tán Ø${formatCleanNumber(state.rivet.diameter)}` : 'Hàn';
-    const cL = state.moduleSplit.count;
-    const cW = fType === 'bich-v-tuy-chon' ? (state.moduleSplit.countW ?? 1) : 1;
-    const splitTxt =
-      cL <= 1 && cW <= 1
-        ? 'Không chia'
-        : cW > 1
-          ? `L:${cL} · W:${cW}`
-          : `Chia ${cL} đoạn`;
-    return `${conn} · ${splitTxt}`;
-  }, [fType, state.legoTabWidth, state.legoTabDepth, state.rimWidth, state.legoClearance, state.rivet, state.moduleSplit]);
+  const legoSummary = useMemo(() => {
+    const tabW = state.legoTabWidth ?? Number(((state.rimWidth ?? 40) / 3).toFixed(1));
+    const tabD = state.legoTabDepth ?? Number(((state.rimWidth ?? 40) / 3).toFixed(1));
+    return `Mộng ${formatCleanNumber(tabW)}×${formatCleanNumber(tabD)}mm · Khe ${formatCleanNumber(state.legoClearance)}mm`;
+  }, [state.legoTabWidth, state.legoTabDepth, state.rimWidth, state.legoClearance]);
 
   if (collapsed) {
     return (
@@ -332,26 +358,26 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
         type="button"
         onClick={onToggleCollapse}
         title="Mở bảng chọn thông số thiết kế"
-        className="fixed right-3 top-14 z-30 inline-flex items-center gap-1.5 rounded-lg border border-sky-500/60 bg-slate-900/95 px-3 py-2 text-xs font-extrabold text-sky-300 shadow-2xl hover:bg-slate-800 hover:text-white"
+        className="fixed left-3 top-14 z-30 inline-flex items-center gap-1.5 rounded-lg border border-sky-500/60 bg-slate-900/95 px-3 py-2 text-xs font-semibold text-sky-300 shadow-2xl hover:bg-slate-800 hover:text-white"
       >
-        <ChevronLeft className="h-4 w-4" />
+        <ChevronRight className="h-4 w-4" />
         <span>Thông số</span>
       </button>
     );
   }
 
   return (
-    <aside className="z-20 flex h-full w-[340px] shrink-0 flex-col border-l border-slate-700/80 bg-[#141920] text-slate-100 shadow-2xl select-none">
-      {/* === PHẦN TRÊN CỐ ĐỊNH: Tiêu đề + Nút Ngẫu nhiên + Thu gọn + Hàng LSX | Số mục | Số lượng === */}
+    <aside className="z-20 flex h-full w-[340px] shrink-0 flex-col border-r border-slate-700/80 bg-[#141920] text-slate-100 shadow-2xl select-none">
+      {/* === PHẦN TRÊN CỐ ĐỊNH: Tiêu đề + Nút Vẽ lại + Ngẫu nhiên + Thu gọn + Hàng LSX | Số mục | Số lượng === */}
       <div className="shrink-0 space-y-2 border-b border-slate-800 bg-[#0F1318] p-2.5">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5">
+        <div className="flex items-center justify-between gap-1.5">
+          <div className="flex min-w-0 items-center gap-1.5">
             <span
-              className={`h-2 w-2 rounded-full ${
+              className={`h-2 w-2 shrink-0 rounded-full ${
                 isEditing ? 'bg-amber-400' : ready ? 'bg-emerald-400' : 'bg-sky-400'
               }`}
             />
-            <span className="text-xs font-extrabold text-white">
+            <span className="truncate text-xs font-semibold text-white">
               {isEditing
                 ? `Sửa ${state.itemNo.trim() ? `Mục ${state.itemNo.trim()}` : 'mục đã lưu'}`
                 : 'Chọn thông số vẽ'}
@@ -360,7 +386,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
               <button
                 type="button"
                 onClick={onCancelEdit}
-                className="rounded border border-slate-600 bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold text-slate-300 hover:bg-slate-700 hover:text-white"
+                className="shrink-0 rounded border border-slate-600 bg-slate-800 px-1.5 py-0.5 text-[10px] font-medium text-slate-300 hover:bg-slate-700 hover:text-white"
                 title="Hủy sửa và quay về tạo mới trắng"
               >
                 + Tạo mới
@@ -368,12 +394,21 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
             )}
           </div>
 
-          <div className="flex items-center gap-1">
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              onClick={onResetCurrent}
+              title="Xóa thông số mục hiện tại để chọn vẽ lại (không ảnh hưởng Vẽ Hàng Loạt)"
+              className="inline-flex items-center gap-1 rounded border border-slate-600 bg-slate-800/90 px-2 py-1 text-[10.5px] font-medium text-slate-200 hover:border-sky-500/60 hover:text-white"
+            >
+              <RotateCcw className="h-3 w-3" />
+              <span>Vẽ lại</span>
+            </button>
             <button
               type="button"
               onClick={onRandomize}
               title="Sinh ngẫu nhiên 1 sản phẩm hợp lệ để xem nhanh / kiểm thử"
-              className="inline-flex items-center gap-1 rounded border border-amber-500/50 bg-amber-500/15 px-2 py-1 text-[10.5px] font-bold text-amber-200 hover:bg-amber-500/25"
+              className="inline-flex items-center gap-1 rounded border border-amber-500/50 bg-amber-500/15 px-2 py-1 text-[10.5px] font-medium text-amber-200 hover:bg-amber-500/25"
             >
               <Dices className="h-3.5 w-3.5" />
               <span>Ngẫu nhiên</span>
@@ -384,7 +419,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
               title="Thu gọn cột thông số để xem 100% chiều ngang bản vẽ"
               className="rounded border border-slate-700 bg-slate-800 p-1 text-slate-300 hover:bg-slate-700 hover:text-white"
             >
-              <PanelRightClose className="h-3.5 w-3.5" />
+              <PanelLeftClose className="h-3.5 w-3.5" />
             </button>
           </div>
         </div>
@@ -392,7 +427,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
         {/* Hàng 3 ô cố định: LSX | Số mục | Số lượng */}
         <div className="grid grid-cols-[1.2fr_1fr_0.9fr] gap-1.5">
           <div>
-            <label className="mb-0.5 block text-[10px] font-bold uppercase text-slate-400">
+            <label className="mb-0.5 block text-[10px] font-medium uppercase text-slate-400">
               LSX
             </label>
             <input
@@ -403,11 +438,11 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
               onChange={(e) =>
                 onChangeState((prev) => ({ ...prev, lsx: e.target.value }))
               }
-              className="w-full rounded border border-slate-600 bg-slate-900 px-2 py-1 font-mono text-xs font-bold text-sky-300 placeholder:text-slate-600 focus:border-sky-400 focus:outline-none"
+              className="w-full rounded border border-slate-600 bg-slate-900 px-2 py-1 font-mono text-xs font-medium text-sky-300 placeholder:text-slate-600 focus:border-sky-400 focus:outline-none"
             />
           </div>
           <div>
-            <label className="mb-0.5 block text-[10px] font-bold uppercase text-slate-400">
+            <label className="mb-0.5 block text-[10px] font-medium uppercase text-slate-400">
               Số mục
             </label>
             <input
@@ -418,11 +453,11 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
               onChange={(e) =>
                 onChangeState((prev) => ({ ...prev, itemNo: e.target.value }))
               }
-              className="w-full rounded border border-slate-600 bg-slate-900 px-2 py-1 text-xs font-bold text-white placeholder:text-slate-600 focus:border-sky-400 focus:outline-none"
+              className="w-full rounded border border-slate-600 bg-slate-900 px-2 py-1 text-xs font-medium text-white placeholder:text-slate-600 focus:border-sky-400 focus:outline-none"
             />
           </div>
           <div>
-            <label className="mb-0.5 block text-[10px] font-bold uppercase text-slate-400">
+            <label className="mb-0.5 block text-[10px] font-medium uppercase text-slate-400">
               Số lượng
             </label>
             <NumericDraftInput
@@ -437,7 +472,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
               onCommit={(q) =>
                 onChangeState((prev) => ({ ...prev, quantity: Math.max(1, q ?? 1) }))
               }
-              className="w-full rounded border border-slate-600 bg-slate-900 px-2 py-1 text-right text-xs font-bold tabular-nums text-emerald-300 focus:border-sky-400 focus:outline-none"
+              className="w-full rounded border border-slate-600 bg-slate-900 px-2 py-1 text-right text-xs font-medium tabular-nums text-emerald-300 focus:border-sky-400 focus:outline-none"
             />
           </div>
         </div>
@@ -451,7 +486,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
             {computed.messages.map((m, idx) => (
               <div
                 key={idx}
-                className={`flex items-start gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold ${
+                className={`flex items-start gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium ${
                   m.severity === 'error'
                     ? 'border-red-500/80 bg-red-950/85 text-red-100'
                     : m.severity === 'warning'
@@ -470,8 +505,9 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
         {reqSteps.map((stepId) => {
           const completed = isStepCompleted(state, stepId);
           const isOpen = state.expandedStep === stepId;
-          const isNextPrompt = nextIncomplete === stepId;
-          const summaryVal = formatStepSummaryValue(state, stepId);
+          const isNextPrompt = stepId !== 'vMaterial' && nextIncomplete === stepId;
+          const summaryVal =
+            stepId === 'holes' ? holesSummary : formatStepSummaryValue(state, stepId);
 
           if (stepId === 'product') {
             return (
@@ -486,7 +522,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
               >
                 <div className="space-y-2.5">
                   <div>
-                    <div className="mb-1 text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
+                    <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
                       Hệ Bích
                     </div>
                     <div className="grid grid-cols-3 gap-1">
@@ -504,7 +540,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                           key={opt.id}
                           type="button"
                           onClick={() => selectProductChoice(opt.id)}
-                          className={`rounded border px-1.5 py-1.5 text-[11px] font-bold transition-colors ${
+                          className={`rounded border px-1.5 py-1.5 text-[11px] font-medium transition-colors ${
                             state.productChoice === opt.id
                               ? 'border-sky-400 bg-sky-600 text-white'
                               : 'border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800'
@@ -517,7 +553,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                     <button
                       type="button"
                       onClick={() => selectProductChoice('bich-v-tuy-chon')}
-                      className={`mt-1 w-full rounded border px-2 py-1.5 text-[11px] font-bold transition-colors ${
+                      className={`mt-1 w-full rounded border px-2 py-1.5 text-[11px] font-medium transition-colors ${
                         state.productChoice === 'bich-v-tuy-chon'
                           ? 'border-sky-400 bg-sky-600 text-white'
                           : 'border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800'
@@ -528,13 +564,13 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                   </div>
 
                   <div className="border-t border-slate-800 pt-2">
-                    <div className="mb-1 text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
+                    <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
                       Tai Treo
                     </div>
                     <button
                       type="button"
                       onClick={() => selectProductChoice('tai-treo')}
-                      className={`w-full rounded border px-2 py-1.5 text-[11px] font-bold transition-colors ${
+                      className={`w-full rounded border px-2 py-1.5 text-[11px] font-medium transition-colors ${
                         state.productChoice === 'tai-treo'
                           ? 'border-sky-400 bg-sky-600 text-white'
                           : 'border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800'
@@ -574,7 +610,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                       key={opt.id}
                       type="button"
                       onClick={() => selectAccessoryType(opt.id)}
-                      className={`rounded border px-2.5 py-1.5 text-left text-[11px] font-bold transition-colors ${
+                      className={`rounded border px-2.5 py-1.5 text-left text-[11px] font-medium transition-colors ${
                         state.accessoryType === opt.id
                           ? 'border-sky-400 bg-sky-600 text-white'
                           : 'border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800'
@@ -605,7 +641,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                     onClick={() =>
                       completeAndAdvance((prev) => ({ ...prev, taiBaseShape: 'v' }))
                     }
-                    className={`rounded border py-1.5 text-[11px] font-bold ${
+                    className={`rounded border py-1.5 text-[11px] font-medium ${
                       state.taiBaseShape === 'v'
                         ? 'border-sky-400 bg-sky-600 text-white'
                         : 'border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800'
@@ -618,7 +654,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                     onClick={() =>
                       completeAndAdvance((prev) => ({ ...prev, taiBaseShape: 'u' }))
                     }
-                    className={`rounded border py-1.5 text-[11px] font-bold ${
+                    className={`rounded border py-1.5 text-[11px] font-medium ${
                       state.taiBaseShape === 'u'
                         ? 'border-sky-400 bg-sky-600 text-white'
                         : 'border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800'
@@ -662,7 +698,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                               wingB: p.b,
                             }))
                           }
-                          className={`rounded border py-1 text-[10.5px] font-bold ${
+                          className={`rounded border py-1 text-[10.5px] font-medium ${
                             active
                               ? 'border-sky-400 bg-sky-600 text-white'
                               : 'border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800'
@@ -712,10 +748,8 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                   {completed && (
                     <button
                       type="button"
-                      onClick={() =>
-                        completeAndAdvance((prev) => prev)
-                      }
-                      className="w-full rounded bg-sky-700 py-1 text-[11px] font-bold text-white hover:bg-sky-600"
+                      onClick={() => completeAndAdvance((prev) => prev)}
+                      className="w-full rounded bg-sky-700 py-1 text-[11px] font-medium text-white hover:bg-sky-600"
                     >
                       Xác nhận A × B
                     </button>
@@ -757,7 +791,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                               uLipG: u.g,
                             }))
                           }
-                          className={`rounded border px-1 py-1.5 text-[10px] font-bold ${
+                          className={`rounded border px-1 py-1.5 text-[10px] font-medium ${
                             active
                               ? 'border-sky-400 bg-sky-600 text-white'
                               : 'border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800'
@@ -824,7 +858,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                       onClick={() =>
                         onChangeState((prev) => ({ ...prev, uClosedCorners: false }))
                       }
-                      className={`rounded border py-1 text-[10.5px] font-bold ${
+                      className={`rounded border py-1 text-[10.5px] font-medium ${
                         !state.uClosedCorners
                           ? 'border-sky-400 bg-sky-600/30 text-sky-200'
                           : 'border-slate-700 bg-slate-900 text-slate-400'
@@ -837,7 +871,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                       onClick={() =>
                         onChangeState((prev) => ({ ...prev, uClosedCorners: true }))
                       }
-                      className={`rounded border py-1 text-[10.5px] font-bold ${
+                      className={`rounded border py-1 text-[10.5px] font-medium ${
                         state.uClosedCorners
                           ? 'border-sky-400 bg-sky-600/30 text-sky-200'
                           : 'border-slate-700 bg-slate-900 text-slate-400'
@@ -850,7 +884,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                     <button
                       type="button"
                       onClick={() => completeAndAdvance((prev) => prev)}
-                      className="w-full rounded bg-sky-700 py-1 text-[11px] font-bold text-white hover:bg-sky-600"
+                      className="w-full rounded bg-sky-700 py-1 text-[11px] font-medium text-white hover:bg-sky-600"
                     >
                       Xác nhận Bích U
                     </button>
@@ -881,7 +915,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                         onClick={() =>
                           completeAndAdvance((prev) => ({ ...prev, thickness: t }))
                         }
-                        className={`rounded border py-1.5 text-[11px] font-bold tabular-nums ${
+                        className={`rounded border py-1.5 text-[11px] font-medium tabular-nums ${
                           state.thickness === t
                             ? 'border-sky-400 bg-sky-600 text-white'
                             : 'border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800'
@@ -913,6 +947,39 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
             );
           }
 
+          if (stepId === 'vMaterial') {
+            return (
+              <SummaryAccordion
+                key="vMaterial"
+                title="Vật Liệu V"
+                summaryValue={summaryVal}
+                isOpen={isOpen}
+                completed={true}
+                isNextPrompt={false}
+                onToggle={() => openStep('vMaterial')}
+              >
+                <div className="grid grid-cols-3 gap-1">
+                  {V_MATERIAL_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() =>
+                        completeAndAdvance((prev) => ({ ...prev, vMaterial: opt.id }))
+                      }
+                      className={`rounded border px-1 py-1.5 text-[10.5px] font-medium transition-colors ${
+                        state.vMaterial === opt.id
+                          ? 'border-sky-400 bg-sky-600 text-white'
+                          : 'border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </SummaryAccordion>
+            );
+          }
+
           if (stepId === 'orientation') {
             return (
               <SummaryAccordion
@@ -930,7 +997,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                     onClick={() =>
                       completeAndAdvance((prev) => ({ ...prev, orientation: 'outward' }))
                     }
-                    className={`rounded border py-1.5 text-[11px] font-bold ${
+                    className={`rounded border py-1.5 text-[11px] font-medium ${
                       state.orientation === 'outward'
                         ? 'border-sky-400 bg-sky-600 text-white'
                         : 'border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800'
@@ -943,7 +1010,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                     onClick={() =>
                       completeAndAdvance((prev) => ({ ...prev, orientation: 'inward' }))
                     }
-                    className={`rounded border py-1.5 text-[11px] font-bold ${
+                    className={`rounded border py-1.5 text-[11px] font-medium ${
                       state.orientation === 'inward'
                         ? 'border-sky-400 bg-sky-600 text-white'
                         : 'border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800'
@@ -982,7 +1049,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                       onClick={() =>
                         completeAndAdvance((prev) => ({ ...prev, ductType: d.id }))
                       }
-                      className={`rounded border py-1.5 text-[11px] font-bold ${
+                      className={`rounded border py-1.5 text-[11px] font-medium ${
                         state.ductType === d.id
                           ? d.id === 'EI-120' && state.productChoice === 'v3'
                             ? 'border-red-500 bg-red-700 text-white'
@@ -1032,9 +1099,10 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                           onLiveValid={(v) =>
                             onChangeState((prev) => ({ ...prev, L: v }))
                           }
-                          onCommit={(v) =>
-                            v !== null && onChangeState((prev) => ({ ...prev, L: v }))
-                          }
+                          onCommit={(v) => {
+                            if (v === null) return;
+                            commitDimensionAndMaybeAdvance((prev) => ({ ...prev, L: v }));
+                          }}
                           className={INPUT_DARK}
                         />
                       </div>
@@ -1051,7 +1119,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                           }
                           onCommit={(v) => {
                             if (v === null) return;
-                            completeAndAdvance((prev) => ({ ...prev, W: v }));
+                            commitDimensionAndMaybeAdvance((prev) => ({ ...prev, W: v }));
                           }}
                           className={INPUT_DARK}
                         />
@@ -1074,7 +1142,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                               W: sz.w,
                             }))
                           }
-                          className="rounded border border-slate-700 bg-slate-900 py-1 text-[10px] font-bold text-slate-300 hover:bg-slate-800 hover:text-white"
+                          className="rounded border border-slate-700 bg-slate-900 py-1 text-[10px] font-medium text-slate-300 hover:bg-slate-800 hover:text-white"
                         >
                           {sz.l}×{sz.w}
                         </button>
@@ -1097,9 +1165,10 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                           onLiveValid={(v) =>
                             onChangeState((prev) => ({ ...prev, dIn: v }))
                           }
-                          onCommit={(v) =>
-                            v !== null && onChangeState((prev) => ({ ...prev, dIn: v }))
-                          }
+                          onCommit={(v) => {
+                            if (v === null) return;
+                            commitDimensionAndMaybeAdvance((prev) => ({ ...prev, dIn: v }));
+                          }}
                           className={INPUT_DARK}
                         />
                       </div>
@@ -1116,7 +1185,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                           }
                           onCommit={(v) => {
                             if (v === null) return;
-                            completeAndAdvance((prev) => ({ ...prev, rimWidth: v }));
+                            commitDimensionAndMaybeAdvance((prev) => ({ ...prev, rimWidth: v }));
                           }}
                           className={INPUT_DARK}
                         />
@@ -1138,7 +1207,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                               rimWidth: sz.r,
                             }))
                           }
-                          className="rounded border border-slate-700 bg-slate-900 py-1 text-[10px] font-bold text-slate-300 hover:bg-slate-800 hover:text-white"
+                          className="rounded border border-slate-700 bg-slate-900 py-1 text-[10px] font-medium text-slate-300 hover:bg-slate-800 hover:text-white"
                         >
                           Ø{sz.d} · {sz.r}
                         </button>
@@ -1160,9 +1229,10 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                           onLiveValid={(v) =>
                             onChangeState((prev) => ({ ...prev, taiL1: v }))
                           }
-                          onCommit={(v) =>
-                            v !== null && onChangeState((prev) => ({ ...prev, taiL1: v }))
-                          }
+                          onCommit={(v) => {
+                            if (v === null) return;
+                            commitDimensionAndMaybeAdvance((prev) => ({ ...prev, taiL1: v }));
+                          }}
                           className={INPUT_DARK}
                         />
                       </div>
@@ -1178,9 +1248,10 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                           onLiveValid={(v) =>
                             onChangeState((prev) => ({ ...prev, taiL2: v }))
                           }
-                          onCommit={(v) =>
-                            v !== null && onChangeState((prev) => ({ ...prev, taiL2: v }))
-                          }
+                          onCommit={(v) => {
+                            if (v === null) return;
+                            commitDimensionAndMaybeAdvance((prev) => ({ ...prev, taiL2: v }));
+                          }}
                           className={INPUT_DARK}
                         />
                       </div>
@@ -1195,9 +1266,10 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                             onLiveValid={(v) =>
                               onChangeState((prev) => ({ ...prev, taiL3: v }))
                             }
-                            onCommit={(v) =>
-                              v !== null && onChangeState((prev) => ({ ...prev, taiL3: v }))
-                            }
+                            onCommit={(v) => {
+                              if (v === null) return;
+                              commitDimensionAndMaybeAdvance((prev) => ({ ...prev, taiL3: v }));
+                            }}
                             className={INPUT_DARK}
                           />
                         </div>
@@ -1212,9 +1284,10 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                           onLiveValid={(v) =>
                             onChangeState((prev) => ({ ...prev, taiW: v }))
                           }
-                          onCommit={(v) =>
-                            v !== null && onChangeState((prev) => ({ ...prev, taiW: v }))
-                          }
+                          onCommit={(v) => {
+                            if (v === null) return;
+                            commitDimensionAndMaybeAdvance((prev) => ({ ...prev, taiW: v }));
+                          }}
                           className={INPUT_DARK}
                         />
                       </div>
@@ -1242,7 +1315,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                           };
                         })
                       }
-                      className="w-full rounded border border-sky-500/50 bg-sky-950/50 py-1 text-[11px] font-bold text-sky-300 hover:bg-sky-900/60"
+                      className="w-full rounded border border-sky-500/50 bg-sky-950/50 py-1 text-[11px] font-medium text-sky-300 hover:bg-sky-900/60"
                     >
                       Chọn kích thước Chuẩn xưởng (L1=
                       {isTaiU ? globalSettings.geometry.taiU.L1 : globalSettings.geometry.taiV.L1}
@@ -1251,6 +1324,567 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                     </button>
                   </div>
                 )}
+              </SummaryAccordion>
+            );
+          }
+
+          if (stepId === 'holes') {
+            return (
+              <SummaryAccordion
+                key="holes"
+                title="Đột Lỗ"
+                summaryValue={summaryVal}
+                isOpen={isOpen}
+                completed={completed}
+                isNextPrompt={isNextPrompt}
+                onToggle={() => openStep('holes')}
+              >
+                <div className="space-y-2.5">
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onChangeState((prev) => ({
+                          ...prev,
+                          holesChoice: 'punch',
+                          holes: { ...prev.holes, enabled: true },
+                          circularHolesEnabled: true,
+                          taiHolesEnabled: true,
+                          expandedStep: 'holes',
+                        }))
+                      }
+                      className={`rounded border py-1.5 text-[11px] font-medium transition-colors ${
+                        state.holesChoice === 'punch'
+                          ? 'border-sky-400 bg-sky-600 text-white'
+                          : 'border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800'
+                      }`}
+                    >
+                      Đột Lỗ
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        completeAndAdvance((prev) => ({
+                          ...prev,
+                          holesChoice: 'none',
+                          holes: { ...prev.holes, enabled: false },
+                          circularHolesEnabled: false,
+                          taiHolesEnabled: false,
+                        }))
+                      }
+                      className={`rounded border py-1.5 text-[11px] font-medium transition-colors ${
+                        state.holesChoice === 'none'
+                          ? 'border-amber-400 bg-amber-600 text-white'
+                          : 'border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800'
+                      }`}
+                    >
+                      Không Đột
+                    </button>
+                  </div>
+
+                  {state.holesChoice === 'punch' && isRect && (
+                    <>
+                      <div>
+                        <span className={LBL_DARK}>Kiểu chia lỗ</span>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onChangeState((prev) => {
+                                const updated: WizardState = {
+                                  ...prev,
+                                  holeDistChoice: 'standard',
+                                  holes: {
+                                    ...prev.holes,
+                                    enabled: true,
+                                    mode:
+                                      prev.holes.mode === 'center-one'
+                                        ? 'center-one'
+                                        : 'standard',
+                                  },
+                                };
+                                return isStepCompleted(updated, 'holes')
+                                  ? {
+                                      ...updated,
+                                      expandedStep: getNextIncompleteRequiredStep(updated),
+                                    }
+                                  : { ...updated, expandedStep: 'holes' };
+                              })
+                            }
+                            className={`rounded border py-1.5 text-[11px] font-medium ${
+                              state.holeDistChoice === 'standard'
+                                ? 'border-sky-400 bg-sky-600 text-white'
+                                : 'border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800'
+                            }`}
+                          >
+                            Tiêu chuẩn
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onChangeState((prev) => ({
+                                ...prev,
+                                holeDistChoice: 'custom',
+                                holes: {
+                                  ...prev.holes,
+                                  enabled: true,
+                                  mode: 'custom',
+                                },
+                                expandedStep: 'holes',
+                              }))
+                            }
+                            className={`rounded border py-1.5 text-[11px] font-medium ${
+                              state.holeDistChoice === 'custom'
+                                ? 'border-sky-400 bg-sky-600 text-white'
+                                : 'border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800'
+                            }`}
+                          >
+                            Theo yêu cầu
+                          </button>
+                        </div>
+                      </div>
+
+                      {state.holeDistChoice === 'custom' && (
+                        <div className="grid grid-cols-3 gap-1.5 rounded border border-amber-500/40 bg-amber-950/25 p-2">
+                          <div>
+                            <label className={LBL_DARK}>Bước lỗ</label>
+                            <NumericDraftInput
+                              value={state.holes.customStep}
+                              allowEmpty
+                              min={20}
+                              max={600}
+                              placeholder="Trống"
+                              onLiveValid={(v) =>
+                                onChangeState((prev) => ({
+                                  ...prev,
+                                  holes: { ...prev.holes, customStep: v },
+                                }))
+                              }
+                              onCommit={(v) =>
+                                onChangeState((prev) => {
+                                  const updated: WizardState = {
+                                    ...prev,
+                                    holes: { ...prev.holes, customStep: v },
+                                  };
+                                  return isStepCompleted(updated, 'holes')
+                                    ? {
+                                        ...updated,
+                                        expandedStep: getNextIncompleteRequiredStep(updated),
+                                      }
+                                    : updated;
+                                })
+                              }
+                              className={INPUT_DARK}
+                            />
+                          </div>
+                          <div>
+                            <label className={LBL_DARK}>Mép Min</label>
+                            <NumericDraftInput
+                              value={state.holes.edgeMin}
+                              allowEmpty
+                              min={0}
+                              max={300}
+                              placeholder="Trống"
+                              onLiveValid={(v) =>
+                                onChangeState((prev) => ({
+                                  ...prev,
+                                  holes: { ...prev.holes, edgeMin: v },
+                                }))
+                              }
+                              onCommit={(v) =>
+                                onChangeState((prev) => {
+                                  const updated: WizardState = {
+                                    ...prev,
+                                    holes: { ...prev.holes, edgeMin: v },
+                                  };
+                                  return isStepCompleted(updated, 'holes')
+                                    ? {
+                                        ...updated,
+                                        expandedStep: getNextIncompleteRequiredStep(updated),
+                                      }
+                                    : updated;
+                                })
+                              }
+                              className={INPUT_DARK}
+                            />
+                          </div>
+                          <div>
+                            <label className={LBL_DARK}>Mép Max</label>
+                            <NumericDraftInput
+                              value={state.holes.edgeMax}
+                              allowEmpty
+                              min={0}
+                              max={500}
+                              placeholder="Trống"
+                              onLiveValid={(v) =>
+                                onChangeState((prev) => ({
+                                  ...prev,
+                                  holes: { ...prev.holes, edgeMax: v },
+                                }))
+                              }
+                              onCommit={(v) =>
+                                onChangeState((prev) => {
+                                  const updated: WizardState = {
+                                    ...prev,
+                                    holes: { ...prev.holes, edgeMax: v },
+                                  };
+                                  return isStepCompleted(updated, 'holes')
+                                    ? {
+                                        ...updated,
+                                        expandedStep: getNextIncompleteRequiredStep(updated),
+                                      }
+                                    : updated;
+                                })
+                              }
+                              className={INPUT_DARK}
+                            />
+                          </div>
+                        </div>
+                      )}
+
+                      <HoleSpecEditor
+                        theme="dark"
+                        title={
+                          state.holes.independentCornerHoles
+                            ? 'Cỡ lỗ thân (lỗ góc chỉnh tại Lỗ tùy chọn)'
+                            : 'Cỡ lỗ toàn bích'
+                        }
+                        value={state.holes.bodyHole}
+                        ovalPresets={dynamicOvals}
+                        roundPresets={dynamicRounds}
+                        selectedShape={state.holeShapeChoice}
+                        sizeSelected={state.holeSpecChosen}
+                        onSelectShape={(shape) =>
+                          onChangeState((prev) => ({
+                            ...prev,
+                            holeShapeChoice: shape,
+                            ...(prev.holeSpecChosen
+                              ? {
+                                  holes: {
+                                    ...prev.holes,
+                                    bodyHole: { ...prev.holes.bodyHole, shape },
+                                    cornerHole: prev.holes.independentCornerHoles
+                                      ? prev.holes.cornerHole
+                                      : { ...prev.holes.bodyHole, shape },
+                                  },
+                                }
+                              : {}),
+                          }))
+                        }
+                        onChange={(spec, source) =>
+                          onChangeState((prev) => {
+                            const updated: WizardState = {
+                              ...prev,
+                              holeShapeChoice: spec.shape,
+                              holeSpecChosen: true,
+                              holes: {
+                                ...prev.holes,
+                                enabled: true,
+                                bodyHole: spec,
+                                cornerHole: prev.holes.independentCornerHoles
+                                  ? prev.holes.cornerHole
+                                  : spec,
+                              },
+                            };
+                            if (source === 'preset' && isStepCompleted(updated, 'holes')) {
+                              return {
+                                ...updated,
+                                expandedStep: getNextIncompleteRequiredStep(updated),
+                              };
+                            }
+                            return updated;
+                          })
+                        }
+                      />
+                    </>
+                  )}
+
+                  {state.holesChoice === 'punch' && fType === 'vanh-v-tron' && (
+                    <>
+                      <HoleSpecEditor
+                        theme="dark"
+                        title="Cỡ lỗ Vành V tròn"
+                        value={state.circularHoleSpec}
+                        ovalPresets={dynamicOvals}
+                        roundPresets={dynamicRounds}
+                        selectedShape={state.holeShapeChoice}
+                        sizeSelected={state.holeSpecChosen}
+                        onSelectShape={(shape) =>
+                          onChangeState((prev) => ({
+                            ...prev,
+                            holeShapeChoice: shape,
+                            ...(prev.holeSpecChosen
+                              ? {
+                                  circularHoleSpec: { ...prev.circularHoleSpec, shape },
+                                }
+                              : {}),
+                          }))
+                        }
+                        onChange={(spec, source) =>
+                          onChangeState((prev) => {
+                            const updated: WizardState = {
+                              ...prev,
+                              holeShapeChoice: spec.shape,
+                              holeSpecChosen: true,
+                              circularHolesEnabled: true,
+                              circularHoleSpec: spec,
+                            };
+                            if (source === 'preset' && isStepCompleted(updated, 'holes')) {
+                              return {
+                                ...updated,
+                                expandedStep: getNextIncompleteRequiredStep(updated),
+                              };
+                            }
+                            return updated;
+                          })
+                        }
+                      />
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className={LBL_DARK}>Số lượng lỗ (Auto nếu trống)</label>
+                          <NumericDraftInput
+                            value={state.circularHoleCount}
+                            allowEmpty
+                            min={4}
+                            max={120}
+                            integer
+                            placeholder="Tự động"
+                            onCommit={(v) =>
+                              onChangeState((prev) => ({ ...prev, circularHoleCount: v }))
+                            }
+                            className={INPUT_DARK}
+                          />
+                        </div>
+                        <div>
+                          <label className={LBL_DARK}>ĐK vòng lỗ BCD</label>
+                          <NumericDraftInput
+                            value={state.bcd}
+                            allowEmpty
+                            min={(state.dIn ?? 500) + 6}
+                            placeholder={`Giữa (${formatCleanNumber((state.dIn ?? 500) + (state.rimWidth ?? 40))})`}
+                            onCommit={(v) =>
+                              onChangeState((prev) => ({ ...prev, bcd: v }))
+                            }
+                            className={INPUT_DARK}
+                          />
+                        </div>
+                      </div>
+                    </>
+                  )}
+
+                  {state.holesChoice === 'punch' && !isRect && fType !== 'vanh-v-tron' && (
+                    <>
+                      <HoleSpecEditor
+                        theme="dark"
+                        title="Cỡ lỗ treo chính"
+                        value={state.taiHoleSpec}
+                        ovalPresets={dynamicOvals}
+                        roundPresets={dynamicRounds}
+                        selectedShape={state.holeShapeChoice}
+                        sizeSelected={state.holeSpecChosen}
+                        onSelectShape={(shape) =>
+                          onChangeState((prev) => ({
+                            ...prev,
+                            holeShapeChoice: shape,
+                            ...(prev.holeSpecChosen
+                              ? {
+                                  taiHoleSpec: { ...prev.taiHoleSpec, shape },
+                                }
+                              : {}),
+                          }))
+                        }
+                        onChange={(spec, source) =>
+                          onChangeState((prev) => {
+                            const updated: WizardState = {
+                              ...prev,
+                              holeShapeChoice: spec.shape,
+                              holeSpecChosen: true,
+                              taiHolesEnabled: true,
+                              taiHoleSpec: spec,
+                            };
+                            if (source === 'preset' && isStepCompleted(updated, 'holes')) {
+                              return {
+                                ...updated,
+                                expandedStep: getNextIncompleteRequiredStep(updated),
+                              };
+                            }
+                            return updated;
+                          })
+                        }
+                      />
+                      <div>
+                        <label className={LBL_DARK}>
+                          Cách đỉnh lỗ treo kc_dinh (mặc định L1/2)
+                        </label>
+                        <div className="flex items-center gap-1.5">
+                          <NumericDraftInput
+                            value={state.taiKcDinh}
+                            allowEmpty
+                            min={5}
+                            max={Math.max(10, (state.taiL1 ?? 45) - 4)}
+                            placeholder={formatCleanNumber((state.taiL1 ?? 45) / 2)}
+                            onCommit={(v) =>
+                              onChangeState((prev) => ({ ...prev, taiKcDinh: v }))
+                            }
+                            className={INPUT_DARK}
+                          />
+                          {state.taiKcDinh !== null && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onChangeState((prev) => ({ ...prev, taiKcDinh: null }))
+                              }
+                              className="shrink-0 rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[10px] text-sky-300"
+                            >
+                              Mặc định
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </>
+                  )}
+                </div>
+              </SummaryAccordion>
+            );
+          }
+
+          if (stepId === 'fabrication') {
+            return (
+              <SummaryAccordion
+                key="fabrication"
+                title="Gia Công"
+                summaryValue={summaryVal}
+                isOpen={isOpen}
+                completed={completed}
+                isNextPrompt={isNextPrompt}
+                onToggle={() => openStep('fabrication')}
+              >
+                <div className="space-y-2.5">
+                  <div>
+                    <span className={LBL_DARK}>Kiểu liên kết đuôi bích</span>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          completeAndAdvance((prev) => ({
+                            ...prev,
+                            fabricationChoice: 'weld',
+                            rivet: { ...prev.rivet, mode: 'weld' },
+                          }))
+                        }
+                        className={`rounded border py-1.5 text-[11px] font-medium ${
+                          state.fabricationChoice === 'weld'
+                            ? 'border-emerald-500 bg-emerald-600 text-white'
+                            : 'border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800'
+                        }`}
+                      >
+                        Hàn
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          completeAndAdvance((prev) => ({
+                            ...prev,
+                            fabricationChoice: 'rivet',
+                            rivet: { ...prev.rivet, mode: 'rivet' },
+                          }))
+                        }
+                        className={`rounded border py-1.5 text-[11px] font-medium ${
+                          state.fabricationChoice === 'rivet'
+                            ? 'border-emerald-500 bg-emerald-600 text-white'
+                            : 'border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800'
+                        }`}
+                      >
+                        Tán đinh (Ø{formatCleanNumber(state.rivet.diameter)})
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <span className={LBL_DARK}>Chia mảnh chiều L</span>
+                    <div className="grid grid-cols-4 gap-1">
+                      {[
+                        { c: 1, lbl: 'Không chia' },
+                        { c: 2, lbl: '2 đoạn' },
+                        { c: 3, lbl: '3 đoạn' },
+                        { c: 4, lbl: '4 đoạn' },
+                      ].map((m) => (
+                        <button
+                          key={m.c}
+                          type="button"
+                          onClick={() =>
+                            onChangeState((prev) => ({
+                              ...prev,
+                              moduleSplit: {
+                                ...prev.moduleSplit,
+                                count: m.c,
+                                customLengths: [],
+                              },
+                            }))
+                          }
+                          className={`rounded border py-1 text-[10px] font-medium ${
+                            state.moduleSplit.count === m.c
+                              ? 'border-sky-400 bg-sky-600 text-white'
+                              : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                          }`}
+                        >
+                          {m.lbl}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {fType === 'bich-v-tuy-chon' && (
+                    <div>
+                      <span className={LBL_DARK}>Chia mảnh chiều W (Bích V tùy chọn)</span>
+                      <div className="grid grid-cols-4 gap-1">
+                        {[
+                          { c: 1, lbl: 'Không chia' },
+                          { c: 2, lbl: 'W:2' },
+                          { c: 3, lbl: 'W:3' },
+                          { c: 4, lbl: 'W:4' },
+                        ].map((m) => (
+                          <button
+                            key={m.c}
+                            type="button"
+                            onClick={() =>
+                              onChangeState((prev) => ({
+                                ...prev,
+                                moduleSplit: {
+                                  ...prev.moduleSplit,
+                                  countW: m.c,
+                                  customLengthsW: [],
+                                },
+                              }))
+                            }
+                            className={`rounded border py-1 text-[10px] font-medium ${
+                              (state.moduleSplit.countW ?? 1) === m.c
+                                ? 'border-cyan-400 bg-cyan-600 text-white'
+                                : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                            }`}
+                          >
+                            {m.lbl}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <label className="flex cursor-pointer items-center justify-between rounded border border-slate-700 bg-[#0F1318] px-2.5 py-1.5 text-[11px] font-medium text-slate-200">
+                    <span>Khấu Chấn (1×2 mm)</span>
+                    <input
+                      type="checkbox"
+                      checked={state.bendNotch.enabled}
+                      onChange={(e) =>
+                        onChangeState((prev) => ({
+                          ...prev,
+                          bendNotch: { ...prev.bendNotch, enabled: e.target.checked },
+                        }))
+                      }
+                      className="accent-amber-400"
+                    />
+                  </label>
+                </div>
               </SummaryAccordion>
             );
           }
@@ -1274,7 +1908,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                       onClick={() =>
                         completeAndAdvance((prev) => ({ ...prev, segments: seg }))
                       }
-                      className={`rounded border py-1.5 text-[11px] font-bold ${
+                      className={`rounded border py-1.5 text-[11px] font-medium ${
                         state.segments === seg
                           ? 'border-sky-400 bg-sky-600 text-white'
                           : 'border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800'
@@ -1321,7 +1955,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                                 tailRivets: { ...prev.tailRivets, diameter: d },
                               }))
                             }
-                            className={`flex-1 rounded border py-1 text-[10.5px] font-bold ${
+                            className={`flex-1 rounded border py-1 text-[10.5px] font-medium ${
                               Math.abs(tr.diameter - d) < 1e-4
                                 ? 'border-emerald-400 bg-emerald-600 text-white'
                                 : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
@@ -1366,7 +2000,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                                 tailRivets: { ...prev.tailRivets, count: c },
                               }))
                             }
-                            className={`flex-1 rounded border py-1 text-[10.5px] font-bold ${
+                            className={`flex-1 rounded border py-1 text-[10.5px] font-medium ${
                               tr.count === c
                                 ? 'border-sky-400 bg-sky-600 text-white'
                                 : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
@@ -1402,7 +2036,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
 
                   {/* Khoảng cách mép theo W */}
                   <div className="space-y-1.5 rounded border border-slate-800 bg-[#0F1318] p-2">
-                    <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-semibold text-slate-200">
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-medium text-slate-200">
                       <input
                         type="checkbox"
                         checked={tr.symmetricWidth}
@@ -1499,7 +2133,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                             tailRivets: { ...prev.tailRivets, lengthAnchor: 'from-end' },
                           }))
                         }
-                        className={`rounded border py-1 text-[10.5px] font-bold ${
+                        className={`rounded border py-1 text-[10.5px] font-medium ${
                           tr.lengthAnchor === 'from-end'
                             ? 'border-sky-400 bg-sky-600 text-white'
                             : 'border-slate-700 bg-slate-900 text-slate-300'
@@ -1515,7 +2149,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                             tailRivets: { ...prev.tailRivets, lengthAnchor: 'from-bend' },
                           }))
                         }
-                        className={`rounded border py-1 text-[10.5px] font-bold ${
+                        className={`rounded border py-1 text-[10.5px] font-medium ${
                           tr.lengthAnchor === 'from-bend'
                             ? 'border-sky-400 bg-sky-600 text-white'
                             : 'border-slate-700 bg-slate-900 text-slate-300'
@@ -1559,316 +2193,15 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
           return null;
         })}
 
-        {/* === CÁC MỤC TÙY CHỌN SAU KHI ĐỦ BƯỚC BẮT BUỘC (MẶC ĐỊNH THU GỌN 1 HÀNG) === */}
-        {ready && fType && (
+        {/* === CÁC MỤC TÙY CHỌN MẶC ĐỊNH HỢP LỆ (CHỈ HIỆN SAU KHI ĐỦ BƯỚC BẮT BUỘC) === */}
+        {ready && fType && (isRect || fType === 'vanh-v-tron') && (
           <div className="space-y-1.5 border-t border-slate-800 pt-2">
-            <div className="px-0.5 text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
+            <div className="px-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
               Tùy chỉnh nâng cao (bấm để mở)
             </div>
 
-            {/* 1. LỖ ĐỘT */}
-            <SummaryAccordion
-              title="Lỗ đột"
-              summaryValue={holesSummary}
-              isOpen={state.expandedStep === 'holes'}
-              completed={true}
-              onToggle={() => openStep('holes')}
-            >
-              {isRect ? (
-                <div className="space-y-2.5">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onChangeState((prev) => ({
-                        ...prev,
-                        holes: { ...prev.holes, enabled: !prev.holes.enabled },
-                      }))
-                    }
-                    className={`flex w-full items-center justify-between rounded-lg border px-2.5 py-1.5 text-[11px] font-extrabold ${
-                      state.holes.enabled
-                        ? 'border-sky-500/70 bg-sky-950/50 text-sky-200'
-                        : 'border-amber-500/70 bg-amber-950/40 text-amber-200'
-                    }`}
-                  >
-                    <span className="inline-flex items-center gap-1.5">
-                      {state.holes.enabled ? (
-                        <CircleDot className="h-3.5 w-3.5" />
-                      ) : (
-                        <CircleOff className="h-3.5 w-3.5" />
-                      )}
-                      {state.holes.enabled ? 'ĐỘT LỖ: ĐANG BẬT' : 'KHÔNG ĐỘT LỖ'}
-                    </span>
-                    <span className="text-[10px] opacity-80">
-                      {state.holes.enabled ? 'Bấm để tắt' : 'Bấm để bật'}
-                    </span>
-                  </button>
-
-                  {state.holes.enabled && (
-                    <>
-                      <div className="grid grid-cols-3 gap-1">
-                        {(
-                          [
-                            { id: 'standard', lbl: 'Tiêu chuẩn' },
-                            { id: 'custom', lbl: 'Theo yêu cầu' },
-                            { id: 'center-one', lbl: '1 lỗ giữa' },
-                          ] as Array<{ id: HoleMode; lbl: string }>
-                        ).map((m) => (
-                          <button
-                            key={m.id}
-                            type="button"
-                            onClick={() =>
-                              onChangeState((prev) => ({
-                                ...prev,
-                                holes: { ...prev.holes, mode: m.id },
-                              }))
-                            }
-                            className={`rounded border py-1 text-[10.5px] font-bold ${
-                              state.holes.mode === m.id
-                                ? 'border-sky-400 bg-sky-600 text-white'
-                                : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
-                            }`}
-                          >
-                            {m.lbl}
-                          </button>
-                        ))}
-                      </div>
-
-                      {state.holes.mode === 'custom' && (
-                        <div className="grid grid-cols-3 gap-1.5 rounded border border-amber-500/40 bg-amber-950/25 p-2">
-                          <div>
-                            <label className={LBL_DARK}>Bước lỗ</label>
-                            <NumericDraftInput
-                              value={state.holes.customStep}
-                              allowEmpty
-                              min={20}
-                              max={600}
-                              placeholder="Trống"
-                              onLiveValid={(v) =>
-                                onChangeState((prev) => ({
-                                  ...prev,
-                                  holes: { ...prev.holes, customStep: v },
-                                }))
-                              }
-                              onCommit={(v) =>
-                                onChangeState((prev) => ({
-                                  ...prev,
-                                  holes: { ...prev.holes, customStep: v },
-                                }))
-                              }
-                              className={INPUT_DARK}
-                            />
-                          </div>
-                          <div>
-                            <label className={LBL_DARK}>Mép Min</label>
-                            <NumericDraftInput
-                              value={state.holes.edgeMin}
-                              allowEmpty
-                              min={0}
-                              max={300}
-                              placeholder="Trống"
-                              onLiveValid={(v) =>
-                                onChangeState((prev) => ({
-                                  ...prev,
-                                  holes: { ...prev.holes, edgeMin: v },
-                                }))
-                              }
-                              onCommit={(v) =>
-                                onChangeState((prev) => ({
-                                  ...prev,
-                                  holes: { ...prev.holes, edgeMin: v },
-                                }))
-                              }
-                              className={INPUT_DARK}
-                            />
-                          </div>
-                          <div>
-                            <label className={LBL_DARK}>Mép Max</label>
-                            <NumericDraftInput
-                              value={state.holes.edgeMax}
-                              allowEmpty
-                              min={0}
-                              max={500}
-                              placeholder="Trống"
-                              onLiveValid={(v) =>
-                                onChangeState((prev) => ({
-                                  ...prev,
-                                  holes: { ...prev.holes, edgeMax: v },
-                                }))
-                              }
-                              onCommit={(v) =>
-                                onChangeState((prev) => ({
-                                  ...prev,
-                                  holes: { ...prev.holes, edgeMax: v },
-                                }))
-                              }
-                              className={INPUT_DARK}
-                            />
-                          </div>
-                        </div>
-                      )}
-
-                      <HoleSpecEditor
-                        theme="dark"
-                        title={
-                          state.holes.independentCornerHoles
-                            ? 'Cỡ lỗ thân (lỗ góc chỉnh tại Lỗ tùy chọn)'
-                            : 'Cỡ lỗ toàn bích'
-                        }
-                        value={state.holes.bodyHole}
-                        ovalPresets={dynamicOvals}
-                        roundPresets={dynamicRounds}
-                        onChange={(spec) =>
-                          onChangeState((prev) => ({
-                            ...prev,
-                            holes: {
-                              ...prev.holes,
-                              bodyHole: spec,
-                              cornerHole: prev.holes.independentCornerHoles
-                                ? prev.holes.cornerHole
-                                : spec,
-                            },
-                          }))
-                        }
-                      />
-                    </>
-                  )}
-                </div>
-              ) : fType === 'vanh-v-tron' ? (
-                <div className="space-y-2">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onChangeState((prev) => ({
-                        ...prev,
-                        circularHolesEnabled: !prev.circularHolesEnabled,
-                      }))
-                    }
-                    className={`flex w-full items-center justify-between rounded-lg border px-2.5 py-1.5 text-[11px] font-extrabold ${
-                      state.circularHolesEnabled
-                        ? 'border-sky-500/70 bg-sky-950/50 text-sky-200'
-                        : 'border-amber-500/70 bg-amber-950/40 text-amber-200'
-                    }`}
-                  >
-                    <span>
-                      {state.circularHolesEnabled ? 'ĐỘT LỖ: ĐANG BẬT' : 'KHÔNG ĐỘT LỖ'}
-                    </span>
-                  </button>
-                  {state.circularHolesEnabled && (
-                    <>
-                      <div className="grid grid-cols-2 gap-2">
-                        <div>
-                          <label className={LBL_DARK}>Số lượng lỗ (Auto nếu trống)</label>
-                          <NumericDraftInput
-                            value={state.circularHoleCount}
-                            allowEmpty
-                            min={4}
-                            max={120}
-                            integer
-                            placeholder="Tự động"
-                            onCommit={(v) =>
-                              onChangeState((prev) => ({ ...prev, circularHoleCount: v }))
-                            }
-                            className={INPUT_DARK}
-                          />
-                        </div>
-                        <div>
-                          <label className={LBL_DARK}>ĐK vòng lỗ BCD</label>
-                          <NumericDraftInput
-                            value={state.bcd}
-                            allowEmpty
-                            min={(state.dIn ?? 500) + 6}
-                            placeholder={`Giữa (${formatCleanNumber((state.dIn ?? 500) + (state.rimWidth ?? 40))})`}
-                            onCommit={(v) =>
-                              onChangeState((prev) => ({ ...prev, bcd: v }))
-                            }
-                            className={INPUT_DARK}
-                          />
-                        </div>
-                      </div>
-                      <HoleSpecEditor
-                        theme="dark"
-                        title="Cỡ lỗ Vành V tròn"
-                        value={state.circularHoleSpec}
-                        ovalPresets={dynamicOvals}
-                        roundPresets={dynamicRounds}
-                        onChange={(spec) =>
-                          onChangeState((prev) => ({ ...prev, circularHoleSpec: spec }))
-                        }
-                      />
-                    </>
-                  )}
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onChangeState((prev) => ({
-                        ...prev,
-                        taiHolesEnabled: !prev.taiHolesEnabled,
-                      }))
-                    }
-                    className={`flex w-full items-center justify-between rounded-lg border px-2.5 py-1.5 text-[11px] font-extrabold ${
-                      state.taiHolesEnabled
-                        ? 'border-sky-500/70 bg-sky-950/50 text-sky-200'
-                        : 'border-amber-500/70 bg-amber-950/40 text-amber-200'
-                    }`}
-                  >
-                    <span>
-                      {state.taiHolesEnabled
-                        ? 'ĐỘT LỖ TREO CHÍNH: ĐANG BẬT'
-                        : 'KHÔNG ĐỘT LỖ TREO CHÍNH'}
-                    </span>
-                  </button>
-                  {state.taiHolesEnabled && (
-                    <>
-                      <div>
-                        <label className={LBL_DARK}>
-                          Cách đỉnh lỗ treo kc_dinh (mặc định L1/2)
-                        </label>
-                        <div className="flex items-center gap-1.5">
-                          <NumericDraftInput
-                            value={state.taiKcDinh}
-                            allowEmpty
-                            min={5}
-                            max={Math.max(10, (state.taiL1 ?? 45) - 4)}
-                            placeholder={formatCleanNumber((state.taiL1 ?? 45) / 2)}
-                            onCommit={(v) =>
-                              onChangeState((prev) => ({ ...prev, taiKcDinh: v }))
-                            }
-                            className={INPUT_DARK}
-                          />
-                          {state.taiKcDinh !== null && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onChangeState((prev) => ({ ...prev, taiKcDinh: null }))
-                              }
-                              className="shrink-0 rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[10px] text-sky-300"
-                            >
-                              Mặc định
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                      <HoleSpecEditor
-                        theme="dark"
-                        title="Cỡ lỗ treo chính"
-                        value={state.taiHoleSpec}
-                        ovalPresets={dynamicOvals}
-                        roundPresets={dynamicRounds}
-                        onChange={(spec) =>
-                          onChangeState((prev) => ({ ...prev, taiHoleSpec: spec }))
-                        }
-                      />
-                    </>
-                  )}
-                </div>
-              )}
-            </SummaryAccordion>
-
-            {/* 2. LỖ TÙY CHỌN (chỉ Bích vuông) */}
-            {isRect && (
+            {/* 1. LỖ TÙY CHỌN (chỉ Bích vuông khi Đột Lỗ) */}
+            {isRect && state.holesChoice === 'punch' && (
               <SummaryAccordion
                 title="Lỗ tùy chọn"
                 summaryValue={specialHolesSummary}
@@ -1877,7 +2210,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                 onToggle={() => openStep('specialHoles')}
               >
                 <div className="space-y-2">
-                  <label className="flex cursor-pointer items-center gap-2 rounded border border-slate-700 bg-[#0F1318] px-2.5 py-1.5 text-[11px] font-semibold text-slate-200">
+                  <label className="flex cursor-pointer items-center gap-2 rounded border border-slate-700 bg-[#0F1318] px-2.5 py-1.5 text-[11px] font-medium text-slate-200">
                     <input
                       type="checkbox"
                       checked={state.holes.skipCornerHoles}
@@ -1896,7 +2229,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                     <span>Bỏ 4 lỗ góc (chỉ đột lỗ thân)</span>
                   </label>
 
-                  <label className="flex cursor-pointer items-center gap-2 rounded border border-slate-700 bg-[#0F1318] px-2.5 py-1.5 text-[11px] font-semibold text-slate-200">
+                  <label className="flex cursor-pointer items-center gap-2 rounded border border-slate-700 bg-[#0F1318] px-2.5 py-1.5 text-[11px] font-medium text-slate-200">
                     <input
                       type="checkbox"
                       checked={state.holes.independentCornerHoles}
@@ -1919,7 +2252,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                     <span>Lỗ góc khác lỗ còn lại</span>
                   </label>
 
-                  <label className="flex cursor-pointer items-center gap-2 rounded border border-slate-700 bg-[#0F1318] px-2.5 py-1.5 text-[11px] font-semibold text-slate-200">
+                  <label className="flex cursor-pointer items-center gap-2 rounded border border-slate-700 bg-[#0F1318] px-2.5 py-1.5 text-[11px] font-medium text-slate-200">
                     <input
                       type="checkbox"
                       checked={state.holes.mode === 'center-one'}
@@ -1929,7 +2262,9 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                           holes: {
                             ...prev.holes,
                             enabled: true,
-                            mode: e.target.checked ? 'center-one' : 'standard',
+                            mode: e.target.checked
+                              ? 'center-one'
+                              : (prev.holeDistChoice ?? 'standard'),
                           },
                         }))
                       }
@@ -1974,7 +2309,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
               </SummaryAccordion>
             )}
 
-            {/* 3. CẠNH PHỦ (chỉ Bích vuông) */}
+            {/* 2. CẠNH PHỦ (chỉ Bích vuông) */}
             {isRect && (
               <SummaryAccordion
                 title="Cạnh phủ"
@@ -1997,7 +2332,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                       onClick={() =>
                         onChangeState((prev) => ({ ...prev, outerBarMode: ob.id }))
                       }
-                      className={`rounded border px-1 py-1.5 text-[10.5px] font-bold ${
+                      className={`rounded border px-1 py-1.5 text-[10.5px] font-medium ${
                         state.outerBarMode === ob.id
                           ? 'border-sky-400 bg-sky-600 text-white'
                           : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
@@ -2010,7 +2345,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
               </SummaryAccordion>
             )}
 
-            {/* 4. VỊ TRÍ TIM LỖ (chỉ Bích vuông — Bù trừ lắp ghép đã chuyển vào Cài đặt) */}
+            {/* 3. VỊ TRÍ TIM LỖ (chỉ Bích vuông) */}
             {isRect && (
               <SummaryAccordion
                 title="Vị trí tim lỗ"
@@ -2026,7 +2361,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                       onClick={() =>
                         onChangeState((prev) => ({ ...prev, holeEdgeOffset: null }))
                       }
-                      className={`rounded border py-1 text-[10.5px] font-bold ${
+                      className={`rounded border py-1 text-[10.5px] font-medium ${
                         state.holeEdgeOffset === null
                           ? 'border-sky-400 bg-sky-600 text-white'
                           : 'border-slate-700 bg-slate-900 text-slate-300'
@@ -2059,46 +2394,58 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                           };
                         })
                       }
-                      className={`rounded border py-1 text-[10.5px] font-bold ${
+                      className={`rounded border py-1 text-[10.5px] font-medium ${
                         state.holeEdgeOffset !== null
                           ? 'border-sky-400 bg-sky-600 text-white'
                           : 'border-slate-700 bg-slate-900 text-slate-300'
                       }`}
                     >
-                      Nhập số tim lỗ
+                      Lỗ cách mép
                     </button>
                   </div>
                   {state.holeEdgeOffset !== null && (
-                    <div className="flex items-center gap-2">
-                      <NumericDraftInput
-                        value={state.holeEdgeOffset}
-                        min={5}
-                        max={Math.max(10, (state.wingB ?? 40) - 4)}
-                        onLiveValid={(v) =>
-                          onChangeState((prev) => ({ ...prev, holeEdgeOffset: v }))
-                        }
-                        onCommit={(v) =>
-                          v !== null &&
-                          onChangeState((prev) => ({ ...prev, holeEdgeOffset: v }))
-                        }
-                        className={INPUT_DARK}
-                      />
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onChangeState((prev) => ({ ...prev, holeEdgeOffset: null }))
-                        }
-                        className="inline-flex shrink-0 items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[10px] text-sky-300"
-                      >
-                        <RotateCcw className="h-3 w-3" />
-                        Reset
-                      </button>
+                    <div className="space-y-1.5 rounded border border-slate-800 bg-[#0F1318] p-2">
+                      <label className={LBL_DARK}>
+                        Khoảng cách từ mép ngoài tới tim lỗ (mm)
+                      </label>
+                      <div className="flex items-center gap-2">
+                        <div className="relative flex-1">
+                          <NumericDraftInput
+                            value={state.holeEdgeOffset}
+                            min={5}
+                            max={Math.max(10, (state.wingB ?? 40) - 4)}
+                            placeholder="VD: 15"
+                            ariaLabel="Lỗ cách mép (mm)"
+                            onLiveValid={(v) =>
+                              onChangeState((prev) => ({ ...prev, holeEdgeOffset: v }))
+                            }
+                            onCommit={(v) =>
+                              v !== null &&
+                              onChangeState((prev) => ({ ...prev, holeEdgeOffset: v }))
+                            }
+                            className={`${INPUT_DARK} pr-8`}
+                          />
+                          <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10px] text-slate-400">
+                            mm
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onChangeState((prev) => ({ ...prev, holeEdgeOffset: null }))
+                          }
+                          className="inline-flex shrink-0 items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[10px] text-sky-300"
+                        >
+                          <RotateCcw className="h-3 w-3" />
+                          Reset
+                        </button>
+                      </div>
                     </div>
                   )}
                   <button
                     type="button"
                     onClick={onOpenSettingsGeometry}
-                    className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-slate-400 hover:text-sky-300"
+                    className="inline-flex items-center gap-1 text-[10.5px] font-medium text-slate-400 hover:text-sky-300"
                   >
                     <Settings className="h-3 w-3" />
                     <span>Bù trừ lắp ghép đang cấu hình trong Cài đặt →</span>
@@ -2107,185 +2454,58 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
               </SummaryAccordion>
             )}
 
-            {/* 5. GIA CÔNG (Hàn/Tán, Chia mảnh Không chia/2/3/4, Dấu chấn V; KHÔNG có Khắc Số Mục ở đây) */}
-            {(isRect || fType === 'vanh-v-tron') && (
+            {/* 4. KHỚP NỐI LEGO (chỉ Vành V tròn) */}
+            {fType === 'vanh-v-tron' && (
               <SummaryAccordion
-                title="Gia Công"
-                summaryValue={fabSummary}
+                title="Khớp nối Lego"
+                summaryValue={legoSummary}
                 isOpen={state.expandedStep === 'fabrication'}
                 completed={true}
                 onToggle={() => openStep('fabrication')}
               >
-                {isRect ? (
-                  <div className="space-y-2.5">
-                    <div>
-                      <span className={LBL_DARK}>Kiểu liên kết đuôi bích</span>
-                      <div className="grid grid-cols-2 gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onChangeState((prev) => ({
-                              ...prev,
-                              rivet: { ...prev.rivet, mode: 'weld' },
-                            }))
-                          }
-                          className={`rounded border py-1 text-[11px] font-bold ${
-                            state.rivet.mode === 'weld'
-                              ? 'border-emerald-500 bg-emerald-600 text-white'
-                              : 'border-slate-700 bg-slate-900 text-slate-300'
-                          }`}
-                        >
-                          Hàn
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onChangeState((prev) => ({
-                              ...prev,
-                              rivet: { ...prev.rivet, mode: 'rivet' },
-                            }))
-                          }
-                          className={`rounded border py-1 text-[11px] font-bold ${
-                            state.rivet.mode === 'rivet'
-                              ? 'border-emerald-500 bg-emerald-600 text-white'
-                              : 'border-slate-700 bg-slate-900 text-slate-300'
-                          }`}
-                        >
-                          Tán đinh (Ø{formatCleanNumber(state.rivet.diameter)})
-                        </button>
-                      </div>
-                    </div>
-
-                    <div>
-                      <span className={LBL_DARK}>Chia mảnh chiều L</span>
-                      <div className="grid grid-cols-4 gap-1">
-                        {[
-                          { c: 1, lbl: 'Không chia' },
-                          { c: 2, lbl: '2 đoạn' },
-                          { c: 3, lbl: '3 đoạn' },
-                          { c: 4, lbl: '4 đoạn' },
-                        ].map((m) => (
-                          <button
-                            key={m.c}
-                            type="button"
-                            onClick={() =>
-                              onChangeState((prev) => ({
-                                ...prev,
-                                moduleSplit: {
-                                  ...prev.moduleSplit,
-                                  count: m.c,
-                                  customLengths: [],
-                                },
-                              }))
-                            }
-                            className={`rounded border py-1 text-[10px] font-bold ${
-                              state.moduleSplit.count === m.c
-                                ? 'border-sky-400 bg-sky-600 text-white'
-                                : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
-                            }`}
-                          >
-                            {m.lbl}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    {fType === 'bich-v-tuy-chon' && (
-                      <div>
-                        <span className={LBL_DARK}>Chia mảnh chiều W (Bích V tùy chọn)</span>
-                        <div className="grid grid-cols-4 gap-1">
-                          {[
-                            { c: 1, lbl: 'Không chia' },
-                            { c: 2, lbl: 'W:2' },
-                            { c: 3, lbl: 'W:3' },
-                            { c: 4, lbl: 'W:4' },
-                          ].map((m) => (
-                            <button
-                              key={m.c}
-                              type="button"
-                              onClick={() =>
-                                onChangeState((prev) => ({
-                                  ...prev,
-                                  moduleSplit: {
-                                    ...prev.moduleSplit,
-                                    countW: m.c,
-                                    customLengthsW: [],
-                                  },
-                                }))
-                              }
-                              className={`rounded border py-1 text-[10px] font-bold ${
-                                (state.moduleSplit.countW ?? 1) === m.c
-                                  ? 'border-cyan-400 bg-cyan-600 text-white'
-                                  : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
-                              }`}
-                            >
-                              {m.lbl}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-
-                    <label className="flex cursor-pointer items-center justify-between rounded border border-slate-700 bg-[#0F1318] px-2.5 py-1.5 text-[11px] font-semibold text-slate-200">
-                      <span>Dấu chấn V (1×2 mm)</span>
-                      <input
-                        type="checkbox"
-                        checked={state.bendNotch.enabled}
-                        onChange={(e) =>
-                          onChangeState((prev) => ({
-                            ...prev,
-                            bendNotch: { ...prev.bendNotch, enabled: e.target.checked },
-                          }))
-                        }
-                        className="accent-amber-400"
-                      />
-                    </label>
+                <div className="grid grid-cols-3 gap-1.5">
+                  <div>
+                    <label className={LBL_DARK}>Rộng mộng</label>
+                    <NumericDraftInput
+                      value={state.legoTabWidth}
+                      allowEmpty
+                      min={5}
+                      max={80}
+                      placeholder={formatCleanNumber((state.rimWidth ?? 40) / 3, 1)}
+                      onCommit={(v) =>
+                        onChangeState((prev) => ({ ...prev, legoTabWidth: v }))
+                      }
+                      className={INPUT_DARK}
+                    />
                   </div>
-                ) : (
-                  <div className="grid grid-cols-3 gap-1.5">
-                    <div>
-                      <label className={LBL_DARK}>Rộng mộng</label>
-                      <NumericDraftInput
-                        value={state.legoTabWidth}
-                        allowEmpty
-                        min={5}
-                        max={80}
-                        placeholder={formatCleanNumber((state.rimWidth ?? 40) / 3, 1)}
-                        onCommit={(v) =>
-                          onChangeState((prev) => ({ ...prev, legoTabWidth: v }))
-                        }
-                        className={INPUT_DARK}
-                      />
-                    </div>
-                    <div>
-                      <label className={LBL_DARK}>Sâu mộng</label>
-                      <NumericDraftInput
-                        value={state.legoTabDepth}
-                        allowEmpty
-                        min={5}
-                        max={80}
-                        placeholder={formatCleanNumber((state.rimWidth ?? 40) / 3, 1)}
-                        onCommit={(v) =>
-                          onChangeState((prev) => ({ ...prev, legoTabDepth: v }))
-                        }
-                        className={INPUT_DARK}
-                      />
-                    </div>
-                    <div>
-                      <label className={LBL_DARK}>Khe laser</label>
-                      <NumericDraftInput
-                        value={state.legoClearance}
-                        min={0}
-                        max={2}
-                        onCommit={(v) =>
-                          v !== null &&
-                          onChangeState((prev) => ({ ...prev, legoClearance: v }))
-                        }
-                        className={INPUT_DARK}
-                      />
-                    </div>
+                  <div>
+                    <label className={LBL_DARK}>Sâu mộng</label>
+                    <NumericDraftInput
+                      value={state.legoTabDepth}
+                      allowEmpty
+                      min={5}
+                      max={80}
+                      placeholder={formatCleanNumber((state.rimWidth ?? 40) / 3, 1)}
+                      onCommit={(v) =>
+                        onChangeState((prev) => ({ ...prev, legoTabDepth: v }))
+                      }
+                      className={INPUT_DARK}
+                    />
                   </div>
-                )}
+                  <div>
+                    <label className={LBL_DARK}>Khe laser</label>
+                    <NumericDraftInput
+                      value={state.legoClearance}
+                      min={0}
+                      max={2}
+                      onCommit={(v) =>
+                        v !== null &&
+                        onChangeState((prev) => ({ ...prev, legoClearance: v }))
+                      }
+                      className={INPUT_DARK}
+                    />
+                  </div>
+                </div>
               </SummaryAccordion>
             )}
 
@@ -2293,18 +2513,18 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
             {isRect && state.wingA !== null && state.wingB !== null && state.thickness !== null && (
               <div className="rounded border border-slate-800 bg-[#0F1318] px-2.5 py-1.5 text-[10.5px] text-slate-400">
                 Khổ phôi trải phẳng:{' '}
-                <strong className="text-slate-200 tabular-nums">
+                <span className="font-medium text-slate-200 tabular-nums">
                   {formatCleanNumber(
                     state.wingA +
                       state.wingB +
                       (fType === 'bich-u-vuong' ? (state.uLipG ?? 0) : 0),
                   )}{' '}
                   mm
-                </strong>{' '}
+                </span>{' '}
                 · Độ Dày{' '}
-                <strong className="text-slate-200 tabular-nums">
+                <span className="font-medium text-slate-200 tabular-nums">
                   {formatCleanNumber(state.thickness)} mm
-                </strong>
+                </span>
               </div>
             )}
           </div>
@@ -2314,7 +2534,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
       {/* === PHẦN ĐÁY CỐ ĐỊNH: Ghi chú thêm + Đúng 1 nút Lưu vẽ hàng loạt / Cập nhật mục === */}
       <div className="shrink-0 space-y-2 border-t border-slate-800 bg-[#0F1318] p-2.5">
         <div>
-          <label className="mb-1 block text-[10.5px] font-bold text-slate-400">
+          <label className="mb-1 block text-[10.5px] font-medium text-slate-400">
             Ghi chú thêm <span className="font-normal text-slate-500">(tùy chọn)</span>
           </label>
           <input
@@ -2333,7 +2553,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
           type="button"
           disabled={!ready}
           onClick={onSaveOrUpdate}
-          className={`flex w-full items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-extrabold shadow-md transition-colors ${
+          className={`flex w-full items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold shadow-md transition-colors ${
             ready
               ? isEditing
                 ? 'bg-sky-600 text-white hover:bg-sky-500'

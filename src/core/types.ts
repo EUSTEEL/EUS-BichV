@@ -149,7 +149,7 @@ export interface RivetConfig {
   maxStep: number;
 }
 
-/** Cấu hình vết khấu dấu chấn chữ V tại đường chấn (mặc định BẬT, 1.0 × 2.0 mm) */
+/** Cấu hình vết Khấu Chấn chữ V tại đường chấn (mặc định BẬT, 1.0 × 2.0 mm) */
 export interface BendNotchConfig {
   enabled: boolean;
   /** Bề rộng miệng chữ V tại mép phôi (mm), mặc định 1.0 (±0.5 quanh đường chấn) */
@@ -178,6 +178,14 @@ export interface ModuleSplitConfig {
   customLengthsW?: number[];
 }
 
+/**
+ * Vật Liệu V (chỉ áp dụng cho nhóm Bích V: V3/V4/V5/V8/Bích V tùy chọn/Vành V tròn).
+ * - `default`: Mặc định (không in dòng vật liệu lên PDF)
+ * - `electro`: Mạ Điện Phân
+ * - `hot-dip`: Mạ Nhúng Nóng
+ */
+export type VMaterial = 'default' | 'electro' | 'hot-dip';
+
 /** Thông tin hành chính 1 mục (hỗ trợ nhiều số LSX khác nhau trong cùng 1 phiên làm việc) */
 export interface FlangeItemMeta {
   /** Số LSX riêng của mục (cho phép nhiều LSX trong Bảng LSX & Trải tấm) */
@@ -185,6 +193,8 @@ export interface FlangeItemMeta {
   itemNo: string;
   quantity: number;
   note?: string;
+  /** Vật Liệu V (chỉ nhóm Bích V). Không có / `default` → không in lên PDF. */
+  vMaterial?: VMaterial;
 }
 
 /** Tham số Bích V vuông (dùng cho V Chuẩn, V8 và V Tùy chọn) */
@@ -485,7 +495,7 @@ export interface ComputeContext {
   markTagOverride?: string;
   /** Bắt buộc bật/tắt khắc laser MARK (truyền từ công tắc Nesting: true = bật, false = tắt, undefined = theo tham số mục) */
   forceMark?: boolean;
-  /** Cài đặt chung toàn app (tùy chọn, dùng cho quy chuẩn động lỗ/bù trừ/dấu chấn) */
+  /** Cài đặt chung toàn app (tùy chọn, dùng cho quy chuẩn động lỗ/bù trừ/Khấu Chấn) */
   settings?: GlobalSettings;
 }
 

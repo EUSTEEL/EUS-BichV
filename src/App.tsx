@@ -9,7 +9,6 @@ import {
   ListChecks,
   PencilRuler,
   Settings,
-  Sparkles,
 } from 'lucide-react';
 import { BatchDock } from './batch/BatchDock';
 import { BatchTableViewport } from './batch/BatchTableViewport';
@@ -32,8 +31,8 @@ import {
   createParamsFromProductPreset,
   createWizardStateFromItem,
   generateRandomWizardState,
-  getNextIncompleteRequiredStep,
   getProductDisplayLabel,
+  isVMaterialFlangeType,
   resolveFlangeTypeFromWizard,
   type WizardState,
   type WizardStepId,
@@ -134,31 +133,12 @@ const LazyMount3DTile: React.FC<{ children: React.ReactNode }> = ({ children }) 
       {visible ? (
         children
       ) : (
-        <div className="flex h-full w-full items-center justify-center bg-slate-900 text-[11px] font-semibold text-slate-500">
+        <div className="flex h-full w-full items-center justify-center bg-slate-900 text-[11px] font-medium text-slate-500">
           Cuộn tới để tải khung 3D...
         </div>
       )}
     </div>
   );
-};
-
-const STEP_PROMPT_TEXT: Record<WizardStepId, string> = {
-  product: 'Bước 1: Chọn Sản phẩm ở cột thông số bên phải (hoặc bấm Ngẫu nhiên).',
-  accessoryType: 'Bước 2: Chọn loại Tai Treo (Tai V, Tai U hoặc Tai Treo tùy chọn).',
-  taiBaseShape: 'Chọn Dáng nền (Dáng V hoặc Dáng U) cho Tai Treo tùy chọn.',
-  wings: 'Nhập bề rộng hai cánh A và B (mm) cho Bích V tùy chọn.',
-  uSpec: 'Nhập kích thước cánh A×B và gờ ngoài G cho Bích U.',
-  thickness: 'Chọn Độ Dày tôn (mm).',
-  orientation: 'Chọn Chiều quay (Quay Ngoài hoặc Quay Trong).',
-  ductType: 'Chọn Hệ bích / ống (Thường hoặc EI-30..EI-120).',
-  dimensions: 'Nhập kích thước ống L × W (hoặc Ø trong × Bản rộng / Kích thước Tai).',
-  segments: 'Chọn kiểu chia mảnh khớp nối Lego cho Vành V tròn.',
-  tailRivets: 'Xác nhận cấu hình lỗ đinh tán trên cánh ôm thân ống.',
-  holes: 'Thiết lập thông số lỗ bulong.',
-  specialHoles: 'Thiết lập lỗ tùy chọn.',
-  outerBar: 'Chọn cạnh phủ.',
-  holePosition: 'Thiết lập vị trí tim lỗ.',
-  fabrication: 'Thiết lập gia công và chia đoạn.',
 };
 
 export const App: React.FC = () => {
@@ -239,7 +219,7 @@ export const App: React.FC = () => {
     }, 3500);
   };
 
-  // Mục đang dựng/sửa trong wizard bên phải (null nếu chưa chọn đủ bước bắt buộc)
+  // Mục đang dựng/sửa trong wizard bên trái (null nếu chưa chọn đủ bước bắt buộc)
   const wizardItem = useMemo(
     () =>
       buildItemFromWizardState(
@@ -436,6 +416,12 @@ export const App: React.FC = () => {
     setSmartMenu(null);
   };
 
+  const handleResetCurrentWizard = () => {
+    setWizardState(createBlankWizardState(globalSettings));
+    setSmartMenu(null);
+    notify('Đã xóa thông số mục hiện tại — sẵn sàng chọn vẽ lại.');
+  };
+
   const handleRandomizeWizard = () => {
     const rand = generateRandomWizardState(globalSettings, wizardState.lsx);
     setWizardState(rand);
@@ -497,7 +483,7 @@ export const App: React.FC = () => {
         return next;
       }),
     );
-    // Đồng bộ 2 chiều ngay nếu mục này đang mở sửa trong RightParamDrawer
+    // Đồng bộ 2 chiều ngay nếu mục này đang mở sửa trong cột thông số bên trái
     if (wizardState.editingItemId === id && updatedTarget) {
       setWizardState((prev) => ({
         ...applyParamsPatchToWizard(prev, updatedTarget!.params),
@@ -505,6 +491,9 @@ export const App: React.FC = () => {
         itemNo: updatedTarget!.meta.itemNo,
         quantity: updatedTarget!.meta.quantity,
         note: updatedTarget!.meta.note ?? '',
+        vMaterial: isVMaterialFlangeType(updatedTarget!.flangeType)
+          ? (updatedTarget!.meta.vMaterial ?? 'default')
+          : 'default',
       }));
     }
   };
@@ -624,9 +613,15 @@ export const App: React.FC = () => {
         newT.thickness = oldT.thickness;
       }
 
+      const nextMeta: FlangeItemMeta = { ...currentItem.meta };
+      if (!isVMaterialFlangeType(nextType)) {
+        delete nextMeta.vMaterial;
+      }
+
       const synthetic: BatchFlangeItem = {
         ...currentItem,
         flangeType: nextType,
+        meta: nextMeta,
         params: newParams,
       };
       if (wizardItem && wizardItem.id === targetItemId) {
@@ -682,7 +677,7 @@ export const App: React.FC = () => {
         return;
       }
     } else if (!wizardEntry && computedEntries.length === 0) {
-      notify('Chưa có mục nào để xuất PDF — hãy chọn đủ thông số vẽ ở cột phải hoặc thêm vào Vẽ Hàng Loạt.');
+      notify('Chưa có mục nào để xuất PDF — hãy chọn đủ thông số vẽ ở cột trái hoặc thêm vào Vẽ Hàng Loạt.');
       return;
     }
     setPdfModalState({ open: true, mode, initialSheetIndex });
@@ -695,7 +690,7 @@ export const App: React.FC = () => {
       return;
     }
     if (mode === 'single' && !primaryActiveEntry) {
-      notify('Chưa có mục nào để xem trước DXF — hãy chọn thông số ở cột phải.');
+      notify('Chưa có mục nào để xem trước DXF — hãy chọn thông số ở cột trái.');
       return;
     }
     if (mode.startsWith('nesting') && nestingResult.sheets.length === 0) {
@@ -981,7 +976,7 @@ export const App: React.FC = () => {
           key={cnt}
           type="button"
           onClick={() => setMultiViewCount(cnt)}
-          className={`rounded px-2 py-0.5 font-extrabold transition-colors ${
+          className={`rounded px-2 py-0.5 font-medium transition-colors ${
             multiViewCount === cnt
               ? 'bg-sky-600 text-white shadow-xs'
               : 'text-slate-300 hover:bg-slate-800 hover:text-white'
@@ -1011,11 +1006,6 @@ export const App: React.FC = () => {
       />
     );
   };
-
-  const nextPromptStep = getNextIncompleteRequiredStep(wizardState);
-  const nextPromptText = nextPromptStep
-    ? STEP_PROMPT_TEXT[nextPromptStep]
-    : 'Đã chọn đủ thông số — có thể kiểm tra Bản Vẽ / Phôi 2D / 3D hoặc Lưu vẽ hàng loạt.';
 
   const renderEntryViewport = (entry: ComputedEntry, compact: boolean) => {
     if (viewportTab === 'cad') {
@@ -1086,12 +1076,12 @@ export const App: React.FC = () => {
       <header className="z-30 flex h-11 shrink-0 items-center justify-between gap-2 border-b border-slate-800 bg-[#111720] px-3 text-xs">
         {/* TRÁI: Thương hiệu */}
         <div className="flex items-center gap-2">
-          <div className="flex h-7 w-7 items-center justify-center rounded-md bg-sky-600 text-[11px] font-black text-white shadow-inner">
+          <div className="flex h-7 w-7 items-center justify-center rounded-md bg-sky-600 text-[11px] font-semibold text-white shadow-inner">
             V
           </div>
           <div className="flex items-baseline gap-1.5">
-            <span className="text-sm font-black tracking-tight text-white">EUS-BichV</span>
-            <span className="hidden rounded bg-slate-800 px-1.5 py-0.5 text-[9.5px] font-bold text-sky-300 sm:inline">
+            <span className="text-sm font-semibold tracking-tight text-white">EUS-BichV</span>
+            <span className="hidden rounded bg-slate-800 px-1.5 py-0.5 text-[9.5px] font-medium text-sky-300 sm:inline">
               v2.2
             </span>
           </div>
@@ -1113,7 +1103,7 @@ export const App: React.FC = () => {
                   key={tab.id}
                   type="button"
                   onClick={() => handleSwitchWorkspaceTab(tab.id)}
-                  className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-[11.5px] font-extrabold transition-colors ${
+                  className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-[11.5px] font-medium transition-colors ${
                     active
                       ? 'bg-sky-600 text-white shadow-xs'
                       : 'text-slate-300 hover:bg-slate-800 hover:text-white'
@@ -1132,7 +1122,7 @@ export const App: React.FC = () => {
             <button
               type="button"
               onClick={() => handleSwitchWorkspaceTab('table')}
-              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11.5px] font-extrabold transition-colors ${
+              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
                 viewportTab === 'table'
                   ? 'bg-indigo-600 text-white shadow-xs'
                   : 'text-slate-300 hover:bg-slate-800 hover:text-white'
@@ -1144,7 +1134,7 @@ export const App: React.FC = () => {
             <button
               type="button"
               onClick={() => handleSwitchWorkspaceTab('nesting')}
-              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11.5px] font-extrabold transition-colors ${
+              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
                 viewportTab === 'nesting'
                   ? 'bg-emerald-600 text-white shadow-xs'
                   : 'text-slate-300 hover:bg-slate-800 hover:text-white'
@@ -1161,7 +1151,7 @@ export const App: React.FC = () => {
           <button
             type="button"
             onClick={handleHeaderPdfClick}
-            className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800/90 px-2.5 py-1 text-[11.5px] font-extrabold text-amber-200 hover:border-amber-500/60 hover:bg-slate-800"
+            className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800/90 px-2.5 py-1 text-[11.5px] font-medium text-amber-200 hover:border-amber-500/60 hover:bg-slate-800"
             title="Mở cửa sổ xem trước & xuất PDF A4 Đen-Trắng"
           >
             <FileText className="h-3.5 w-3.5 text-amber-300" />
@@ -1171,7 +1161,7 @@ export const App: React.FC = () => {
           <button
             type="button"
             onClick={handleHeaderDxfClick}
-            className="inline-flex items-center gap-1.5 rounded-md border border-yellow-500/60 bg-yellow-500/15 px-2.5 py-1 text-[11.5px] font-extrabold text-yellow-200 hover:bg-yellow-500/25"
+            className="inline-flex items-center gap-1.5 rounded-md border border-yellow-500/60 bg-yellow-500/15 px-2.5 py-1 text-[11.5px] font-medium text-yellow-200 hover:bg-yellow-500/25"
             title="Mở cửa sổ xem trước & tải file DXF AC1021 chuẩn Bodor"
           >
             <Download className="h-3.5 w-3.5 text-yellow-300" />
@@ -1181,7 +1171,7 @@ export const App: React.FC = () => {
           <button
             type="button"
             onClick={() => setSettingsModal({ open: true, initialTab: 'geometry' })}
-            className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800/90 px-2.5 py-1 text-[11.5px] font-bold text-slate-200 hover:border-slate-500 hover:bg-slate-800"
+            className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800/90 px-2.5 py-1 text-[11.5px] font-medium text-slate-200 hover:border-slate-500 hover:bg-slate-800"
             title="Cài đặt hệ thống (Bù trừ lắp ghép, Lỗ đột, Trải tấm, PDF)"
           >
             <Settings className="h-3.5 w-3.5 text-sky-400" />
@@ -1195,55 +1185,60 @@ export const App: React.FC = () => {
         ref={viewportStageRef}
         className="relative flex min-h-0 flex-1 overflow-hidden"
       >
-        {/* VÙNG BẢN VẼ / PHÔI 2D / 3D + CỘT ĐIỀU KHIỂN BÊN PHẢI */}
+        {/* CỘT THÔNG SỐ BÊN TRÁI (~340px) + VÙNG BẢN VẼ / PHÔI 2D / 3D BÊN PHẢI */}
         {showDrawingWorkspace && (
           <>
+            <RightParamDrawer
+              state={wizardState}
+              globalSettings={globalSettings}
+              computed={wizardComputed}
+              collapsed={drawerCollapsed}
+              onToggleCollapse={() => setDrawerCollapsed((v) => !v)}
+              onChangeState={setWizardState}
+              onResetCurrent={handleResetCurrentWizard}
+              onRandomize={handleRandomizeWizard}
+              onSaveOrUpdate={handleSaveOrUpdateWizard}
+              onCancelEdit={handleCancelWizardEdit}
+              onOpenSettingsGeometry={() =>
+                setSettingsModal({ open: true, initialTab: 'geometry' })
+              }
+            />
+
             <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
               <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-[#0D1117]">
                 {multiViewCount === 1 ? (
                   wizardEntry ? (
                     renderEntryViewport(wizardEntry, false)
                   ) : (
-                    <div className="relative flex h-full w-full flex-col items-center justify-center p-6 text-center">
+                    <div
+                      className="relative flex h-full w-full flex-col items-center justify-center bg-[#0D1117] p-4 text-center"
+                      style={{
+                        backgroundImage:
+                          'linear-gradient(to right, rgba(148, 163, 184, 0.06) 1px, transparent 1px), linear-gradient(to bottom, rgba(148, 163, 184, 0.06) 1px, transparent 1px)',
+                        backgroundSize: '24px 24px',
+                      }}
+                    >
                       <div className="absolute right-3 top-3 z-20">{multiViewControlSlot}</div>
-                      <div className="max-w-lg rounded-2xl border border-slate-800 bg-[#111720]/95 p-7 shadow-2xl">
-                        <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-xl border border-sky-500/40 bg-sky-500/15 text-sky-300">
-                          <Sparkles className="h-6 w-6" />
-                        </div>
-                        <h2 className="text-base font-extrabold text-white">
-                          Chế độ Vẽ là Phải Chọn — Sẵn sàng tạo sản phẩm mới
-                        </h2>
-                        <p className="mt-2 text-xs leading-relaxed text-slate-300">
-                          {nextPromptText}
+                      <div className="flex flex-col items-center gap-2.5">
+                        <p className="text-xs font-normal text-slate-500">
+                          Chọn thông số ở cột bên trái để bắt đầu vẽ.
                         </p>
-                        <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+                        <div className="flex items-center gap-2">
                           <button
                             type="button"
                             onClick={handleRandomizeWizard}
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/60 bg-amber-500/15 px-3.5 py-2 text-xs font-extrabold text-amber-200 hover:bg-amber-500/25"
+                            className="inline-flex items-center gap-1.5 rounded-md border border-amber-500/45 bg-amber-500/10 px-3 py-1 text-[11px] font-medium text-amber-200 hover:bg-amber-500/20"
                           >
-                            <Dices className="h-4 w-4 text-amber-300" />
-                            <span>Ngẫu nhiên (Sinh thử 1 mẫu)</span>
+                            <Dices className="h-3.5 w-3.5 text-amber-300" />
+                            <span>Ngẫu nhiên</span>
                           </button>
-
                           {drawerCollapsed && (
                             <button
                               type="button"
                               onClick={() => setDrawerCollapsed(false)}
-                              className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3.5 py-2 text-xs font-extrabold text-white hover:bg-sky-500"
+                              className="inline-flex items-center gap-1 rounded-md border border-sky-500/50 bg-sky-600/80 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-sky-500"
                             >
-                              Mở bảng chọn thông số
-                            </button>
-                          )}
-
-                          {items.length > 0 && (
-                            <button
-                              type="button"
-                              onClick={() => setViewportTab('table')}
-                              className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-500/50 bg-indigo-950/60 px-3.5 py-2 text-xs font-bold text-indigo-200 hover:bg-indigo-900/70"
-                            >
-                              <ListChecks className="h-4 w-4" />
-                              <span>Mở Vẽ Hàng Loạt ({items.length} mục)</span>
+                              Mở thông số
                             </button>
                           )}
                         </div>
@@ -1251,21 +1246,25 @@ export const App: React.FC = () => {
                     </div>
                   )
                 ) : stageEntries.length === 0 ? (
-                  <div className="relative flex h-full w-full flex-col items-center justify-center p-6 text-center">
+                  <div
+                    className="relative flex h-full w-full flex-col items-center justify-center bg-[#0D1117] p-4 text-center"
+                    style={{
+                      backgroundImage:
+                        'linear-gradient(to right, rgba(148, 163, 184, 0.06) 1px, transparent 1px), linear-gradient(to bottom, rgba(148, 163, 184, 0.06) 1px, transparent 1px)',
+                      backgroundSize: '24px 24px',
+                    }}
+                  >
                     <div className="absolute right-3 top-3 z-20">{multiViewControlSlot}</div>
-                    <div className="max-w-md rounded-2xl border border-slate-800 bg-[#111720] p-6 shadow-xl">
-                      <p className="text-sm font-bold text-white">
-                        Chưa có mục nào để hiển thị đồng thời
-                      </p>
-                      <p className="mt-1.5 text-xs text-slate-400">
-                        {nextPromptText}
+                    <div className="flex flex-col items-center gap-2.5">
+                      <p className="text-xs font-normal text-slate-500">
+                        Chưa có mục nào để hiển thị đồng thời.
                       </p>
                       <button
                         type="button"
                         onClick={handleRandomizeWizard}
-                        className="mt-4 inline-flex items-center gap-1.5 rounded-lg border border-amber-500/60 bg-amber-500/15 px-3.5 py-2 text-xs font-extrabold text-amber-200 hover:bg-amber-500/25"
+                        className="inline-flex items-center gap-1.5 rounded-md border border-amber-500/45 bg-amber-500/10 px-3 py-1 text-[11px] font-medium text-amber-200 hover:bg-amber-500/20"
                       >
-                        <Dices className="h-4 w-4" />
+                        <Dices className="h-3.5 w-3.5 text-amber-300" />
                         <span>Ngẫu nhiên</span>
                       </button>
                     </div>
@@ -1273,8 +1272,8 @@ export const App: React.FC = () => {
                 ) : (
                   <div className="flex h-full flex-col overflow-hidden bg-[#0D1117]">
                     <div className="flex shrink-0 items-center justify-between border-b border-slate-800 bg-[#111720] px-3 py-1.5 text-[11px]">
-                      <span className="font-bold text-slate-300">
-                        Đang hiển thị <strong className="text-sky-300">{stageEntries.length}</strong> mục
+                      <span className="font-medium text-slate-300">
+                        Đang hiển thị <span className="font-semibold text-sky-300">{stageEntries.length}</span> mục
                         (cuộn dọc để xem toàn bộ danh sách)
                       </span>
                       {multiViewControlSlot}
@@ -1311,7 +1310,7 @@ export const App: React.FC = () => {
                                   : 'border-slate-800 hover:border-slate-600'
                               }`}
                             >
-                              <div className="pointer-events-none absolute left-2 top-1.5 z-20 rounded bg-slate-950/90 px-2 py-0.5 text-[10px] font-bold text-sky-300 shadow">
+                              <div className="pointer-events-none absolute left-2 top-1.5 z-20 rounded bg-slate-950/90 px-2 py-0.5 text-[10px] font-medium text-sky-300 shadow">
                                 {titleLbl}
                               </div>
                               {renderEntryViewport(entry, true)}
@@ -1341,22 +1340,6 @@ export const App: React.FC = () => {
                 onOpenBatchTab={() => handleSwitchWorkspaceTab('table')}
               />
             </div>
-
-            {/* Cột điều khiển tuần tự bên phải (~340px, có nút thu gọn dạng Drawer) */}
-            <RightParamDrawer
-              state={wizardState}
-              globalSettings={globalSettings}
-              computed={wizardComputed}
-              collapsed={drawerCollapsed}
-              onToggleCollapse={() => setDrawerCollapsed((v) => !v)}
-              onChangeState={setWizardState}
-              onRandomize={handleRandomizeWizard}
-              onSaveOrUpdate={handleSaveOrUpdateWizard}
-              onCancelEdit={handleCancelWizardEdit}
-              onOpenSettingsGeometry={() =>
-                setSettingsModal({ open: true, initialTab: 'geometry' })
-              }
-            />
           </>
         )}
 

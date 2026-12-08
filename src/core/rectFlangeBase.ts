@@ -48,6 +48,7 @@ import type {
   ValidationMessage,
   Vertex2D,
 } from './types';
+import { getVMaterialPdfValue, V_MATERIAL_PDF_LABEL } from './vMaterial';
 
 /** Lỗ Oval trên Bích V/U luôn nằm dọc theo chiều dài thanh phôi */
 function holeHalfExtentAlongBar(spec: HoleSpec): number {
@@ -421,7 +422,7 @@ function computeSafePdfLabelPosOnWingA(
 }
 
 /**
- * Dựng phôi 2D CNC (dồn 2*t, dấu chấn V, khắc số 1 nét MARK, chia Module chiều L cả 2 chế độ phủ bì/lọt lòng, Dim phân tầng)
+ * Dựng phôi 2D CNC (dồn 2*t, Khấu Chấn, khắc số 1 nét MARK, chia Module chiều L cả 2 chế độ phủ bì/lọt lòng, Dim phân tầng)
  * & bản vẽ đột 2D/PDF dùng chung cho V Chuẩn, V8, Bích U và V Tùy chọn.
  */
 export function computeRectangularFlange(
@@ -1459,6 +1460,13 @@ export function computeRectangularFlange(
         tier: 'primary',
       },
     );
+
+    if (!isU) {
+      const vMatPdf = getVMaterialPdfValue(meta);
+      if (vMatPdf) {
+        lines.push({ label: V_MATERIAL_PDF_LABEL, value: vMatPdf, bold: true, tier: 'primary' });
+      }
+    }
 
     if (!isU && !isV80x30) {
       lines.push({ label: 'Hệ ống:', value: DUCT_TYPE_LABELS[ductType], bold: true, tier: 'primary' });

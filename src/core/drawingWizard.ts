@@ -6,6 +6,7 @@ import {
   DEFAULT_ACCESSORY_OVAL_HOLE,
   DEFAULT_OVAL_HOLE,
   formatCleanNumber,
+  formatHoleSpecShort,
 } from './holeDistribution';
 import {
   DEFAULT_MARK_CONFIG,
@@ -20,6 +21,7 @@ import type {
   BichUParams,
   BichVParams,
   DuctType,
+  FlangeItemMeta,
   FlangeOrientation,
   GlobalSettings,
   HoleSpec,
@@ -35,7 +37,9 @@ import type {
   TaiTreoUParams,
   TaiTreoVParams,
   VanhVTronParams,
+  VMaterial,
 } from './types';
+import { formatVMaterialLabel } from './vMaterial';
 
 export type ProductChoiceId =
   | 'v3'
@@ -54,6 +58,7 @@ export type WizardStepId =
   | 'wings'
   | 'uSpec'
   | 'thickness'
+  | 'vMaterial'
   | 'orientation'
   | 'ductType'
   | 'dimensions'
@@ -82,6 +87,8 @@ export interface WizardState {
   uClosedCorners: boolean;
 
   thickness: number | null;
+  /** Vật Liệu V (chỉ áp dụng cho nhóm Bích V & Vành V tròn; mặc định 'default' không chặn luồng vẽ) */
+  vMaterial: VMaterial;
   orientation: FlangeOrientation | null;
   ductType: DuctType | null;
 
@@ -98,7 +105,14 @@ export interface WizardState {
   taiW: number | null;
   tailRivets: TaiTreoTailRivetConfig;
 
-  /** Các tùy chọn nâng cao (sẵn sàng hợp lệ khi đủ bước bắt buộc, có thể mở sửa bất kỳ lúc nào) */
+  /** Trạng thái chọn bắt buộc theo triết lý "Vẽ là phải chọn" cho Đột Lỗ & Gia Công */
+  holesChoice: 'punch' | 'none' | null;
+  holeDistChoice: 'standard' | 'custom' | null;
+  holeShapeChoice: 'oval' | 'round' | null;
+  holeSpecChosen: boolean;
+  fabricationChoice: 'weld' | 'rivet' | null;
+
+  /** Cấu hình chi tiết lỗ & gia công */
   holes: RectBoltHoleConfig;
   circularHolesEnabled: boolean;
   circularHoleCount: number | null;
@@ -120,6 +134,26 @@ export interface WizardState {
   moduleSplit: ModuleSplitConfig;
 
   expandedStep: WizardStepId | null;
+}
+
+export function isVMaterialFlangeType(fType: Phase1FlangeId | null): boolean {
+  return (
+    fType === 'bich-v-vuong' ||
+    fType === 'bich-v8' ||
+    fType === 'bich-v-tuy-chon' ||
+    fType === 'vanh-v-tron'
+  );
+}
+
+export function shouldShowVMaterial(state: WizardState): boolean {
+  return (
+    state.productChoice === 'v3' ||
+    state.productChoice === 'v4' ||
+    state.productChoice === 'v5' ||
+    state.productChoice === 'bich-v8' ||
+    state.productChoice === 'bich-v-tuy-chon' ||
+    state.productChoice === 'vanh-v-tron'
+  );
 }
 
 export function createDefaultTailRivets(tailLen = 45): TaiTreoTailRivetConfig {
@@ -161,6 +195,7 @@ export function createBlankWizardState(
     uClosedCorners: false,
 
     thickness: null,
+    vMaterial: 'default',
     orientation: null,
     ductType: null,
 
@@ -176,6 +211,12 @@ export function createBlankWizardState(
     taiL3: null,
     taiW: null,
     tailRivets: createDefaultTailRivets(45),
+
+    holesChoice: null,
+    holeDistChoice: null,
+    holeShapeChoice: null,
+    holeSpecChosen: false,
+    fabricationChoice: null,
 
     holes: boltCfg,
     circularHolesEnabled: true,
@@ -236,32 +277,32 @@ export function getRequiredStepsForWizard(state: WizardState): WizardStepId[] {
   if (!pc) return steps;
 
   if (pc === 'v3' || pc === 'v4' || pc === 'v5') {
-    steps.push('thickness', 'orientation', 'ductType', 'dimensions');
+    steps.push('thickness', 'vMaterial', 'orientation', 'ductType', 'dimensions', 'holes', 'fabrication');
     return steps;
   }
   if (pc === 'bich-v8') {
-    steps.push('thickness', 'orientation', 'dimensions');
+    steps.push('thickness', 'vMaterial', 'orientation', 'dimensions', 'holes', 'fabrication');
     return steps;
   }
   if (pc === 'bich-v-tuy-chon') {
-    steps.push('wings', 'thickness', 'orientation', 'ductType', 'dimensions');
+    steps.push('wings', 'thickness', 'vMaterial', 'orientation', 'ductType', 'dimensions', 'holes', 'fabrication');
     return steps;
   }
   if (pc === 'bich-u-vuong') {
-    steps.push('uSpec', 'thickness', 'orientation', 'dimensions');
+    steps.push('uSpec', 'thickness', 'orientation', 'dimensions', 'holes', 'fabrication');
     return steps;
   }
   if (pc === 'vanh-v-tron') {
-    steps.push('thickness', 'dimensions', 'segments');
+    steps.push('thickness', 'vMaterial', 'dimensions', 'holes', 'segments');
     return steps;
   }
   if (pc === 'tai-treo') {
     steps.push('accessoryType');
     if (!state.accessoryType) return steps;
     if (state.accessoryType === 'tai-treo-tuy-chon') {
-      steps.push('taiBaseShape', 'thickness', 'dimensions', 'tailRivets');
+      steps.push('taiBaseShape', 'thickness', 'dimensions', 'holes', 'tailRivets');
     } else {
-      steps.push('thickness', 'dimensions');
+      steps.push('thickness', 'dimensions', 'holes');
     }
     return steps;
   }
@@ -289,6 +330,8 @@ export function isStepCompleted(state: WizardState, step: WizardStepId): boolean
       );
     case 'thickness':
       return state.thickness !== null && state.thickness > 0;
+    case 'vMaterial':
+      return true;
     case 'orientation':
       return state.orientation !== null;
     case 'ductType':
@@ -345,6 +388,32 @@ export function isStepCompleted(state: WizardState, step: WizardStepId): boolean
       }
       return state.L !== null && state.L >= 80 && state.W !== null && state.W >= 80;
     }
+    case 'holes': {
+      if (state.holesChoice === null) return false;
+      if (state.holesChoice === 'none') return true;
+      if (!state.holeSpecChosen) return false;
+      if (isWizardRectFlange(state)) {
+        if (state.holeDistChoice === null) return false;
+        if (state.holeDistChoice === 'custom') {
+          if (
+            state.holes.customStep === null ||
+            !Number.isFinite(state.holes.customStep) ||
+            state.holes.customStep <= 0 ||
+            state.holes.edgeMin === null ||
+            !Number.isFinite(state.holes.edgeMin) ||
+            state.holes.edgeMin < 0 ||
+            state.holes.edgeMax === null ||
+            !Number.isFinite(state.holes.edgeMax) ||
+            state.holes.edgeMax < state.holes.edgeMin
+          ) {
+            return false;
+          }
+        }
+      }
+      return true;
+    }
+    case 'fabrication':
+      return isWizardRectFlange(state) ? state.fabricationChoice !== null : true;
     case 'segments':
       return state.segments !== null;
     case 'tailRivets':
@@ -384,11 +453,14 @@ export function buildItemFromWizardState(
   const fType = resolveFlangeTypeFromWizard(state);
   if (!fType) return null;
 
-  const meta = {
+  const meta: FlangeItemMeta = {
     lsx: state.lsx.trim(),
     itemNo: state.itemNo.trim(),
     quantity: Math.max(1, Math.round(state.quantity || 1)),
     note: state.note.trim() ? state.note.trim() : undefined,
+    ...(isVMaterialFlangeType(fType) && state.vMaterial !== 'default'
+      ? { vMaterial: state.vMaterial }
+      : {}),
   };
   const effectiveId = itemId ?? state.editingItemId ?? 'active-wizard-item';
   const thk = state.thickness!;
@@ -399,7 +471,7 @@ export function buildItemFromWizardState(
       rimWidth: state.rimWidth!,
       bcd: state.bcd,
       thickness: thk,
-      holesEnabled: state.circularHolesEnabled,
+      holesEnabled: state.holesChoice === 'punch',
       holeCount: state.circularHoleCount,
       holeSpec: structuredClone(state.circularHoleSpec),
       segments: state.segments!,
@@ -418,7 +490,7 @@ export function buildItemFromWizardState(
       W: state.taiW!,
       thickness: thk,
       kcDinh: state.taiKcDinh,
-      holesEnabled: state.taiHolesEnabled,
+      holesEnabled: state.holesChoice === 'punch',
       holeSpec: structuredClone(state.taiHoleSpec),
     };
     return { id: effectiveId, flangeType: fType, meta, params };
@@ -432,7 +504,7 @@ export function buildItemFromWizardState(
       W: state.taiW!,
       thickness: thk,
       kcDinh: state.taiKcDinh,
-      holesEnabled: state.taiHolesEnabled,
+      holesEnabled: state.holesChoice === 'punch',
       holeSpec: structuredClone(state.taiHoleSpec),
     };
     return { id: effectiveId, flangeType: fType, meta, params };
@@ -448,7 +520,7 @@ export function buildItemFromWizardState(
       W: state.taiW!,
       thickness: thk,
       kcDinh: state.taiKcDinh,
-      holesEnabled: state.taiHolesEnabled,
+      holesEnabled: state.holesChoice === 'punch',
       holeSpec: structuredClone(state.taiHoleSpec),
       tailRivets: { ...state.tailRivets },
     };
@@ -467,8 +539,18 @@ export function buildItemFromWizardState(
     holeEdgeOffset: state.holeEdgeOffset,
     outerBarMode: state.outerBarMode,
     swapOuterBars: state.outerBarMode === 'short',
-    holes: structuredClone(state.holes),
-    rivet: { ...state.rivet },
+    holes: {
+      ...structuredClone(state.holes),
+      enabled: state.holesChoice === 'punch',
+      mode:
+        state.holes.mode === 'center-one'
+          ? 'center-one'
+          : (state.holeDistChoice ?? 'standard'),
+    },
+    rivet: {
+      ...state.rivet,
+      mode: state.fabricationChoice ?? 'weld',
+    },
     bendNotch: { ...state.bendNotch },
     mark: { ...DEFAULT_MARK_CONFIG },
     moduleSplit: {
@@ -506,6 +588,9 @@ export function applyParamsPatchToWizard(
       rimWidth: p.rimWidth,
       bcd: p.bcd,
       thickness: p.thickness,
+      holesChoice: p.holesEnabled ? 'punch' : 'none',
+      holeShapeChoice: p.holeSpec.shape,
+      holeSpecChosen: true,
       circularHolesEnabled: p.holesEnabled,
       circularHoleCount: p.holeCount,
       circularHoleSpec: structuredClone(p.holeSpec),
@@ -524,6 +609,9 @@ export function applyParamsPatchToWizard(
       taiL2: p.L2,
       taiW: p.W,
       thickness: p.thickness,
+      holesChoice: p.holesEnabled ? 'punch' : 'none',
+      holeShapeChoice: p.holeSpec.shape,
+      holeSpecChosen: true,
       taiKcDinh: p.kcDinh,
       taiHolesEnabled: p.holesEnabled,
       taiHoleSpec: structuredClone(p.holeSpec),
@@ -539,6 +627,9 @@ export function applyParamsPatchToWizard(
       taiL3: p.L3,
       taiW: p.W,
       thickness: p.thickness,
+      holesChoice: p.holesEnabled ? 'punch' : 'none',
+      holeShapeChoice: p.holeSpec.shape,
+      holeSpecChosen: true,
       taiKcDinh: p.kcDinh,
       taiHolesEnabled: p.holesEnabled,
       taiHoleSpec: structuredClone(p.holeSpec),
@@ -555,6 +646,9 @@ export function applyParamsPatchToWizard(
       taiL3: p.L3,
       taiW: p.W,
       thickness: p.thickness,
+      holesChoice: p.holesEnabled ? 'punch' : 'none',
+      holeShapeChoice: p.holeSpec.shape,
+      holeSpecChosen: true,
       taiKcDinh: p.kcDinh,
       taiHolesEnabled: p.holesEnabled,
       taiHoleSpec: structuredClone(p.holeSpec),
@@ -577,7 +671,12 @@ export function applyParamsPatchToWizard(
     customOffset: p.customOffset,
     holeEdgeOffset: p.holeEdgeOffset,
     outerBarMode: p.outerBarMode ?? (p.swapOuterBars ? 'short' : 'auto'),
+    holesChoice: p.holes.enabled ? 'punch' : 'none',
+    holeDistChoice: p.holes.mode === 'custom' ? 'custom' : 'standard',
+    holeShapeChoice: p.holes.bodyHole.shape,
+    holeSpecChosen: true,
     holes: structuredClone(p.holes),
+    fabricationChoice: p.rivet.mode,
     rivet: { ...p.rivet },
     bendNotch: p.bendNotch ? { ...p.bendNotch } : state.bendNotch,
     moduleSplit: p.moduleSplit
@@ -601,6 +700,9 @@ export function createWizardStateFromItem(
   base.itemNo = item.meta.itemNo;
   base.quantity = Math.max(1, item.meta.quantity || 1);
   base.note = item.meta.note ?? '';
+  base.vMaterial = isVMaterialFlangeType(item.flangeType)
+    ? (item.meta.vMaterial ?? 'default')
+    : 'default';
   base.expandedStep = null;
 
   if (item.flangeType === 'bich-v-vuong') {
@@ -858,10 +960,16 @@ export function generateRandomWizardState(
 
   if (chosen === 'vanh-v-tron') {
     st.productChoice = 'vanh-v-tron';
+    st.vMaterial = pick(['default', 'default', 'electro', 'hot-dip'] as const);
     st.dIn = pick([300, 400, 500, 600, 800]);
     st.rimWidth = pick([35, 40, 45, 50]);
     st.segments = pick([1, 2, 3, 4] as const);
     st.quantity = pick([1, 2, 4]);
+    const doPunch = Math.random() > 0.15;
+    st.holesChoice = doPunch ? 'punch' : 'none';
+    st.circularHolesEnabled = doPunch;
+    st.holeShapeChoice = st.circularHoleSpec.shape;
+    st.holeSpecChosen = true;
     return st;
   }
 
@@ -869,6 +977,11 @@ export function generateRandomWizardState(
     st.productChoice = 'tai-treo';
     st.accessoryType = chosen;
     st.quantity = pick([10, 20, 30]);
+    const doPunch = Math.random() > 0.15;
+    st.holesChoice = doPunch ? 'punch' : 'none';
+    st.taiHolesEnabled = doPunch;
+    st.holeShapeChoice = st.taiHoleSpec.shape;
+    st.holeSpecChosen = true;
     if (chosen === 'tai-treo-v') {
       st.taiL1 = pick([45, 50]);
       st.taiL2 = pick([45, 50]);
@@ -916,8 +1029,20 @@ export function generateRandomWizardState(
   st.W = rW;
   st.quantity = pick([1, 2, 4, 6]);
 
+  const doPunch = Math.random() > 0.12;
+  st.holesChoice = doPunch ? 'punch' : 'none';
+  st.holes.enabled = doPunch;
+  st.holeDistChoice = 'standard';
+  st.holes.mode = 'standard';
+  st.holeShapeChoice = st.holes.bodyHole.shape;
+  st.holeSpecChosen = true;
+  const fab = pick(['weld', 'weld', 'rivet'] as const);
+  st.fabricationChoice = fab;
+  st.rivet.mode = fab;
+
   if (chosen === 'v3' || chosen === 'v4' || chosen === 'v5') {
     st.productChoice = chosen;
+    st.vMaterial = pick(['default', 'default', 'electro', 'hot-dip'] as const);
     st.wingA = chosen === 'v3' ? 30 : chosen === 'v5' ? 50 : 40;
     st.wingB = st.wingA;
     st.ductType =
@@ -926,11 +1051,13 @@ export function generateRandomWizardState(
         : pick(['normal', 'EI-30', 'EI-45', 'EI-60', 'EI-120'] as const);
   } else if (chosen === 'bich-v8') {
     st.productChoice = 'bich-v8';
+    st.vMaterial = pick(['default', 'default', 'electro', 'hot-dip'] as const);
     st.wingA = 30;
     st.wingB = 80;
     st.ductType = 'normal';
   } else if (chosen === 'bich-v-tuy-chon') {
     st.productChoice = 'bich-v-tuy-chon';
+    st.vMaterial = pick(['default', 'default', 'electro', 'hot-dip'] as const);
     st.wingA = pick([35, 40, 45]);
     st.wingB = pick([40, 45, 50]);
     st.ductType =
@@ -939,6 +1066,7 @@ export function generateRandomWizardState(
         : pick(['normal', 'EI-30', 'EI-45', 'EI-60'] as const);
   } else {
     st.productChoice = 'bich-u-vuong';
+    st.vMaterial = 'default';
     const uPreset = pick([
       { a: 30, b: 30, g: 10 },
       { a: 40, b: 40, g: 10 },
@@ -990,6 +1118,8 @@ export function formatStepSummaryValue(state: WizardState, step: WizardStepId): 
     case 'thickness':
       if (state.thickness === null) return null;
       return `${formatCleanNumber(state.thickness)}mm`;
+    case 'vMaterial':
+      return formatVMaterialLabel(state.vMaterial);
     case 'orientation':
       if (!state.orientation) return null;
       return state.orientation === 'outward' ? 'Quay Ngoài' : 'Quay Trong';
@@ -1023,6 +1153,51 @@ export function formatStepSummaryValue(state: WizardState, step: WizardStepId): 
       }
       if (state.L === null || state.W === null) return null;
       return `${formatCleanNumber(state.L)} × ${formatCleanNumber(state.W)} mm`;
+    }
+    case 'holes': {
+      if (state.holesChoice === null) return null;
+      if (state.holesChoice === 'none') return 'Không Đột';
+      const fType = resolveFlangeTypeFromWizard(state);
+      if (isWizardRectFlange(state)) {
+        const distLabel =
+          state.holes.mode === 'center-one'
+            ? '1 lỗ giữa'
+            : state.holeDistChoice === 'custom'
+              ? 'Theo yêu cầu'
+              : state.holeDistChoice === 'standard'
+                ? 'Tiêu chuẩn'
+                : null;
+        const specLabel = state.holeSpecChosen ? formatHoleSpecShort(state.holes.bodyHole) : null;
+        if (!distLabel && !specLabel) return 'Đột Lỗ · Chọn chia lỗ & cỡ lỗ';
+        if (!distLabel) return `Đột Lỗ · ${specLabel} (chưa chọn chia lỗ)`;
+        if (!specLabel) return `Đột Lỗ · ${distLabel} (chưa chọn cỡ lỗ)`;
+        return `Đột Lỗ · ${distLabel} · ${specLabel}`;
+      }
+      if (fType === 'vanh-v-tron') {
+        return state.holeSpecChosen
+          ? `Đột Lỗ · ${formatHoleSpecShort(state.circularHoleSpec)}`
+          : 'Đột Lỗ · Chưa chọn cỡ lỗ';
+      }
+      return state.holeSpecChosen
+        ? `Đột Lỗ · ${formatHoleSpecShort(state.taiHoleSpec)}`
+        : 'Đột Lỗ · Chưa chọn cỡ lỗ';
+    }
+    case 'fabrication': {
+      if (!isWizardRectFlange(state) || state.fabricationChoice === null) return null;
+      const conn =
+        state.fabricationChoice === 'rivet'
+          ? `Tán đinh Ø${formatCleanNumber(state.rivet.diameter)}`
+          : 'Hàn';
+      const cL = state.moduleSplit.count;
+      const fType = resolveFlangeTypeFromWizard(state);
+      const cW = fType === 'bich-v-tuy-chon' ? (state.moduleSplit.countW ?? 1) : 1;
+      const splitTxt =
+        cL <= 1 && cW <= 1
+          ? 'Không chia'
+          : cW > 1
+            ? `L:${cL} · W:${cW}`
+            : `Chia ${cL} đoạn`;
+      return `${conn} · ${splitTxt}`;
     }
     case 'segments':
       if (!state.segments) return null;

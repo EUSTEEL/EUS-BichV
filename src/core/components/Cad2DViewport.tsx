@@ -243,7 +243,7 @@ const CadDimText: React.FC<{
         y={y}
         textAnchor={textAnchor}
         fontSize={fontSize}
-        fontWeight={700}
+        fontWeight={600}
         fill={color}
         style={{ fontVariantNumeric: 'tabular-nums' }}
       >
@@ -1334,7 +1334,7 @@ export const Cad2DViewport: React.FC<Cad2DViewportProps> = ({
       {!compactTile && (
         <div className="pointer-events-none absolute left-3 top-3 flex max-w-md flex-col gap-1.5">
           <div className="rounded-lg border border-slate-700/80 bg-[#151A21]/88 px-3 py-2 text-[11px] text-slate-200 shadow-lg backdrop-blur-xs">
-            <div className="flex flex-wrap items-center gap-2 font-extrabold text-sky-300">
+            <div className="flex flex-wrap items-center gap-2 font-semibold text-sky-300">
               <span>{computed.summary.title}</span>
               {activeItem.meta.lsx?.trim() && (
                 <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-200">
@@ -1387,7 +1387,7 @@ export const Cad2DViewport: React.FC<Cad2DViewportProps> = ({
           onDoubleClick={(e) => e.stopPropagation()}
           className="absolute z-40 flex items-center gap-1.5 rounded-lg border border-sky-400 bg-slate-900 px-2.5 py-1.5 shadow-2xl"
         >
-          <span className="text-[10.5px] font-bold text-sky-300">{inlineEdit.label}:</span>
+          <span className="text-[10.5px] font-medium text-sky-300">{inlineEdit.label}:</span>
           <NumericDraftInput
             autoFocus
             value={inlineEdit.currentValue}
@@ -1396,7 +1396,7 @@ export const Cad2DViewport: React.FC<Cad2DViewportProps> = ({
             ariaLabel={inlineEdit.label}
             onCommit={commitInlineEdit}
             onCancel={() => setInlineEdit(null)}
-            className="w-20 rounded border border-sky-500 bg-slate-800 px-1.5 py-0.5 text-right text-xs font-extrabold tabular-nums text-white focus:outline-none"
+            className="w-20 rounded border border-sky-500 bg-slate-800 px-1.5 py-0.5 text-right text-xs font-semibold tabular-nums text-white focus:outline-none"
           />
           <button
             type="button"
@@ -1434,7 +1434,7 @@ export const Cad2DViewport: React.FC<Cad2DViewportProps> = ({
           >
             <ZoomOut className="h-3.5 w-3.5" />
           </button>
-          <span className="w-10 text-center text-[10.5px] font-bold tabular-nums text-slate-300">
+          <span className="w-10 text-center text-[10.5px] font-medium tabular-nums text-slate-300">
             {Math.round(zoom * 100)}%
           </span>
           <button
@@ -1449,7 +1449,7 @@ export const Cad2DViewport: React.FC<Cad2DViewportProps> = ({
             type="button"
             onClick={handleFit}
             title="Vừa khung nhìn (Fit)"
-            className="inline-flex items-center gap-1 rounded bg-sky-700/80 px-2 py-1 font-bold text-white hover:bg-sky-600"
+            className="inline-flex items-center gap-1 rounded bg-sky-700/80 px-2 py-1 font-medium text-white hover:bg-sky-600"
           >
             <Maximize2 className="h-3 w-3" /> Fit
           </button>

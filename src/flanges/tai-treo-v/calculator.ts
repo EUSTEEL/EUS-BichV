@@ -35,7 +35,7 @@ export function createDefaultTaiTreoVParams(): TaiTreoVParams {
 /**
  * Tính hình học phôi phẳng Tai treo V chuẩn Lisp `TAITREOV`:
  * - Đúng 14 đỉnh khép kín CCW vào layer CUT
- * - 1 đường chấn tại y = L2 kèm 2 vết khấu dấu chấn V (1.0 × 2.0 mm) ở 2 mép trái/phải
+ * - 1 đường chấn tại y = L2 kèm 2 vết Khấu Chấn (1.0 × 2.0 mm) ở 2 mép trái/phải
  * - 2 góc đỉnh L1 bo tròn R5 (tự thu W/4 nếu R5 > W/2.5, cung bulge = +0.414213562373095)
  * - 2 góc đáy đuôi hàn L2 vát 45° 5×5 mm (tự thu W/4 nếu > W/2.5, thu L2/3 nếu > L2 - 1.5)
  * - Lỗ Oval nằm ngang theo chiều rộng W (bulge = 1)

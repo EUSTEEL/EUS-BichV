@@ -219,7 +219,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
             <button
               type="button"
               onClick={() => onChangeScope('single')}
-              className={`rounded-md px-2.5 py-1 text-[11px] font-extrabold transition-colors ${
+              className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors ${
                 scope === 'single'
                   ? 'bg-emerald-600 text-white shadow-xs'
                   : 'text-slate-300 hover:bg-slate-800 hover:text-white'
@@ -230,7 +230,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
             <button
               type="button"
               onClick={() => onChangeScope('batch')}
-              className={`rounded-md px-2.5 py-1 text-[11px] font-extrabold transition-colors ${
+              className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors ${
                 scope === 'batch'
                   ? 'bg-emerald-600 text-white shadow-xs'
                   : 'text-slate-300 hover:bg-slate-800 hover:text-white'
@@ -257,7 +257,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                       sheetLength: preset.sheetLength,
                     })
                   }
-                  className={`rounded-md px-2 py-1 text-[11px] font-bold transition-colors ${
+                  className={`rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
                     active
                       ? 'bg-sky-600 text-white'
                       : 'text-slate-300 hover:bg-slate-700 hover:text-white'
@@ -280,7 +280,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
               onCommit={(v) =>
                 v !== null && onChangeConfig({ ...config, sheetWidth: Math.max(200, v) })
               }
-              className="w-16 rounded border border-slate-700 bg-slate-800 px-1.5 py-1 text-center font-bold tabular-nums text-white focus:border-sky-500 focus:outline-none"
+              className="w-16 rounded border border-slate-700 bg-slate-800 px-1.5 py-1 text-center font-medium tabular-nums text-white focus:border-sky-500 focus:outline-none"
             />
             <span className="text-slate-500">×</span>
             <NumericDraftInput
@@ -291,7 +291,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
               onCommit={(v) =>
                 v !== null && onChangeConfig({ ...config, sheetLength: Math.max(500, v) })
               }
-              className="w-20 rounded border border-slate-700 bg-slate-800 px-1.5 py-1 text-center font-bold tabular-nums text-white focus:border-sky-500 focus:outline-none"
+              className="w-20 rounded border border-slate-700 bg-slate-800 px-1.5 py-1 text-center font-medium tabular-nums text-white focus:border-sky-500 focus:outline-none"
             />
           </div>
 
@@ -334,7 +334,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                   type="button"
                   title={dir.title}
                   onClick={() => onChangeConfig({ ...config, packDirection: dir.id })}
-                  className={`rounded px-2 py-1 text-[11px] font-bold transition-colors ${
+                  className={`rounded px-2 py-1 text-[11px] font-medium transition-colors ${
                     active
                       ? 'bg-indigo-600 text-white'
                       : 'text-slate-300 hover:bg-slate-700 hover:text-white'
@@ -351,7 +351,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
             type="button"
             onClick={() => onChangeConfig({ ...config, coEdge: !config.coEdge })}
             title="Xếp sát 0 mm cho thanh thẳng và tự khử trùng đoạn biên chung trong DXF để máy laser chỉ cắt 1 lần"
-            className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-bold transition-colors ${
+            className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
               config.coEdge
                 ? 'border-emerald-500 bg-emerald-950/70 text-emerald-300'
                 : 'border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700'
@@ -384,7 +384,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                       smartRotate: false,
                     })
                   }
-                  className={`inline-flex items-center gap-0.5 rounded px-2 py-1 text-[11px] font-bold transition-colors ${
+                  className={`inline-flex items-center gap-0.5 rounded px-2 py-1 text-[11px] font-medium transition-colors ${
                     active
                       ? 'bg-sky-600 text-white shadow-xs'
                       : 'text-slate-300 hover:bg-slate-700 hover:text-white'
@@ -411,7 +411,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                   })
                 }
                 title="Xoay thông minh tối ưu tôn thừa: tự thử nhiều phương án gồm 0°/90°, lồng ngược 180° ăn khớp đầu vát 45°, xếp chéo Vành tròn nhiều góc & điền Tai Treo vào khe trống."
-                className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-extrabold transition-colors ${
+                className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
                   isSmart
                     ? 'border-amber-400 bg-amber-500/20 text-amber-200 shadow-xs'
                     : 'border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700'
@@ -430,7 +430,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
               onChangeConfig({ ...config, laserMarkEnabled: !config.laserMarkEnabled })
             }
             title="Công tắc khắc Số Mục laser vào file DXF (mặc định TẮT, chỉ bật khi nhiều V hoặc V chia module; không bao giờ khắc trên Tai Treo). Số mục trên PDF luôn hiển thị độc lập."
-            className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-extrabold transition-colors ${
+            className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
               config.laserMarkEnabled
                 ? 'border-yellow-400 bg-yellow-500/20 text-yellow-200 shadow-xs'
                 : 'border-slate-700 bg-slate-800 text-slate-400 hover:bg-slate-700 hover:text-slate-200'
@@ -451,7 +451,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
             <button
               type="button"
               onClick={() => onDownloadSheetDxf(activeSheet)}
-              className="inline-flex items-center gap-1 rounded-md border border-slate-600 bg-slate-800 px-2.5 py-1 text-[11px] font-bold text-slate-100 hover:bg-slate-700"
+              className="inline-flex items-center gap-1 rounded-md border border-slate-600 bg-slate-800 px-2.5 py-1 text-[11px] font-medium text-slate-100 hover:bg-slate-700"
               title="Xem trước DXF chuẩn Bodor & tải cho tấm đang xem"
             >
               <Download className="h-3 w-3 text-sky-400" />
@@ -462,7 +462,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
             type="button"
             disabled={totalUsedSheets === 0}
             onClick={onDownloadAllZip}
-            className="inline-flex items-center gap-1 rounded-md bg-sky-600 px-2.5 py-1 text-[11px] font-bold text-white shadow-xs hover:bg-sky-500 disabled:opacity-40"
+            className="inline-flex items-center gap-1 rounded-md bg-sky-600 px-2.5 py-1 text-[11px] font-medium text-white shadow-xs hover:bg-sky-500 disabled:opacity-40"
             title="Xem trước tất cả tấm & tải file .ZIP chứa DXF từng tấm tôn"
           >
             <Archive className="h-3.5 w-3.5" />
@@ -472,7 +472,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
             type="button"
             disabled={totalUsedSheets === 0}
             onClick={onExportNestingPdf}
-            className="inline-flex items-center gap-1 rounded-md border border-slate-600 bg-slate-800 px-2.5 py-1 text-[11px] font-bold text-slate-100 hover:bg-slate-700 disabled:opacity-40"
+            className="inline-flex items-center gap-1 rounded-md border border-slate-600 bg-slate-800 px-2.5 py-1 text-[11px] font-medium text-slate-100 hover:bg-slate-700 disabled:opacity-40"
             title="Xem trước bản vẽ Trải tấm PDF A4 Đen-Trắng & tải file"
           >
             <FileText className="h-3 w-3 text-amber-300" />
@@ -489,7 +489,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
               <button
                 type="button"
                 onClick={() => setSelectorExpanded((v) => !v)}
-                className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2 py-0.5 font-bold text-emerald-300 hover:bg-slate-700"
+                className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2 py-0.5 font-medium text-emerald-300 hover:bg-slate-700"
               >
                 <Filter className="h-3 w-3" />
                 <span>
@@ -563,7 +563,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
             <div className="mt-1.5 flex max-h-24 flex-wrap gap-1.5 overflow-y-auto pt-0.5">
               {batchItems.length === 0 ? (
                 <div className="rounded border border-amber-500/40 bg-amber-950/40 px-2.5 py-1 text-[11px] text-amber-200">
-                  Vẽ Hàng Loạt đang trống — hãy chọn thông số ở cột phải và bấm{' '}
+                  Vẽ Hàng Loạt đang trống — hãy chọn thông số ở cột trái và bấm{' '}
                   <strong>"Lưu vẽ hàng loạt"</strong>, hoặc nhập Excel tại Vẽ Hàng Loạt.
                 </div>
               ) : filteredBatchItems.length === 0 ? (
@@ -623,7 +623,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
       {/* Cảnh báo đỏ phôi vượt khổ tôn + nút 1-click Tự chia chiều L */}
       {nesting.oversizeAlerts.length > 0 && (
         <div className="border-b border-red-800/80 bg-red-950/85 px-3 py-2 text-xs text-red-100">
-          <div className="flex items-center gap-2 font-extrabold text-red-200">
+          <div className="flex items-center gap-2 font-semibold text-red-200">
             <AlertTriangle className="h-4 w-4 shrink-0 text-red-400" />
             <span>
               Phát hiện {nesting.oversizeAlerts.length} mục vượt khổ tôn ({formatCleanNumber(config.sheetWidth)} ×{' '}
@@ -647,7 +647,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                     <button
                       type="button"
                       onClick={() => onAutoSplitOversize(alert)}
-                      className="inline-flex items-center gap-1 rounded-md bg-amber-500 px-2.5 py-1 text-[11px] font-extrabold text-slate-950 shadow-xs hover:bg-amber-400"
+                      className="inline-flex items-center gap-1 rounded-md bg-amber-500 px-2.5 py-1 text-[11px] font-semibold text-slate-950 shadow-xs hover:bg-amber-400"
                     >
                       <SplitSquareHorizontal className="h-3.5 w-3.5" />
                       Tự chia chiều L theo khổ tôn (Chia {alert.recommendedSplits})
@@ -694,7 +694,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                     setSelectedSheetIdx(idx);
                     setHoveredPart(null);
                   }}
-                  className={`rounded-md border px-2 py-0.5 font-bold transition-colors ${
+                  className={`rounded-md border px-2 py-0.5 font-medium transition-colors ${
                     active
                       ? 'border-sky-500 bg-sky-700 text-white'
                       : 'border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700'
@@ -762,7 +762,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
       >
         {!activeSheet ? (
           <div className="flex h-full flex-col items-center justify-center p-6 text-center text-slate-400">
-            <p className="text-sm font-bold text-slate-200">Chưa có phôi nào vừa khổ tôn hiện tại</p>
+            <p className="text-sm font-medium text-slate-200">Chưa có phôi nào vừa khổ tôn hiện tại</p>
             <p className="mt-1 text-xs">
               Hãy tăng khổ tôn hoặc bấm nút "Tự chia chiều L theo khổ tôn" ở cảnh báo phía trên.
             </p>
@@ -916,7 +916,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
         {/* Thông tin phôi đang trỏ chuột */}
         {hoveredPart && (
           <div className="pointer-events-none absolute right-3 top-3 rounded-lg border border-sky-500/60 bg-slate-900/95 px-3 py-2 text-xs text-slate-100 shadow-xl">
-            <div className="font-extrabold text-sky-300">
+            <div className="font-semibold text-sky-300">
               {hoveredPart.sourceLsx ? `LSX ${hoveredPart.sourceLsx} · ` : ''}
               {hoveredPart.sourceItemNo ? `Mục ${hoveredPart.sourceItemNo} · ` : ''}
               {hoveredPart.partLabel}

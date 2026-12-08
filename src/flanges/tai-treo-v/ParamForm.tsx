@@ -20,7 +20,7 @@ export const TaiTreoVParamForm: React.FC<FlangeParamFormProps<TaiTreoVParams>> =
       <ValidationBanner messages={computed.messages} />
 
       <section className="space-y-2.5 rounded-xl border border-slate-200 bg-white p-3 shadow-2xs">
-        <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+        <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
           1. Kích thước Tai treo V & Tôn
         </h3>
 
@@ -58,12 +58,12 @@ export const TaiTreoVParamForm: React.FC<FlangeParamFormProps<TaiTreoVParams>> =
 
         <div className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] text-slate-600">
           Chuẩn Lisp <strong className="text-slate-800">TAITREOV</strong>: bo đỉnh R5, vát đuôi hàn
-          5×5, dấu chấn V 1×2 mm tại y = L2, không khắc MARK.
+          5×5, Khấu Chấn 1×2 mm tại y = L2, không khắc MARK.
         </div>
       </section>
 
       <section className="space-y-2.5 rounded-xl border border-slate-200 bg-white p-3 shadow-2xs">
-        <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+        <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
           2. Lỗ treo tyren
         </h3>
 
@@ -82,7 +82,7 @@ export const TaiTreoVParamForm: React.FC<FlangeParamFormProps<TaiTreoVParams>> =
             ) : (
               <CircleOff className="h-4.5 w-4.5 text-amber-700" />
             )}
-            <span className="text-xs font-extrabold">
+            <span className="text-xs font-semibold">
               {holesOn ? 'ĐỘT LỖ: ĐANG BẬT' : 'KHÔNG ĐỘT LỖ'}
             </span>
           </div>
