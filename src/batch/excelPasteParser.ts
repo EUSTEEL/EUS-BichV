@@ -594,7 +594,7 @@ export function parseExcelPaste(
       holes: holesCfg,
       rivet: {
         mode: isRivet ? 'rivet' : 'weld',
-        diameter: 6,
+        diameter: 4,
         maxStep: 100,
       },
       bendNotch: { ...DEFAULT_BEND_NOTCH },

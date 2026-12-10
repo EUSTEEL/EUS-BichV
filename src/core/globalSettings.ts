@@ -43,7 +43,7 @@ export const DEFAULT_GLOBAL_SETTINGS: GlobalSettings = {
       D12: 14,
     },
     standardMaxStep: 150,
-    rivetDiameter: 6,
+    rivetDiameter: 4,
     rivetMaxStep: 100,
   },
   geometry: {
@@ -404,6 +404,18 @@ export function getRoundHoleSpecFromSettings(
   return {
     shape: 'round',
     diameter: settings.holes.roundSizes[size],
+    ovalWidth: ov.width,
+    ovalLength: ov.length,
+    ovalOrientation: 'along',
+    circularOvalOrientation: 'tangential',
+  };
+}
+
+export function getEusStandardOvalSpec(settings: GlobalSettings): HoleSpec {
+  const ov = settings.holes.ovalSizes.D8;
+  return {
+    shape: 'oval',
+    diameter: settings.holes.roundSizes.D8,
     ovalWidth: ov.width,
     ovalLength: ov.length,
     ovalOrientation: 'along',

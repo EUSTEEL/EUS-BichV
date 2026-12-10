@@ -115,6 +115,7 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
   onOpenPdfBatch,
 }) => {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [confirmDelete, setConfirmDelete] = useState<null | { mode: 'selected' | 'all'; count: number }>(null);
   const [addDropdownOpen, setAddDropdownOpen] = useState(false);
   const [excelMode, setExcelMode] = useState<'append' | 'replace'>('append');
   const [importing, setImporting] = useState(false);
@@ -309,21 +310,28 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
           </div>
         </div>
 
-        {/* Cụm xuất DXF & PDF (bắt buộc qua Modal xem trước) */}
+        {/* Cụm xóa & xuất DXF / PDF (bắt buộc qua Modal xem trước) */}
         <div className="flex flex-wrap items-center gap-1.5">
-          {selectedIds.length > 0 && (
-            <button
-              type="button"
-              onClick={() => {
-                onRemoveMany(selectedIds);
-                setSelectedIds([]);
-              }}
-              className="inline-flex items-center gap-1 rounded-md border border-red-500/60 bg-red-950/60 px-2.5 py-1.5 text-[11px] font-medium text-red-200 hover:bg-red-900/70"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-              Xóa {selectedIds.length} dòng
-            </button>
-          )}
+          <button
+            type="button"
+            disabled={selectedIds.length === 0}
+            onClick={() =>
+              setConfirmDelete({ mode: 'selected', count: selectedIds.length })
+            }
+            className="inline-flex items-center gap-1 rounded-md border border-red-500/60 bg-red-950/60 px-2.5 py-1.5 text-[11px] font-medium text-red-200 hover:bg-red-900/70 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            Xóa mục đã chọn ({selectedIds.length})
+          </button>
+          <button
+            type="button"
+            disabled={items.length === 0}
+            onClick={() => setConfirmDelete({ mode: 'all', count: items.length })}
+            className="inline-flex items-center gap-1 rounded-md border border-rose-500/60 bg-rose-950/60 px-2.5 py-1.5 text-[11px] font-medium text-rose-200 hover:bg-rose-900/70 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            Xóa hết
+          </button>
           <button
             type="button"
             disabled={items.length === 0}
@@ -476,7 +484,9 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
               className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[11px] text-white"
             >
               <option value="weld">Hàn</option>
-              <option value="rivet">Tán đinh</option>
+              <option value="rivet">
+                Tán đinh (Ø{formatCleanNumber(globalSettings.holes.rivetDiameter)})
+              </option>
             </select>
             <button
               type="button"
@@ -1333,7 +1343,9 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
                           className={CELL_SELECT}
                         >
                           <option value="weld">Hàn</option>
-                          <option value="rivet">Tán đinh</option>
+                          <option value="rivet">
+                            Tán đinh (Ø{formatCleanNumber(rp.rivet?.diameter ?? globalSettings.holes.rivetDiameter)})
+                          </option>
                         </select>
                       ) : cp ? (
                         <span className="text-[10.5px] font-semibold text-slate-300">
@@ -1400,6 +1412,53 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
           </table>
         )}
       </div>
+
+      {/* Hộp thoại xác nhận Xóa mục đã chọn / Xóa hết */}
+      {confirmDelete && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Xác nhận xóa mục"
+        >
+          <div className="w-full max-w-sm rounded-xl border border-slate-700 bg-[#151A22] p-4 shadow-2xl">
+            <h3 className="text-sm font-semibold text-white">
+              {confirmDelete.mode === 'all'
+                ? 'Xác nhận xóa toàn bộ danh sách?'
+                : `Xác nhận xóa ${confirmDelete.count} mục đã chọn?`}
+            </h3>
+            <p className="mt-1.5 text-xs text-slate-300">
+              {confirmDelete.mode === 'all'
+                ? `Thao tác này sẽ xóa toàn bộ ${confirmDelete.count} mục trong Vẽ Hàng Loạt và không thể hoàn tác.`
+                : `Thao tác này sẽ xóa ${confirmDelete.count} mục đã đánh dấu khỏi Vẽ Hàng Loạt và không thể hoàn tác.`}
+            </p>
+            <div className="mt-4 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmDelete(null)}
+                className="rounded-md border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (confirmDelete.mode === 'all') {
+                    onRemoveMany(items.map((it) => it.id));
+                  } else {
+                    onRemoveMany(selectedIds);
+                  }
+                  setSelectedIds([]);
+                  setConfirmDelete(null);
+                }}
+                className="rounded-md bg-red-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-500"
+              >
+                {confirmDelete.mode === 'all' ? 'Xóa hết' : `Xóa (${confirmDelete.count})`}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

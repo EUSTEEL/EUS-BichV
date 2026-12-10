@@ -23,7 +23,6 @@ import {
   saveGlobalSettings,
 } from '../globalSettings';
 import type {
-  BoltSizeCode,
   DxfLayerColors,
   GlobalSettings,
   NestingPackDirection,
@@ -220,90 +219,59 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
           {/* TAB 2: BẢNG QUY CHUẨN LỖ ĐỘT */}
           {activeTab === 'holes' && (
             <div className="space-y-5">
-              <div className="overflow-hidden rounded-lg border border-slate-700 bg-slate-950/60">
-                <div className="border-b border-slate-800 px-3 py-2 text-xs font-medium text-sky-300">
-                  Bảng kích thước lỗ đột động theo cỡ Bulong (Ø8 / Ø10 / Ø12)
+              <div className="rounded-lg border border-sky-500/40 bg-sky-950/25 p-3.5">
+                <div className="mb-1 text-xs font-semibold text-sky-300">
+                  Lỗ đột Tiêu chuẩn EUS (Chuẩn nhà máy mặc định 10×14 mm)
                 </div>
-                <table className="w-full text-left text-xs">
-                  <thead className="border-b border-slate-800 bg-slate-900 text-[11px] text-slate-400">
-                    <tr>
-                      <th className="px-3 py-2">Cỡ Bulong</th>
-                      <th className="px-3 py-2">Oval Rộng (mm)</th>
-                      <th className="px-3 py-2">Oval Dài (mm)</th>
-                      <th className="px-3 py-2">Lỗ Tròn Ø (mm)</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-800">
-                    {(['D8', 'D10', 'D12'] as BoltSizeCode[]).map((code) => {
-                      const ov = draft.holes.ovalSizes[code];
-                      const rd = draft.holes.roundSizes[code];
-                      return (
-                        <tr key={code}>
-                          <td className="px-3 py-2 font-medium text-slate-200">
-                            {code === 'D8' ? 'Ø8 (D8)' : code === 'D10' ? 'Ø10 (D10)' : 'Ø12 (D12)'}
-                          </td>
-                          <td className="px-3 py-2">
-                            <NumericDraftInput
-                              value={ov.width}
-                              min={2}
-                              max={40}
-                              onCommit={(v) => {
-                                if (v === null) return;
-                                updateHoles({
-                                  ovalSizes: {
-                                    ...draft.holes.ovalSizes,
-                                    [code]: {
-                                      width: v,
-                                      length: Math.max(v, ov.length),
-                                    },
-                                  },
-                                });
-                              }}
-                              className={inputCls}
-                            />
-                          </td>
-                          <td className="px-3 py-2">
-                            <NumericDraftInput
-                              value={ov.length}
-                              min={ov.width}
-                              max={80}
-                              onCommit={(v) => {
-                                if (v === null) return;
-                                updateHoles({
-                                  ovalSizes: {
-                                    ...draft.holes.ovalSizes,
-                                    [code]: {
-                                      ...ov,
-                                      length: Math.max(ov.width, v),
-                                    },
-                                  },
-                                });
-                              }}
-                              className={inputCls}
-                            />
-                          </td>
-                          <td className="px-3 py-2">
-                            <NumericDraftInput
-                              value={rd}
-                              min={2}
-                              max={60}
-                              onCommit={(v) => {
-                                if (v === null) return;
-                                updateHoles({
-                                  roundSizes: {
-                                    ...draft.holes.roundSizes,
-                                    [code]: v,
-                                  },
-                                });
-                              }}
-                              className={inputCls}
-                            />
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
+                <p className="mb-3 text-[11px] text-slate-400">
+                  Áp dụng tự động khi chọn <strong className="text-slate-200">Loại lỗ đột → Tiêu chuẩn EUS</strong>. Các chế độ <strong className="text-slate-200">Oval</strong> và <strong className="text-slate-200">Tròn</strong> tùy chỉnh sẽ nhập kích thước trực tiếp khi vẽ.
+                </p>
+                <div className="grid grid-cols-2 gap-3 sm:max-w-md">
+                  <div>
+                    <label className={labelCls}>Oval Rộng (mm)</label>
+                    <NumericDraftInput
+                      value={draft.holes.ovalSizes.D8.width}
+                      min={2}
+                      max={40}
+                      onCommit={(v) => {
+                        if (v === null) return;
+                        const cur = draft.holes.ovalSizes.D8;
+                        updateHoles({
+                          ovalSizes: {
+                            ...draft.holes.ovalSizes,
+                            D8: {
+                              width: v,
+                              length: Math.max(v, cur.length),
+                            },
+                          },
+                        });
+                      }}
+                      className={inputCls}
+                    />
+                  </div>
+                  <div>
+                    <label className={labelCls}>Oval Dài (mm)</label>
+                    <NumericDraftInput
+                      value={draft.holes.ovalSizes.D8.length}
+                      min={draft.holes.ovalSizes.D8.width}
+                      max={80}
+                      onCommit={(v) => {
+                        if (v === null) return;
+                        const cur = draft.holes.ovalSizes.D8;
+                        updateHoles({
+                          ovalSizes: {
+                            ...draft.holes.ovalSizes,
+                            D8: {
+                              ...cur,
+                              length: Math.max(cur.width, v),
+                            },
+                          },
+                        });
+                      }}
+                      className={inputCls}
+                    />
+                  </div>
+                </div>
               </div>
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">

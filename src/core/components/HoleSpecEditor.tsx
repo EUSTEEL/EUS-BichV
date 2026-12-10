@@ -1,5 +1,5 @@
 import React from 'react';
-import { OVAL_PRESETS, type OvalPreset } from '../holeDistribution';
+import { type OvalPreset, formatCleanNumber } from '../holeDistribution';
 import type { HoleSpec } from '../types';
 import { NumericDraftInput } from './NumericDraftInput';
 
@@ -9,7 +9,11 @@ interface HoleSpecEditorProps {
   mode?: 'rect' | 'circular' | 'accessory';
   disabled?: boolean;
   theme?: 'light' | 'dark';
+  /** Chuẩn nhà máy cho nút Tiêu chuẩn EUS (mặc định 10×14 mm) */
+  eusStandardOval?: { width: number; length: number };
+  /** @deprecated Giữ prop tương thích ngược */
   ovalPresets?: OvalPreset[];
+  /** @deprecated Giữ prop tương thích ngược */
   roundPresets?: Array<{ id: string; label: string; diameter: number }>;
   quickSmallRoundSizes?: number[];
   selectedShape?: 'oval' | 'round' | null;
@@ -18,20 +22,12 @@ interface HoleSpecEditorProps {
   onChange: (next: HoleSpec, source?: 'preset' | 'manual' | 'shape') => void;
 }
 
-const FALLBACK_ROUND = [
-  { id: '8', label: 'Ø8', diameter: 8 },
-  { id: '10', label: 'Ø10', diameter: 10 },
-  { id: '12', label: 'Ø12', diameter: 12 },
-  { id: '14', label: 'Ø14', diameter: 14 },
-];
-
 export const HoleSpecEditor: React.FC<HoleSpecEditorProps> = ({
   title,
   value,
   disabled = false,
   theme = 'light',
-  ovalPresets = OVAL_PRESETS,
-  roundPresets = FALLBACK_ROUND,
+  eusStandardOval = { width: 10, length: 14 },
   quickSmallRoundSizes,
   selectedShape,
   sizeSelected,
@@ -41,6 +37,12 @@ export const HoleSpecEditor: React.FC<HoleSpecEditorProps> = ({
   const effectiveShape = selectedShape !== undefined ? selectedShape : value.shape;
   const effectiveSizeSelected = sizeSelected ?? true;
   const dark = theme === 'dark';
+
+  const isEusActive =
+    effectiveSizeSelected &&
+    effectiveShape === 'oval' &&
+    Math.abs(value.ovalWidth - eusStandardOval.width) < 1e-6 &&
+    Math.abs(value.ovalLength - eusStandardOval.length) < 1e-6;
 
   const cardCls = dark
     ? disabled
@@ -68,39 +70,60 @@ export const HoleSpecEditor: React.FC<HoleSpecEditorProps> = ({
         <span className={`text-xs font-semibold ${dark ? 'text-slate-200' : 'text-slate-800'}`}>
           {title}
         </span>
-        {/* Luôn đặt Oval bên trái, Tròn bên phải */}
-        <div
-          className={`inline-flex rounded-md border p-0.5 text-[11px] ${
-            dark ? 'border-slate-700 bg-slate-900' : 'border-slate-300 bg-white'
+      </div>
+
+      {/* 3 kiểu lỗ đột: Tiêu chuẩn EUS | Oval | Tròn */}
+      <div className="mb-2 grid grid-cols-3 gap-1">
+        <button
+          type="button"
+          onClick={() =>
+            onChange(
+              {
+                ...value,
+                shape: 'oval',
+                ovalWidth: eusStandardOval.width,
+                ovalLength: eusStandardOval.length,
+                ovalOrientation: 'along',
+              },
+              'preset',
+            )
+          }
+          className={`rounded border px-1.5 py-1 text-[10.5px] font-medium transition-colors ${
+            isEusActive
+              ? 'border-sky-400 bg-sky-600 text-white'
+              : dark
+                ? 'border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500'
+                : 'border-slate-300 bg-white text-slate-700 hover:border-slate-400'
           }`}
         >
-          <button
-            type="button"
-            onClick={() => handleShapeClick('oval')}
-            className={`rounded px-2.5 py-0.5 font-medium transition-colors ${
-              effectiveShape === 'oval'
-                ? 'bg-sky-600 text-white'
-                : dark
-                  ? 'text-slate-400 hover:text-white'
-                  : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            Oval
-          </button>
-          <button
-            type="button"
-            onClick={() => handleShapeClick('round')}
-            className={`rounded px-2.5 py-0.5 font-medium transition-colors ${
-              effectiveShape === 'round'
-                ? 'bg-sky-600 text-white'
-                : dark
-                  ? 'text-slate-400 hover:text-white'
-                  : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            Tròn
-          </button>
-        </div>
+          Tiêu chuẩn EUS
+        </button>
+        <button
+          type="button"
+          onClick={() => handleShapeClick('oval')}
+          className={`rounded border px-1.5 py-1 text-[10.5px] font-medium transition-colors ${
+            effectiveShape === 'oval' && !isEusActive
+              ? 'border-sky-400 bg-sky-600 text-white'
+              : dark
+                ? 'border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500'
+                : 'border-slate-300 bg-white text-slate-700 hover:border-slate-400'
+          }`}
+        >
+          Oval
+        </button>
+        <button
+          type="button"
+          onClick={() => handleShapeClick('round')}
+          className={`rounded border px-1.5 py-1 text-[10.5px] font-medium transition-colors ${
+            effectiveShape === 'round'
+              ? 'border-sky-400 bg-sky-600 text-white'
+              : dark
+                ? 'border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500'
+                : 'border-slate-300 bg-white text-slate-700 hover:border-slate-400'
+          }`}
+        >
+          Tròn
+        </button>
       </div>
 
       {effectiveShape !== null && quickSmallRoundSizes && quickSmallRoundSizes.length > 0 && (
@@ -145,149 +168,107 @@ export const HoleSpecEditor: React.FC<HoleSpecEditorProps> = ({
 
       {effectiveShape === null ? (
         <p className={`text-[11px] ${dark ? 'text-slate-400' : 'text-slate-500'}`}>
-          Chọn dạng lỗ Oval hoặc Tròn để chọn cỡ lỗ.
+          Chọn Tiêu chuẩn EUS (Oval {formatCleanNumber(eusStandardOval.width)}×
+          {formatCleanNumber(eusStandardOval.length)}), Oval hoặc Tròn.
         </p>
-      ) : effectiveShape === 'oval' ? (
-        <div className="space-y-2">
-          <div className="grid grid-cols-3 gap-1">
-            {ovalPresets.map((p) => {
-              const active =
-                effectiveSizeSelected &&
-                Math.abs(value.ovalWidth - p.ovalWidth) < 1e-6 &&
-                Math.abs(value.ovalLength - p.ovalLength) < 1e-6;
-              return (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() =>
-                    onChange(
-                      {
-                        ...value,
-                        shape: 'oval',
-                        ovalWidth: p.ovalWidth,
-                        ovalLength: p.ovalLength,
-                        ovalOrientation: 'along',
-                      },
-                      'preset',
-                    )
-                  }
-                  className={`rounded border px-1.5 py-1 text-[11px] font-medium transition-colors ${
-                    active
-                      ? dark
-                        ? 'border-sky-400 bg-sky-900/60 text-sky-200'
-                        : 'border-sky-700 bg-sky-50 text-sky-800'
-                      : dark
-                        ? 'border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500'
-                        : 'border-slate-300 bg-white text-slate-600 hover:border-slate-400'
-                  }`}
-                >
-                  {p.label}
-                </button>
-              );
-            })}
-          </div>
-          <div className="grid grid-cols-2 gap-1.5">
-            <label className="block">
-              <span className={`mb-0.5 block text-[10px] ${dark ? 'text-slate-400' : 'text-slate-500'}`}>
-                Rộng (mm)
-              </span>
-              <NumericDraftInput
-                value={effectiveSizeSelected ? value.ovalWidth : null}
-                min={2}
-                max={40}
-                placeholder={String(value.ovalWidth)}
-                onCommit={(w) => {
-                  if (w !== null) {
-                    onChange(
-                      {
-                        ...value,
-                        shape: 'oval',
-                        ovalWidth: w,
-                        ovalLength: Math.max(w, value.ovalLength),
-                        ovalOrientation: 'along',
-                      },
-                      'manual',
-                    );
-                  }
-                }}
-                ariaLabel={`${title} rộng oval`}
-                className={inputCls}
-              />
-            </label>
-            <label className="block">
-              <span className={`mb-0.5 block text-[10px] ${dark ? 'text-slate-400' : 'text-slate-500'}`}>
-                Dài (mm)
-              </span>
-              <NumericDraftInput
-                value={effectiveSizeSelected ? value.ovalLength : null}
-                min={value.ovalWidth}
-                max={80}
-                placeholder={String(value.ovalLength)}
-                onCommit={(l) => {
-                  if (l !== null) {
-                    onChange(
-                      {
-                        ...value,
-                        shape: 'oval',
-                        ovalLength: Math.max(value.ovalWidth, l),
-                        ovalOrientation: 'along',
-                      },
-                      'manual',
-                    );
-                  }
-                }}
-                ariaLabel={`${title} dài oval`}
-                className={inputCls}
-              />
-            </label>
-          </div>
+      ) : isEusActive ? (
+        <div
+          className={`rounded border px-2 py-1 text-[11px] font-medium ${
+            dark
+              ? 'border-sky-500/35 bg-sky-950/35 text-sky-200'
+              : 'border-sky-200 bg-sky-50 text-sky-800'
+          }`}
+        >
+          Chuẩn nhà máy: Oval {formatCleanNumber(eusStandardOval.width)}×
+          {formatCleanNumber(eusStandardOval.length)} mm
         </div>
-      ) : (
-        <div className="flex flex-wrap items-center gap-1.5">
-          {roundPresets.map((rp) => {
-            const active =
-              effectiveSizeSelected && Math.abs(value.diameter - rp.diameter) < 1e-6;
-            return (
-              <button
-                key={rp.id}
-                type="button"
-                onClick={() =>
-                  onChange({ ...value, shape: 'round', diameter: rp.diameter }, 'preset')
-                }
-                className={`rounded border px-2 py-1 text-[11px] font-medium tabular-nums transition-colors ${
-                  active
-                    ? dark
-                      ? 'border-sky-400 bg-sky-900/60 text-sky-200'
-                      : 'border-sky-700 bg-sky-50 text-sky-800'
-                    : dark
-                      ? 'border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500'
-                      : 'border-slate-300 bg-white text-slate-600 hover:border-slate-400'
-                }`}
-              >
-                {rp.label}
-              </button>
-            );
-          })}
-          <div className="relative ml-auto w-20">
+      ) : effectiveShape === 'oval' ? (
+        <div className="grid grid-cols-2 gap-1.5">
+          <label className="block">
+            <span className={`mb-0.5 block text-[10px] ${dark ? 'text-slate-400' : 'text-slate-500'}`}>
+              Rộng (mm)
+            </span>
             <NumericDraftInput
-              value={effectiveSizeSelected ? value.diameter : null}
-              min={1}
-              max={60}
-              placeholder="Ø"
-              onCommit={(v) => {
-                if (v !== null) {
-                  onChange({ ...value, shape: 'round', diameter: v }, 'manual');
+              value={effectiveSizeSelected ? value.ovalWidth : null}
+              allowEmpty
+              min={2}
+              max={40}
+              placeholder="Nhập rộng"
+              onCommit={(w) => {
+                if (w !== null) {
+                  onChange(
+                    {
+                      ...value,
+                      shape: 'oval',
+                      ovalWidth: w,
+                      ovalLength: Math.max(w, value.ovalLength),
+                      ovalOrientation: 'along',
+                    },
+                    'manual',
+                  );
                 }
               }}
-              ariaLabel={`${title} đường kính`}
-              className={`${inputCls} pr-6`}
+              ariaLabel={`${title} rộng oval`}
+              className={inputCls}
             />
-            <span className="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 text-[10px] text-slate-400">
-              mm
+          </label>
+          <label className="block">
+            <span className={`mb-0.5 block text-[10px] ${dark ? 'text-slate-400' : 'text-slate-500'}`}>
+              Dài (mm)
             </span>
-          </div>
+            <NumericDraftInput
+              value={effectiveSizeSelected ? value.ovalLength : null}
+              allowEmpty
+              min={2}
+              max={80}
+              placeholder="Nhập dài"
+              onCommit={(l) => {
+                if (l !== null) {
+                  onChange(
+                    {
+                      ...value,
+                      shape: 'oval',
+                      ovalLength: Math.max(value.ovalWidth, l),
+                      ovalOrientation: 'along',
+                    },
+                    'manual',
+                  );
+                }
+              }}
+              ariaLabel={`${title} dài oval`}
+              className={inputCls}
+            />
+          </label>
+        </div>
+      ) : (
+        <div className="relative">
+          <label className="block">
+            <span className={`mb-0.5 block text-[10px] ${dark ? 'text-slate-400' : 'text-slate-500'}`}>
+              Đường kính D (mm)
+            </span>
+            <div className="relative">
+              <NumericDraftInput
+                value={effectiveSizeSelected ? value.diameter : null}
+                allowEmpty
+                min={2}
+                max={60}
+                placeholder="Nhập đường kính D"
+                onCommit={(v) => {
+                  if (v !== null) {
+                    onChange({ ...value, shape: 'round', diameter: v }, 'manual');
+                  }
+                }}
+                ariaLabel={`${title} đường kính`}
+                className={`${inputCls} pr-8`}
+              />
+              <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10px] text-slate-400">
+                mm
+              </span>
+            </div>
+          </label>
         </div>
       )}
     </div>
   );
 };
+
