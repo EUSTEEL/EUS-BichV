@@ -18,6 +18,7 @@ interface Cnc2DViewportProps {
   markEnabled?: boolean;
   fitSignal?: number;
   compactTile?: boolean;
+  interactionEnabled?: boolean;
   multiViewSlot?: React.ReactNode;
   onContextMenuTarget?: (clientX: number, clientY: number, target: ContextTargetKind) => void;
   onOpenPopover?: (popover: RibbonPopoverId) => void;
@@ -30,12 +31,14 @@ export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
   markEnabled = false,
   fitSignal = 0,
   compactTile = false,
+  interactionEnabled = true,
   multiViewSlot,
   onContextMenuTarget,
   onOpenPopover,
 }) => {
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [isPanning, setIsPanning] = useState(false);
   const [showBendGuides, setShowBendGuides] = useState(true);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const rightDownPos = useRef<{ x: number; y: number } | null>(null);
@@ -110,7 +113,7 @@ export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
       rightDownPos.current = { x: e.clientX, y: e.clientY };
       return;
     }
-    if (e.button !== 0) return;
+    if (!interactionEnabled || e.button !== 0) return;
     dragging.current = {
       startX: e.clientX,
       startY: e.clientY,
@@ -128,6 +131,7 @@ export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
     const dy = e.clientY - d.startY;
     if (!d.captured && Math.hypot(dx, dy) >= 4) {
       d.captured = true;
+      setIsPanning(true);
       try {
         e.currentTarget.setPointerCapture(d.pointerId);
       } catch {
@@ -135,7 +139,12 @@ export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
       }
     }
     if (d.captured) {
-      setPan({ x: d.origX + dx, y: d.origY + dy });
+      const rect = e.currentTarget.getBoundingClientRect();
+      const unitsPerPx = Math.max(
+        vbW / Math.max(1, rect.width),
+        vbH / Math.max(1, rect.height),
+      );
+      setPan({ x: d.origX + dx * unitsPerPx, y: d.origY + dy * unitsPerPx });
     }
   };
 
@@ -151,12 +160,27 @@ export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
       }
     }
     dragging.current = null;
+    setIsPanning(false);
   };
 
   const handleWheel = (e: React.WheelEvent<SVGSVGElement>) => {
+    if (!interactionEnabled) return;
     e.preventDefault();
-    const factor = e.deltaY < 0 ? 1.12 : 0.89;
-    setZoom((z) => Math.max(0.35, Math.min(8, z * factor)));
+    const factor = e.deltaY < 0 ? 1.15 : 0.87;
+    const nextZ = Math.max(0.35, Math.min(12, zoom * factor));
+    const rect = e.currentTarget.getBoundingClientRect();
+    const unitsPerPx = Math.max(
+      vbW / Math.max(1, rect.width),
+      vbH / Math.max(1, rect.height),
+    );
+    const cx = (e.clientX - (rect.left + rect.width / 2)) * unitsPerPx;
+    const cy = (e.clientY - (rect.top + rect.height / 2)) * unitsPerPx;
+    const ratio = nextZ / zoom;
+    setZoom(nextZ);
+    setPan({
+      x: cx - (cx - pan.x) * ratio,
+      y: cy - (cy - pan.y) * ratio,
+    });
   };
 
   const renderDim = (
@@ -401,7 +425,9 @@ export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
         }}
       >
         <svg
-          className="h-full w-full cursor-grab active:cursor-grabbing"
+          className={`h-full w-full ${
+            interactionEnabled ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
+          }`}
           viewBox={`0 0 ${vbW} ${vbH}`}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
@@ -410,6 +436,7 @@ export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
           onWheel={handleWheel}
         >
           <g
+            style={isPanning ? { transition: 'none' } : undefined}
             transform={`translate(${vbW / 2 + pan.x}, ${vbH / 2 + pan.y}) scale(${zoom}) translate(${-vbW / 2}, ${-vbH / 2})`}
           >
             {layout.placedParts.map((placed, pIdx) => {

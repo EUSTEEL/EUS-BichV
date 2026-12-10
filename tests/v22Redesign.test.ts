@@ -208,6 +208,7 @@ describe('Nâng cấp v2.2-preview — Tai Treo tùy chọn, Wizard Vẽ là Ph�
     const stepState = {
       ...partialAtDimensions,
       holesChoice: 'punch' as const,
+      holeTypeChoice: 'eus' as const,
       holeDistChoice: 'standard' as const,
       holeShapeChoice: 'oval' as const,
       holeSpecChosen: true,

@@ -80,21 +80,23 @@ describe('Nâng cấp v2.2 Lượt 3 — Luồng bắt buộc Đột Lỗ/Gia C�
     expect(builtNoPunch).not.toBeNull();
     expect((builtNoPunch!.params as BichVParams).holes.enabled).toBe(false);
 
-    // Nhánh B: Đột Lỗ -> Theo yêu cầu phải nhập đủ Bước lỗ/Mép Min/Mép Max & chọn cỡ lỗ
+    // Nhánh B: Đột Lỗ -> mở bước Loại lỗ đột; Theo yêu cầu phải nhập đủ Bước lỗ/Mép Min/Mép Max & chọn kiểu lỗ
     const punchMissingDist: WizardState = {
       ...atDims,
       holesChoice: 'punch',
     };
-    expect(isStepCompleted(punchMissingDist, 'holes')).toBe(false);
+    expect(isStepCompleted(punchMissingDist, 'holes')).toBe(true);
+    expect(isStepCompleted(punchMissingDist, 'holeType')).toBe(false);
 
     const punchCustomEmpty: WizardState = {
       ...punchMissingDist,
+      holeTypeChoice: 'eus',
       holeDistChoice: 'custom',
       holeShapeChoice: 'oval',
       holeSpecChosen: true,
       holes: { ...punchMissingDist.holes, mode: 'custom' },
     };
-    expect(isStepCompleted(punchCustomEmpty, 'holes')).toBe(false);
+    expect(isStepCompleted(punchCustomEmpty, 'holeType')).toBe(false);
 
     const punchCustomDone: WizardState = {
       ...punchCustomEmpty,
@@ -106,7 +108,7 @@ describe('Nâng cấp v2.2 Lượt 3 — Luồng bắt buộc Đột Lỗ/Gia C�
         edgeMax: 120,
       },
     };
-    expect(isStepCompleted(punchCustomDone, 'holes')).toBe(true);
+    expect(isStepCompleted(punchCustomDone, 'holeType')).toBe(true);
     expect(getNextIncompleteRequiredStep(punchCustomDone)).toBe('fabrication');
 
     const readyRivet: WizardState = {
@@ -189,6 +191,7 @@ describe('Nâng cấp v2.2 Lượt 3 — Luồng bắt buộc Đột Lỗ/Gia C�
     const readyV: WizardState = {
       ...makeRectDimensionsComplete(blank),
       holesChoice: 'punch',
+      holeTypeChoice: 'eus',
       holeDistChoice: 'standard',
       holeShapeChoice: 'oval',
       holeSpecChosen: true,
@@ -235,6 +238,7 @@ describe('Nâng cấp v2.2 Lượt 3 — Luồng bắt buộc Đột Lỗ/Gia C�
         dIn: 500,
         rimWidth: 40,
         holesChoice: 'punch',
+        holeTypeChoice: 'eus',
         holeShapeChoice: 'oval',
         holeSpecChosen: true,
         segments: 2,
@@ -260,6 +264,7 @@ describe('Nâng cấp v2.2 Lượt 3 — Luồng bắt buộc Đột Lỗ/Gia C�
         L: 800,
         W: 400,
         holesChoice: 'punch',
+        holeTypeChoice: 'eus',
         holeDistChoice: 'standard',
         holeShapeChoice: 'oval',
         holeSpecChosen: true,

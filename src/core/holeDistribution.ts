@@ -87,39 +87,23 @@ export function areHoleSpecsEqual(a: HoleSpec, b: HoleSpec): boolean {
  */
 export function formatHoleBoltTag(
   spec: HoleSpec,
-  ovalPresets: OvalPreset[] = OVAL_PRESETS,
+  _ovalPresets: OvalPreset[] = OVAL_PRESETS,
 ): string {
   if (spec.shape === 'round') {
     return `Ø${formatCleanNumber(spec.diameter)}`;
   }
-  const matched = ovalPresets.find(
-    (p) =>
-      Math.abs(spec.ovalWidth - p.ovalWidth) < 1e-6 &&
-      Math.abs(spec.ovalLength - p.ovalLength) < 1e-6,
-  );
-  if (matched) {
-    return `oval ${matched.boltLabel}`;
-  }
-  return `oval ${formatCleanNumber(spec.ovalWidth)}×${formatCleanNumber(spec.ovalLength)}`;
+  return `oval ${formatCleanNumber(spec.ovalWidth)}x${formatCleanNumber(spec.ovalLength)}`;
 }
 
 /** Mô tả ngắn quy cách lỗ cho bản vẽ PDF / UI */
 export function formatHoleSpecShort(
   spec: HoleSpec,
-  ovalPresets: OvalPreset[] = OVAL_PRESETS,
+  _ovalPresets: OvalPreset[] = OVAL_PRESETS,
 ): string {
   if (spec.shape === 'round') {
     return `Tròn Ø${formatCleanNumber(spec.diameter)}`;
   }
-  const matched = ovalPresets.find(
-    (p) =>
-      Math.abs(spec.ovalWidth - p.ovalWidth) < 1e-6 &&
-      Math.abs(spec.ovalLength - p.ovalLength) < 1e-6,
-  );
-  if (matched) {
-    return `Oval ${matched.id} (${formatCleanNumber(spec.ovalWidth)}×${formatCleanNumber(spec.ovalLength)})`;
-  }
-  return `Oval ${formatCleanNumber(spec.ovalWidth)}×${formatCleanNumber(spec.ovalLength)}`;
+  return `Lỗ oval ${formatCleanNumber(spec.ovalWidth)}x${formatCleanNumber(spec.ovalLength)}`;
 }
 
 /** Định dạng số gọn tối đa 2 chữ số thập phân, bỏ .00 */

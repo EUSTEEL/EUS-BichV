@@ -107,6 +107,8 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
     y: maxY - y + pad,
   });
 
+  const [isPanning, setIsPanning] = useState(false);
+
   const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
     if (e.button !== 0) return;
     dragRef.current = {
@@ -126,6 +128,7 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
     const dy = e.clientY - d.startY;
     if (!d.captured && Math.hypot(dx, dy) >= 4) {
       d.captured = true;
+      setIsPanning(true);
       try {
         e.currentTarget.setPointerCapture(d.pointerId);
       } catch {
@@ -133,7 +136,12 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
       }
     }
     if (d.captured) {
-      setPan({ x: d.origX + dx, y: d.origY + dy });
+      const rect = e.currentTarget.getBoundingClientRect();
+      const unitsPerPx = Math.max(
+        vbW / Math.max(1, rect.width),
+        vbH / Math.max(1, rect.height),
+      );
+      setPan({ x: d.origX + dx * unitsPerPx, y: d.origY + dy * unitsPerPx });
     }
   };
 
@@ -149,6 +157,7 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
       }
     }
     dragRef.current = null;
+    setIsPanning(false);
   };
 
   const renderDxfDim = (dim: Dimension2D, idx: number) => {
@@ -414,7 +423,21 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
               onPointerCancel={handlePointerUp}
               onWheel={(e) => {
                 e.preventDefault();
-                setZoom((z) => Math.max(0.35, Math.min(16, z * (e.deltaY < 0 ? 1.15 : 0.87))));
+                const factor = e.deltaY < 0 ? 1.15 : 0.87;
+                const nextZ = Math.max(0.35, Math.min(16, zoom * factor));
+                const rect = e.currentTarget.getBoundingClientRect();
+                const unitsPerPx = Math.max(
+                  vbW / Math.max(1, rect.width),
+                  vbH / Math.max(1, rect.height),
+                );
+                const cx = (e.clientX - (rect.left + rect.width / 2)) * unitsPerPx;
+                const cy = (e.clientY - (rect.top + rect.height / 2)) * unitsPerPx;
+                const ratio = nextZ / zoom;
+                setZoom(nextZ);
+                setPan({
+                  x: cx - (cx - pan.x) * ratio,
+                  y: cy - (cy - pan.y) * ratio,
+                });
               }}
               onDoubleClick={() => {
                 setZoom(1);
@@ -422,6 +445,7 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
               }}
             >
               <g
+                style={isPanning ? { transition: 'none' } : undefined}
                 transform={`translate(${vbW / 2 + pan.x}, ${vbH / 2 + pan.y}) scale(${zoom}) translate(${-vbW / 2}, ${-vbH / 2})`}
               >
                 {/* Layer SHEET */}

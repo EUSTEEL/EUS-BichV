@@ -146,10 +146,10 @@ describe('Nâng cấp v1.3 — 7 sản phẩm, EI-120 V4/V5, Oval chuẩn, 1 l�
 
     // Cách B trên khối thông tin PDF: ghi rõ số lỗ từng thanh + cỡ bulong
     const lines = res.infoLines('10016', { itemNo: '33', quantity: 1 });
-    expect(lines.some((l) => l.label === 'Thanh dài:' && l.value.includes('3 lỗ oval Ø8'))).toBe(
+    expect(lines.some((l) => l.label === 'Thanh dài:' && l.value.includes('3 lỗ oval 10x14'))).toBe(
       true,
     );
-    expect(lines.some((l) => l.label === 'Thanh ngắn:' && l.value.includes('1 lỗ oval Ø8'))).toBe(
+    expect(lines.some((l) => l.label === 'Thanh ngắn:' && l.value.includes('1 lỗ oval 10x14'))).toBe(
       true,
     );
     expect(lines.some((l) => l.label === 'Chia lỗ:' && l.value === '1 lỗ giữa mỗi cạnh')).toBe(
@@ -167,7 +167,7 @@ describe('Nâng cấp v1.3 — 7 sản phẩm, EI-120 V4/V5, Oval chuẩn, 1 l�
       linesDiff.some(
         (l) =>
           l.label === 'Thanh dài:' &&
-          l.value.includes('1 lỗ oval Ø8') &&
+          l.value.includes('1 lỗ oval 10x14') &&
           l.value.includes('+ 2 lỗ góc Ø10'),
       ),
     ).toBe(true);

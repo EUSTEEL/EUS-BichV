@@ -48,6 +48,7 @@ interface Cad2DViewportProps {
   roundSymmetricInteger: boolean;
   fitSignal?: number;
   compactTile?: boolean;
+  interactionEnabled?: boolean;
   multiViewSlot?: React.ReactNode;
   onUpdateParams: (next: AnyFlangeParams) => void;
   onContextMenuTarget: (clientX: number, clientY: number, target: ContextTargetKind) => void;
@@ -1019,6 +1020,7 @@ export const Cad2DViewport: React.FC<Cad2DViewportProps> = ({
   roundSymmetricInteger,
   fitSignal = 0,
   compactTile = false,
+  interactionEnabled = true,
   multiViewSlot,
   onUpdateParams,
   onContextMenuTarget,
@@ -1026,6 +1028,7 @@ export const Cad2DViewport: React.FC<Cad2DViewportProps> = ({
 }) => {
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [isPanning, setIsPanning] = useState(false);
   const [inlineEdit, setInlineEdit] = useState<InlineDimEditState | null>(null);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -1072,7 +1075,7 @@ export const Cad2DViewport: React.FC<Cad2DViewportProps> = ({
       rightDownPos.current = { x: e.clientX, y: e.clientY };
       return;
     }
-    if (e.button !== 0) return;
+    if (!interactionEnabled || e.button !== 0) return;
     dragging.current = {
       startX: e.clientX,
       startY: e.clientY,
@@ -1090,6 +1093,7 @@ export const Cad2DViewport: React.FC<Cad2DViewportProps> = ({
     const dy = e.clientY - d.startY;
     if (!d.captured && Math.hypot(dx, dy) >= 4) {
       d.captured = true;
+      setIsPanning(true);
       try {
         e.currentTarget.setPointerCapture(d.pointerId);
       } catch {
@@ -1097,7 +1101,12 @@ export const Cad2DViewport: React.FC<Cad2DViewportProps> = ({
       }
     }
     if (d.captured) {
-      setPan({ x: d.origX + dx, y: d.origY + dy });
+      const rect = e.currentTarget.getBoundingClientRect();
+      const unitsPerPx = Math.max(
+        boxW / Math.max(1, rect.width),
+        boxH / Math.max(1, rect.height),
+      );
+      setPan({ x: d.origX + dx * unitsPerPx, y: d.origY + dy * unitsPerPx });
     }
   };
 
@@ -1113,12 +1122,27 @@ export const Cad2DViewport: React.FC<Cad2DViewportProps> = ({
       }
     }
     dragging.current = null;
+    setIsPanning(false);
   };
 
   const handleWheel = (e: React.WheelEvent<SVGSVGElement>) => {
+    if (!interactionEnabled) return;
     e.preventDefault();
-    const factor = e.deltaY < 0 ? 1.14 : 0.88;
-    setZoom((z) => Math.max(0.35, Math.min(12, z * factor)));
+    const factor = e.deltaY < 0 ? 1.15 : 0.87;
+    const nextZ = Math.max(0.35, Math.min(12, zoom * factor));
+    const rect = e.currentTarget.getBoundingClientRect();
+    const unitsPerPx = Math.max(
+      boxW / Math.max(1, rect.width),
+      boxH / Math.max(1, rect.height),
+    );
+    const cx = (e.clientX - (rect.left + rect.width / 2)) * unitsPerPx;
+    const cy = (e.clientY - (rect.top + rect.height / 2)) * unitsPerPx;
+    const ratio = nextZ / zoom;
+    setZoom(nextZ);
+    setPan({
+      x: cx - (cx - pan.x) * ratio,
+      y: cy - (cy - pan.y) * ratio,
+    });
   };
 
   const openInlineDimEditor = (field: InlineDimField, clientX: number, clientY: number) => {
@@ -1281,7 +1305,9 @@ export const Cad2DViewport: React.FC<Cad2DViewportProps> = ({
     >
       {/* Khung vẽ Model Space toàn màn hình (luôn bật lưới) */}
       <svg
-        className="h-full w-full cursor-grab active:cursor-grabbing"
+        className={`h-full w-full ${
+          interactionEnabled ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
+        }`}
         viewBox={`0 0 ${boxW} ${boxH}`}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
@@ -1302,6 +1328,7 @@ export const Cad2DViewport: React.FC<Cad2DViewportProps> = ({
         <rect x={-2000} y={-2000} width={6000} height={5000} fill="url(#cad-grid-major)" />
 
         <g
+          style={isPanning ? { transition: 'none' } : undefined}
           transform={`translate(${boxW / 2 + pan.x}, ${boxH / 2 + pan.y}) scale(${zoom}) translate(${-boxW / 2}, ${-boxH / 2})`}
         >
           {computed.punchDrawing.kind === 'rect' ? (

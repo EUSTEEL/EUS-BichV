@@ -747,6 +747,47 @@ function drawAccessoryInSlot(
   }
 }
 
+function estimateDrawingScale(
+  drawing: ComputedFlangeResult['punchDrawing'],
+  boxW: number,
+  boxH: number,
+  compact: boolean,
+): number {
+  if (boxW <= 24 || boxH <= 24) return 0;
+  if (drawing.kind === 'rect') {
+    const hasModules = Boolean(drawing.moduleCutXs && drawing.moduleCutXs.length > 0);
+    const hasModulesW = Boolean(
+      drawing.moduleCutYs &&
+        drawing.moduleCutYs.length > 0 &&
+        drawing.moduleLengthsW &&
+        drawing.moduleLengthsW.length > 0,
+    );
+    const padTop = compact ? 15 : 22;
+    const padLeft = compact ? 16 : 22;
+    const padRight = hasModulesW ? (compact ? 22 : 28) : compact ? 14 : 18;
+    const padBottom = hasModules ? (compact ? 11 : 16) : compact ? 7 : 10;
+    const availW = boxW - padLeft - padRight;
+    const availH = boxH - padTop - padBottom;
+    if (availW <= 12 || availH <= 12) return 0;
+    return Math.min(availW / Math.max(1, drawing.outerW), availH / Math.max(1, drawing.outerH));
+  }
+  if (drawing.kind === 'circular') {
+    const pad = compact ? 14 : 20;
+    const availW = boxW - 2 * pad;
+    const availH = boxH - 2 * pad;
+    if (availW <= 12 || availH <= 12) return 0;
+    return Math.min(availW / Math.max(1, drawing.dOut), availH / Math.max(1, drawing.dOut));
+  }
+  const hasTailRivets = (drawing.tailRivetHoles?.length ?? 0) > 0;
+  const padX = compact ? 18 : 24;
+  const padTop = compact ? 11 : 15;
+  const padBottom = hasTailRivets ? (compact ? 14 : 18) : compact ? 10 : 14;
+  const availW = boxW - 2 * padX;
+  const availH = boxH - padTop - padBottom;
+  if (availW <= 12 || availH <= 12) return 0;
+  return Math.min(availW / Math.max(1, drawing.width), availH / Math.max(1, drawing.totalLength));
+}
+
 function drawItemSlot(
   doc: jsPDF,
   lsx: string,
@@ -759,27 +800,13 @@ function drawItemSlot(
   options: PdfExportOptions,
   compact: boolean,
 ): void {
-  doc.setDrawColor(0, 0, 0);
-  doc.setLineWidth(0.32);
-  doc.setLineDashPattern([], 0);
-  doc.rect(slotX, slotY, slotW, slotH, 'S');
+  // KHÔNG vẽ khung chia 2 ô hay đường kẻ dọc ngăn trang — khối chữ đặt gọn ở góc trên bên trái
+  const infoMaxW = compact ? 80 : 90;
+  const topBandH = compact ? 14.5 : 21.0;
 
-  const infoW = compact ? 82 : 94;
-  doc.setDrawColor(0, 0, 0);
-  doc.setLineWidth(0.24);
-  doc.line(slotX + infoW, slotY, slotX + infoW, slotY + slotH);
-
-  // Ô góc trên bên trái cột thông số: Logo EUS Đen-Trắng sắc nét + LSX / Mục Số (không in dòng EUSTEEL HẢI PHÒNG)
-  const topBandH = compact ? 15.5 : 22.5;
-  doc.setFillColor(255, 255, 255);
-  doc.rect(slotX + 0.2, slotY + 0.2, infoW - 0.4, topBandH, 'F');
-  doc.setDrawColor(0, 0, 0);
-  doc.setLineWidth(0.22);
-  doc.line(slotX, slotY + topBandH, slotX + infoW, slotY + topBandH);
-
-  const logoH = compact ? 12.8 : 18.8;
+  const logoH = compact ? 12.2 : 18.0;
   const logoW = logoH * EUS_LOGO_ASPECT_RATIO;
-  const logoX = slotX + 2.8;
+  const logoX = slotX + 1.0;
   const logoY = slotY + (topBandH - logoH) / 2;
   doc.addImage(EUS_LOGO_BW_DATA_URL, 'PNG', logoX, logoY, logoW, logoH, undefined, 'FAST');
 
@@ -788,110 +815,165 @@ function drawItemSlot(
   const headerIds = allLines.filter((l) => l.label === 'LSX:' || l.label === 'Mục Số:');
   const bodyLines = allLines.filter((l) => l.label !== 'LSX:' && l.label !== 'Mục Số:');
 
-  const idTextX = logoX + logoW + 3.5;
-  const idMaxW = infoW - (idTextX - slotX) - 2.5;
-  let idY = slotY + (headerIds.length > 1 ? (compact ? 6.2 : 8.5) : topBandH / 2 + (compact ? 1.8 : 2.4));
+  const idTextX = logoX + logoW + 3.0;
+  const idMaxW = infoMaxW - (idTextX - slotX) - 1.5;
+  let idY =
+    slotY +
+    (headerIds.length > 1 ? (compact ? 5.8 : 8.2) : topBandH / 2 + (compact ? 1.8 : 2.4));
+  let maxUsedRightX = logoX + logoW + 2;
+
   for (const hLine of headerIds) {
     const isHero = hLine.label === 'LSX:';
-    const fs = isHero ? (compact ? 12.2 : 16.0) : (compact ? 10.6 : 13.5);
+    const fs = isHero ? (compact ? 12.0 : 15.6) : (compact ? 10.4 : 13.2);
     doc.setFont(FONT_NAME, 'bold');
     doc.setFontSize(fs);
     doc.setTextColor(0, 0, 0);
     const full = `${hLine.label} ${hLine.value}`;
     const fitted = doc.splitTextToSize(full, Math.max(20, idMaxW));
-    doc.text(fitted[0] ?? full, idTextX, idY);
-    idY += compact ? 5.6 : 7.6;
+    const txt = fitted[0] ?? full;
+    doc.text(txt, idTextX, idY);
+    maxUsedRightX = Math.max(maxUsedRightX, idTextX + doc.getTextWidth(txt));
+    idY += compact ? 5.4 : 7.4;
   }
 
-  // Khối thông số chính + Ghi chú (nếu có) — tự co khoảng cách dòng nhẹ nếu danh sách dài
+  // Khối thông số chính + Ghi chú (nếu có) — chỉ chiếm đúng vùng nội dung chữ ở góc trên trái
   const noteText = (meta.note ?? '').trim();
   doc.setFont(FONT_NAME, 'normal');
-  doc.setFontSize(compact ? 8.2 : 9.8);
+  doc.setFontSize(compact ? 8.0 : 9.6);
   const noteWrapped: string[] =
-    noteText.length > 0 ? doc.splitTextToSize(noteText, Math.max(24, infoW - 7)) : [];
+    noteText.length > 0 ? doc.splitTextToSize(noteText, Math.max(24, infoMaxW - 4)) : [];
 
   const desiredSteps = bodyLines.map((line) => {
     const tier = line.tier ?? (line.bold ? 'primary' : 'normal');
-    if (tier === 'hero') return compact ? 6.6 : 9.4;
-    if (tier === 'primary') return compact ? 5.6 : 7.8;
-    return compact ? 4.9 : 6.9;
+    if (tier === 'hero') return compact ? 6.0 : 8.6;
+    if (tier === 'primary') return compact ? 5.2 : 7.2;
+    return compact ? 4.5 : 6.3;
   });
   const noteNeededH =
     noteWrapped.length > 0
-      ? (compact ? 5.2 : 7.2) + noteWrapped.length * (compact ? 3.8 : 4.8)
+      ? (compact ? 4.8 : 6.4) + noteWrapped.length * (compact ? 3.6 : 4.6)
       : 0;
   const totalNeededH = desiredSteps.reduce((a, b) => a + b, 0) + noteNeededH;
-  const availInfoH = slotH - topBandH - (compact ? 6.5 : 9.5);
+  const availInfoH = slotH - topBandH - (compact ? 4.5 : 6.5);
   const stepScale = totalNeededH > availInfoH && totalNeededH > 0 ? availInfoH / totalNeededH : 1;
 
-  let textY = slotY + topBandH + (compact ? 5.2 : 7.8);
+  let textY = slotY + topBandH + (compact ? 4.2 : 6.2);
+  let lastTextBottomY = slotY + topBandH;
 
   bodyLines.forEach((line, idx) => {
-    if (textY > slotY + slotH - 2.5) return;
+    if (textY > slotY + slotH - 2.0) return;
 
     const tier = line.tier ?? (line.bold ? 'primary' : 'normal');
     const fontSize =
       tier === 'hero'
         ? compact
-          ? 12.2
-          : 15.8
+          ? 12.0
+          : 15.2
         : tier === 'primary'
           ? compact
-            ? 9.4
-            : 11.6
+            ? 9.2
+            : 11.4
           : compact
-            ? 8.2
-            : 9.8;
+            ? 8.0
+            : 9.6;
 
     doc.setFont(FONT_NAME, 'bold');
     doc.setFontSize(fontSize);
     doc.setTextColor(0, 0, 0);
-    doc.text(line.label, slotX + 3.2, textY);
+    const lineX = slotX + 1.2;
+    doc.text(line.label, lineX, textY);
 
-    const labelW = doc.getTextWidth(line.label) + 1.8;
+    const labelW = doc.getTextWidth(line.label) + 1.6;
     doc.setFont(FONT_NAME, tier === 'normal' && !line.bold ? 'normal' : 'bold');
     doc.setTextColor(0, 0, 0);
-    const maxValW = infoW - labelW - 5;
+    const maxValW = infoMaxW - labelW - 2.5;
     const clipped = doc.splitTextToSize(line.value, Math.max(20, maxValW));
-    doc.text(clipped[0] ?? line.value, slotX + 3.2 + labelW, textY);
+    const valTxt = clipped[0] ?? line.value;
+    doc.text(valTxt, lineX + labelW, textY);
 
+    maxUsedRightX = Math.max(maxUsedRightX, lineX + labelW + doc.getTextWidth(valTxt));
+    lastTextBottomY = textY + 1.4;
     textY += desiredSteps[idx] * stepScale;
   });
 
-  if (noteWrapped.length > 0 && textY < slotY + slotH - 4) {
-    doc.setDrawColor(0, 0, 0);
-    doc.setLineWidth(0.15);
-    doc.setLineDashPattern([1.5, 1.2], 0);
-    doc.line(slotX + 3, textY - (compact ? 1.8 : 2.5), slotX + infoW - 3, textY - (compact ? 1.8 : 2.5));
-    doc.setLineDashPattern([], 0);
-
-    textY += compact ? 2.2 : 3.2;
-    const noteFs = compact ? 8.2 : 9.8;
+  if (noteWrapped.length > 0 && textY < slotY + slotH - 3.5) {
+    const noteFs = compact ? 8.0 : 9.6;
     doc.setFont(FONT_NAME, 'bold');
     doc.setFontSize(noteFs);
     doc.setTextColor(0, 0, 0);
-    doc.text('Ghi chú:', slotX + 3.2, textY);
-    textY += compact ? 4.0 : 5.0;
+    const lineX = slotX + 1.2;
+    doc.text('Ghi chú:', lineX, textY);
+    maxUsedRightX = Math.max(maxUsedRightX, lineX + doc.getTextWidth('Ghi chú:'));
+    lastTextBottomY = textY + 1.4;
+    textY += compact ? 3.8 : 4.8;
 
     doc.setFont(FONT_NAME, 'normal');
     for (const nLine of noteWrapped) {
-      if (textY > slotY + slotH - 2.2) break;
-      doc.text(nLine, slotX + 3.2, textY);
-      textY += compact ? 3.8 : 4.8;
+      if (textY > slotY + slotH - 2.0) break;
+      doc.text(nLine, lineX, textY);
+      maxUsedRightX = Math.max(maxUsedRightX, lineX + doc.getTextWidth(nLine));
+      lastTextBottomY = textY + 1.4;
+      textY += compact ? 3.6 : 4.6;
     }
   }
 
-  const drawX = slotX + infoW + 2;
-  const drawY = slotY + 2;
-  const drawW = slotW - infoW - 4;
-  const drawH = slotH - 4;
+  // So sánh Phương án A (bên phải khối chữ, tận dụng full chiều cao) vs Phương án B (bên dưới khối chữ, kéo dài gần trọn chiều ngang)
+  const safeGap = compact ? 3.5 : 5.0;
+  const textRight = Math.min(slotX + infoMaxW, maxUsedRightX + 2.0);
+  const textBottom = Math.min(slotY + slotH, lastTextBottomY + 1.5);
+
+  const boxA = {
+    x: textRight + safeGap,
+    y: slotY + 1,
+    w: Math.max(0, slotX + slotW - (textRight + safeGap) - 1),
+    h: Math.max(0, slotH - 2),
+  };
+  const boxB = {
+    x: slotX + 1,
+    y: textBottom + safeGap,
+    w: Math.max(0, slotW - 2),
+    h: Math.max(0, slotY + slotH - (textBottom + safeGap) - 1),
+  };
+
+  const scaleA = estimateDrawingScale(result.punchDrawing, boxA.w, boxA.h, compact);
+  const scaleB =
+    boxB.h >= (compact ? 36 : 58)
+      ? estimateDrawingScale(result.punchDrawing, boxB.w, boxB.h, compact)
+      : 0;
+
+  const chosenBox = scaleB > scaleA * 1.03 ? boxB : boxA;
 
   if (result.punchDrawing.kind === 'rect') {
-    drawRectFlangeInSlot(doc, result.punchDrawing, drawX, drawY, drawW, drawH, options, compact);
+    drawRectFlangeInSlot(
+      doc,
+      result.punchDrawing,
+      chosenBox.x,
+      chosenBox.y,
+      chosenBox.w,
+      chosenBox.h,
+      options,
+      compact,
+    );
   } else if (result.punchDrawing.kind === 'circular') {
-    drawCircularFlangeInSlot(doc, result.punchDrawing, drawX, drawY, drawW, drawH, compact);
+    drawCircularFlangeInSlot(
+      doc,
+      result.punchDrawing,
+      chosenBox.x,
+      chosenBox.y,
+      chosenBox.w,
+      chosenBox.h,
+      compact,
+    );
   } else {
-    drawAccessoryInSlot(doc, result.punchDrawing, drawX, drawY, drawW, drawH, compact);
+    drawAccessoryInSlot(
+      doc,
+      result.punchDrawing,
+      chosenBox.x,
+      chosenBox.y,
+      chosenBox.w,
+      chosenBox.h,
+      compact,
+    );
   }
 }
 

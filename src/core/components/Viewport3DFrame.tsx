@@ -50,6 +50,7 @@ interface Viewport3DFrameProps {
   onContextMenuTarget?: (clientX: number, clientY: number, target: ContextTargetKind) => void;
   resetCameraSignal?: number;
   compactTile?: boolean;
+  interactionEnabled?: boolean;
   multiViewSlot?: React.ReactNode;
   children: React.ReactNode;
 }
@@ -68,6 +69,7 @@ export const Viewport3DFrame: React.FC<Viewport3DFrameProps> = ({
   onContextMenuTarget,
   resetCameraSignal = 0,
   compactTile = false,
+  interactionEnabled = true,
   multiViewSlot,
   children,
 }) => {
@@ -225,7 +227,17 @@ export const Viewport3DFrame: React.FC<Viewport3DFrameProps> = ({
               fadeDistance={38}
               infiniteGrid
             />
-            <OrbitControls ref={controlsRef} makeDefault enableDamping dampingFactor={0.08} />
+            <OrbitControls
+              ref={controlsRef}
+              makeDefault
+              enableDamping
+              dampingFactor={0.08}
+              panSpeed={1.45}
+              screenSpacePanning
+              enableZoom={interactionEnabled}
+              enablePan={interactionEnabled}
+              enableRotate={interactionEnabled}
+            />
           </Canvas>
         </CanvasErrorBoundary>
 

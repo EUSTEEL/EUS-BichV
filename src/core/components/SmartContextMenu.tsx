@@ -718,10 +718,15 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
             {onChangeMultiView && (
               <div className="px-1">
                 <div className="mb-1 text-[10px] font-semibold text-slate-400">
-                  Chế độ xem nhiều mục
+                  Chế độ hiển thị
                 </div>
-                <div className="grid grid-cols-3 gap-1">
-                  {([1, 2, 4] as const).map((cnt) => (
+                <div className="grid grid-cols-2 gap-1">
+                  {(
+                    [
+                      { cnt: 1, lbl: 'Xem 1 Mục', active: multiViewCount === 1 },
+                      { cnt: 4, lbl: 'Xem Nhiều Mục', active: (multiViewCount ?? 1) > 1 },
+                    ] as Array<{ cnt: MultiViewCount; lbl: string; active: boolean }>
+                  ).map(({ cnt, lbl, active }) => (
                     <button
                       key={cnt}
                       type="button"
@@ -730,12 +735,12 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
                         onClose();
                       }}
                       className={`rounded border px-1.5 py-1 text-[10.5px] font-medium ${
-                        multiViewCount === cnt
+                        active
                           ? 'border-sky-400 bg-sky-600 text-white'
                           : 'border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700'
                       }`}
                     >
-                      Xem {cnt} Mục
+                      {lbl}
                     </button>
                   ))}
                 </div>

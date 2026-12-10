@@ -154,7 +154,22 @@ export const App: React.FC = () => {
 
   const [viewportTab, setViewportTab] = useState<ViewportTab>('cad');
   const [multiViewCount, setMultiViewCount] = useState<MultiViewCount>(1);
+  const [selectedMultiTileId, setSelectedMultiTileId] = useState<string | null>(null);
   const [fitSignal, setFitSignal] = useState(0);
+
+  useEffect(() => {
+    if (multiViewCount === 1) {
+      setSelectedMultiTileId(null);
+      return;
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSelectedMultiTileId(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [multiViewCount]);
 
   const [dxfOptions, setDxfOptions] = useState<DxfExportOptions>(() => ({
     includeDim: true,
@@ -967,17 +982,19 @@ export const App: React.FC = () => {
     <div className="flex items-center gap-0.5 rounded-lg border border-slate-700/90 bg-slate-900/95 p-0.5 text-[10.5px] shadow-md backdrop-blur">
       {(
         [
-          { cnt: 1, lbl: 'Xem 1 Mục' },
-          { cnt: 2, lbl: 'Xem 2 Mục' },
-          { cnt: 4, lbl: 'Xem 4 Mục' },
-        ] as Array<{ cnt: MultiViewCount; lbl: string }>
-      ).map(({ cnt, lbl }) => (
+          { cnt: 1, lbl: 'Xem 1 Mục', active: multiViewCount === 1 },
+          { cnt: 4, lbl: 'Xem Nhiều Mục', active: multiViewCount > 1 },
+        ] as Array<{ cnt: MultiViewCount; lbl: string; active: boolean }>
+      ).map(({ cnt, lbl, active }) => (
         <button
           key={cnt}
           type="button"
-          onClick={() => setMultiViewCount(cnt)}
+          onClick={() => {
+            setMultiViewCount(cnt);
+            setSelectedMultiTileId(null);
+          }}
           className={`rounded px-2 py-0.5 font-medium transition-colors ${
-            multiViewCount === cnt
+            active
               ? 'bg-sky-600 text-white shadow-xs'
               : 'text-slate-300 hover:bg-slate-800 hover:text-white'
           }`}
@@ -1007,7 +1024,11 @@ export const App: React.FC = () => {
     );
   };
 
-  const renderEntryViewport = (entry: ComputedEntry, compact: boolean) => {
+  const renderEntryViewport = (
+    entry: ComputedEntry,
+    compact: boolean,
+    interactionEnabled = true,
+  ) => {
     if (viewportTab === 'cad') {
       return (
         <Cad2DViewport
@@ -1017,6 +1038,7 @@ export const App: React.FC = () => {
           roundSymmetricInteger={pdfOptions.roundSymmetricInteger}
           fitSignal={fitSignal}
           compactTile={compact}
+          interactionEnabled={interactionEnabled}
           multiViewSlot={compact ? undefined : multiViewControlSlot}
           onUpdateParams={(next) => handleUpdateParamsForItem(entry.id, next)}
           onContextMenuTarget={(cx, cy, t) => openSmartContextMenu(cx, cy, t, entry.id)}
@@ -1037,6 +1059,7 @@ export const App: React.FC = () => {
           }
           fitSignal={fitSignal}
           compactTile={compact}
+          interactionEnabled={interactionEnabled}
           multiViewSlot={compact ? undefined : multiViewControlSlot}
           onContextMenuTarget={(cx, cy, t) => openSmartContextMenu(cx, cy, t, entry.id)}
           onOpenPopover={handleOpenDrawerSection}
@@ -1059,6 +1082,7 @@ export const App: React.FC = () => {
         ductAutoHiddenBySplit={splitAutoHidden}
         subtitle={entry.result.summary.primaryDims}
         compactTile={compact}
+        interactionEnabled={interactionEnabled}
         multiViewSlot={compact ? undefined : multiViewControlSlot}
         lastMeshHitRef={last3DMeshHitRef}
         onContextMenuTarget={(cx, cy, t) => openSmartContextMenu(cx, cy, t, entry.id)}
@@ -1270,54 +1294,96 @@ export const App: React.FC = () => {
                     </div>
                   </div>
                 ) : (
-                  <div className="flex h-full flex-col overflow-hidden bg-[#0D1117]">
-                    <div className="flex shrink-0 items-center justify-between border-b border-slate-800 bg-[#111720] px-3 py-1.5 text-[11px]">
+                  <div
+                    className="flex h-full flex-col overflow-hidden bg-[#0D1117]"
+                    onClick={() => setSelectedMultiTileId(null)}
+                  >
+                    <div
+                      className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-800 bg-[#111720] px-3 py-1.5 text-[11px]"
+                      onClick={(e) => e.stopPropagation()}
+                    >
                       <span className="font-medium text-slate-300">
                         Đang hiển thị <span className="font-semibold text-sky-300">{stageEntries.length}</span> mục
-                        (cuộn dọc để xem toàn bộ danh sách)
+                        {' · '}
+                        <span className="text-slate-400">
+                          {selectedMultiTileId
+                            ? 'Bấm ra ngoài hoặc nhấn Esc để cuộn trang'
+                            : 'Bấm vào 1 ô để Zoom / kéo thả'}
+                        </span>
                       </span>
                       {multiViewControlSlot}
                     </div>
                     <div className="flex-1 overflow-y-auto p-2">
-                      <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
-                        {stageEntries.map((entry) => {
-                          const isEditingThis =
-                            wizardState.editingItemId === entry.id ||
-                            entry.id === '__wizard__';
-                          const titleLbl = `${entry.lsx ? `LSX ${entry.lsx} · ` : ''}${
-                            entry.meta.itemNo.trim()
-                              ? `Số mục ${entry.meta.itemNo.trim()}`
-                              : getProductDisplayLabel(entry.item.flangeType, entry.item.params)
-                          } · SL ${entry.meta.quantity}`;
-                          return (
-                            <div
-                              key={entry.id}
-                              onPointerDown={() => {
-                                if (entry.id !== '__wizard__' && items.some((x) => x.id === entry.id)) {
-                                  setContextItemId(entry.id);
-                                }
-                              }}
-                              onDoubleClick={() => {
-                                if (entry.id !== '__wizard__' && items.some((x) => x.id === entry.id)) {
-                                  handleSelectEditItem(entry.id);
-                                }
-                              }}
-                              className={`relative overflow-hidden rounded-lg border transition-colors ${
-                                multiViewCount === 2 ? 'h-[430px]' : 'h-[310px]'
-                              } ${
-                                isEditingThis
-                                  ? 'border-sky-400 ring-1 ring-sky-400/50'
-                                  : 'border-slate-800 hover:border-slate-600'
-                              }`}
-                            >
-                              <div className="pointer-events-none absolute left-2 top-1.5 z-20 rounded bg-slate-950/90 px-2 py-0.5 text-[10px] font-medium text-sky-300 shadow">
-                                {titleLbl}
-                              </div>
-                              {renderEntryViewport(entry, true)}
-                            </div>
-                          );
-                        })}
-                      </div>
+                      {(() => {
+                        const count = stageEntries.length;
+                        const gridCls =
+                          count <= 1
+                            ? 'grid h-full grid-cols-1 gap-2'
+                            : count === 2
+                              ? 'grid h-full grid-cols-1 gap-2 md:grid-cols-2'
+                              : count <= 4
+                                ? 'grid h-full grid-cols-1 gap-2 md:grid-cols-2 md:grid-rows-2'
+                                : 'grid grid-cols-1 gap-2 md:grid-cols-2';
+                        const tileHeightCls =
+                          count <= 1
+                            ? 'h-full min-h-[420px]'
+                            : count === 2
+                              ? 'h-full min-h-[380px]'
+                              : count <= 4
+                                ? 'h-full min-h-[280px]'
+                                : 'h-[350px]';
+                        return (
+                          <div className={gridCls}>
+                            {stageEntries.map((entry) => {
+                              const isSelectedTile = selectedMultiTileId === entry.id;
+                              const isEditingThis =
+                                wizardState.editingItemId === entry.id ||
+                                entry.id === '__wizard__';
+                              const titleLbl = `${entry.lsx ? `LSX ${entry.lsx} · ` : ''}${
+                                entry.meta.itemNo.trim()
+                                  ? `Số mục ${entry.meta.itemNo.trim()}`
+                                  : getProductDisplayLabel(entry.item.flangeType, entry.item.params)
+                              } · SL ${entry.meta.quantity}`;
+                              return (
+                                <div
+                                  key={entry.id}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setSelectedMultiTileId(entry.id);
+                                  }}
+                                  onPointerDown={() => {
+                                    if (entry.id !== '__wizard__' && items.some((x) => x.id === entry.id)) {
+                                      setContextItemId(entry.id);
+                                    }
+                                  }}
+                                  onDoubleClick={() => {
+                                    if (entry.id !== '__wizard__' && items.some((x) => x.id === entry.id)) {
+                                      handleSelectEditItem(entry.id);
+                                    }
+                                  }}
+                                  className={`relative overflow-hidden rounded-lg border transition-colors ${tileHeightCls} ${
+                                    isSelectedTile
+                                      ? 'border-sky-400 ring-2 ring-sky-400/75 shadow-lg shadow-sky-950/60'
+                                      : isEditingThis
+                                        ? 'border-sky-500/60 ring-1 ring-sky-500/30'
+                                        : 'border-slate-800 hover:border-slate-600'
+                                  }`}
+                                >
+                                  <div className="pointer-events-none absolute left-2 top-1.5 z-20 rounded bg-slate-950/90 px-2 py-0.5 text-[10px] font-medium text-sky-300 shadow">
+                                    {titleLbl}
+                                  </div>
+                                  {isSelectedTile && (
+                                    <div className="pointer-events-none absolute right-2 top-1.5 z-20 rounded border border-sky-400/70 bg-sky-950/90 px-2 py-0.5 text-[10px] font-medium text-sky-200 shadow">
+                                      Đang chọn · Cuộn để Zoom
+                                    </div>
+                                  )}
+                                  {renderEntryViewport(entry, true, isSelectedTile)}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        );
+                      })()}
                     </div>
                   </div>
                 )}
