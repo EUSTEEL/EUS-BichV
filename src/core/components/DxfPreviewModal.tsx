@@ -48,6 +48,7 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
   const [showSheet, setShowSheet] = useState(true);
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [isPanning, setIsPanning] = useState(false);
   const dragRef = useRef<{
     startX: number;
     startY: number;
@@ -107,7 +108,6 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
     y: maxY - y + pad,
   });
 
-  const [isPanning, setIsPanning] = useState(false);
 
   const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
     if (e.button !== 0) return;
