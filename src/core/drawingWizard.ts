@@ -90,8 +90,8 @@ export interface WizardState {
   uClosedCorners: boolean;
 
   thickness: number | null;
-  /** Vật Liệu V (chỉ áp dụng cho nhóm Bích V & Vành V tròn; mặc định 'default' không chặn luồng vẽ) */
-  vMaterial: VMaterial;
+  /** Vật Liệu V (chỉ áp dụng cho nhóm Bích V & Vành V tròn; bắt buộc chọn sau Độ Dày) */
+  vMaterial: VMaterial | null;
   orientation: FlangeOrientation | null;
   ductType: DuctType | null;
 
@@ -202,7 +202,7 @@ export function createBlankWizardState(
     uClosedCorners: false,
 
     thickness: null,
-    vMaterial: 'default',
+    vMaterial: null,
     orientation: null,
     ductType: null,
 
@@ -345,7 +345,7 @@ export function isStepCompleted(state: WizardState, step: WizardStepId): boolean
     case 'thickness':
       return state.thickness !== null && state.thickness > 0;
     case 'vMaterial':
-      return true;
+      return shouldShowVMaterial(state) ? state.vMaterial !== null : true;
     case 'orientation':
       return state.orientation !== null;
     case 'ductType':
@@ -493,7 +493,7 @@ export function buildItemFromWizardState(
     itemNo: state.itemNo.trim(),
     quantity: Math.max(1, Math.round(state.quantity || 1)),
     note: state.note.trim() ? state.note.trim() : undefined,
-    ...(isVMaterialFlangeType(fType) && state.vMaterial !== 'default'
+    ...(isVMaterialFlangeType(fType) && state.vMaterial && state.vMaterial !== 'default'
       ? { vMaterial: state.vMaterial }
       : {}),
   };
@@ -772,7 +772,7 @@ export function createWizardStateFromItem(
   base.note = item.meta.note ?? '';
   base.vMaterial = isVMaterialFlangeType(item.flangeType)
     ? (item.meta.vMaterial ?? 'default')
-    : 'default';
+    : null;
   base.expandedStep = null;
 
   if (item.flangeType === 'bich-v-vuong') {
@@ -1025,7 +1025,7 @@ export function generateRandomWizardState(
   const st = createBlankWizardState(settings, keepLsx);
   st.expandedStep = null;
 
-  const thk = pick([1.5, 2, 2.5, 3]);
+  const thk = pick([1.5, 2, 3]);
   st.thickness = thk;
 
   if (chosen === 'vanh-v-tron') {
@@ -1193,7 +1193,7 @@ export function formatStepSummaryValue(state: WizardState, step: WizardStepId): 
       if (state.thickness === null) return null;
       return `${formatCleanNumber(state.thickness)}mm`;
     case 'vMaterial':
-      return formatVMaterialLabel(state.vMaterial);
+      return state.vMaterial ? formatVMaterialLabel(state.vMaterial) : null;
     case 'orientation':
       if (!state.orientation) return null;
       return state.orientation === 'outward' ? 'Quay Ngoài' : 'Quay Trong';

@@ -31,6 +31,7 @@ function makeRectDimensionsComplete(base: WizardState): WizardState {
     wingA: 40,
     wingB: 40,
     thickness: 2,
+    vMaterial: 'default',
     orientation: 'outward',
     ductType: 'normal',
     L: 1000,
@@ -42,7 +43,7 @@ describe('Nâng cấp v2.2 Lượt 3 — Luồng bắt buộc Đột Lỗ/Gia C�
   it('1. Nhóm Bích vuông: chọn xong Kích thước vẫn chưa dựng hình cho đến khi chọn đủ Đột Lỗ & Gia Công', () => {
     const settings = createDefaultGlobalSettings();
     const blank = createBlankWizardState(settings, '26-03');
-    expect(blank.vMaterial).toBe('default');
+    expect(blank.vMaterial).toBeNull();
     expect(blank.holesChoice).toBeNull();
     expect(blank.holeDistChoice).toBeNull();
     expect(blank.holeSpecChosen).toBe(false);
@@ -50,6 +51,12 @@ describe('Nâng cấp v2.2 Lượt 3 — Luồng bắt buộc Đột Lỗ/Gia C�
     expect(blank.holes.customStep).toBeNull();
     expect(blank.holes.edgeMin).toBeNull();
     expect(blank.holes.edgeMax).toBeNull();
+
+    // Sau khi chọn Sản phẩm V4 + Độ Dày 2mm nhưng CHƯA chọn Vật Liệu V -> bước kế tiếp bắt buộc là vMaterial
+    const atThk: WizardState = { ...blank, productChoice: 'v4', wingA: 40, wingB: 40, thickness: 2 };
+    expect(isStepCompleted(atThk, 'vMaterial')).toBe(false);
+    expect(getNextIncompleteRequiredStep(atThk)).toBe('vMaterial');
+    expect(formatStepSummaryValue(atThk, 'vMaterial')).toBeNull();
 
     const atDims = makeRectDimensionsComplete(blank);
     expect(isWizardReady(atDims)).toBe(false);
@@ -132,6 +139,7 @@ describe('Nâng cấp v2.2 Lượt 3 — Luồng bắt buộc Đột Lỗ/Gia C�
       ...blank,
       productChoice: 'vanh-v-tron',
       thickness: 2,
+      vMaterial: 'default',
       dIn: 500,
       rimWidth: 40,
       segments: 2,

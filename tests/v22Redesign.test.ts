@@ -196,6 +196,7 @@ describe('Nâng cấp v2.2-preview — Tai Treo tùy chọn, Wizard Vẽ là Ph�
       note: 'Ống tăng áp tầng hầm',
       productChoice: 'v4' as const,
       thickness: 2,
+      vMaterial: 'default' as const,
       orientation: 'outward' as const,
       ductType: 'normal' as const,
       L: 800,

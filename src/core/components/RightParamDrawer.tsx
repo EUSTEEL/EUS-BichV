@@ -272,7 +272,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
         accessoryType: choice === 'tai-treo' ? prev.accessoryType : null,
         taiBaseShape: choice === 'tai-treo' ? prev.taiBaseShape : null,
         vMaterial:
-          choice === 'bich-u-vuong' || choice === 'tai-treo' ? 'default' : prev.vMaterial,
+          choice === 'bich-u-vuong' || choice === 'tai-treo' ? null : prev.vMaterial,
         ...(groupChanged
           ? {
               holesChoice: null,
@@ -318,7 +318,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
       ...prev,
       productChoice: 'tai-treo',
       accessoryType: accType,
-      vMaterial: 'default',
+      vMaterial: null,
       taiBaseShape: accType === 'tai-treo-tuy-chon' ? prev.taiBaseShape : null,
     }));
   };
@@ -568,7 +568,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
         {reqSteps.map((stepId) => {
           const completed = isStepCompleted(state, stepId);
           const isOpen = state.expandedStep === stepId;
-          const isNextPrompt = stepId !== 'vMaterial' && nextIncomplete === stepId;
+          const isNextPrompt = nextIncomplete === stepId;
           const summaryVal =
             stepId === 'holes' ? holesSummary : formatStepSummaryValue(state, stepId);
 
@@ -958,7 +958,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
           }
 
           if (stepId === 'thickness') {
-            const presetThks = [1.5, 2, 2.5, 3, 4, 5];
+            const presetThks = [1.5, 2, 3, 4, 5];
             return (
               <SummaryAccordion
                 key="thickness"
@@ -970,7 +970,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                 onToggle={() => openStep('thickness')}
               >
                 <div className="space-y-2">
-                  <div className="grid grid-cols-3 gap-1">
+                  <div className="grid grid-cols-5 gap-1">
                     {presetThks.map((t) => (
                       <button
                         key={t}
@@ -1017,8 +1017,8 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                 title="Vật Liệu V"
                 summaryValue={summaryVal}
                 isOpen={isOpen}
-                completed={true}
-                isNextPrompt={false}
+                completed={completed}
+                isNextPrompt={isNextPrompt}
                 onToggle={() => openStep('vMaterial')}
               >
                 <div className="grid grid-cols-3 gap-1">
