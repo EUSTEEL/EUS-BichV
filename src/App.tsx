@@ -10,6 +10,7 @@ import {
   PencilRuler,
   Settings,
 } from 'lucide-react';
+import eusLogo from './assets/eus-logo.png';
 import { BatchDock } from './batch/BatchDock';
 import { BatchTableViewport } from './batch/BatchTableViewport';
 import { Cad2DViewport } from './core/components/Cad2DViewport';
@@ -1100,15 +1101,16 @@ export const App: React.FC = () => {
       <header className="z-30 flex h-11 shrink-0 items-center justify-between gap-2 border-b border-slate-800 bg-[#111720] px-3 text-xs">
         {/* TRÁI: Thương hiệu */}
         <div className="flex items-center gap-2">
-          <div className="flex h-7 w-7 items-center justify-center rounded-md bg-sky-600 text-[11px] font-semibold text-white shadow-inner">
-            V
+          <div className="flex h-7 items-center justify-center rounded-md border border-slate-700/70 bg-white/95 px-1.5 py-0.5 shadow-sm">
+            <img
+              src={eusLogo}
+              alt="EUS"
+              className="h-5 w-auto object-contain"
+            />
           </div>
-          <div className="flex items-baseline gap-1.5">
-            <span className="text-sm font-semibold tracking-tight text-white">EUS-BichV</span>
-            <span className="hidden rounded bg-slate-800 px-1.5 py-0.5 text-[9.5px] font-medium text-sky-300 sm:inline">
-              v2.2
-            </span>
-          </div>
+          <span className="whitespace-nowrap text-[13px] font-semibold tracking-tight text-slate-100">
+            Auto Bích V by VietEUSHP
+          </span>
         </div>
 
         {/* GIỮA: Bản Vẽ | Phôi 2D | 3D · Vẽ Hàng Loạt (N) · Trải tấm */}
