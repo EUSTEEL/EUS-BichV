@@ -1,6 +1,45 @@
-# AGENTS.md — Quy ước kỹ thuật & kiến trúc repo EUS-BichV
+# AGENTS.md — Quy chuẩn Dự án Web App EUSTEEL
 
-## 1. Mục đích dự án
+## Phần A — Quy tắc chung EUS Web App (Bắt buộc mọi dự án)
+
+### 1. Giao tiếp & Phạm vi sửa code
+- Luôn trao đổi, lập kế hoạch và báo cáo ngắn gọn bằng tiếng Việt.
+- Chỉ sửa đúng các file và phạm vi đã chốt trong kế hoạch; không tự ý refactor, đổi tên file hay đổi giao diện ngoài phạm vi yêu cầu.
+- Trước khi thay đổi logic lõi hoặc đụng từ 3 file trở lên, phải chốt phương án ngắn gọn trước khi sửa.
+
+### 2. Kiến trúc 3 lớp bắt buộc
+- Tách sạch 3 lớp: **Lõi tính toán/xử lý thuần** (`core/` — không phụ thuộc DOM/React để chạy unit test độc lập), **Lớp dịch vụ/đồng bộ** (`services/` — Google Sheets, Drive, Zalo, import/export file), và **Lớp giao diện** (`components/` hoặc `ui/`).
+- Không trộn công thức kỹ thuật, quy tắc tính sản lượng hoặc bộ phân tích file (.CNC, DXF, Excel, PDF) vào trong component giao diện.
+
+### 3. An toàn nghiệp vụ xưởng & dữ liệu
+- **Chọn tường minh:** Không tự ý điền giá trị mặc định cho các tham số sản xuất quan trọng (loại bích, chiều quay, vật liệu, nhà máy, phân quyền) nếu người dùng chưa chọn, tránh bấm nhầm gây sai phôi hoặc sai số liệu.
+- **Khóa sai số bằng test:** Mọi thay đổi ở lớp lõi bắt buộc có unit test hoặc đối chiếu file mẫu thật trước khi chỉnh giao diện.
+- **Bảo mật:** Tuyệt đối không ghi cứng mật khẩu, API key, URL webhook nhạy cảm hoặc commit file `.env` lên GitHub.
+
+### 4. Kỷ luật Remote Workbench & Kiểm chứng
+- Trước khi báo hoàn thành bất kỳ đợt nào, bắt buộc chạy test tự động và `npm run build` sạch lỗi (ưu tiên chạy `/eus-verify`).
+- Khi cần xem trước giao diện trên Remote Workbench, khởi chạy dev/static server trực tiếp từ phiên chat để hiện thẻ Live Preview.
+- Không tự ý chạy `git push --force` hoặc xóa lịch sử nhánh chính.
+
+### 5. Quản trị ngữ cảnh & Đóng phiên
+- Sau khi hoàn thành một đợt tính năng hoặc sửa lỗi lớn, nhắc người dùng chạy `/eus-sync` để cập nhật file đồng bộ.
+- Chủ động cảnh báo người dùng mở phiên chat mới (và gợi ý chạy `/eus-handoff`) khi hội thoại kéo dài nhiều lượt hoặc khi chuyển sang module độc lập khác.
+
+---
+
+## Phần B — Đặc thù riêng của dự án này
+
+- **Tên dự án & Nhóm:** **EUS-BichV** — thuộc họ *Kỹ thuật CAD/CNC* (Web App CAD độc lập phục vụ xưởng **EUSTEEL Hải Phòng**, thiết kế và xuất phôi cắt CNC `.DXF` `AC1021` + bản vẽ đột xưởng `.PDF` A4 ngang + mô phỏng 3D thời gian thực).
+- **File đồng bộ:** `SYNC_FOR_GEMINI.md`
+- **Bản đồ file lõi:**
+  - `src/core/rectFlangeBase.ts` — Lõi dựng hình học bích chữ nhật (Bích V, Bích U, bù trừ độ dày `t`).
+  - `src/core/thicknessGeometry.ts` & `src/core/holeDistribution.ts` — Hình học theo độ dày tôn `t` và thuật toán chia lỗ đối xứng.
+  - `src/core/dxfExporter.ts` & `src/core/pdfExporter.ts` — Xuất phôi cắt CNC `.DXF` (`AC1021`) và bản vẽ đột xưởng `.PDF` A4 ngang.
+  - `src/core/nestingEngine.ts` — Thuật toán xếp phôi cắt tấm (nesting).
+  - `src/flanges/registry.ts` — Đăng ký các phân hệ sản phẩm cắm-rút.
+  - `src/App.tsx` — Composition root duy nhất kết nối `core` + `flanges/registry` + `batch`.
+
+### 1. Mục đích dự án & Phạm vi sản phẩm
 **EUS-BichV** là Web App CAD độc lập phục vụ xưởng **EUSTEEL Hải Phòng**, thiết kế và xuất phôi cắt CNC (`.DXF` `AC1021`) + bản vẽ đột xưởng (`.PDF` A4 ngang) + mô phỏng 3D thời gian thực cho:
 - **Đợt 1 (đang triển khai):**
   1. `bich-v-vuong` — Bích V vuông (Quay Trong / Quay Ngoài, Ống Thường / EI-30..120).
@@ -10,7 +49,7 @@
   4. `bich-v-tyren-ong` — Bích V tyren ống.
   5. `bich-v-tyren-cut` — Bích V tyren cút.
 
-## 2. Kiến trúc 3 lớp cắm-rút (Import một chiều nghiêm ngặt)
+### 2. Kiến trúc 3 lớp cắm-rút (Import một chiều nghiêm ngặt)
 ```
 src/
 ├── core/        # Lõi dùng chung: types, hình học theo độ dày t, chia lỗ, DXF, PDF, UI base
@@ -20,13 +59,13 @@ src/
 └── App.tsx      # Composition root duy nhất kết nối core + flanges/registry + batch
 ```
 
-### Luật Import Bắt Buộc
+#### Luật Import Bắt Buộc
 - `src/core/*` **KHÔNG** được import từ `src/flanges/*` hoặc `src/batch/*`.
 - `src/flanges/<module>/*` **CHỈ** được import từ `src/core/*` và các file nội bộ cùng phân hệ; **KHÔNG** import từ `src/batch/*` hay phân hệ khác.
 - `src/batch/*` **CHỈ** được import từ `src/core/*`; nhận cấu hình/module thông qua props/callback từ `App.tsx`.
 - Luật này được kiểm chứng tự động trong bộ unit test `tests/`.
 
-## 3. Quy chuẩn hình học bất biến (Không tự ý thay đổi)
+### 3. Rào chắn nghiệp vụ bất biến (Quy chuẩn hình học — Không tự ý thay đổi)
 1. **KHÔNG trừ chấn (bỏ K-factor / bend deduction):**
    - Khổ phôi trải phẳng Bích V = đúng `A + B`.
    - Khổ phôi trải phẳng Bích U = đúng `A + B + G`.
@@ -54,10 +93,10 @@ src/
    - `Bích V ngoài + Ống thường (V30/V40/V50)` bẻ lật mép `+8 mm`.
    - `Bích V ngoài + EI / V80x30`, `Bích V trong`, `Bích U`: để thẳng `+0 mm`.
 
-## 4. Lệnh kiểm thử & quy trình Preview / Phát hành
+### 4. Lệnh kiểm chứng chuẩn & Quy trình Preview / Phát hành
 ```bash
-npm test             # Chạy toàn bộ unit test Vitest
-npm run build        # Kiểm tra TypeScript + đóng gói production
+npm test              # Chạy toàn bộ unit test Vitest
+npm run build         # Kiểm tra TypeScript + đóng gói production
 npm run build:preview # Build với --base=/EUS-BichV/preview/
 ```
 - **Preview:** Đẩy kết quả `dist/` từ `build:preview` **chỉ vào thư mục `preview/` trên nhánh `gh-pages`** → xem tại `https://eusteel.github.io/EUS-BichV/preview/`.
