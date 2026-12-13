@@ -1,6 +1,7 @@
 import { jsPDF } from 'jspdf';
 import { EUS_LOGO_ASPECT_RATIO, EUS_LOGO_BW_DATA_URL } from '../assets/eusLogoData';
 import { ROBOTO_BOLD_BASE64, ROBOTO_REGULAR_BASE64 } from '../assets/fonts/robotoFontData';
+import { buildNestingSheetDxfFilename } from './fileNaming';
 import { createOvalHolePolyline, samplePolylinePoints } from './geometry2d';
 import { formatCleanNumber, formatPdfStepDim } from './holeDistribution';
 import { resolveNestingRotationMode } from './nestingEngine';
@@ -1166,29 +1167,63 @@ function drawNestingSheetPage(
           ? `LSX ${lsx.trim()} — `
           : '';
 
+  const dxfFilename = buildNestingSheetDxfFilename(lsx, sheet.thickness, sheet.sheetIndex);
+
   // 1. Tiêu đề gọn sạch kèm Logo EUS B&W — 100% Đen Trắng
+  // Phân cấp nổi bật 3 thông số vận hành máy cắt: ĐỘ DÀY · KHỔ TÔN · TÊN FILE DXF
+  const hdrH = 15.2;
   doc.setFillColor(255, 255, 255);
   doc.setDrawColor(0, 0, 0);
   doc.setLineWidth(0.35);
-  doc.rect(mx, my, pageW - 2 * mx, 13.5, 'FD');
+  doc.rect(mx, my, pageW - 2 * mx, hdrH, 'FD');
 
-  const logoH = 11;
+  const logoH = 12.2;
   const logoW = logoH * EUS_LOGO_ASPECT_RATIO;
-  doc.addImage(EUS_LOGO_BW_DATA_URL, 'PNG', mx + 2.2, my + 1.25, logoW, logoH);
-  const hdrTextX = mx + 2.2 + logoW + 2.8;
+  doc.addImage(EUS_LOGO_BW_DATA_URL, 'PNG', mx + 2.0, my + (hdrH - logoH) / 2, logoW, logoH);
+  const hdrTextX = mx + 2.0 + logoW + 2.6;
+  const hdrRightX = pageW - mx - 2.4;
+
+  // Hàng chính (lớn & đậm nhất): ĐỘ DÀY | KHỔ TÔN | FILE DXF
+  const badgeY = my + 1.3;
+  const badgeH = 7.4;
+  const badgeBaselineY = badgeY + 5.35;
+  const thkText = `ĐỘ DÀY: ${formatCleanNumber(sheet.thickness)}mm`;
+  const sizeText = `KHỔ: ${formatCleanNumber(sheet.sheetWidth)} × ${formatCleanNumber(sheet.sheetLength)} mm`;
+  const fileText = `FILE: ${dxfFilename}`;
 
   doc.setFont(FONT_NAME, 'bold');
-  doc.setFontSize(11.5);
+  doc.setFontSize(12.2);
   doc.setTextColor(0, 0, 0);
-  doc.text(
-    `${effectiveLsxHeader}Tấm #${sheet.sheetIndex}/${nesting.sheets.length}`,
-    hdrTextX,
-    my + 5.4,
-  );
+  const padBadgeX = 2.6;
+  const gapBadge = 2.2;
 
-  doc.setFont(FONT_NAME, 'normal');
-  doc.setFontSize(8.2);
-  doc.setTextColor(0, 0, 0);
+  const thkW = doc.getTextWidth(thkText) + padBadgeX * 2;
+  const sizeW = doc.getTextWidth(sizeText) + padBadgeX * 2;
+
+  // Khung 1: ĐỘ DÀY
+  doc.setLineWidth(0.45);
+  doc.rect(hdrTextX, badgeY, thkW, badgeH, 'D');
+  doc.text(thkText, hdrTextX + padBadgeX, badgeBaselineY);
+
+  // Khung 2: KHỔ TÔN
+  const sizeX = hdrTextX + thkW + gapBadge;
+  doc.rect(sizeX, badgeY, sizeW, badgeH, 'D');
+  doc.text(sizeText, sizeX + padBadgeX, badgeBaselineY);
+
+  // Khung 3: TÊN FILE DXF (tự co cỡ chữ nếu tên quá dài, không tràn mép phải)
+  const fileX = sizeX + sizeW + gapBadge;
+  const maxFileBoxW = Math.max(40, hdrRightX - fileX);
+  let fileFont = 12.2;
+  doc.setFontSize(fileFont);
+  while (fileFont > 8.5 && doc.getTextWidth(fileText) + padBadgeX * 2 > maxFileBoxW) {
+    fileFont -= 0.5;
+    doc.setFontSize(fileFont);
+  }
+  const fileBoxW = Math.min(maxFileBoxW, doc.getTextWidth(fileText) + padBadgeX * 2);
+  doc.rect(fileX, badgeY, fileBoxW, badgeH, 'D');
+  doc.text(fileText, fileX + padBadgeX, badgeY + 5.25);
+
+  // Hàng phụ (cỡ chữ nhỏ gọn): LSX · Tấm #k/N · cấu hình · Tận dụng
   const dirStr = nesting.config.packDirection === 'bottom-to-top' ? 'Dưới→Lên' : 'Trái→Phải';
   const rotMode = resolveNestingRotationMode(nesting.config);
   const rotStr =
@@ -1200,27 +1235,29 @@ function drawNestingSheetPage(
           ? 'Xoay 0°/90°'
           : 'Xoay thông minh';
   const modeStr = `${nesting.config.coEdge ? 'Cắt Trùng Đường 0mm' : `Khe ${nesting.config.gap}mm`} · Lề Tấm ${nesting.config.margin}mm · ${dirStr} · ${rotStr}`;
+  doc.setFont(FONT_NAME, 'normal');
+  doc.setFontSize(7.8);
+  doc.setTextColor(0, 0, 0);
   doc.text(
-    `Tôn dày ${formatCleanNumber(sheet.thickness)} mm  |  Khổ tôn: ${formatCleanNumber(sheet.sheetWidth)} × ${formatCleanNumber(sheet.sheetLength)} mm  |  ${modeStr}`,
+    `${effectiveLsxHeader}Tấm #${sheet.sheetIndex}/${nesting.sheets.length}  ·  ${modeStr}`,
     hdrTextX,
-    my + 10.7,
+    my + 13.0,
   );
 
   doc.setFont(FONT_NAME, 'bold');
-  doc.setFontSize(11);
-  doc.setTextColor(0, 0, 0);
+  doc.setFontSize(8.4);
   doc.text(
     `Tận dụng: ${sheet.utilizationPct}% (${sheet.placements.length} phôi)`,
-    pageW - mx - 3,
-    my + 8.2,
+    hdrRightX,
+    my + 13.0,
     { align: 'right' },
   );
 
   // 2. Vùng vẽ tấm tôn phóng to TỐI ĐA
   const drawBoxX = mx;
-  const drawBoxY = my + 15.5;
+  const drawBoxY = my + hdrH + 1.0;
   const drawBoxW = pageW - 2 * mx;
-  const drawBoxH = pageH - drawBoxY - 6.5;
+  const drawBoxH = pageH - drawBoxY - 6.2;
 
   const padLeft = 9.5;
   const padRight = 2.5;
@@ -1347,7 +1384,7 @@ function drawNestingSheetPage(
   doc.setFontSize(7.5);
   doc.setTextColor(0, 0, 0);
   const grpLine = nesting.groupSummaries
-    .map((g) => `t=${formatCleanNumber(g.thickness)}mm: ${g.sheetCount} tấm (${g.avgUtilizationPct}%)`)
+    .map((g) => `Độ Dày ${formatCleanNumber(g.thickness)}mm: ${g.sheetCount} tấm (${g.avgUtilizationPct}%)`)
     .join('  |  ');
   doc.text(`Tổng hợp: ${grpLine}`, mx, pageH - 2.6);
   doc.text(`Trang ${pageIdx + 1} / ${totalPages}`, pageW - mx, pageH - 2.6, { align: 'right' });

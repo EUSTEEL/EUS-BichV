@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react';
 import { EUS_LOGO_BW_DATA_URL } from '../../assets/eusLogoData';
+import { buildNestingSheetDxfFilename } from '../fileNaming';
 import { createOvalHolePolyline, polylineToSvgPath } from '../geometry2d';
 import { formatCleanNumber, formatPdfStepDim } from '../holeDistribution';
 import { resolveNestingRotationMode } from '../nestingEngine';
@@ -791,33 +792,43 @@ export const NestingSheetBwSvg: React.FC<{
   const mapX = (x: number) => ox + x * scale;
   const mapY = (y: number) => oy + sh - y * scale;
 
+  const dxfFilename = buildNestingSheetDxfFilename(lsx, sheet.thickness, sheet.sheetIndex);
+
   const grpLine = nesting.groupSummaries
-    .map((g) => `t=${formatCleanNumber(g.thickness)}mm: ${g.sheetCount} tấm (${g.avgUtilizationPct}%)`)
+    .map((g) => `Độ Dày ${formatCleanNumber(g.thickness)}mm: ${g.sheetCount} tấm (${g.avgUtilizationPct}%)`)
     .join('  |  ');
 
   return (
     <div className="flex flex-1 flex-col bg-white p-2 text-black">
-      {/* Header B&W kèm Logo EUS */}
-      <div className="flex items-center justify-between gap-3 border border-black bg-white px-2.5 py-1.5">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <img
-            src={EUS_LOGO_BW_DATA_URL}
-            alt="EUS Logo"
-            className="h-9 w-auto shrink-0 object-contain"
-          />
-          <div className="min-w-0">
-            <div className="truncate text-sm font-extrabold text-black">
-              {effectiveLsxHeader}Tấm #{sheet.sheetIndex}/{nesting.sheets.length}
-            </div>
-            <div className="truncate text-[11px] text-black">
-              Tôn dày {formatCleanNumber(sheet.thickness)} mm | Khổ tôn:{' '}
-              {formatCleanNumber(sheet.sheetWidth)} × {formatCleanNumber(sheet.sheetLength)} mm |{' '}
-              {modeStr}
-            </div>
+      {/* Header B&W kèm Logo EUS — nhấn nổi bật 3 thông số đứng máy: ĐỘ DÀY · KHỔ TÔN · TÊN FILE DXF */}
+      <div className="flex items-center gap-2.5 border border-black bg-white px-2.5 py-1.5">
+        <img
+          src={EUS_LOGO_BW_DATA_URL}
+          alt="EUS Logo"
+          className="h-10 w-auto shrink-0 object-contain"
+        />
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          {/* Hàng chính nổi bật lớn & đậm nhất */}
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="border-[1.5px] border-black bg-white px-2 py-0.5 text-[14.5px] font-extrabold leading-tight tracking-tight text-black">
+              ĐỘ DÀY: {formatCleanNumber(sheet.thickness)}mm
+            </span>
+            <span className="border-[1.5px] border-black bg-white px-2 py-0.5 text-[14.5px] font-extrabold leading-tight tracking-tight text-black">
+              KHỔ: {formatCleanNumber(sheet.sheetWidth)} × {formatCleanNumber(sheet.sheetLength)} mm
+            </span>
+            <span className="min-w-0 truncate border-[1.5px] border-black bg-white px-2 py-0.5 text-[14px] font-extrabold leading-tight tracking-tight text-black">
+              FILE: {dxfFilename}
+            </span>
           </div>
-        </div>
-        <div className="shrink-0 text-sm font-extrabold text-black">
-          Tận dụng: {sheet.utilizationPct}% ({sheet.placements.length} phôi)
+          {/* Hàng phụ cỡ nhỏ gọn */}
+          <div className="flex items-center justify-between gap-2 text-[10.5px] leading-tight text-black">
+            <span className="truncate">
+              {effectiveLsxHeader}Tấm #{sheet.sheetIndex}/{nesting.sheets.length} · {modeStr}
+            </span>
+            <span className="shrink-0 font-bold text-black">
+              Tận dụng: {sheet.utilizationPct}% ({sheet.placements.length} phôi)
+            </span>
+          </div>
         </div>
       </div>
 
