@@ -16,6 +16,7 @@ import { BatchTableViewport } from './batch/BatchTableViewport';
 import { Cad2DViewport } from './core/components/Cad2DViewport';
 import { Cnc2DViewport } from './core/components/Cnc2DViewport';
 import { DxfPreviewModal, type DxfPreviewMode } from './core/components/DxfPreviewModal';
+import { ErrorBoundary } from './core/components/ErrorBoundary';
 import {
   GlobalSettingsModal,
   type SettingsTab,
@@ -490,27 +491,28 @@ export const App: React.FC = () => {
     id: string,
     updater: (item: BatchFlangeItem) => BatchFlangeItem,
   ) => {
-    let updatedTarget: BatchFlangeItem | null = null;
-    setItems((prev) =>
-      prev.map((it) => {
-        if (it.id !== id) return it;
-        const next = updater(it);
-        updatedTarget = next;
-        return next;
-      }),
-    );
+    const existing = items.find((it) => it.id === id);
+    if (!existing) return;
+    const updatedTarget = updater(existing);
+    setItems((prev) => prev.map((it) => (it.id === id ? updatedTarget : it)));
     // Đồng bộ 2 chiều ngay nếu mục này đang mở sửa trong cột thông số bên trái
-    if (wizardState.editingItemId === id && updatedTarget) {
-      setWizardState((prev) => ({
-        ...applyParamsPatchToWizard(prev, updatedTarget!.params),
-        lsx: updatedTarget!.meta.lsx ?? prev.lsx,
-        itemNo: updatedTarget!.meta.itemNo,
-        quantity: updatedTarget!.meta.quantity,
-        note: updatedTarget!.meta.note ?? '',
-        vMaterial: isVMaterialFlangeType(updatedTarget!.flangeType)
-          ? (updatedTarget!.meta.vMaterial ?? 'default')
-          : 'default',
-      }));
+    if (wizardState.editingItemId === id) {
+      if (existing.flangeType !== updatedTarget.flangeType) {
+        setWizardState(
+          createWizardStateFromItem(updatedTarget, wizardState.lsx, globalSettings),
+        );
+      } else {
+        setWizardState((prev) => ({
+          ...applyParamsPatchToWizard(prev, updatedTarget.params),
+          lsx: updatedTarget.meta.lsx ?? prev.lsx,
+          itemNo: updatedTarget.meta.itemNo,
+          quantity: updatedTarget.meta.quantity,
+          note: updatedTarget.meta.note ?? '',
+          vMaterial: isVMaterialFlangeType(updatedTarget.flangeType)
+            ? (updatedTarget.meta.vMaterial ?? 'default')
+            : null,
+        }));
+      }
     }
   };
 
@@ -934,11 +936,13 @@ export const App: React.FC = () => {
     setWizardState((prev) => {
       const fType = resolveFlangeTypeFromWizard(prev);
       let step: WizardStepId = 'product';
-      if (pop === 'holes' || pop === 'customHole') step = 'holes';
-      else if (pop === 'specialHoles') step = 'specialHoles';
-      else if (pop === 'outerBar') step = 'outerBar';
-      else if (pop === 'fab') step = fType === 'vanh-v-tron' ? 'segments' : 'fabrication';
-      else if (pop === 'spec') {
+      if (pop === 'holes' || pop === 'customHole' || pop === 'specialHoles') {
+        step = prev.holesChoice === 'punch' ? 'holeType' : 'holes';
+      } else if (pop === 'outerBar') {
+        step = 'outerBar';
+      } else if (pop === 'fab') {
+        step = fType === 'vanh-v-tron' ? 'segments' : 'fabrication';
+      } else if (pop === 'spec') {
         if (fType === 'bich-u-vuong') step = 'uSpec';
         else if (fType === 'bich-v-tuy-chon') step = 'wings';
         else if (fType === 'tai-treo-tuy-chon') step = 'tailRivets';
@@ -1072,25 +1076,32 @@ export const App: React.FC = () => {
       isRectFlangeId(entry.item.flangeType) &&
       ((entry.item.params as BichVParams).moduleSplit?.count ?? 1) >= 2;
     const content3d = (
-      <Viewport3DFrame
-        showDuct={showDuct3D}
-        onToggleDuct={setShowDuct3D}
-        explode={explode3D}
-        onChangeExplode={setExplode3D}
-        ductLipMm={entry.result.summary.ductLipMm}
-        showLipBadge={isRectFlangeId(entry.item.flangeType)}
-        isAccessory={isAcc}
-        ductAutoHiddenBySplit={splitAutoHidden}
-        subtitle={entry.result.summary.primaryDims}
-        compactTile={compact}
-        interactionEnabled={interactionEnabled}
-        multiViewSlot={compact ? undefined : multiViewControlSlot}
-        lastMeshHitRef={last3DMeshHitRef}
-        onContextMenuTarget={(cx, cy, t) => openSmartContextMenu(cx, cy, t, entry.id)}
-        resetCameraSignal={fitSignal}
+      <ErrorBoundary
+        compact
+        title="Lỗi hiển thị mô phỏng 3D"
+        description="Vùng 3D gặp lỗi tạm thời. Dữ liệu Vẽ Hàng Loạt vẫn an toàn — bấm để thử lại hoặc chuyển sang Bản Vẽ / Phôi 2D."
+        resetKey={`${entry.id}-${entry.item.flangeType}`}
       >
-        {renderActiveScene3D(entry.item, entry.result)}
-      </Viewport3DFrame>
+        <Viewport3DFrame
+          showDuct={showDuct3D}
+          onToggleDuct={setShowDuct3D}
+          explode={explode3D}
+          onChangeExplode={setExplode3D}
+          ductLipMm={entry.result.summary.ductLipMm}
+          showLipBadge={isRectFlangeId(entry.item.flangeType)}
+          isAccessory={isAcc}
+          ductAutoHiddenBySplit={splitAutoHidden}
+          subtitle={entry.result.summary.primaryDims}
+          compactTile={compact}
+          interactionEnabled={interactionEnabled}
+          multiViewSlot={compact ? undefined : multiViewControlSlot}
+          lastMeshHitRef={last3DMeshHitRef}
+          onContextMenuTarget={(cx, cy, t) => openSmartContextMenu(cx, cy, t, entry.id)}
+          resetCameraSignal={fitSignal}
+        >
+          {renderActiveScene3D(entry.item, entry.result)}
+        </Viewport3DFrame>
+      </ErrorBoundary>
     );
     return compact ? <LazyMount3DTile>{content3d}</LazyMount3DTile> : content3d;
   };
@@ -1491,59 +1502,75 @@ export const App: React.FC = () => {
       </main>
 
       {/* === MODAL XEM TRƯỚC PDF A4 NGANG ĐEN-TRẮNG === */}
-      <PdfPreviewModal
-        open={pdfModalState.open}
-        mode={pdfModalState.mode}
-        lsx={pdfModalState.mode === 'nesting' ? nestingLsxLabel : batchLsxLabel}
-        activeItemId={primaryActiveEntry?.id ?? ''}
-        entries={pdfModalEntries}
-        canDownloadBatch={items.length > 0}
-        pdfOptions={pdfOptions}
-        onChangePdfOptions={setPdfOptions}
-        onSelectEntry={(id) => {
-          if (items.some((it) => it.id === id)) {
-            handleSelectEditItem(id);
-          }
-        }}
-        nesting={nestingResult}
-        initialSheetIndex={pdfModalState.initialSheetIndex}
-        onDownloadSinglePdf={executeDownloadSinglePdf}
-        onDownloadBatchPdf={executeDownloadBatchPdf}
-        onDownloadNestingPdf={executeDownloadNestingPdf}
-        onClose={() => setPdfModalState((prev) => ({ ...prev, open: false }))}
-      />
+      <ErrorBoundary
+        compact
+        title="Lỗi cửa sổ Xem trước PDF"
+        description="Đã phát sinh lỗi khi dựng bản xem trước PDF. Dữ liệu Vẽ Hàng Loạt vẫn được giữ nguyên."
+        resetKey={`pdf-${pdfModalState.open}-${pdfModalState.mode}`}
+        onDismiss={() => setPdfModalState((prev) => ({ ...prev, open: false }))}
+      >
+        <PdfPreviewModal
+          open={pdfModalState.open}
+          mode={pdfModalState.mode}
+          lsx={pdfModalState.mode === 'nesting' ? nestingLsxLabel : batchLsxLabel}
+          activeItemId={primaryActiveEntry?.id ?? ''}
+          entries={pdfModalEntries}
+          canDownloadBatch={items.length > 0}
+          pdfOptions={pdfOptions}
+          onChangePdfOptions={setPdfOptions}
+          onSelectEntry={(id) => {
+            if (items.some((it) => it.id === id)) {
+              handleSelectEditItem(id);
+            }
+          }}
+          nesting={nestingResult}
+          initialSheetIndex={pdfModalState.initialSheetIndex}
+          onDownloadSinglePdf={executeDownloadSinglePdf}
+          onDownloadBatchPdf={executeDownloadBatchPdf}
+          onDownloadNestingPdf={executeDownloadNestingPdf}
+          onClose={() => setPdfModalState((prev) => ({ ...prev, open: false }))}
+        />
+      </ErrorBoundary>
 
       {/* === MODAL XEM TRƯỚC DXF AC1021 CHUẨN BODOR THINKER 3.0 === */}
-      <DxfPreviewModal
-        open={dxfPreviewState.open}
-        mode={dxfPreviewState.mode}
-        sheets={dxfPreviewSheets}
-        initialSheetIndex={dxfPreviewState.initialSheetIndex}
-        dxfColors={globalSettings.output.dxfColors}
-        includeDim={dxfOptions.includeDim}
-        onToggleDim={(v) => setDxfOptions((prev) => ({ ...prev, includeDim: v }))}
-        includeMark={
-          dxfPreviewState.mode.startsWith('nesting')
-            ? nestingConfig.laserMarkEnabled
-            : dxfOptions.includeMark !== false
-        }
-        onToggleMark={(v) => {
-          if (dxfPreviewState.mode.startsWith('nesting')) {
-            setNestingConfig((prev) => ({ ...prev, laserMarkEnabled: v }));
-          } else {
-            toggleActiveMark(v);
+      <ErrorBoundary
+        compact
+        title="Lỗi cửa sổ Xem trước DXF"
+        description="Đã phát sinh lỗi khi dựng bản xem trước DXF. Dữ liệu Vẽ Hàng Loạt vẫn được giữ nguyên."
+        resetKey={`dxf-${dxfPreviewState.open}-${dxfPreviewState.mode}`}
+        onDismiss={() => setDxfPreviewState((prev) => ({ ...prev, open: false }))}
+      >
+        <DxfPreviewModal
+          open={dxfPreviewState.open}
+          mode={dxfPreviewState.mode}
+          sheets={dxfPreviewSheets}
+          initialSheetIndex={dxfPreviewState.initialSheetIndex}
+          dxfColors={globalSettings.output.dxfColors}
+          includeDim={dxfOptions.includeDim}
+          onToggleDim={(v) => setDxfOptions((prev) => ({ ...prev, includeDim: v }))}
+          includeMark={
+            dxfPreviewState.mode.startsWith('nesting')
+              ? nestingConfig.laserMarkEnabled
+              : dxfOptions.includeMark !== false
           }
-        }}
-        onDownloadCurrent={executeDownloadDxfAt}
-        onDownloadAll={
-          dxfPreviewState.mode === 'batch' ||
-          dxfPreviewState.mode === 'nesting-zip' ||
-          (dxfPreviewState.mode === 'nesting-sheet' && nestingResult.sheets.length > 1)
-            ? executeDownloadAllDxf
-            : undefined
-        }
-        onClose={() => setDxfPreviewState((prev) => ({ ...prev, open: false }))}
-      />
+          onToggleMark={(v) => {
+            if (dxfPreviewState.mode.startsWith('nesting')) {
+              setNestingConfig((prev) => ({ ...prev, laserMarkEnabled: v }));
+            } else {
+              toggleActiveMark(v);
+            }
+          }}
+          onDownloadCurrent={executeDownloadDxfAt}
+          onDownloadAll={
+            dxfPreviewState.mode === 'batch' ||
+            dxfPreviewState.mode === 'nesting-zip' ||
+            (dxfPreviewState.mode === 'nesting-sheet' && nestingResult.sheets.length > 1)
+              ? executeDownloadAllDxf
+              : undefined
+          }
+          onClose={() => setDxfPreviewState((prev) => ({ ...prev, open: false }))}
+        />
+      </ErrorBoundary>
 
       {/* === MODAL CÀI ĐẶT HỆ THỐNG === */}
       <GlobalSettingsModal

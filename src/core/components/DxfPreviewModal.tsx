@@ -92,10 +92,10 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
   const hasMarks = Boolean(sheet && sheet.markPolylines.length > 0 && includeMark);
   const hasDim = Boolean(sheet && isLayoutMode && includeDim && sheet.dimensions.length > 0);
 
-  const minX = sheet?.minX ?? 0;
-  const maxX = sheet?.maxX ?? 1000;
-  const minY = sheet?.minY ?? 0;
-  const maxY = sheet?.maxY ?? 500;
+  const minX = sheet && Number.isFinite(sheet.minX) ? sheet.minX : 0;
+  const maxX = sheet && Number.isFinite(sheet.maxX) ? sheet.maxX : 1000;
+  const minY = sheet && Number.isFinite(sheet.minY) ? sheet.minY : 0;
+  const maxY = sheet && Number.isFinite(sheet.maxY) ? sheet.maxY : 500;
   const spanX = Math.max(50, maxX - minX);
   const spanY = Math.max(50, maxY - minY);
   const pad = Math.max(40, Math.max(spanX, spanY) * 0.12);

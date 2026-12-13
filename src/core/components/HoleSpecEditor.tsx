@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { type OvalPreset, formatCleanNumber } from '../holeDistribution';
 import type { HoleSpec } from '../types';
 import { NumericDraftInput } from './NumericDraftInput';
@@ -34,15 +34,18 @@ export const HoleSpecEditor: React.FC<HoleSpecEditorProps> = ({
   onSelectShape,
   onChange,
 }) => {
+  const [customOvalMode, setCustomOvalMode] = useState(false);
+
   const effectiveShape = selectedShape !== undefined ? selectedShape : value.shape;
   const effectiveSizeSelected = sizeSelected ?? true;
   const dark = theme === 'dark';
 
-  const isEusActive =
+  const matchesEusDims =
     effectiveSizeSelected &&
     effectiveShape === 'oval' &&
     Math.abs(value.ovalWidth - eusStandardOval.width) < 1e-6 &&
     Math.abs(value.ovalLength - eusStandardOval.length) < 1e-6;
+  const isEusActive = !customOvalMode && matchesEusDims;
 
   const cardCls = dark
     ? disabled
@@ -57,6 +60,7 @@ export const HoleSpecEditor: React.FC<HoleSpecEditorProps> = ({
     : 'w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs font-medium tabular-nums placeholder:text-slate-400 focus:border-sky-600 focus:outline-none';
 
   const handleShapeClick = (shape: 'oval' | 'round') => {
+    setCustomOvalMode(shape === 'oval');
     if (onSelectShape) {
       onSelectShape(shape);
     } else {
@@ -76,7 +80,8 @@ export const HoleSpecEditor: React.FC<HoleSpecEditorProps> = ({
       <div className="mb-2 grid grid-cols-3 gap-1">
         <button
           type="button"
-          onClick={() =>
+          onClick={() => {
+            setCustomOvalMode(false);
             onChange(
               {
                 ...value,
@@ -86,8 +91,8 @@ export const HoleSpecEditor: React.FC<HoleSpecEditorProps> = ({
                 ovalOrientation: 'along',
               },
               'preset',
-            )
-          }
+            );
+          }}
           className={`rounded border px-1.5 py-1 text-[10.5px] font-medium transition-colors ${
             isEusActive
               ? 'border-sky-400 bg-sky-600 text-white'

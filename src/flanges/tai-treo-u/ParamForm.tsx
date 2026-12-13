@@ -66,7 +66,7 @@ export const TaiTreoUParamForm: React.FC<FlangeParamFormProps<TaiTreoUParams>> =
 
         <div className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] text-slate-600">
           Chuẩn Lisp <strong className="text-slate-800">TAITREOU</strong>: chấn 2 góc 90° dạng chữ
-          U (⊂), bo đỉnh R5, vát đuôi hàn 5×5, Khấu Chấn 1×2 mm, không khắc MARK.
+          U (⊂), bo đỉnh R5, vát đuôi hàn 5×5, Khấu Chấn 1×2 mm, không Khắc Số Mục.
         </div>
       </section>
 
@@ -132,7 +132,7 @@ export const TaiTreoUParamForm: React.FC<FlangeParamFormProps<TaiTreoUParams>> =
             </div>
 
             <HoleSpecEditor
-              title="Cỡ lỗ treo (mặc định Oval D10)"
+              title="Cỡ lỗ treo (Oval / Tròn)"
               mode="accessory"
               value={params.holeSpec}
               onChange={(holeSpec) => onChange({ ...params, holeSpec })}

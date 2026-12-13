@@ -144,8 +144,10 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
 
   const padX = 110;
   const padY = 95;
-  const sheetL = activeSheet?.sheetLength ?? config.sheetLength;
-  const sheetW = activeSheet?.sheetWidth ?? config.sheetWidth;
+  const rawSheetL = activeSheet?.sheetLength ?? config.sheetLength;
+  const rawSheetW = activeSheet?.sheetWidth ?? config.sheetWidth;
+  const sheetL = Number.isFinite(rawSheetL) && rawSheetL >= 100 ? rawSheetL : 2440;
+  const sheetW = Number.isFinite(rawSheetW) && rawSheetW >= 100 ? rawSheetW : 1220;
   const vbW = sheetL + 2 * padX;
   const vbH = sheetW + 2 * padY;
   const dimFont = Math.max(24, Math.min(48, vbW * 0.014));

@@ -1064,7 +1064,7 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
                   </div>
                   <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-3">
                     <div className="font-medium text-slate-200 mb-1">Nhóm từ khóa Lỗ &amp; Gia Công</div>
-                    <div>Ví dụ dự kiến: Ø8, D10, OVAL, TRON, HAN, TAN...</div>
+                    <div>Ví dụ dự kiến: EUS, OVAL 10x14, TRON 12, HAN, TAN...</div>
                   </div>
                 </div>
               </div>

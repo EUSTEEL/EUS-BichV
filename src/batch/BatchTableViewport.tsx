@@ -16,7 +16,7 @@ import {
   getProductPresetFromItem,
   isVMaterialFlangeType,
 } from '../core/drawingWizard';
-import { getDynamicOvalPresets, getDynamicRoundPresets } from '../core/globalSettings';
+import { getEusStandardOvalSpec } from '../core/globalSettings';
 import {
   DEFAULT_OVAL_HOLE,
   formatCleanNumber,
@@ -130,12 +130,8 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
   const addMenuRef = useRef<HTMLDivElement | null>(null);
   const excelInputRef = useRef<HTMLInputElement | null>(null);
 
-  const dynamicOvals = useMemo(
-    () => getDynamicOvalPresets(globalSettings),
-    [globalSettings],
-  );
-  const dynamicRounds = useMemo(
-    () => getDynamicRoundPresets(globalSettings),
+  const eusOval = useMemo(
+    () => getEusStandardOvalSpec(globalSettings),
     [globalSettings],
   );
 
@@ -1020,84 +1016,87 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
                                 : 'Không lỗ'}
                             </span>
                           </label>
-                          {rp.holes.enabled && (
-                            <select
-                              value={
-                                rp.holes.bodyHole.shape === 'oval'
-                                  ? `oval:${rp.holes.bodyHole.ovalWidth}x${rp.holes.bodyHole.ovalLength}`
-                                  : `round:${rp.holes.bodyHole.diameter}`
-                              }
-                              onChange={(e) => {
-                                const val = e.target.value;
-                                if (val.startsWith('oval:')) {
-                                  const [w, l] = val.replace('oval:', '').split('x').map(Number);
-                                  const match = dynamicOvals.find(
-                                    (o) => o.ovalWidth === w && o.ovalLength === l,
-                                  );
-                                  if (match) {
-                                    onUpdateItem(item.id, (prev) => ({
-                                      ...prev,
-                                      params: {
-                                        ...(prev.params as BichVParams),
-                                        holes: {
-                                          ...(prev.params as BichVParams).holes,
-                                          bodyHole: {
-                                            ...(prev.params as BichVParams).holes.bodyHole,
-                                            shape: 'oval',
-                                            ovalWidth: match.ovalWidth,
-                                            ovalLength: match.ovalLength,
+                          {rp.holes.enabled && (() => {
+                            const curVal =
+                              rp.holes.bodyHole.shape === 'oval'
+                                ? `oval:${rp.holes.bodyHole.ovalWidth}x${rp.holes.bodyHole.ovalLength}`
+                                : `round:${rp.holes.bodyHole.diameter}`;
+                            const eusVal = `oval:${eusOval.ovalWidth}x${eusOval.ovalLength}`;
+                            const presetVals = new Set([eusVal, 'round:10', 'round:12', 'round:14']);
+                            return (
+                              <select
+                                value={curVal}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  if (val.startsWith('oval:')) {
+                                    const [w, l] = val.replace('oval:', '').split('x').map(Number);
+                                    if (Number.isFinite(w) && Number.isFinite(l) && w >= 2 && l >= w) {
+                                      onUpdateItem(item.id, (prev) => {
+                                        const prevR = prev.params as BichVParams;
+                                        const nextBody = {
+                                          ...prevR.holes.bodyHole,
+                                          shape: 'oval' as const,
+                                          ovalWidth: w,
+                                          ovalLength: l,
+                                        };
+                                        return {
+                                          ...prev,
+                                          params: {
+                                            ...prevR,
+                                            holes: {
+                                              ...prevR.holes,
+                                              bodyHole: nextBody,
+                                              cornerHole: prevR.holes.independentCornerHoles
+                                                ? prevR.holes.cornerHole
+                                                : { ...nextBody },
+                                            },
                                           },
-                                        },
-                                      },
-                                    }));
-                                  }
-                                } else {
-                                  const d = Number(val.replace('round:', ''));
-                                  const match = dynamicRounds.find((r) => r.diameter === d);
-                                  if (match) {
-                                    onUpdateItem(item.id, (prev) => ({
-                                      ...prev,
-                                      params: {
-                                        ...(prev.params as BichVParams),
-                                        holes: {
-                                          ...(prev.params as BichVParams).holes,
-                                          bodyHole: {
-                                            ...(prev.params as BichVParams).holes.bodyHole,
-                                            shape: 'round',
-                                            diameter: match.diameter,
+                                        };
+                                      });
+                                    }
+                                  } else {
+                                    const d = Number(val.replace('round:', ''));
+                                    if (Number.isFinite(d) && d >= 2) {
+                                      onUpdateItem(item.id, (prev) => {
+                                        const prevR = prev.params as BichVParams;
+                                        const nextBody = {
+                                          ...prevR.holes.bodyHole,
+                                          shape: 'round' as const,
+                                          diameter: d,
+                                        };
+                                        return {
+                                          ...prev,
+                                          params: {
+                                            ...prevR,
+                                            holes: {
+                                              ...prevR.holes,
+                                              bodyHole: nextBody,
+                                              cornerHole: prevR.holes.independentCornerHoles
+                                                ? prevR.holes.cornerHole
+                                                : { ...nextBody },
+                                            },
                                           },
-                                        },
-                                      },
-                                    }));
+                                        };
+                                      });
+                                    }
                                   }
-                                }
-                              }}
-                              className={CELL_SELECT}
-                            >
-                              {dynamicOvals.map((o) => (
-                                <option
-                                  key={o.label}
-                                  value={`oval:${o.ovalWidth}x${o.ovalLength}`}
-                                >
-                                  Oval {o.ovalWidth}×{o.ovalLength}
-                                </option>
-                              ))}
-                              {dynamicRounds.map((r) => (
-                                <option key={r.label} value={`round:${r.diameter}`}>
-                                  Tròn Ø{r.diameter}
-                                </option>
-                              ))}
-                              <option
-                                value={
-                                  rp.holes.bodyHole.shape === 'oval'
-                                    ? `oval:${rp.holes.bodyHole.ovalWidth}x${rp.holes.bodyHole.ovalLength}`
-                                    : `round:${rp.holes.bodyHole.diameter}`
-                                }
+                                }}
+                                className={CELL_SELECT}
                               >
-                                {formatHoleSpecShort(rp.holes.bodyHole)}
-                              </option>
-                            </select>
-                          )}
+                                <option value={eusVal}>
+                                  Tiêu chuẩn EUS ({formatCleanNumber(eusOval.ovalWidth)}×{formatCleanNumber(eusOval.ovalLength)})
+                                </option>
+                                <option value="round:10">Tròn Ø10</option>
+                                <option value="round:12">Tròn Ø12</option>
+                                <option value="round:14">Tròn Ø14</option>
+                                {!presetVals.has(curVal) && (
+                                  <option value={curVal}>
+                                    {formatHoleSpecShort(rp.holes.bodyHole)}
+                                  </option>
+                                )}
+                              </select>
+                            );
+                          })()}
                         </div>
                       )}
                       {cp && (
@@ -1105,13 +1104,16 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
                           {cp.holesEnabled ? formatHoleSpecShort(cp.holeSpec) : 'Không lỗ'}
                         </span>
                       )}
-                      {isAcc && (
-                        <span className="text-[10.5px] font-semibold text-slate-200">
-                          {(tv ?? tu ?? ttc)!.holesEnabled
-                            ? formatHoleSpecShort((tv ?? tu ?? ttc)!.holeSpec)
-                            : 'Không lỗ'}
-                        </span>
-                      )}
+                      {isAcc && (() => {
+                        const acc = tv ?? tu ?? ttc;
+                        return (
+                          <span className="text-[10.5px] font-semibold text-slate-200">
+                            {acc && acc.holesEnabled
+                              ? formatHoleSpecShort(acc.holeSpec)
+                              : 'Không lỗ'}
+                          </span>
+                        );
+                      })()}
                     </td>
 
                     {/* 12. Lỗ góc */}

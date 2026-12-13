@@ -12,7 +12,7 @@ import {
   Settings,
   SlidersHorizontal,
 } from 'lucide-react';
-import { getDynamicOvalPresets, getDynamicRoundPresets } from '../globalSettings';
+import { getEusStandardOvalSpec } from '../globalSettings';
 import { DEFAULT_OVAL_HOLE, DEFAULT_ROUND_HOLE, formatCleanNumber } from '../holeDistribution';
 import {
   isAccessoryId,
@@ -127,9 +127,8 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
     ? (activeItem.params as TaiTreoVParams | TaiTreoUParams | TaiTreoTuyChonParams)
     : null;
 
-  const dynamicOvals = getDynamicOvalPresets(globalSettings);
-  const dynamicRounds = getDynamicRoundPresets(globalSettings);
-  const roundD10 = dynamicRounds[1]?.diameter ?? 12;
+  const eusOval = getEusStandardOvalSpec(globalSettings);
+  const quickRounds = [10, 12];
 
   const holesEnabled = rectP
     ? rectP.holes.enabled
@@ -142,7 +141,7 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
     ? rectP.holes.bodyHole
     : circP
       ? circP.holeSpec
-      : taiP!.holeSpec;
+      : (taiP?.holeSpec ?? DEFAULT_OVAL_HOLE);
 
   const applyHoleSpec = (spec: HoleSpec) => {
     if (rectP) {
@@ -219,47 +218,43 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
 
             <div className="px-1">
               <div className="mb-1 text-[10px] font-semibold text-slate-400">Chọn nhanh cỡ lỗ</div>
-              <div className="grid grid-cols-4 gap-1">
-                {dynamicOvals.map((ov) => {
-                  const active =
-                    holesEnabled &&
-                    curHoleSpec.shape === 'oval' &&
-                    Math.abs(curHoleSpec.ovalWidth - ov.ovalWidth) < 1e-4 &&
-                    Math.abs(curHoleSpec.ovalLength - ov.ovalLength) < 1e-4;
-                  return (
-                    <button
-                      key={ov.id}
-                      type="button"
-                      onClick={() =>
-                        applyHoleSpec({
-                          ...DEFAULT_OVAL_HOLE,
-                          ovalWidth: ov.ovalWidth,
-                          ovalLength: ov.ovalLength,
-                        })
-                      }
-                      className={`rounded border px-1.5 py-1 text-[11px] font-medium ${
-                        active
-                          ? 'border-sky-400 bg-sky-600 text-white'
-                          : 'border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700'
-                      }`}
-                    >
-                      {ov.boltLabel}
-                    </button>
-                  );
-                })}
+              <div className="grid grid-cols-3 gap-1">
                 <button
                   type="button"
-                  onClick={() => applyHoleSpec({ ...DEFAULT_ROUND_HOLE, diameter: roundD10 })}
-                  className={`rounded border px-1 py-1 text-[11px] font-medium ${
+                  onClick={() =>
+                    applyHoleSpec({
+                      ...DEFAULT_OVAL_HOLE,
+                      ovalWidth: eusOval.ovalWidth,
+                      ovalLength: eusOval.ovalLength,
+                    })
+                  }
+                  className={`rounded border px-1.5 py-1 text-[10.5px] font-medium ${
                     holesEnabled &&
-                    curHoleSpec.shape === 'round' &&
-                    Math.abs(curHoleSpec.diameter - roundD10) < 1e-4
+                    curHoleSpec.shape === 'oval' &&
+                    Math.abs(curHoleSpec.ovalWidth - eusOval.ovalWidth) < 1e-4 &&
+                    Math.abs(curHoleSpec.ovalLength - eusOval.ovalLength) < 1e-4
                       ? 'border-sky-400 bg-sky-600 text-white'
                       : 'border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700'
                   }`}
                 >
-                  Tròn Ø{roundD10}
+                  EUS {formatCleanNumber(eusOval.ovalWidth)}×{formatCleanNumber(eusOval.ovalLength)}
                 </button>
+                {quickRounds.map((d) => (
+                  <button
+                    key={d}
+                    type="button"
+                    onClick={() => applyHoleSpec({ ...DEFAULT_ROUND_HOLE, diameter: d })}
+                    className={`rounded border px-1 py-1 text-[10.5px] font-medium ${
+                      holesEnabled &&
+                      curHoleSpec.shape === 'round' &&
+                      Math.abs(curHoleSpec.diameter - d) < 1e-4
+                        ? 'border-sky-400 bg-sky-600 text-white'
+                        : 'border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700'
+                    }`}
+                  >
+                    Tròn Ø{d}
+                  </button>
+                ))}
               </div>
             </div>
 
@@ -354,7 +349,7 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
             >
               <span className="inline-flex items-center gap-1.5">
                 <SlidersHorizontal className="h-3.5 w-3.5" />
-                {rectP ? 'Mở Lỗ tùy chọn / Chi tiết lỗ...' : 'Chi tiết lỗ...'}
+                {rectP ? 'Mở Loại lỗ đột & Lỗ tùy chọn...' : 'Mở Loại lỗ đột...'}
               </span>
             </button>
           </>

@@ -23,10 +23,7 @@ import {
   type WizardStepId,
 } from '../drawingWizard';
 import { getEusStandardOvalSpec } from '../globalSettings';
-import {
-  formatCleanNumber,
-  formatHoleSpecShort,
-} from '../holeDistribution';
+import { formatCleanNumber } from '../holeDistribution';
 import {
   getDefaultAssemblyOffset,
   getDefaultHoleEdgeOffset,
@@ -276,10 +273,20 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
         ...(groupChanged
           ? {
               holesChoice: null,
+              holeTypeChoice: null,
+              customOvalW: null,
+              customOvalL: null,
+              customRoundD: null,
               holeDistChoice: null,
               holeShapeChoice: null,
               holeSpecChosen: false,
               fabricationChoice: null,
+              holes: {
+                ...prev.holes,
+                skipCornerHoles: false,
+                independentCornerHoles: false,
+                mode: 'standard',
+              },
             }
           : {}),
       };
@@ -322,53 +329,6 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
       taiBaseShape: accType === 'tai-treo-tuy-chon' ? prev.taiBaseShape : null,
     }));
   };
-
-  const holesSummary = useMemo(() => {
-    if (!fType || state.holesChoice === null) return null;
-    if (state.holesChoice === 'none') return 'Không Đột';
-    if (isRect) {
-      const distLabel =
-        state.holes.mode === 'center-one'
-          ? '1 lỗ giữa'
-          : state.holeDistChoice === 'custom'
-            ? 'Theo yêu cầu'
-            : state.holeDistChoice === 'standard'
-              ? 'Tiêu chuẩn'
-              : null;
-      const specLabel = state.holeSpecChosen
-        ? formatHoleSpecShort(state.holes.bodyHole)
-        : null;
-      if (!distLabel && !specLabel) return 'Đột Lỗ · Chọn chia lỗ & cỡ lỗ';
-      if (!distLabel) return `Đột Lỗ · ${specLabel} (chưa chọn chia lỗ)`;
-      if (!specLabel) return `Đột Lỗ · ${distLabel} (chưa chọn cỡ lỗ)`;
-      return `Đột Lỗ · ${distLabel} · ${specLabel}`;
-    }
-    if (fType === 'vanh-v-tron') {
-      return state.holeSpecChosen
-        ? `Đột Lỗ · ${formatHoleSpecShort(state.circularHoleSpec)}`
-        : 'Đột Lỗ · Chưa chọn cỡ lỗ';
-    }
-    return state.holeSpecChosen
-      ? `Đột Lỗ · ${formatHoleSpecShort(state.taiHoleSpec)}`
-      : 'Đột Lỗ · Chưa chọn cỡ lỗ';
-  }, [
-    fType,
-    isRect,
-    state.holesChoice,
-    state.holeDistChoice,
-    state.holeSpecChosen,
-    state.holes,
-    state.circularHoleSpec,
-    state.taiHoleSpec,
-  ]);
-
-  const specialHolesSummary = useMemo(() => {
-    const tags: string[] = [];
-    if (state.holes.skipCornerHoles) tags.push('Bỏ 4 góc');
-    if (state.holes.independentCornerHoles) tags.push('Lỗ góc riêng');
-    if (state.holes.mode === 'center-one') tags.push('1 lỗ giữa');
-    return tags.length > 0 ? tags.join(' · ') : 'Tiêu chuẩn';
-  }, [state.holes]);
 
   const outerBarSummary = useMemo(() => {
     if (!isRect || state.L === null || state.W === null) return 'Tự động';
@@ -569,8 +529,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
           const completed = isStepCompleted(state, stepId);
           const isOpen = state.expandedStep === stepId;
           const isNextPrompt = nextIncomplete === stepId;
-          const summaryVal =
-            stepId === 'holes' ? holesSummary : formatStepSummaryValue(state, stepId);
+          const summaryVal = formatStepSummaryValue(state, stepId);
 
           if (stepId === 'product') {
             return (
@@ -1496,7 +1455,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                     ovalOrientation: 'along',
                   });
                 }
-                if (autoAdvance && isStepCompleted(updated, 'holeType')) {
+                if (autoAdvance && !isWizardRectFlange(updated) && isStepCompleted(updated, 'holeType')) {
                   return { ...updated, expandedStep: getNextIncompleteRequiredStep(updated) };
                 }
                 return updated;
@@ -1521,7 +1480,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                     diameter: d,
                   });
                 }
-                if (autoAdvance && isStepCompleted(updated, 'holeType')) {
+                if (autoAdvance && !isWizardRectFlange(updated) && isStepCompleted(updated, 'holeType')) {
                   return { ...updated, expandedStep: getNextIncompleteRequiredStep(updated) };
                 }
                 return updated;
@@ -1556,9 +1515,10 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                               holeSpecChosen: true,
                             };
                             updated = applyActiveSpec(updated, { ...eusOvalSpec });
-                            return isStepCompleted(updated, 'holeType')
-                              ? { ...updated, expandedStep: getNextIncompleteRequiredStep(updated) }
-                              : { ...updated, expandedStep: 'holeType' };
+                            if (!isWizardRectFlange(updated) && isStepCompleted(updated, 'holeType')) {
+                              return { ...updated, expandedStep: getNextIncompleteRequiredStep(updated) };
+                            }
+                            return { ...updated, expandedStep: 'holeType' };
                           })
                         }
                         className={`rounded border px-1 py-1.5 text-[10.5px] font-medium transition-colors ${
@@ -1693,26 +1653,19 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                           <button
                             type="button"
                             onClick={() =>
-                              onChangeState((prev) => {
-                                const updated: WizardState = {
-                                  ...prev,
-                                  holeDistChoice: 'standard',
-                                  holes: {
-                                    ...prev.holes,
-                                    enabled: true,
-                                    mode:
-                                      prev.holes.mode === 'center-one'
-                                        ? 'center-one'
-                                        : 'standard',
-                                  },
-                                };
-                                return isStepCompleted(updated, 'holeType')
-                                  ? {
-                                      ...updated,
-                                      expandedStep: getNextIncompleteRequiredStep(updated),
-                                    }
-                                  : { ...updated, expandedStep: 'holeType' };
-                              })
+                              onChangeState((prev) => ({
+                                ...prev,
+                                holeDistChoice: 'standard',
+                                holes: {
+                                  ...prev.holes,
+                                  enabled: true,
+                                  mode:
+                                    prev.holes.mode === 'center-one'
+                                      ? 'center-one'
+                                      : 'standard',
+                                },
+                                expandedStep: 'holeType',
+                              }))
                             }
                             className={`rounded border py-1.5 text-[11px] font-medium ${
                               state.holeDistChoice === 'standard'
@@ -1764,18 +1717,10 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                                 }))
                               }
                               onCommit={(v) =>
-                                onChangeState((prev) => {
-                                  const updated: WizardState = {
-                                    ...prev,
-                                    holes: { ...prev.holes, customStep: v },
-                                  };
-                                  return isStepCompleted(updated, 'holeType')
-                                    ? {
-                                        ...updated,
-                                        expandedStep: getNextIncompleteRequiredStep(updated),
-                                      }
-                                    : updated;
-                                })
+                                onChangeState((prev) => ({
+                                  ...prev,
+                                  holes: { ...prev.holes, customStep: v },
+                                }))
                               }
                               className={INPUT_DARK}
                             />
@@ -1795,18 +1740,10 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                                 }))
                               }
                               onCommit={(v) =>
-                                onChangeState((prev) => {
-                                  const updated: WizardState = {
-                                    ...prev,
-                                    holes: { ...prev.holes, edgeMin: v },
-                                  };
-                                  return isStepCompleted(updated, 'holeType')
-                                    ? {
-                                        ...updated,
-                                        expandedStep: getNextIncompleteRequiredStep(updated),
-                                      }
-                                    : updated;
-                                })
+                                onChangeState((prev) => ({
+                                  ...prev,
+                                  holes: { ...prev.holes, edgeMin: v },
+                                }))
                               }
                               className={INPUT_DARK}
                             />
@@ -1826,23 +1763,140 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                                 }))
                               }
                               onCommit={(v) =>
-                                onChangeState((prev) => {
-                                  const updated: WizardState = {
-                                    ...prev,
-                                    holes: { ...prev.holes, edgeMax: v },
-                                  };
-                                  return isStepCompleted(updated, 'holeType')
-                                    ? {
-                                        ...updated,
-                                        expandedStep: getNextIncompleteRequiredStep(updated),
-                                      }
-                                    : updated;
-                                })
+                                onChangeState((prev) => ({
+                                  ...prev,
+                                  holes: { ...prev.holes, edgeMax: v },
+                                }))
                               }
                               className={INPUT_DARK}
                             />
                           </div>
                         </div>
+                      )}
+
+                      {/* Lỗ tùy chọn (gộp trực tiếp trong bước Loại lỗ đột — tùy chọn mở rộng) */}
+                      <div className="space-y-1.5 border-t border-slate-800/90 pt-2">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[10.5px] font-medium text-slate-400">
+                            Lỗ tùy chọn <span className="font-normal text-slate-500">(tùy chọn)</span>
+                          </span>
+                        </div>
+
+                        <label className="flex cursor-pointer items-center gap-2 rounded border border-slate-700 bg-[#0F1318] px-2.5 py-1.5 text-[11px] font-medium text-slate-200 hover:border-slate-600">
+                          <input
+                            type="checkbox"
+                            checked={state.holes.skipCornerHoles}
+                            onChange={(e) =>
+                              onChangeState((prev) => ({
+                                ...prev,
+                                holes: {
+                                  ...prev.holes,
+                                  enabled: true,
+                                  skipCornerHoles: e.target.checked,
+                                },
+                              }))
+                            }
+                            className="accent-sky-400"
+                          />
+                          <span>Bỏ 4 lỗ góc (chỉ đột lỗ thân)</span>
+                        </label>
+
+                        <label className="flex cursor-pointer items-center gap-2 rounded border border-slate-700 bg-[#0F1318] px-2.5 py-1.5 text-[11px] font-medium text-slate-200 hover:border-slate-600">
+                          <input
+                            type="checkbox"
+                            checked={state.holes.independentCornerHoles}
+                            onChange={(e) => {
+                              const checked = e.target.checked;
+                              onChangeState((prev) => ({
+                                ...prev,
+                                holes: {
+                                  ...prev.holes,
+                                  enabled: true,
+                                  independentCornerHoles: checked,
+                                  cornerHole: checked
+                                    ? { ...prev.holes.cornerHole }
+                                    : { ...prev.holes.bodyHole },
+                                },
+                              }));
+                            }}
+                            className="accent-sky-400"
+                          />
+                          <span>Lỗ góc khác lỗ còn lại</span>
+                        </label>
+
+                        <label className="flex cursor-pointer items-center gap-2 rounded border border-slate-700 bg-[#0F1318] px-2.5 py-1.5 text-[11px] font-medium text-slate-200 hover:border-slate-600">
+                          <input
+                            type="checkbox"
+                            checked={state.holes.mode === 'center-one'}
+                            onChange={(e) =>
+                              onChangeState((prev) => ({
+                                ...prev,
+                                holeDistChoice: e.target.checked
+                                  ? (prev.holeDistChoice ?? 'standard')
+                                  : prev.holeDistChoice,
+                                holes: {
+                                  ...prev.holes,
+                                  enabled: true,
+                                  mode: e.target.checked
+                                    ? 'center-one'
+                                    : (prev.holeDistChoice ?? 'standard'),
+                                },
+                              }))
+                            }
+                            className="accent-sky-400"
+                          />
+                          <span>Lỗ chính giữa (1 lỗ tâm mỗi cạnh)</span>
+                        </label>
+
+                        {state.holes.independentCornerHoles && (
+                          <div className="space-y-2 pt-1">
+                            <HoleSpecEditor
+                              theme="dark"
+                              title="4 Lỗ góc"
+                              value={state.holes.cornerHole}
+                              eusStandardOval={globalSettings.holes.ovalSizes.D8}
+                              disabled={state.holes.skipCornerHoles}
+                              onChange={(spec) =>
+                                onChangeState((prev) => ({
+                                  ...prev,
+                                  holes: { ...prev.holes, cornerHole: spec },
+                                }))
+                              }
+                            />
+                            <HoleSpecEditor
+                              theme="dark"
+                              title="Lỗ thân còn lại"
+                              value={state.holes.bodyHole}
+                              eusStandardOval={globalSettings.holes.ovalSizes.D8}
+                              quickSmallRoundSizes={[4, 5, 6]}
+                              onChange={(spec) =>
+                                onChangeState((prev) => ({
+                                  ...prev,
+                                  holes: { ...prev.holes, bodyHole: spec },
+                                }))
+                              }
+                            />
+                          </div>
+                        )}
+                      </div>
+
+                      {completed && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onChangeState((prev) => ({
+                              ...prev,
+                              expandedStep: getNextIncompleteRequiredStep(prev),
+                            }))
+                          }
+                          className="flex w-full items-center justify-center gap-1 rounded border border-emerald-500/60 bg-emerald-600/20 py-1.5 text-[11px] font-medium text-emerald-200 transition-colors hover:bg-emerald-600/35"
+                        >
+                          <span>
+                            {state.fabricationChoice === null
+                              ? 'Tiếp tục → Gia Công'
+                              : 'Xong · Thu gọn mục này'}
+                          </span>
+                        </button>
                       )}
                     </>
                   )}
@@ -2547,114 +2601,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
               Tùy chỉnh nâng cao (bấm để mở)
             </div>
 
-            {/* 1. LỖ TÙY CHỌN (chỉ Bích vuông khi Đột Lỗ) */}
-            {isRect && state.holesChoice === 'punch' && (
-              <SummaryAccordion
-                title="Lỗ tùy chọn"
-                summaryValue={specialHolesSummary}
-                isOpen={state.expandedStep === 'specialHoles'}
-                completed={true}
-                onToggle={() => openStep('specialHoles')}
-              >
-                <div className="space-y-2">
-                  <label className="flex cursor-pointer items-center gap-2 rounded border border-slate-700 bg-[#0F1318] px-2.5 py-1.5 text-[11px] font-medium text-slate-200">
-                    <input
-                      type="checkbox"
-                      checked={state.holes.skipCornerHoles}
-                      onChange={(e) =>
-                        onChangeState((prev) => ({
-                          ...prev,
-                          holes: {
-                            ...prev.holes,
-                            enabled: true,
-                            skipCornerHoles: e.target.checked,
-                          },
-                        }))
-                      }
-                      className="accent-sky-400"
-                    />
-                    <span>Bỏ 4 lỗ góc (chỉ đột lỗ thân)</span>
-                  </label>
-
-                  <label className="flex cursor-pointer items-center gap-2 rounded border border-slate-700 bg-[#0F1318] px-2.5 py-1.5 text-[11px] font-medium text-slate-200">
-                    <input
-                      type="checkbox"
-                      checked={state.holes.independentCornerHoles}
-                      onChange={(e) => {
-                        const checked = e.target.checked;
-                        onChangeState((prev) => ({
-                          ...prev,
-                          holes: {
-                            ...prev.holes,
-                            enabled: true,
-                            independentCornerHoles: checked,
-                            cornerHole: checked
-                              ? { ...prev.holes.cornerHole }
-                              : { ...prev.holes.bodyHole },
-                          },
-                        }));
-                      }}
-                      className="accent-sky-400"
-                    />
-                    <span>Lỗ góc khác lỗ còn lại</span>
-                  </label>
-
-                  <label className="flex cursor-pointer items-center gap-2 rounded border border-slate-700 bg-[#0F1318] px-2.5 py-1.5 text-[11px] font-medium text-slate-200">
-                    <input
-                      type="checkbox"
-                      checked={state.holes.mode === 'center-one'}
-                      onChange={(e) =>
-                        onChangeState((prev) => ({
-                          ...prev,
-                          holes: {
-                            ...prev.holes,
-                            enabled: true,
-                            mode: e.target.checked
-                              ? 'center-one'
-                              : (prev.holeDistChoice ?? 'standard'),
-                          },
-                        }))
-                      }
-                      className="accent-sky-400"
-                    />
-                    <span>Lỗ chính giữa (1 lỗ tâm mỗi cạnh)</span>
-                  </label>
-
-                  {state.holes.independentCornerHoles && (
-                    <div className="space-y-2 pt-1">
-                      <HoleSpecEditor
-                        theme="dark"
-                        title="4 Lỗ góc"
-                        value={state.holes.cornerHole}
-                        eusStandardOval={globalSettings.holes.ovalSizes.D8}
-                        disabled={state.holes.skipCornerHoles}
-                        onChange={(spec) =>
-                          onChangeState((prev) => ({
-                            ...prev,
-                            holes: { ...prev.holes, cornerHole: spec },
-                          }))
-                        }
-                      />
-                      <HoleSpecEditor
-                        theme="dark"
-                        title="Lỗ thân còn lại"
-                        value={state.holes.bodyHole}
-                        eusStandardOval={globalSettings.holes.ovalSizes.D8}
-                        quickSmallRoundSizes={[4, 5, 6]}
-                        onChange={(spec) =>
-                          onChangeState((prev) => ({
-                            ...prev,
-                            holes: { ...prev.holes, bodyHole: spec },
-                          }))
-                        }
-                      />
-                    </div>
-                  )}
-                </div>
-              </SummaryAccordion>
-            )}
-
-            {/* 2. CẠNH PHỦ (chỉ Bích vuông) */}
+            {/* 1. CẠNH PHỦ (chỉ Bích vuông) */}
             {isRect && (
               <SummaryAccordion
                 title="Cạnh phủ"

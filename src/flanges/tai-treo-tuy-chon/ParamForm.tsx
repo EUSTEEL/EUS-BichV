@@ -299,7 +299,7 @@ export const TaiTreoTuyChonParamForm: React.FC<FlangeParamFormProps<TaiTreoTuyCh
             </div>
 
             <HoleSpecEditor
-              title="Cỡ lỗ treo (mặc định Oval D10)"
+              title="Cỡ lỗ treo (Oval / Tròn)"
               mode="accessory"
               value={params.holeSpec}
               onChange={(holeSpec) => onChange({ ...params, holeSpec })}

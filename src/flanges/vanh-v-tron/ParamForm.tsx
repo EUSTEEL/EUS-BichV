@@ -255,10 +255,10 @@ export const VanhVTronParamForm: React.FC<FlangeParamFormProps<VanhVTronParams>>
         )}
       </section>
 
-      {/* 4. Khắc số phôi 1 nét (Layer MARK) */}
+      {/* 4. Khắc Số Mục 1 nét */}
       <section className="space-y-2 rounded-xl border border-slate-200 bg-white p-3 shadow-2xs">
         <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-          4. Khắc số phôi (Layer MARK)
+          4. Khắc Số Mục
         </h3>
         <div className="grid grid-cols-3 gap-1">
           {([
@@ -291,7 +291,7 @@ export const VanhVTronParamForm: React.FC<FlangeParamFormProps<VanhVTronParams>>
         </div>
         {(params.mark?.enabled ?? null) !== false && (
           <NumberInput
-            label="Chiều cao chữ MARK"
+            label="Chiều cao chữ Khắc Số Mục"
             value={params.mark?.height ?? null}
             placeholder="Tự động 6–10"
             suffix="mm"

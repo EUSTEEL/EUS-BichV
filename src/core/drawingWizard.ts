@@ -68,7 +68,6 @@ export type WizardStepId =
   | 'tailRivets'
   | 'holes'
   | 'holeType'
-  | 'specialHoles'
   | 'outerBar'
   | 'holePosition'
   | 'fabrication';
@@ -1241,38 +1240,89 @@ export function formatStepSummaryValue(state: WizardState, step: WizardStepId): 
           ? state.circularHoleSpec
           : state.taiHoleSpec;
 
+      const formatCompactHole = (spec: HoleSpec): string =>
+        spec.shape === 'oval'
+          ? `${formatCleanNumber(spec.ovalWidth)}×${formatCleanNumber(spec.ovalLength)}`
+          : `Ø${formatCleanNumber(spec.diameter)}`;
+
       let typeLabel: string | null = null;
+      let typeLabelCompact: string | null = null;
       if (state.holeTypeChoice === 'eus') {
-        typeLabel = `Tiêu chuẩn EUS (Oval ${formatCleanNumber(activeSpec.ovalWidth)}×${formatCleanNumber(activeSpec.ovalLength)})`;
+        const dim = `${formatCleanNumber(activeSpec.ovalWidth)}×${formatCleanNumber(activeSpec.ovalLength)}`;
+        typeLabel = `Tiêu chuẩn EUS (Oval ${dim})`;
+        typeLabelCompact = `Tiêu chuẩn EUS (${dim})`;
       } else if (state.holeTypeChoice === 'oval') {
-        typeLabel =
-          state.holeSpecChosen && state.customOvalW !== null && state.customOvalL !== null
-            ? `Oval ${formatCleanNumber(state.customOvalW)}×${formatCleanNumber(state.customOvalL)}`
-            : 'Oval (chưa nhập Rộng×Dài)';
+        if (state.holeSpecChosen && state.customOvalW !== null && state.customOvalL !== null) {
+          const dim = `${formatCleanNumber(state.customOvalW)}×${formatCleanNumber(state.customOvalL)}`;
+          typeLabel = `Oval ${dim}`;
+          typeLabelCompact = `Oval ${dim}`;
+        } else {
+          typeLabel = 'Oval (chưa nhập Rộng×Dài)';
+        }
       } else if (state.holeTypeChoice === 'round') {
-        typeLabel =
-          state.holeSpecChosen && state.customRoundD !== null
-            ? `Tròn Ø${formatCleanNumber(state.customRoundD)}`
-            : 'Tròn (chưa nhập Ø)';
+        if (state.holeSpecChosen && state.customRoundD !== null) {
+          const dim = `Ø${formatCleanNumber(state.customRoundD)}`;
+          typeLabel = `Tròn ${dim}`;
+          typeLabelCompact = `Tròn ${dim}`;
+        } else {
+          typeLabel = 'Tròn (chưa nhập Ø)';
+        }
       } else if (state.holeSpecChosen) {
         typeLabel = formatHoleSpecShort(activeSpec);
+        typeLabelCompact = typeLabel;
       }
 
       if (!isWizardRectFlange(state)) {
         return typeLabel;
       }
 
-      const distLabel =
-        state.holes.mode === 'center-one'
-          ? '1 lỗ giữa'
-          : state.holeDistChoice === 'custom'
-            ? 'Theo yêu cầu'
-            : state.holeDistChoice === 'standard'
-              ? 'Tiêu chuẩn'
-              : null;
+      const skipCorner = state.holes.skipCornerHoles;
+      const indepCorner = state.holes.independentCornerHoles;
+      const isCenterOne = state.holes.mode === 'center-one';
+
+      const distLabel = isCenterOne
+        ? '1 lỗ giữa'
+        : state.holeDistChoice === 'custom'
+          ? 'Theo yêu cầu'
+          : state.holeDistChoice === 'standard'
+            ? 'Tiêu chuẩn'
+            : null;
+      const distShort = isCenterOne
+        ? '1 lỗ giữa'
+        : state.holeDistChoice === 'custom'
+          ? 'YC'
+          : state.holeDistChoice === 'standard'
+            ? 'TC'
+            : null;
 
       if (!typeLabel && !distLabel) return null;
-      if (typeLabel && distLabel) return `${typeLabel} · ${distLabel}`;
+
+      if (indepCorner && state.holeSpecChosen) {
+        const cornerCompact = formatCompactHole(state.holes.cornerHole);
+        const bodyCompact = formatCompactHole(state.holes.bodyHole);
+        const parts: string[] = [];
+        if (skipCorner) {
+          parts.push('Bỏ 4 lỗ góc', `Thân ${bodyCompact}`);
+        } else {
+          parts.push(`Góc ${cornerCompact}`, `Thân ${bodyCompact}`);
+        }
+        if (distShort) parts.push(distShort);
+        return parts.join(' · ');
+      }
+
+      if (typeLabel && distLabel) {
+        if (skipCorner || isCenterOne) {
+          const parts: string[] = [typeLabelCompact ?? typeLabel];
+          if (skipCorner) parts.push('Bỏ 4 lỗ góc');
+          if (isCenterOne) {
+            parts.push('1 lỗ giữa');
+          } else if (state.holeDistChoice === 'custom') {
+            parts.push('Theo yêu cầu');
+          }
+          return parts.join(' · ');
+        }
+        return `${typeLabel} · ${distLabel}`;
+      }
       if (typeLabel) return `${typeLabel} (chưa chọn chia lỗ)`;
       return `${distLabel} (chưa chọn loại lỗ)`;
     }

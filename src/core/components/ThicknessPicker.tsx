@@ -11,7 +11,7 @@ export const ThicknessPicker: React.FC<ThicknessPickerProps> = ({ value, onChang
   return (
     <div>
       <div className="mb-1 flex items-center justify-between">
-        <span className="text-[11px] font-medium text-slate-600">Độ dày tôn (t)</span>
+        <span className="text-[11px] font-medium text-slate-600">Độ Dày</span>
         <span className="text-[10px] text-slate-400">1.5 – 5 mm</span>
       </div>
       <div className="flex items-center gap-1.5">

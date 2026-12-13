@@ -504,7 +504,7 @@ export function RectFlangeParamFields<T extends BichVParams>({
             ) : (
               <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
             )}
-            Tùy chỉnh lỗ & Liên kết
+            Tùy chỉnh lỗ & Gia Công
           </span>
           <span className="truncate rounded-md bg-slate-100 px-2 py-0.5 text-[10.5px] font-semibold text-slate-600">
             {holeAccordionSummary}
@@ -667,7 +667,7 @@ export function RectFlangeParamFields<T extends BichVParams>({
 
             <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-2.5">
               <div className="mb-2 flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-800">Liên kết</span>
+                <span className="text-xs font-semibold text-slate-800">Gia Công</span>
                 <div className="inline-flex rounded-md border border-slate-300 bg-white p-0.5 text-[11px]">
                   <button
                     type="button"
@@ -956,7 +956,7 @@ export function RectFlangeParamFields<T extends BichVParams>({
             {/* Khắc số 1 nét font txt.shx (layer MARK cho DXF lẻ) */}
             <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-2.5">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-slate-800">Khắc số laser (MARK)</span>
+                <span className="text-xs font-semibold text-slate-800">Khắc Số Mục</span>
                 <div className="inline-flex rounded-md border border-slate-300 bg-white p-0.5 text-[10.5px]">
                   {(
                     [

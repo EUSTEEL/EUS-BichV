@@ -1213,7 +1213,7 @@ export const Cad2DViewport: React.FC<Cad2DViewportProps> = ({
 
   const commitInlineEdit = (val: number | null) => {
     if (!inlineEdit) return;
-    if (val !== null) {
+    if (val !== null && Number.isFinite(val)) {
       if (inlineEdit.field === 'L' || inlineEdit.field === 'W') {
         const p = activeItem.params as BichVParams;
         onUpdateParams({
@@ -1228,7 +1228,8 @@ export const Cad2DViewport: React.FC<Cad2DViewportProps> = ({
         onUpdateParams({ ...p, rimWidth: Math.max(15, Math.min(300, val)) });
       } else if (inlineEdit.field === 'bcd') {
         const p = activeItem.params as VanhVTronParams;
-        onUpdateParams({ ...p, bcd: Math.max(p.dIn + 6, Math.min(p.dIn + 2 * p.rimWidth - 6, val)) });
+        const maxBcd = Math.max(p.dIn + 6, p.dIn + 2 * p.rimWidth - 6);
+        onUpdateParams({ ...p, bcd: Math.max(p.dIn + 6, Math.min(maxBcd, val)) });
       } else if (inlineEdit.field === 'L1') {
         const p = activeItem.params as TaiTreoVParams | TaiTreoUParams | TaiTreoTuyChonParams;
         onUpdateParams({ ...p, L1: Math.max(10, Math.min(500, val)) });
@@ -1246,7 +1247,7 @@ export const Cad2DViewport: React.FC<Cad2DViewportProps> = ({
         }
       } else if (inlineEdit.field === 'kcDinh') {
         const p = activeItem.params as TaiTreoVParams | TaiTreoUParams | TaiTreoTuyChonParams;
-        onUpdateParams({ ...p, kcDinh: Math.max(5, Math.min(p.L1 - 5, val)) });
+        onUpdateParams({ ...p, kcDinh: Math.max(5, Math.min(Math.max(5, p.L1 - 5), val)) });
       } else if (inlineEdit.field === 'W_tai') {
         const p = activeItem.params as TaiTreoVParams | TaiTreoUParams | TaiTreoTuyChonParams;
         onUpdateParams({ ...p, W: Math.max(12, Math.min(300, val)) });
