@@ -30,6 +30,7 @@ import type {
   VanhVTronParams,
   Vertex2D,
 } from '../../core/types';
+import { getVMaterialPdfValue, V_MATERIAL_PDF_LABEL } from '../../core/vMaterial';
 
 const TWO_PI = Math.PI * 2;
 /** Tỷ lệ cổ mộng / đầu mộng hình thang loe (dovetail) so với bề rộng trung bình w_avg = W_rim / 3 */
@@ -748,6 +749,16 @@ export function computeVanhVTron(
         bold: true,
         tier: 'primary',
       },
+      ...(getVMaterialPdfValue(meta)
+        ? [
+            {
+              label: V_MATERIAL_PDF_LABEL,
+              value: getVMaterialPdfValue(meta)!,
+              bold: true,
+              tier: 'primary' as const,
+            },
+          ]
+        : []),
       { label: 'Rộng vành:', value: `${formatCleanNumber(rimWidth)} mm`, tier: 'normal' },
     );
 

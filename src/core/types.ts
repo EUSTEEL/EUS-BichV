@@ -1,18 +1,30 @@
 import type { ComponentType } from 'react';
 
-/** 7 phân hệ sản phẩm hiện hoạt chia thành 2 nhóm (Hệ Bích + Vật tư phụ) */
+/** 8 phân hệ sản phẩm hiện hoạt chia thành 2 nhóm (Hệ Bích + Tai Treo) */
 export type RectFlangeId = 'bich-v-vuong' | 'bich-v8' | 'bich-u-vuong' | 'bich-v-tuy-chon';
-export type AccessoryId = 'tai-treo-v' | 'tai-treo-u';
+export type AccessoryId = 'tai-treo-v' | 'tai-treo-u' | 'tai-treo-tuy-chon';
 export type Phase1FlangeId = RectFlangeId | 'vanh-v-tron' | AccessoryId;
-export type Phase2FlangeId = 'bich-v-tyren-ong' | 'bich-v-tyren-cut';
-export type FlangeTypeId = Phase1FlangeId | Phase2FlangeId;
+export type FlangeTypeId = Phase1FlangeId;
 export type ProductCategory = 'flange' | 'accessory';
+
+export type ProductAddPresetId =
+  | 'v3'
+  | 'v4'
+  | 'v5'
+  | 'bich-v8'
+  | 'bich-v-tuy-chon'
+  | 'bich-u-vuong'
+  | 'vanh-v-tron'
+  | 'tai-treo-v'
+  | 'tai-treo-u'
+  | 'tai-treo-tuy-chon';
 
 export type DuctType = 'normal' | 'EI-30' | 'EI-45' | 'EI-60' | 'EI-120';
 export type FlangeOrientation = 'inward' | 'outward';
 export type RectGeometryMode = 'inward' | 'outward-wrap' | 'outward-insert';
 export type OuterBarMode = 'auto' | 'long' | 'short';
 export type NestingPackDirection = 'left-to-right' | 'bottom-to-top';
+export type NestingRotationMode = '0' | '90' | '0-90' | 'smart';
 export type MultiViewCount = 1 | 2 | 4;
 export type HoleMode = 'standard' | 'custom' | 'center-one';
 export type HoleShape = 'round' | 'oval';
@@ -95,6 +107,7 @@ export interface GlobalSettings {
     nestingGap: number;
     nestingCoEdge: boolean;
     nestingSmartRotate: boolean;
+    nestingRotationMode?: NestingRotationMode;
     nestingPackDirection: NestingPackDirection;
     dxfColors: DxfLayerColors;
     markDefaultEnabled: boolean;
@@ -136,7 +149,7 @@ export interface RivetConfig {
   maxStep: number;
 }
 
-/** Cấu hình vết khấu dấu chấn chữ V tại đường chấn (mặc định BẬT, 1.0 × 2.0 mm) */
+/** Cấu hình vết Khấu Chấn chữ V tại đường chấn (mặc định BẬT, 1.0 × 2.0 mm) */
 export interface BendNotchConfig {
   enabled: boolean;
   /** Bề rộng miệng chữ V tại mép phôi (mm), mặc định 1.0 (±0.5 quanh đường chấn) */
@@ -165,6 +178,14 @@ export interface ModuleSplitConfig {
   customLengthsW?: number[];
 }
 
+/**
+ * Vật Liệu V (chỉ áp dụng cho nhóm Bích V: V3/V4/V5/V8/Bích V tùy chọn/Vành V tròn).
+ * - `default`: Mặc định (không in dòng vật liệu lên PDF)
+ * - `electro`: Mạ Điện Phân
+ * - `hot-dip`: Mạ Nhúng Nóng
+ */
+export type VMaterial = 'default' | 'electro' | 'hot-dip';
+
 /** Thông tin hành chính 1 mục (hỗ trợ nhiều số LSX khác nhau trong cùng 1 phiên làm việc) */
 export interface FlangeItemMeta {
   /** Số LSX riêng của mục (cho phép nhiều LSX trong Bảng LSX & Trải tấm) */
@@ -172,6 +193,8 @@ export interface FlangeItemMeta {
   itemNo: string;
   quantity: number;
   note?: string;
+  /** Vật Liệu V (chỉ nhóm Bích V). Không có / `default` → không in lên PDF. */
+  vMaterial?: VMaterial;
 }
 
 /** Tham số Bích V vuông (dùng cho V Chuẩn, V8 và V Tùy chọn) */
@@ -252,12 +275,47 @@ export interface TaiTreoUParams {
   holeSpec: HoleSpec;
 }
 
+export type TaiTreoBaseShape = 'v' | 'u';
+
+export interface TaiTreoTailRivetConfig {
+  /** Đường kính lỗ tròn (mm): preset nhanh 5 | 6 | 7 hoặc nhập tự do */
+  diameter: number;
+  /** Số lượng lỗ trên cánh ôm thân ống (tối thiểu 2) */
+  count: number;
+  /** Đối xứng 2 bên mép theo chiều rộng W */
+  symmetricWidth: boolean;
+  /** Khoảng cách tâm lỗ ngoài cùng tới mép trái theo chiều rộng W (mm) */
+  edgeLeft: number;
+  /** Khoảng cách tâm lỗ ngoài cùng tới mép phải theo chiều rộng W (mm) */
+  edgeRight: number;
+  /** Mốc đo dọc theo chiều dài cánh ôm: từ mép đầu cánh ('from-end') hoặc từ đường chấn ('from-bend') */
+  lengthAnchor: 'from-end' | 'from-bend';
+  /** Khoảng cách tâm hàng lỗ tới mốc đã chọn (mm) */
+  lengthOffset: number;
+}
+
+/** Tham số Tai Treo tùy chọn (kế thừa dáng V hoặc U + lỗ đinh tán trên cánh ôm thân ống) */
+export interface TaiTreoTuyChonParams {
+  baseShape: TaiTreoBaseShape;
+  L1: number;
+  L2: number;
+  /** Chỉ áp dụng khi baseShape === 'u' (cánh ôm thân ống); mặc định 45 */
+  L3: number;
+  W: number;
+  thickness: number;
+  kcDinh: number | null;
+  holesEnabled: boolean;
+  holeSpec: HoleSpec;
+  tailRivets: TaiTreoTailRivetConfig;
+}
+
 export type AnyFlangeParams =
   | BichVParams
   | BichUParams
   | VanhVTronParams
   | TaiTreoVParams
-  | TaiTreoUParams;
+  | TaiTreoUParams
+  | TaiTreoTuyChonParams;
 
 /** Một mục trong danh sách LSX (hỗ trợ đa LSX) */
 export interface BatchFlangeItem {
@@ -400,6 +458,12 @@ export interface AccessoryPunchDrawing {
   kcDinh: number;
   filletR: number;
   chamferC: number;
+  baseShape?: TaiTreoBaseShape;
+  tailLength?: number;
+  tailRivetHoles?: Array<{ cx: number; cy: number; diameter: number }>;
+  tailRivetY?: number;
+  tailRivetEdgeLeft?: number;
+  tailRivetEdgeRight?: number;
 }
 
 export type PunchDrawingData =
@@ -431,7 +495,7 @@ export interface ComputeContext {
   markTagOverride?: string;
   /** Bắt buộc bật/tắt khắc laser MARK (truyền từ công tắc Nesting: true = bật, false = tắt, undefined = theo tham số mục) */
   forceMark?: boolean;
-  /** Cài đặt chung toàn app (tùy chọn, dùng cho quy chuẩn động lỗ/bù trừ/dấu chấn) */
+  /** Cài đặt chung toàn app (tùy chọn, dùng cho quy chuẩn động lỗ/bù trừ/Khấu Chấn) */
   settings?: GlobalSettings;
 }
 
@@ -495,14 +559,6 @@ export interface FlangeModule<TParams extends AnyFlangeParams = AnyFlangeParams>
   Scene3D: ComponentType<FlangeScene3DProps<TParams>>;
 }
 
-export interface PlannedFlangeSlot {
-  id: Phase2FlangeId;
-  name: string;
-  shortName: string;
-  description: string;
-  phase: 2;
-}
-
 export interface DxfExportOptions {
   includeDim: boolean;
   includeMark?: boolean;
@@ -530,8 +586,10 @@ export interface NestingSheetConfig {
   gap: number;
   /** Chế độ cắt liền đường Co-Edge (khe 0 mm cho thanh thẳng, khử trùng đoạn biên chung trong DXF) */
   coEdge: boolean;
-  /** Chế độ xoay phôi Bích V/U: false = xếp thẳng 0° (mặc định), true = xoay thông minh 0°/90° */
+  /** Chế độ xoay phôi Bích V/U (tương thích ngược: true => 'smart', false => '0') */
   smartRotate: boolean;
+  /** Chế độ xoay phôi chi tiết: '0' | '90' | '0-90' | 'smart' */
+  rotationMode?: NestingRotationMode;
   /** Hướng xếp tấm tôn: 'left-to-right' (mặc định) hoặc 'bottom-to-top' (dồn cột giữ phôi thừa bên phải) */
   packDirection?: NestingPackDirection;
   /** Công tắc khắc số laser MARK vào layer MARK trong DXF (mặc định TẮT, độc lập hoàn toàn với PDF!) */
@@ -551,11 +609,13 @@ export interface NestedPartPlacement {
   pdfLabel: string;
   /** Tọa độ đặt nhãn số mục trên tấm tôn (mm, Y hướng lên) tránh đè lỗ đột */
   pdfLabelPos: { x: number; y: number };
+  /** Bán kính vùng trống an toàn xung quanh pdfLabelPos (mm) để tự co cỡ chữ PDF */
+  pdfLabelClearRadius?: number;
   /** Tọa độ góc dưới-trái trên tấm tôn (mm) */
   x: number;
   y: number;
-  /** Góc xoay đã áp dụng (0 hoặc 90 độ) */
-  rotationDeg: 0 | 90;
+  /** Góc xoay đã áp dụng (độ CCW) */
+  rotationDeg: number;
   /** Kích thước bao sau khi xoay (mm) */
   placedWidth: number;
   placedHeight: number;

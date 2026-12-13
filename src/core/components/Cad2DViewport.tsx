@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Grid3X3, Maximize2, ZoomIn, ZoomOut } from 'lucide-react';
+import { AlertTriangle, Maximize2, ZoomIn, ZoomOut } from 'lucide-react';
 import { createOvalHolePolyline, polylineToSvgPath } from '../geometry2d';
 import { formatCleanNumber, formatPdfStepDim } from '../holeDistribution';
 import { selectVisibleStepIndices } from '../pdfExporter';
@@ -14,6 +14,7 @@ import type {
   PlacedHole2D,
   RectPunchDrawing,
   RibbonPopoverId,
+  TaiTreoTuyChonParams,
   TaiTreoUParams,
   TaiTreoVParams,
   VanhVTronParams,
@@ -47,6 +48,7 @@ interface Cad2DViewportProps {
   roundSymmetricInteger: boolean;
   fitSignal?: number;
   compactTile?: boolean;
+  interactionEnabled?: boolean;
   multiViewSlot?: React.ReactNode;
   onUpdateParams: (next: AnyFlangeParams) => void;
   onContextMenuTarget: (clientX: number, clientY: number, target: ContextTargetKind) => void;
@@ -242,7 +244,7 @@ const CadDimText: React.FC<{
         y={y}
         textAnchor={textAnchor}
         fontSize={fontSize}
-        fontWeight={700}
+        fontWeight={600}
         fill={color}
         style={{ fontVariantNumeric: 'tabular-nums' }}
       >
@@ -779,10 +781,12 @@ const AccessoryCadSvg: React.FC<{
   drawing: AccessoryPunchDrawing;
   onEditDim: (field: InlineDimField, clientX: number, clientY: number) => void;
 }> = ({ drawing, onEditDim }) => {
+  const rivets = drawing.tailRivetHoles ?? [];
+  const hasTailRivets = rivets.length > 0;
   const boxW = 920;
   const boxH = 600;
   const padTop = 68;
-  const padBottom = 46;
+  const padBottom = hasTailRivets ? 68 : 46;
   const padSide = 180;
 
   const scale = Math.min(
@@ -801,6 +805,9 @@ const AccessoryCadSvg: React.FC<{
   const kcDimX = ox + drawW + 24;
 
   let accY = 0;
+  const rivetXs = hasTailRivets ? Array.from(new Set(rivets.map((r) => r.cx))).sort((a, b) => a - b) : [];
+  const rivetBounds = hasTailRivets ? [0, ...rivetXs, drawing.width] : [];
+  const botDimY = oy + drawH + 26;
 
   return (
     <g>
@@ -830,7 +837,7 @@ const AccessoryCadSvg: React.FC<{
         />
       ))}
 
-      {/* Lỗ đột 1:1 */}
+      {/* Lỗ treo chính 1:1 */}
       {drawing.holesEnabled &&
         drawing.holes.map((h, hi) => (
           <g key={hi} data-ctx-target="hole" className="cursor-pointer">
@@ -850,6 +857,31 @@ const AccessoryCadSvg: React.FC<{
             />
           </g>
         ))}
+
+      {/* Lỗ đinh tán cánh ôm (Tai Treo tùy chọn) */}
+      {hasTailRivets &&
+        rivets.map((rv, ri) => {
+          const px = mapX(rv.cx);
+          const py = mapY(rv.cy);
+          const r = Math.max(0.8, (rv.diameter / 2) * scale);
+          const cr = r + Math.max(2.5, r * 0.45);
+          return (
+            <g key={`rv-${ri}`} data-ctx-target="hole" className="cursor-pointer">
+              <circle cx={px} cy={py} r={Math.max(10, r + 6)} fill="transparent" />
+              <circle
+                cx={px}
+                cy={py}
+                r={r}
+                fill="#1E242B"
+                stroke="#34d399"
+                strokeWidth={1.25}
+                vectorEffect="non-scaling-stroke"
+              />
+              <line x1={px - cr} y1={py} x2={px + cr} y2={py} stroke="#34d399" strokeWidth={0.75} strokeOpacity={0.75} vectorEffect="non-scaling-stroke" />
+              <line x1={px} y1={py - cr} x2={px} y2={py + cr} stroke="#34d399" strokeWidth={0.75} strokeOpacity={0.75} vectorEffect="non-scaling-stroke" />
+            </g>
+          );
+        })}
 
       {/* Dim W ở trên (đúp chuột để sửa W_tai) */}
       <g>
@@ -908,6 +940,47 @@ const AccessoryCadSvg: React.FC<{
         </g>
       )}
 
+      {/* Dim hàng lỗ đinh tán cánh ôm */}
+      {hasTailRivets && typeof drawing.tailRivetY === 'number' && (
+        <g className="pointer-events-none">
+          <line x1={ox + drawW + 3} y1={mapY(drawing.tailRivetY)} x2={kcDimX + 5} y2={mapY(drawing.tailRivetY)} stroke="#34d399" strokeWidth={0.9} />
+          <line x1={kcDimX} y1={mapY(drawing.tailRivetY)} x2={kcDimX} y2={oy + drawH} stroke="#34d399" strokeWidth={1.1} />
+          <DimTick x={kcDimX} y={mapY(drawing.tailRivetY)} color="#34d399" />
+          <DimTick x={kcDimX} y={oy + drawH} color="#34d399" />
+          <CadDimText
+            x={kcDimX + 7}
+            y={(mapY(drawing.tailRivetY) + oy + drawH) / 2 + 4}
+            text={formatCleanNumber(drawing.tailRivetY, 1)}
+            fontSize={12}
+            color="#6ee7b7"
+            textAnchor="start"
+          />
+
+          {rivetBounds.slice(0, -1).map((a, idx) => {
+            const b = rivetBounds[idx + 1];
+            if (b - a <= 0.2) return null;
+            const x1 = mapX(a);
+            const x2 = mapX(b);
+            return (
+              <g key={`rv-dim-${idx}`}>
+                <line x1={x1} y1={oy + drawH + 3} x2={x1} y2={botDimY + 5} stroke="#34d399" strokeWidth={0.85} opacity={0.85} />
+                <line x1={x2} y1={oy + drawH + 3} x2={x2} y2={botDimY + 5} stroke="#34d399" strokeWidth={0.85} opacity={0.85} />
+                <line x1={x1} y1={botDimY} x2={x2} y2={botDimY} stroke="#34d399" strokeWidth={1.05} />
+                <DimTick x={x1} y={botDimY} color="#34d399" />
+                <DimTick x={x2} y={botDimY} color="#34d399" />
+                <CadDimText
+                  x={(x1 + x2) / 2}
+                  y={botDimY + 15}
+                  text={formatCleanNumber(b - a, 1)}
+                  fontSize={11.5}
+                  color="#6ee7b7"
+                />
+              </g>
+            );
+          })}
+        </g>
+      )}
+
       {/* Dim từng đoạn L1 / L2 / L3 bên trái (đều sửa nhanh bằng đúp chuột) */}
       {drawing.segments.map((seg, idx) => {
         const yBot = mapY(accY);
@@ -947,6 +1020,7 @@ export const Cad2DViewport: React.FC<Cad2DViewportProps> = ({
   roundSymmetricInteger,
   fitSignal = 0,
   compactTile = false,
+  interactionEnabled = true,
   multiViewSlot,
   onUpdateParams,
   onContextMenuTarget,
@@ -954,7 +1028,7 @@ export const Cad2DViewport: React.FC<Cad2DViewportProps> = ({
 }) => {
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
-  const [showGrid, setShowGrid] = useState(true);
+  const [isPanning, setIsPanning] = useState(false);
   const [inlineEdit, setInlineEdit] = useState<InlineDimEditState | null>(null);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -989,6 +1063,8 @@ export const Cad2DViewport: React.FC<Cad2DViewportProps> = ({
         l.label === 'Thanh ngắn:' ||
         l.label === 'Lỗ:' ||
         l.label === 'Lỗ đột:' ||
+        l.label === 'Lỗ treo:' ||
+        l.label === 'Lỗ cánh ôm:' ||
         l.label === 'Chia lỗ:',
     );
   }, [computed, activeItem, lsx]);
@@ -999,7 +1075,7 @@ export const Cad2DViewport: React.FC<Cad2DViewportProps> = ({
       rightDownPos.current = { x: e.clientX, y: e.clientY };
       return;
     }
-    if (e.button !== 0) return;
+    if (!interactionEnabled || e.button !== 0) return;
     dragging.current = {
       startX: e.clientX,
       startY: e.clientY,
@@ -1017,6 +1093,7 @@ export const Cad2DViewport: React.FC<Cad2DViewportProps> = ({
     const dy = e.clientY - d.startY;
     if (!d.captured && Math.hypot(dx, dy) >= 4) {
       d.captured = true;
+      setIsPanning(true);
       try {
         e.currentTarget.setPointerCapture(d.pointerId);
       } catch {
@@ -1024,7 +1101,12 @@ export const Cad2DViewport: React.FC<Cad2DViewportProps> = ({
       }
     }
     if (d.captured) {
-      setPan({ x: d.origX + dx, y: d.origY + dy });
+      const rect = e.currentTarget.getBoundingClientRect();
+      const unitsPerPx = Math.max(
+        boxW / Math.max(1, rect.width),
+        boxH / Math.max(1, rect.height),
+      );
+      setPan({ x: d.origX + dx * unitsPerPx, y: d.origY + dy * unitsPerPx });
     }
   };
 
@@ -1040,12 +1122,27 @@ export const Cad2DViewport: React.FC<Cad2DViewportProps> = ({
       }
     }
     dragging.current = null;
+    setIsPanning(false);
   };
 
   const handleWheel = (e: React.WheelEvent<SVGSVGElement>) => {
+    if (!interactionEnabled) return;
     e.preventDefault();
-    const factor = e.deltaY < 0 ? 1.14 : 0.88;
-    setZoom((z) => Math.max(0.35, Math.min(12, z * factor)));
+    const factor = e.deltaY < 0 ? 1.15 : 0.87;
+    const nextZ = Math.max(0.35, Math.min(12, zoom * factor));
+    const rect = e.currentTarget.getBoundingClientRect();
+    const unitsPerPx = Math.max(
+      boxW / Math.max(1, rect.width),
+      boxH / Math.max(1, rect.height),
+    );
+    const cx = (e.clientX - (rect.left + rect.width / 2)) * unitsPerPx;
+    const cy = (e.clientY - (rect.top + rect.height / 2)) * unitsPerPx;
+    const ratio = nextZ / zoom;
+    setZoom(nextZ);
+    setPan({
+      x: cx - (cx - pan.x) * ratio,
+      y: cy - (cy - pan.y) * ratio,
+    });
   };
 
   const openInlineDimEditor = (field: InlineDimField, clientX: number, clientY: number) => {
@@ -1083,14 +1180,17 @@ export const Cad2DViewport: React.FC<Cad2DViewportProps> = ({
         screenY: relY,
       });
     } else if (field === 'L1' || field === 'L2' || field === 'L3' || field === 'kcDinh' || field === 'W_tai') {
-      const p = activeItem.params as TaiTreoVParams | TaiTreoUParams;
+      const p = activeItem.params as TaiTreoVParams | TaiTreoUParams | TaiTreoTuyChonParams;
+      const isUShape =
+        activeItem.flangeType === 'tai-treo-u' ||
+        (activeItem.flangeType === 'tai-treo-tuy-chon' && (p as TaiTreoTuyChonParams).baseShape === 'u');
       let label = 'Phần lỗ L1 (mm)';
       let currentValue = p.L1;
       if (field === 'L2') {
-        label = activeItem.flangeType === 'tai-treo-u' ? 'Cổ giữa L2 (mm)' : 'Đuôi hàn L2 (mm)';
+        label = isUShape ? 'Cổ giữa L2 (mm)' : 'Cánh ôm / Đuôi L2 (mm)';
         currentValue = p.L2;
       } else if (field === 'L3' && 'L3' in p) {
-        label = 'Đuôi hàn L3 (mm)';
+        label = 'Cánh ôm L3 (mm)';
         currentValue = p.L3;
       } else if (field === 'kcDinh') {
         label = 'Cách đỉnh lỗ kcDinh (mm)';
@@ -1113,7 +1213,7 @@ export const Cad2DViewport: React.FC<Cad2DViewportProps> = ({
 
   const commitInlineEdit = (val: number | null) => {
     if (!inlineEdit) return;
-    if (val !== null) {
+    if (val !== null && Number.isFinite(val)) {
       if (inlineEdit.field === 'L' || inlineEdit.field === 'W') {
         const p = activeItem.params as BichVParams;
         onUpdateParams({
@@ -1128,24 +1228,28 @@ export const Cad2DViewport: React.FC<Cad2DViewportProps> = ({
         onUpdateParams({ ...p, rimWidth: Math.max(15, Math.min(300, val)) });
       } else if (inlineEdit.field === 'bcd') {
         const p = activeItem.params as VanhVTronParams;
-        onUpdateParams({ ...p, bcd: Math.max(p.dIn + 6, Math.min(p.dIn + 2 * p.rimWidth - 6, val)) });
+        const maxBcd = Math.max(p.dIn + 6, p.dIn + 2 * p.rimWidth - 6);
+        onUpdateParams({ ...p, bcd: Math.max(p.dIn + 6, Math.min(maxBcd, val)) });
       } else if (inlineEdit.field === 'L1') {
-        const p = activeItem.params as TaiTreoVParams | TaiTreoUParams;
+        const p = activeItem.params as TaiTreoVParams | TaiTreoUParams | TaiTreoTuyChonParams;
         onUpdateParams({ ...p, L1: Math.max(10, Math.min(500, val)) });
       } else if (inlineEdit.field === 'L2') {
-        const p = activeItem.params as TaiTreoVParams | TaiTreoUParams;
-        const minL2 = activeItem.flangeType === 'tai-treo-u' ? 2 : 10;
+        const p = activeItem.params as TaiTreoVParams | TaiTreoUParams | TaiTreoTuyChonParams;
+        const isUShape =
+          activeItem.flangeType === 'tai-treo-u' ||
+          (activeItem.flangeType === 'tai-treo-tuy-chon' && (p as TaiTreoTuyChonParams).baseShape === 'u');
+        const minL2 = isUShape ? 2 : 10;
         onUpdateParams({ ...p, L2: Math.max(minL2, Math.min(500, val)) });
       } else if (inlineEdit.field === 'L3') {
-        const p = activeItem.params as TaiTreoUParams;
+        const p = activeItem.params as TaiTreoUParams | TaiTreoTuyChonParams;
         if ('L3' in p) {
           onUpdateParams({ ...p, L3: Math.max(10, Math.min(500, val)) });
         }
       } else if (inlineEdit.field === 'kcDinh') {
-        const p = activeItem.params as TaiTreoVParams | TaiTreoUParams;
-        onUpdateParams({ ...p, kcDinh: Math.max(5, Math.min(p.L1 - 5, val)) });
+        const p = activeItem.params as TaiTreoVParams | TaiTreoUParams | TaiTreoTuyChonParams;
+        onUpdateParams({ ...p, kcDinh: Math.max(5, Math.min(Math.max(5, p.L1 - 5), val)) });
       } else if (inlineEdit.field === 'W_tai') {
-        const p = activeItem.params as TaiTreoVParams | TaiTreoUParams;
+        const p = activeItem.params as TaiTreoVParams | TaiTreoUParams | TaiTreoTuyChonParams;
         onUpdateParams({ ...p, W: Math.max(12, Math.min(300, val)) });
       }
     }
@@ -1200,9 +1304,11 @@ export const Cad2DViewport: React.FC<Cad2DViewportProps> = ({
         handleFit();
       }}
     >
-      {/* Khung vẽ Model Space toàn màn hình */}
+      {/* Khung vẽ Model Space toàn màn hình (luôn bật lưới) */}
       <svg
-        className="h-full w-full cursor-grab active:cursor-grabbing"
+        className={`h-full w-full ${
+          interactionEnabled ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
+        }`}
         viewBox={`0 0 ${boxW} ${boxH}`}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
@@ -1210,23 +1316,20 @@ export const Cad2DViewport: React.FC<Cad2DViewportProps> = ({
         onPointerCancel={handlePointerUp}
         onWheel={handleWheel}
       >
-        {showGrid && (
-          <defs>
-            <pattern id="cad-grid-minor" width="20" height="20" patternUnits="userSpaceOnUse">
-              <path d="M 20 0 L 0 0 0 20" fill="none" stroke="#252D37" strokeWidth="0.7" />
-            </pattern>
-            <pattern id="cad-grid-major" width="100" height="100" patternUnits="userSpaceOnUse">
-              <rect width="100" height="100" fill="url(#cad-grid-minor)" />
-              <path d="M 100 0 L 0 0 0 100" fill="none" stroke="#2D3744" strokeWidth="1" />
-            </pattern>
-          </defs>
-        )}
+        <defs>
+          <pattern id="cad-grid-minor" width="20" height="20" patternUnits="userSpaceOnUse">
+            <path d="M 20 0 L 0 0 0 20" fill="none" stroke="#252D37" strokeWidth="0.7" />
+          </pattern>
+          <pattern id="cad-grid-major" width="100" height="100" patternUnits="userSpaceOnUse">
+            <rect width="100" height="100" fill="url(#cad-grid-minor)" />
+            <path d="M 100 0 L 0 0 0 100" fill="none" stroke="#2D3744" strokeWidth="1" />
+          </pattern>
+        </defs>
 
-        {showGrid && (
-          <rect x={-2000} y={-2000} width={6000} height={5000} fill="url(#cad-grid-major)" />
-        )}
+        <rect x={-2000} y={-2000} width={6000} height={5000} fill="url(#cad-grid-major)" />
 
         <g
+          style={isPanning ? { transition: 'none' } : undefined}
           transform={`translate(${boxW / 2 + pan.x}, ${boxH / 2 + pan.y}) scale(${zoom}) translate(${-boxW / 2}, ${-boxH / 2})`}
         >
           {computed.punchDrawing.kind === 'rect' ? (
@@ -1259,7 +1362,7 @@ export const Cad2DViewport: React.FC<Cad2DViewportProps> = ({
       {!compactTile && (
         <div className="pointer-events-none absolute left-3 top-3 flex max-w-md flex-col gap-1.5">
           <div className="rounded-lg border border-slate-700/80 bg-[#151A21]/88 px-3 py-2 text-[11px] text-slate-200 shadow-lg backdrop-blur-xs">
-            <div className="flex flex-wrap items-center gap-2 font-extrabold text-sky-300">
+            <div className="flex flex-wrap items-center gap-2 font-semibold text-sky-300">
               <span>{computed.summary.title}</span>
               {activeItem.meta.lsx?.trim() && (
                 <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-200">
@@ -1268,7 +1371,7 @@ export const Cad2DViewport: React.FC<Cad2DViewportProps> = ({
               )}
               {activeItem.meta.itemNo.trim() && (
                 <span className="rounded bg-sky-900/70 px-1.5 py-0.5 text-[10px] text-sky-200">
-                  Mục {activeItem.meta.itemNo.trim()} · SL {activeItem.meta.quantity}
+                  Số mục {activeItem.meta.itemNo.trim()} · SL {activeItem.meta.quantity}
                 </span>
               )}
             </div>
@@ -1312,7 +1415,7 @@ export const Cad2DViewport: React.FC<Cad2DViewportProps> = ({
           onDoubleClick={(e) => e.stopPropagation()}
           className="absolute z-40 flex items-center gap-1.5 rounded-lg border border-sky-400 bg-slate-900 px-2.5 py-1.5 shadow-2xl"
         >
-          <span className="text-[10.5px] font-bold text-sky-300">{inlineEdit.label}:</span>
+          <span className="text-[10.5px] font-medium text-sky-300">{inlineEdit.label}:</span>
           <NumericDraftInput
             autoFocus
             value={inlineEdit.currentValue}
@@ -1321,7 +1424,7 @@ export const Cad2DViewport: React.FC<Cad2DViewportProps> = ({
             ariaLabel={inlineEdit.label}
             onCommit={commitInlineEdit}
             onCancel={() => setInlineEdit(null)}
-            className="w-20 rounded border border-sky-500 bg-slate-800 px-1.5 py-0.5 text-right text-xs font-extrabold tabular-nums text-white focus:outline-none"
+            className="w-20 rounded border border-sky-500 bg-slate-800 px-1.5 py-0.5 text-right text-xs font-semibold tabular-nums text-white focus:outline-none"
           />
           <button
             type="button"
@@ -1348,21 +1451,9 @@ export const Cad2DViewport: React.FC<Cad2DViewportProps> = ({
         </div>
       )}
 
-      {/* Cụm điều khiển góc dưới phải: Tắt/Bật lưới + Zoom + Fit */}
+      {/* Cụm điều khiển góc dưới phải: Zoom + Fit (lưới luôn bật) */}
       {!compactTile && (
         <div className="absolute bottom-2.5 right-3 flex items-center gap-1 rounded-lg border border-slate-700/90 bg-[#151A21]/92 p-1 text-[11px] text-slate-200 shadow-lg">
-          <button
-            type="button"
-            onClick={() => setShowGrid((g) => !g)}
-            title={showGrid ? 'Tắt lưới nền' : 'Bật lưới nền'}
-            className={`inline-flex items-center gap-1 rounded px-2 py-1 font-semibold transition-colors ${
-              showGrid ? 'bg-slate-700 text-sky-300' : 'text-slate-400 hover:bg-slate-800'
-            }`}
-          >
-            <Grid3X3 className="h-3.5 w-3.5" />
-            Lưới
-          </button>
-          <div className="mx-0.5 h-4 w-px bg-slate-700" />
           <button
             type="button"
             onClick={() => setZoom((z) => Math.max(0.35, z * 0.8))}
@@ -1371,7 +1462,7 @@ export const Cad2DViewport: React.FC<Cad2DViewportProps> = ({
           >
             <ZoomOut className="h-3.5 w-3.5" />
           </button>
-          <span className="w-10 text-center text-[10.5px] font-bold tabular-nums text-slate-300">
+          <span className="w-10 text-center text-[10.5px] font-medium tabular-nums text-slate-300">
             {Math.round(zoom * 100)}%
           </span>
           <button
@@ -1386,7 +1477,7 @@ export const Cad2DViewport: React.FC<Cad2DViewportProps> = ({
             type="button"
             onClick={handleFit}
             title="Vừa khung nhìn (Fit)"
-            className="inline-flex items-center gap-1 rounded bg-sky-700/80 px-2 py-1 font-bold text-white hover:bg-sky-600"
+            className="inline-flex items-center gap-1 rounded bg-sky-700/80 px-2 py-1 font-medium text-white hover:bg-sky-600"
           >
             <Maximize2 className="h-3 w-3" /> Fit
           </button>

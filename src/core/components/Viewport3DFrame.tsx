@@ -22,9 +22,9 @@ class CanvasErrorBoundary extends Component<
     if (this.state.hasError) {
       return (
         <div className="flex h-full w-full flex-col items-center justify-center bg-slate-900 p-6 text-center text-slate-300">
-          <p className="text-sm font-bold text-white">Không thể khởi tạo khung hình 3D WebGL</p>
+          <p className="text-sm font-medium text-white">Không thể khởi tạo khung hình 3D WebGL</p>
           <p className="mt-1 max-w-md text-xs text-slate-400">
-            {this.state.message} — Bạn vẫn có thể sử dụng đầy đủ chế độ CAD, Phôi 2D CNC và
+            {this.state.message} — Bạn vẫn có thể sử dụng đầy đủ chế độ Bản Vẽ, Phôi 2D CNC và
             Trải tấm.
           </p>
         </div>
@@ -41,7 +41,7 @@ interface Viewport3DFrameProps {
   onChangeExplode: (val: number) => void;
   ductLipMm?: 0 | 8;
   showLipBadge?: boolean;
-  /** Ẩn nút miệng ống & thanh tách mảnh đối với vật tư phụ (Tai treo V/U) */
+  /** Ẩn nút miệng ống & thanh tách mảnh đối với Tai Treo */
   isAccessory?: boolean;
   /** Thông báo tự động ẩn ống khi đang bật chia module chiều L */
   ductAutoHiddenBySplit?: boolean;
@@ -50,6 +50,7 @@ interface Viewport3DFrameProps {
   onContextMenuTarget?: (clientX: number, clientY: number, target: ContextTargetKind) => void;
   resetCameraSignal?: number;
   compactTile?: boolean;
+  interactionEnabled?: boolean;
   multiViewSlot?: React.ReactNode;
   children: React.ReactNode;
 }
@@ -68,6 +69,7 @@ export const Viewport3DFrame: React.FC<Viewport3DFrameProps> = ({
   onContextMenuTarget,
   resetCameraSignal = 0,
   compactTile = false,
+  interactionEnabled = true,
   multiViewSlot,
   children,
 }) => {
@@ -225,7 +227,17 @@ export const Viewport3DFrame: React.FC<Viewport3DFrameProps> = ({
               fadeDistance={38}
               infiniteGrid
             />
-            <OrbitControls ref={controlsRef} makeDefault enableDamping dampingFactor={0.08} />
+            <OrbitControls
+              ref={controlsRef}
+              makeDefault
+              enableDamping
+              dampingFactor={0.08}
+              panSpeed={1.45}
+              screenSpacePanning
+              enableZoom={interactionEnabled}
+              enablePan={interactionEnabled}
+              enableRotate={interactionEnabled}
+            />
           </Canvas>
         </CanvasErrorBoundary>
 

@@ -24,7 +24,7 @@ export function createDefaultBichVParams(): BichVParams {
     holes: createDefaultRectBoltConfig(),
     rivet: {
       mode: 'weld',
-      diameter: 6,
+      diameter: 4,
       maxStep: 100,
     },
     bendNotch: { ...DEFAULT_BEND_NOTCH },

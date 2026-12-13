@@ -6,8 +6,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
-    "build:preview": "tsc -b && vite build --base=/EUS-BichV/preview/",
+    "check:hooks": "node scripts/check-hooks.mjs",
+    "build": "npm run check:hooks && tsc -b && vite build",
+    "build:preview": "npm run check:hooks && tsc -b && vite build --base=/EUS-BichV/preview/",
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest"

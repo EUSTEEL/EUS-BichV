@@ -48,6 +48,7 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
   const [showSheet, setShowSheet] = useState(true);
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [isPanning, setIsPanning] = useState(false);
   const dragRef = useRef<{
     startX: number;
     startY: number;
@@ -91,10 +92,10 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
   const hasMarks = Boolean(sheet && sheet.markPolylines.length > 0 && includeMark);
   const hasDim = Boolean(sheet && isLayoutMode && includeDim && sheet.dimensions.length > 0);
 
-  const minX = sheet?.minX ?? 0;
-  const maxX = sheet?.maxX ?? 1000;
-  const minY = sheet?.minY ?? 0;
-  const maxY = sheet?.maxY ?? 500;
+  const minX = sheet && Number.isFinite(sheet.minX) ? sheet.minX : 0;
+  const maxX = sheet && Number.isFinite(sheet.maxX) ? sheet.maxX : 1000;
+  const minY = sheet && Number.isFinite(sheet.minY) ? sheet.minY : 0;
+  const maxY = sheet && Number.isFinite(sheet.maxY) ? sheet.maxY : 500;
   const spanX = Math.max(50, maxX - minX);
   const spanY = Math.max(50, maxY - minY);
   const pad = Math.max(40, Math.max(spanX, spanY) * 0.12);
@@ -106,6 +107,7 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
     x: x - minX + pad,
     y: maxY - y + pad,
   });
+
 
   const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
     if (e.button !== 0) return;
@@ -126,6 +128,7 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
     const dy = e.clientY - d.startY;
     if (!d.captured && Math.hypot(dx, dy) >= 4) {
       d.captured = true;
+      setIsPanning(true);
       try {
         e.currentTarget.setPointerCapture(d.pointerId);
       } catch {
@@ -133,7 +136,12 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
       }
     }
     if (d.captured) {
-      setPan({ x: d.origX + dx, y: d.origY + dy });
+      const rect = e.currentTarget.getBoundingClientRect();
+      const unitsPerPx = Math.max(
+        vbW / Math.max(1, rect.width),
+        vbH / Math.max(1, rect.height),
+      );
+      setPan({ x: d.origX + dx * unitsPerPx, y: d.origY + dy * unitsPerPx });
     }
   };
 
@@ -149,6 +157,7 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
       }
     }
     dragRef.current = null;
+    setIsPanning(false);
   };
 
   const renderDxfDim = (dim: Dimension2D, idx: number) => {
@@ -230,13 +239,13 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
         {/* Top bar */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-950 px-4 py-2.5 text-xs">
           <div className="flex flex-wrap items-center gap-2.5">
-            <div className="flex items-center gap-1.5 font-extrabold text-white">
+            <div className="flex items-center gap-1.5 font-semibold text-white">
               <Layers className="h-4 w-4 text-yellow-400" />
               <span>Xem trước DXF AC1021 (Bodor Thinker 3.0)</span>
             </div>
 
             <span
-              className="inline-flex items-center gap-1.5 rounded-full border border-slate-700 bg-slate-900 px-2.5 py-0.5 text-[11px] font-bold"
+              className="inline-flex items-center gap-1.5 rounded-full border border-slate-700 bg-slate-900 px-2.5 py-0.5 text-[11px] font-medium"
               style={{ color: cutHex }}
             >
               <span
@@ -248,8 +257,8 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
             </span>
 
             {sheet?.coEdge && (
-              <span className="rounded-full border border-emerald-500/40 bg-emerald-950/60 px-2.5 py-0.5 text-[11px] font-bold text-emerald-300">
-                Co-Edge: đã khử {sheet.removedCoEdgeOverlaps} cạnh trùng
+              <span className="rounded-full border border-emerald-500/40 bg-emerald-950/60 px-2.5 py-0.5 text-[11px] font-medium text-emerald-300">
+                Cắt Trùng Đường: đã khử {sheet.removedCoEdgeOverlaps} cạnh trùng
               </span>
             )}
           </div>
@@ -286,7 +295,7 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
                   onChange={(e) => onToggleDim(e.target.checked)}
                   className="accent-cyan-400"
                 />
-                <span>Xuất DIM</span>
+                <span>Ẩn/Hiện DIM</span>
               </label>
             ) : (
               hasDim && (
@@ -297,12 +306,12 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
                     onChange={(e) => setShowDim(e.target.checked)}
                     className="accent-cyan-400"
                   />
-                  <span>DIM</span>
+                  <span>Ẩn/Hiện DIM</span>
                 </label>
               )
             )}
 
-            {isLayoutMode && onToggleMark ? (
+            {onToggleMark ? (
               <label
                 className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-semibold"
                 style={{ color: markHex }}
@@ -313,7 +322,7 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
                   onChange={(e) => onToggleMark(e.target.checked)}
                   className="accent-red-500"
                 />
-                <span>Xuất MARK</span>
+                <span>Khắc Số Mục</span>
               </label>
             ) : (
               hasMarks && (
@@ -327,7 +336,7 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
                     onChange={(e) => setShowMark(e.target.checked)}
                     className="accent-red-500"
                   />
-                  <span>MARK</span>
+                  <span>Khắc Số Mục</span>
                 </label>
               )
             )}
@@ -386,7 +395,7 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
                   setZoom(1);
                   setPan({ x: 0, y: 0 });
                 }}
-                className={`rounded-md border px-2.5 py-0.5 font-bold transition-colors ${
+                className={`rounded-md border px-2.5 py-0.5 font-medium transition-colors ${
                   idx === safeIdx
                     ? 'border-yellow-400/80 bg-yellow-500/20 text-yellow-200'
                     : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
@@ -414,7 +423,21 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
               onPointerCancel={handlePointerUp}
               onWheel={(e) => {
                 e.preventDefault();
-                setZoom((z) => Math.max(0.35, Math.min(16, z * (e.deltaY < 0 ? 1.15 : 0.87))));
+                const factor = e.deltaY < 0 ? 1.15 : 0.87;
+                const nextZ = Math.max(0.35, Math.min(16, zoom * factor));
+                const rect = e.currentTarget.getBoundingClientRect();
+                const unitsPerPx = Math.max(
+                  vbW / Math.max(1, rect.width),
+                  vbH / Math.max(1, rect.height),
+                );
+                const cx = (e.clientX - (rect.left + rect.width / 2)) * unitsPerPx;
+                const cy = (e.clientY - (rect.top + rect.height / 2)) * unitsPerPx;
+                const ratio = nextZ / zoom;
+                setZoom(nextZ);
+                setPan({
+                  x: cx - (cx - pan.x) * ratio,
+                  y: cy - (cy - pan.y) * ratio,
+                });
               }}
               onDoubleClick={() => {
                 setZoom(1);
@@ -422,6 +445,7 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
               }}
             >
               <g
+                style={isPanning ? { transition: 'none' } : undefined}
                 transform={`translate(${vbW / 2 + pan.x}, ${vbH / 2 + pan.y}) scale(${zoom}) translate(${-vbW / 2}, ${-vbH / 2})`}
               >
                 {/* Layer SHEET */}
@@ -503,7 +527,7 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
           <div className="flex flex-wrap items-center gap-3 text-slate-300">
             {sheet && (
               <>
-                <span className="font-mono font-bold text-white">{sheet.filename}</span>
+                <span className="font-mono font-medium text-white">{sheet.filename}</span>
                 <span className="text-slate-600">·</span>
                 <span>
                   {formatCleanNumber(sheet.width, 1)} × {formatCleanNumber(sheet.height, 1)} mm
@@ -527,7 +551,7 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
               type="button"
               disabled={!sheet}
               onClick={() => onDownloadCurrent(safeIdx)}
-              className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-3.5 py-1.5 text-xs font-bold text-white shadow hover:bg-emerald-500 disabled:opacity-40"
+              className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-3.5 py-1.5 text-xs font-medium text-white shadow hover:bg-emerald-500 disabled:opacity-40"
             >
               <Download className="h-3.5 w-3.5" />
               <span>{sheet ? `Tải ${sheet.filename}` : 'Tải DXF'}</span>
@@ -537,7 +561,7 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
               <button
                 type="button"
                 onClick={onDownloadAll}
-                className="inline-flex items-center gap-1.5 rounded-md border border-sky-500/60 bg-sky-700/85 px-3.5 py-1.5 text-xs font-bold text-white shadow hover:bg-sky-600"
+                className="inline-flex items-center gap-1.5 rounded-md border border-sky-500/60 bg-sky-700/85 px-3.5 py-1.5 text-xs font-medium text-white shadow hover:bg-sky-600"
               >
                 <Download className="h-3.5 w-3.5" />
                 <span>Tải gói .ZIP ({sheets.length} file DXF)</span>

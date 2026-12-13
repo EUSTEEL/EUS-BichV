@@ -58,7 +58,7 @@ function parseDxfEntities(
   return entities;
 }
 
-describe('Nâng cấp v1.2 — Chia module chiều L, Dấu chấn V, Khắc MARK txt.shx & Trải tấm Nesting Kiểu B', () => {
+describe('Nâng cấp v1.2 — Chia module chiều L, Khấu Chấn, Khắc MARK txt.shx & Trải tấm Nesting Kiểu B', () => {
   it('Chia module chiều L (chỉ chia chiều L, giữ nguyên chiều W) & tự loại bỏ lỗ cách đường cắt < 5 mm', () => {
     const params = createDefaultBichVParams();
     params.L = 1900; // L_CAD = 1985, L_in = 1905 -> bước 100 tạo 19 lỗ thân (lỗ chính giữa đúng tại tâm 992.5!)
@@ -109,7 +109,7 @@ describe('Nâng cấp v1.2 — Chia module chiều L, Dấu chấn V, Khắc MAR
     expect(innerParts).toHaveLength(2);
     expect(innerParts[0].width).toBe(505);
 
-    // Đường cắt bên trong của đoạn 1 có dấu chấn V (mép phải là cạnh thẳng -> có mũi V tại y = B = 40)
+    // Đường cắt bên trong của đoạn 1 có Khấu Chấn (mép phải là cạnh thẳng -> có mũi V tại y = B = 40)
     const seg1Verts = split2.cncParts[0].contours[0].vertices;
     const seg1Len = split2.cncParts[0].width;
     expect(seg1Verts).toContainEqual({ x: seg1Len - 2, y: 40 });

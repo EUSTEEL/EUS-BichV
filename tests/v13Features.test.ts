@@ -60,8 +60,8 @@ function parseDxfEntities(
 describe('Nâng cấp v1.3 — 7 sản phẩm, EI-120 V4/V5, Oval chuẩn, 1 lỗ giữa, Chia module L, Tai treo V/U, Đa LSX & Excel mẫu', () => {
   it('1. Phân tách 7 sản phẩm (5 Hệ Bích + 2 Vật tư phụ), V8 cố định 80×30, V Tùy chọn & EI-120 V4/V5', () => {
     expect(FLANGE_CATEGORY_MODULES).toHaveLength(5);
-    expect(ACCESSORY_CATEGORY_MODULES).toHaveLength(2);
-    expect(PHASE1_FLANGE_MODULES).toHaveLength(7);
+    expect(ACCESSORY_CATEGORY_MODULES).toHaveLength(3);
+    expect(PHASE1_FLANGE_MODULES).toHaveLength(8);
 
     // V8 cố định cánh ôm A = 30, cánh lỗ B = 80
     const v8Res = computeBichV8(createDefaultBichV8Params());
@@ -146,10 +146,10 @@ describe('Nâng cấp v1.3 — 7 sản phẩm, EI-120 V4/V5, Oval chuẩn, 1 l�
 
     // Cách B trên khối thông tin PDF: ghi rõ số lỗ từng thanh + cỡ bulong
     const lines = res.infoLines('10016', { itemNo: '33', quantity: 1 });
-    expect(lines.some((l) => l.label === 'Thanh dài:' && l.value.includes('3 lỗ oval Ø8'))).toBe(
+    expect(lines.some((l) => l.label === 'Thanh dài:' && l.value.includes('3 lỗ oval 10x14'))).toBe(
       true,
     );
-    expect(lines.some((l) => l.label === 'Thanh ngắn:' && l.value.includes('1 lỗ oval Ø8'))).toBe(
+    expect(lines.some((l) => l.label === 'Thanh ngắn:' && l.value.includes('1 lỗ oval 10x14'))).toBe(
       true,
     );
     expect(lines.some((l) => l.label === 'Chia lỗ:' && l.value === '1 lỗ giữa mỗi cạnh')).toBe(
@@ -167,7 +167,7 @@ describe('Nâng cấp v1.3 — 7 sản phẩm, EI-120 V4/V5, Oval chuẩn, 1 l�
       linesDiff.some(
         (l) =>
           l.label === 'Thanh dài:' &&
-          l.value.includes('1 lỗ oval Ø8') &&
+          l.value.includes('1 lỗ oval 10x14') &&
           l.value.includes('+ 2 lỗ góc Ø10'),
       ),
     ).toBe(true);
@@ -248,7 +248,7 @@ describe('Nâng cấp v1.3 — 7 sản phẩm, EI-120 V4/V5, Oval chuẩn, 1 l�
       (v) => v.bulge !== undefined && Math.abs(v.bulge - 0.414213562373095) < 1e-6,
     );
     expect(bulgeVertsV).toHaveLength(2);
-    // Kiểm tra 2 mũi dấu chấn V tại y = L2 = 45 (sâu 2 mm vào phôi)
+    // Kiểm tra 2 mũi Khấu Chấn tại y = L2 = 45 (sâu 2 mm vào phôi)
     expect(tvPart.contours[0].vertices).toContainEqual({ x: 38, y: 45 });
     expect(tvPart.contours[0].vertices).toContainEqual({ x: 2, y: 45 });
     // Kiểm tra vát 5×5 dưới đáy

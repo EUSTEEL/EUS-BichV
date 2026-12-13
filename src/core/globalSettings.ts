@@ -6,9 +6,11 @@ import type {
   BoltSizeCode,
   GlobalSettings,
   HoleSpec,
+  NestingRotationMode,
   NestingSheetConfig,
   Phase1FlangeId,
   SheetSizePreset,
+  TaiTreoTuyChonParams,
   TaiTreoUParams,
   TaiTreoVParams,
   VanhVTronParams,
@@ -41,7 +43,7 @@ export const DEFAULT_GLOBAL_SETTINGS: GlobalSettings = {
       D12: 14,
     },
     standardMaxStep: 150,
-    rivetDiameter: 6,
+    rivetDiameter: 4,
     rivetMaxStep: 100,
   },
   geometry: {
@@ -108,6 +110,7 @@ const VALID_PRODUCT_IDS: Phase1FlangeId[] = [
   'bich-v-tuy-chon',
   'tai-treo-v',
   'tai-treo-u',
+  'tai-treo-tuy-chon',
 ];
 
 export function normalizeGlobalSettings(raw: unknown): GlobalSettings {
@@ -254,6 +257,15 @@ export function normalizeGlobalSettings(raw: unknown): GlobalSettings {
     d.output.nestingGap = numOr(src.nestingGap, d.output.nestingGap, 0, 50);
     d.output.nestingCoEdge = boolOr(src.nestingCoEdge, d.output.nestingCoEdge);
     d.output.nestingSmartRotate = boolOr(src.nestingSmartRotate, d.output.nestingSmartRotate);
+    if (
+      src.nestingRotationMode === '0' ||
+      src.nestingRotationMode === '90' ||
+      src.nestingRotationMode === '0-90' ||
+      src.nestingRotationMode === 'smart'
+    ) {
+      d.output.nestingRotationMode = src.nestingRotationMode;
+      d.output.nestingSmartRotate = src.nestingRotationMode === 'smart';
+    }
     d.output.nestingPackDirection =
       src.nestingPackDirection === 'bottom-to-top' ? 'bottom-to-top' : 'left-to-right';
     if (src.dxfColors && typeof src.dxfColors === 'object') {
@@ -399,6 +411,18 @@ export function getRoundHoleSpecFromSettings(
   };
 }
 
+export function getEusStandardOvalSpec(settings: GlobalSettings): HoleSpec {
+  const ov = settings.holes.ovalSizes.D8;
+  return {
+    shape: 'oval',
+    diameter: settings.holes.roundSizes.D8,
+    ovalWidth: ov.width,
+    ovalLength: ov.length,
+    ovalOrientation: 'along',
+    circularOvalOrientation: 'tangential',
+  };
+}
+
 export function getDefaultHoleSpecFromSettings(settings: GlobalSettings): HoleSpec {
   return settings.defaults.holeShape === 'round'
     ? getRoundHoleSpecFromSettings(settings, settings.defaults.boltSize)
@@ -410,13 +434,17 @@ export function createNestingConfigFromSettings(settings: GlobalSettings): Nesti
     settings.output.sheetPresets.find((s) => s.id === settings.output.defaultSheetPresetId) ??
     settings.output.sheetPresets[0] ??
     DEFAULT_GLOBAL_SETTINGS.output.sheetPresets[0];
+  const rotationMode: NestingRotationMode =
+    settings.output.nestingRotationMode ??
+    (settings.output.nestingSmartRotate ? 'smart' : '0');
   return {
     sheetWidth: sheet.sheetWidth,
     sheetLength: sheet.sheetLength,
     margin: settings.output.nestingMargin,
     gap: settings.output.nestingGap,
     coEdge: settings.output.nestingCoEdge,
-    smartRotate: settings.output.nestingSmartRotate,
+    smartRotate: rotationMode === 'smart',
+    rotationMode,
     packDirection: settings.output.nestingPackDirection,
     laserMarkEnabled: settings.output.markDefaultEnabled,
   };
@@ -448,6 +476,21 @@ export function buildDefaultParamsWithSettings(
     p.L2 = settings.geometry.taiU.L2;
     p.L3 = settings.geometry.taiU.L3;
     p.W = settings.geometry.taiU.W;
+    p.thickness = settings.defaults.thickness;
+    p.holesEnabled = settings.defaults.holesEnabled;
+    p.holeSpec = getOvalHoleSpecFromSettings(settings, 'D10');
+    return p;
+  }
+
+  if (type === 'tai-treo-tuy-chon') {
+    const p = cloned as TaiTreoTuyChonParams;
+    const baseCfg = p.baseShape === 'u' ? settings.geometry.taiU : settings.geometry.taiV;
+    p.L1 = baseCfg.L1;
+    p.L2 = baseCfg.L2;
+    if (p.baseShape === 'u') {
+      p.L3 = settings.geometry.taiU.L3;
+    }
+    p.W = baseCfg.W;
     p.thickness = settings.defaults.thickness;
     p.holesEnabled = settings.defaults.holesEnabled;
     p.holeSpec = getOvalHoleSpecFromSettings(settings, 'D10');

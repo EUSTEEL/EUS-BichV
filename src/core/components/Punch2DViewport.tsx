@@ -1,6 +1,9 @@
 import React, { useMemo } from 'react';
+import { EUS_LOGO_BW_DATA_URL } from '../../assets/eusLogoData';
+import { buildNestingSheetDxfFilename } from '../fileNaming';
 import { createOvalHolePolyline, polylineToSvgPath } from '../geometry2d';
 import { formatCleanNumber, formatPdfStepDim } from '../holeDistribution';
+import { resolveNestingRotationMode } from '../nestingEngine';
 import { paginatePdfEntries, selectVisibleStepIndices } from '../pdfExporter';
 import type {
   AccessoryPunchDrawing,
@@ -567,10 +570,12 @@ const AccessoryDrawingSvg: React.FC<{ drawing: AccessoryPunchDrawing; compact: b
   drawing,
   compact,
 }) => {
+  const rivets = drawing.tailRivetHoles ?? [];
+  const hasTailRivets = rivets.length > 0;
   const boxW = 720;
   const boxH = compact ? 310 : 520;
   const padTop = compact ? 42 : 56;
-  const padBottom = compact ? 26 : 36;
+  const padBottom = hasTailRivets ? (compact ? 40 : 52) : compact ? 26 : 36;
   const padSide = 140;
 
   const scale = Math.min(
@@ -590,6 +595,9 @@ const AccessoryDrawingSvg: React.FC<{ drawing: AccessoryPunchDrawing; compact: b
   const kcDimX = ox + drawW + (compact ? 18 : 22);
 
   let accY = 0;
+  const rivetXs = hasTailRivets ? Array.from(new Set(rivets.map((r) => r.cx))).sort((a, b) => a - b) : [];
+  const rivetBounds = hasTailRivets ? [0, ...rivetXs, drawing.width] : [];
+  const botDimY = oy + drawH + (compact ? 18 : 24);
 
   return (
     <svg viewBox={`0 0 ${boxW} ${boxH}`} className="h-full w-full select-none bg-white">
@@ -626,6 +634,29 @@ const AccessoryDrawingSvg: React.FC<{ drawing: AccessoryPunchDrawing; compact: b
           />
         ))}
 
+      {hasTailRivets &&
+        rivets.map((rv, ri) => {
+          const px = mapX(rv.cx);
+          const py = mapY(rv.cy);
+          const r = Math.max(0.5, (rv.diameter / 2) * scale);
+          const cr = r + Math.max(1.5, r * 0.45);
+          return (
+            <g key={`rv-${ri}`}>
+              <circle
+                cx={px}
+                cy={py}
+                r={r}
+                fill="#ffffff"
+                stroke="#000000"
+                strokeWidth={1.1}
+                vectorEffect="non-scaling-stroke"
+              />
+              <line x1={px - cr} y1={py} x2={px + cr} y2={py} stroke="#000000" strokeWidth={0.65} vectorEffect="non-scaling-stroke" />
+              <line x1={px} y1={py - cr} x2={px} y2={py + cr} stroke="#000000" strokeWidth={0.65} vectorEffect="non-scaling-stroke" />
+            </g>
+          );
+        })}
+
       <g>
         <line x1={ox} y1={oy - 3} x2={ox} y2={oy - 26} stroke="#000000" strokeWidth={0.85} />
         <line x1={ox + drawW} y1={oy - 3} x2={ox + drawW} y2={oy - 26} stroke="#000000" strokeWidth={0.85} />
@@ -657,6 +688,37 @@ const AccessoryDrawingSvg: React.FC<{ drawing: AccessoryPunchDrawing; compact: b
           <text x={kcDimX + 6} y={(oy + mapY(drawing.holeCenterY)) / 2 + 4} textAnchor="start" fontSize={dimFont - 1.5} fontWeight={700} fill="#000000">
             {formatCleanNumber(drawing.kcDinh)}
           </text>
+        </g>
+      )}
+
+      {hasTailRivets && typeof drawing.tailRivetY === 'number' && (
+        <g>
+          <line x1={ox + drawW + 3} y1={mapY(drawing.tailRivetY)} x2={kcDimX + 5} y2={mapY(drawing.tailRivetY)} stroke="#000000" strokeWidth={0.8} />
+          <line x1={kcDimX} y1={mapY(drawing.tailRivetY)} x2={kcDimX} y2={oy + drawH} stroke="#000000" strokeWidth={0.95} />
+          <DimTick x={kcDimX} y={mapY(drawing.tailRivetY)} />
+          <DimTick x={kcDimX} y={oy + drawH} />
+          <text x={kcDimX + 6} y={(mapY(drawing.tailRivetY) + oy + drawH) / 2 + 4} textAnchor="start" fontSize={dimFont - 1.8} fontWeight={700} fill="#000000">
+            {formatCleanNumber(drawing.tailRivetY)}
+          </text>
+
+          {rivetBounds.slice(0, -1).map((a, idx) => {
+            const b = rivetBounds[idx + 1];
+            if (b - a <= 0.2) return null;
+            const x1 = mapX(a);
+            const x2 = mapX(b);
+            return (
+              <g key={`rv-d-${idx}`}>
+                <line x1={x1} y1={oy + drawH + 3} x2={x1} y2={botDimY + 4} stroke="#000000" strokeWidth={0.75} />
+                <line x1={x2} y1={oy + drawH + 3} x2={x2} y2={botDimY + 4} stroke="#000000" strokeWidth={0.75} />
+                <line x1={x1} y1={botDimY} x2={x2} y2={botDimY} stroke="#000000" strokeWidth={0.9} />
+                <DimTick x={x1} y={botDimY} />
+                <DimTick x={x2} y={botDimY} />
+                <text x={(x1 + x2) / 2} y={botDimY + (compact ? 12 : 14)} textAnchor="middle" fontSize={dimFont - 2} fontWeight={700} fill="#000000">
+                  {formatCleanNumber(b - a, 1)}
+                </text>
+              </g>
+            );
+          })}
         </g>
       )}
 
@@ -702,14 +764,23 @@ export const NestingSheetBwSvg: React.FC<{
           : '';
 
   const dirStr = nesting.config.packDirection === 'bottom-to-top' ? 'Dưới→Lên' : 'Trái→Phải';
-  const modeStr = `${nesting.config.coEdge ? 'Co-Edge 0mm' : `Khe ${nesting.config.gap}mm`} · Lề ${nesting.config.margin}mm · ${dirStr} · ${nesting.config.smartRotate ? 'Xoay 0°/90°' : 'Xếp 0°'}`;
+  const rotMode = resolveNestingRotationMode(nesting.config);
+  const rotStr =
+    rotMode === '0'
+      ? 'Xếp 0°'
+      : rotMode === '90'
+        ? 'Xoay 90°'
+        : rotMode === '0-90'
+          ? 'Xoay 0°/90°'
+          : 'Xoay thông minh';
+  const modeStr = `${nesting.config.coEdge ? 'Cắt Trùng Đường 0mm' : `Khe ${nesting.config.gap}mm`} · Lề Tấm ${nesting.config.margin}mm · ${dirStr} · ${rotStr}`;
 
-  const vbW = 1040;
-  const vbH = 600;
-  const padL = 56;
-  const padR = 24;
-  const padT = 36;
-  const padB = 18;
+  const vbW = 1080;
+  const vbH = 650;
+  const padL = 44;
+  const padR = 14;
+  const padT = 28;
+  const padB = 10;
   const scale = Math.min(
     (vbW - padL - padR) / Math.max(1, sheet.sheetLength),
     (vbH - padT - padB) / Math.max(1, sheet.sheetWidth),
@@ -721,31 +792,48 @@ export const NestingSheetBwSvg: React.FC<{
   const mapX = (x: number) => ox + x * scale;
   const mapY = (y: number) => oy + sh - y * scale;
 
+  const dxfFilename = buildNestingSheetDxfFilename(lsx, sheet.thickness, sheet.sheetIndex);
+
   const grpLine = nesting.groupSummaries
-    .map((g) => `t=${formatCleanNumber(g.thickness)}mm: ${g.sheetCount} tấm (${g.avgUtilizationPct}%)`)
+    .map((g) => `Độ Dày ${formatCleanNumber(g.thickness)}mm: ${g.sheetCount} tấm (${g.avgUtilizationPct}%)`)
     .join('  |  ');
 
   return (
-    <div className="flex flex-1 flex-col bg-white p-3 text-black">
-      {/* Header B&W */}
-      <div className="flex items-center justify-between border border-black bg-white px-3.5 py-2">
-        <div>
-          <div className="text-sm font-extrabold text-black">
-            EUSTEEL HẢI PHÒNG · {effectiveLsxHeader}Tấm #{sheet.sheetIndex}/{nesting.sheets.length}
+    <div className="flex flex-1 flex-col bg-white p-2 text-black">
+      {/* Header B&W kèm Logo EUS — nhấn nổi bật 3 thông số đứng máy: ĐỘ DÀY · KHỔ TÔN · TÊN FILE DXF */}
+      <div className="flex items-center gap-2.5 border border-black bg-white px-2.5 py-1.5">
+        <img
+          src={EUS_LOGO_BW_DATA_URL}
+          alt="EUS Logo"
+          className="h-10 w-auto shrink-0 object-contain"
+        />
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          {/* Hàng chính nổi bật lớn & đậm nhất */}
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="border-[1.5px] border-black bg-white px-2 py-0.5 text-[14.5px] font-extrabold leading-tight tracking-tight text-black">
+              ĐỘ DÀY: {formatCleanNumber(sheet.thickness)}mm
+            </span>
+            <span className="border-[1.5px] border-black bg-white px-2 py-0.5 text-[14.5px] font-extrabold leading-tight tracking-tight text-black">
+              KHỔ: {formatCleanNumber(sheet.sheetWidth)} × {formatCleanNumber(sheet.sheetLength)} mm
+            </span>
+            <span className="min-w-0 truncate border-[1.5px] border-black bg-white px-2 py-0.5 text-[14px] font-extrabold leading-tight tracking-tight text-black">
+              FILE: {dxfFilename}
+            </span>
           </div>
-          <div className="text-[11px] text-black">
-            Tôn dày {formatCleanNumber(sheet.thickness)} mm | Khổ tôn:{' '}
-            {formatCleanNumber(sheet.sheetWidth)} × {formatCleanNumber(sheet.sheetLength)} mm |{' '}
-            {modeStr}
+          {/* Hàng phụ cỡ nhỏ gọn */}
+          <div className="flex items-center justify-between gap-2 text-[10.5px] leading-tight text-black">
+            <span className="truncate">
+              {effectiveLsxHeader}Tấm #{sheet.sheetIndex}/{nesting.sheets.length} · {modeStr}
+            </span>
+            <span className="shrink-0 font-bold text-black">
+              Tận dụng: {sheet.utilizationPct}% ({sheet.placements.length} phôi)
+            </span>
           </div>
-        </div>
-        <div className="text-sm font-extrabold text-black">
-          Tận dụng: {sheet.utilizationPct}% ({sheet.placements.length} phôi)
         </div>
       </div>
 
       {/* Vùng vẽ tấm tôn đen trắng 100% */}
-      <div className="min-h-0 flex-1 py-1">
+      <div className="min-h-0 flex-1 py-0.5">
         <svg viewBox={`0 0 ${vbW} ${vbH}`} className="h-full w-full select-none bg-white">
           <rect
             x={ox}
@@ -759,28 +847,28 @@ export const NestingSheetBwSvg: React.FC<{
           />
 
           {/* Dim khổ tấm */}
-          <line x1={ox} y1={oy} x2={ox} y2={oy - 22} stroke="#000000" strokeWidth={0.85} />
-          <line x1={ox + sw} y1={oy} x2={ox + sw} y2={oy - 22} stroke="#000000" strokeWidth={0.85} />
-          <line x1={ox} y1={oy - 16} x2={ox + sw} y2={oy - 16} stroke="#000000" strokeWidth={1} />
-          <DimTick x={ox} y={oy - 16} />
-          <DimTick x={ox + sw} y={oy - 16} />
-          <text x={ox + sw / 2} y={oy - 21} textAnchor="middle" fontSize={14} fontWeight={700} fill="#000000">
+          <line x1={ox} y1={oy} x2={ox} y2={oy - 20} stroke="#000000" strokeWidth={0.85} />
+          <line x1={ox + sw} y1={oy} x2={ox + sw} y2={oy - 20} stroke="#000000" strokeWidth={0.85} />
+          <line x1={ox} y1={oy - 14} x2={ox + sw} y2={oy - 14} stroke="#000000" strokeWidth={1} />
+          <DimTick x={ox} y={oy - 14} />
+          <DimTick x={ox + sw} y={oy - 14} />
+          <text x={ox + sw / 2} y={oy - 18} textAnchor="middle" fontSize={13.5} fontWeight={700} fill="#000000">
             {formatCleanNumber(sheet.sheetLength)} mm
           </text>
 
-          <line x1={ox} y1={oy} x2={ox - 22} y2={oy} stroke="#000000" strokeWidth={0.85} />
-          <line x1={ox} y1={oy + sh} x2={ox - 22} y2={oy + sh} stroke="#000000" strokeWidth={0.85} />
-          <line x1={ox - 16} y1={oy} x2={ox - 16} y2={oy + sh} stroke="#000000" strokeWidth={1} />
-          <DimTick x={ox - 16} y={oy} />
-          <DimTick x={ox - 16} y={oy + sh} />
+          <line x1={ox} y1={oy} x2={ox - 20} y2={oy} stroke="#000000" strokeWidth={0.85} />
+          <line x1={ox} y1={oy + sh} x2={ox - 20} y2={oy + sh} stroke="#000000" strokeWidth={0.85} />
+          <line x1={ox - 14} y1={oy} x2={ox - 14} y2={oy + sh} stroke="#000000" strokeWidth={1} />
+          <DimTick x={ox - 14} y={oy} />
+          <DimTick x={ox - 14} y={oy + sh} />
           <text
-            x={ox - 22}
+            x={ox - 20}
             y={oy + sh / 2}
             textAnchor="middle"
-            fontSize={13}
+            fontSize={12.5}
             fontWeight={700}
             fill="#000000"
-            transform={`rotate(-90 ${ox - 22} ${oy + sh / 2})`}
+            transform={`rotate(-90 ${ox - 20} ${oy + sh / 2})`}
           >
             {formatCleanNumber(sheet.sheetWidth)}
           </text>
@@ -789,10 +877,13 @@ export const NestingSheetBwSvg: React.FC<{
             const labelStr = pl.pdfLabel.trim();
             const lx = mapX(pl.pdfLabelPos.x);
             const ly = mapY(pl.pdfLabelPos.y);
-            const minSidePx = Math.min(pl.placedWidth, pl.placedHeight) * scale;
-            const fontSize = Math.min(18, Math.max(9.5, minSidePx * 0.48));
-            const approxW = labelStr.length * fontSize * 0.62 + 6;
-            const approxH = fontSize + 4;
+            const clearPx =
+              (pl.pdfLabelClearRadius && pl.pdfLabelClearRadius > 0
+                ? pl.pdfLabelClearRadius
+                : Math.min(pl.placedWidth, pl.placedHeight) * 0.25) * scale;
+            const charCount = Math.max(1, labelStr.length);
+            const maxByClear = (clearPx * 1.48) / (0.55 + charCount * 0.42);
+            const fontSize = Math.min(18, Math.max(7, maxByClear));
 
             return (
               <g key={pl.uid}>
@@ -817,26 +908,20 @@ export const NestingSheetBwSvg: React.FC<{
                   />
                 ))}
                 {labelStr.length > 0 && (
-                  <g>
-                    <rect
-                      x={lx - approxW / 2}
-                      y={ly - approxH / 2}
-                      width={approxW}
-                      height={approxH}
-                      rx={2}
-                      fill="#ffffff"
-                    />
-                    <text
-                      x={lx}
-                      y={ly + fontSize * 0.35}
-                      textAnchor="middle"
-                      fontSize={fontSize}
-                      fontWeight={800}
-                      fill="#000000"
-                    >
-                      {labelStr}
-                    </text>
-                  </g>
+                  <text
+                    x={lx}
+                    y={ly + fontSize * 0.35}
+                    textAnchor="middle"
+                    fontSize={fontSize}
+                    fontWeight={800}
+                    fill="#000000"
+                    stroke="#ffffff"
+                    strokeWidth={Math.max(2.2, fontSize * 0.24)}
+                    strokeLinejoin="round"
+                    paintOrder="stroke"
+                  >
+                    {labelStr}
+                  </text>
                 )}
               </g>
             );
@@ -846,7 +931,7 @@ export const NestingSheetBwSvg: React.FC<{
 
       {/* Footer B&W */}
       <div className="flex items-center justify-between border-t border-black pt-1 text-[10.5px] text-black">
-        <span>EUS-BichV · Tổng hợp: {grpLine}</span>
+        <span>Tổng hợp: {grpLine}</span>
         <span>
           Tấm {sheet.sheetIndex} / {nesting.sheets.length}
         </span>
@@ -865,38 +950,63 @@ export const PreviewSlotCard: React.FC<{
 }> = ({ lsx, entry, isActive, compact, roundSymmetricInteger, onClick }) => {
   const effectiveLsx = (entry.lsx ?? entry.meta.lsx ?? lsx).trim();
   const infoLines = entry.result.infoLines(effectiveLsx, entry.meta);
+  const headerIds = infoLines.filter((l) => l.label === 'LSX:' || l.label === 'Mục Số:');
+  const bodyLines = infoLines.filter((l) => l.label !== 'LSX:' && l.label !== 'Mục Số:');
+  const noteText = (entry.meta.note ?? '').trim();
 
   return (
     <div
       onClick={onClick}
-      className={`grid flex-1 grid-cols-[30%_70%] overflow-hidden bg-white text-black transition-colors ${
+      className={`grid flex-1 grid-cols-[31%_69%] overflow-hidden bg-white text-black transition-colors ${
         onClick ? 'cursor-pointer' : ''
       } ${isActive && compact ? 'ring-1 ring-inset ring-black' : ''}`}
     >
       {/* Khối thông tin bên trái — 100% Đen trắng */}
       <div className="flex flex-col border-r border-black bg-white">
         <div
-          className={`border-b border-black bg-white font-bold tracking-wide text-black ${
-            compact ? 'px-3 py-1 text-[10px]' : 'px-4 py-2 text-[11px]'
+          className={`flex items-center gap-2.5 border-b border-black bg-white text-black ${
+            compact ? 'px-2.5 py-1.5' : 'px-3.5 py-2.5'
           }`}
         >
-          EUSTEEL HẢI PHÒNG — BẢN VẼ ĐỘT
+          <img
+            src={EUS_LOGO_BW_DATA_URL}
+            alt="EUS Logo"
+            className={compact ? 'h-9 w-auto shrink-0 object-contain' : 'h-12 w-auto shrink-0 object-contain'}
+          />
+          <div className="min-w-0 flex-1 space-y-0.5">
+            {headerIds.map((line, i) => (
+              <div
+                key={i}
+                className={`truncate font-black text-black ${
+                  line.label === 'LSX:'
+                    ? compact
+                      ? 'text-[14px] leading-tight'
+                      : 'text-[19px] leading-tight'
+                    : compact
+                      ? 'text-[12.5px] leading-tight'
+                      : 'text-[16px] leading-tight'
+                }`}
+              >
+                {line.label} {line.value}
+              </div>
+            ))}
+          </div>
         </div>
-        <div className={`flex-1 ${compact ? 'space-y-0.5 px-3 py-1.5' : 'space-y-1.5 px-4 py-3'}`}>
-          {infoLines.map((line, i) => {
+        <div className={`flex-1 overflow-hidden ${compact ? 'space-y-0.5 px-3 py-1.5' : 'space-y-1.5 px-4 py-2.5'}`}>
+          {bodyLines.map((line, i) => {
             const tier = line.tier ?? (line.bold ? 'primary' : 'normal');
             const rowCls =
               tier === 'hero'
                 ? compact
-                  ? 'text-[15px] font-black text-black leading-tight'
-                  : 'text-xl font-black text-black leading-tight'
+                  ? 'text-[15.5px] font-black text-black leading-tight'
+                  : 'text-[20px] font-black text-black leading-tight'
                 : tier === 'primary'
                   ? compact
-                    ? 'text-[11.5px] font-bold text-black leading-snug'
-                    : 'text-sm font-bold text-black leading-snug'
+                    ? 'text-[12px] font-bold text-black leading-snug'
+                    : 'text-[15px] font-bold text-black leading-snug'
                   : compact
-                    ? 'text-[10.5px] text-black leading-snug'
-                    : 'text-xs text-black leading-snug';
+                    ? 'text-[11px] text-black leading-snug'
+                    : 'text-[13px] text-black leading-snug';
             return (
               <div key={i} className={`flex items-baseline gap-1.5 ${rowCls}`}>
                 <span className="shrink-0 font-bold text-black">{line.label}</span>
@@ -904,6 +1014,16 @@ export const PreviewSlotCard: React.FC<{
               </div>
             );
           })}
+          {noteText.length > 0 && (
+            <div
+              className={`border-t border-black/30 text-black ${
+                compact ? 'mt-1 pt-1 text-[10.5px] leading-snug' : 'mt-1.5 pt-1.5 text-[12.5px] leading-snug'
+              }`}
+            >
+              <span className="font-bold">Ghi chú: </span>
+              <span className="whitespace-pre-wrap break-words">{noteText}</span>
+            </div>
+          )}
         </div>
       </div>
 
@@ -946,8 +1066,6 @@ export const Punch2DViewport: React.FC<Punch2DViewportProps> = ({
   const curPage = pages[pageIndex] ?? pages[0] ?? [];
   const topEntry = curPage[0] ?? entries[0];
   const bottomEntry = perPage === 2 ? curPage[1] ?? null : null;
-  const pageLsx = topEntry ? (topEntry.lsx ?? topEntry.meta.lsx ?? lsx).trim() : lsx.trim();
-  const lsxFooter = pageLsx.length > 0 ? ` · LSX ${pageLsx}` : '';
 
   return (
     <div className="flex h-full w-full flex-col bg-slate-200/80">
@@ -1062,10 +1180,7 @@ export const Punch2DViewport: React.FC<Punch2DViewportProps> = ({
             </div>
           )}
 
-          <div className="flex items-center justify-between border-t border-black bg-white px-4 py-1 text-[10px] text-black">
-            <span>
-              EUS-BichV · EUSTEEL Hải Phòng{lsxFooter}
-            </span>
+          <div className="flex items-center justify-end border-t border-black bg-white px-4 py-1 text-[10px] text-black">
             <span>
               Trang {pageIndex + 1} / {totalPages} · {perPage} mục / trang A4
             </span>
