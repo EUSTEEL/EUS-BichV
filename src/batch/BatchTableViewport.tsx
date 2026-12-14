@@ -1121,11 +1121,13 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
                       {rp ? (
                         <select
                           value={
-                            rp.holes.skipCornerHoles
-                              ? 'skip'
-                              : rp.holes.independentCornerHoles
-                                ? 'indep'
-                                : 'same'
+                            rp.holes.cornerHolesOnly
+                              ? 'corner-only'
+                              : rp.holes.skipCornerHoles
+                                ? 'skip'
+                                : rp.holes.independentCornerHoles
+                                  ? 'indep'
+                                  : 'same'
                           }
                           onChange={(e) => {
                             const v = e.target.value;
@@ -1137,8 +1139,10 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
                                   ...b,
                                   holes: {
                                     ...b.holes,
+                                    cornerHolesOnly: v === 'corner-only',
                                     skipCornerHoles: v === 'skip',
                                     independentCornerHoles: v === 'indep',
+                                    mode: v === 'corner-only' ? 'standard' : b.holes.mode,
                                     cornerHole:
                                       v === 'indep'
                                         ? { ...(b.holes.cornerHole ?? DEFAULT_OVAL_HOLE) }
@@ -1153,6 +1157,7 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
                           <option value="same">Chung thân</option>
                           <option value="indep">4 góc riêng</option>
                           <option value="skip">Bỏ 4 góc</option>
+                          <option value="corner-only">Chỉ có lỗ góc</option>
                         </select>
                       ) : (
                         <span className="block text-center text-slate-600">—</span>
@@ -1161,28 +1166,34 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
 
                     {/* 13. Lỗ tùy chọn */}
                     <td className="px-1.5 py-1.5">
-                      {rp && (
-                        <select
-                          value={rp.holes.mode}
-                          onChange={(e) =>
-                            onUpdateItem(item.id, (prev) => ({
-                              ...prev,
-                              params: {
-                                ...(prev.params as BichVParams),
-                                holes: {
-                                  ...(prev.params as BichVParams).holes,
-                                  mode: e.target.value as HoleMode,
+                      {rp &&
+                        (rp.holes.cornerHolesOnly ? (
+                          <span className="inline-flex items-center rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-medium text-sky-300">
+                            Chỉ có lỗ góc
+                          </span>
+                        ) : (
+                          <select
+                            value={rp.holes.mode}
+                            onChange={(e) =>
+                              onUpdateItem(item.id, (prev) => ({
+                                ...prev,
+                                params: {
+                                  ...(prev.params as BichVParams),
+                                  holes: {
+                                    ...(prev.params as BichVParams).holes,
+                                    cornerHolesOnly: false,
+                                    mode: e.target.value as HoleMode,
+                                  },
                                 },
-                              },
-                            }))
-                          }
-                          className={CELL_SELECT}
-                        >
-                          <option value="standard">Tiêu chuẩn</option>
-                          <option value="custom">Theo yêu cầu</option>
-                          <option value="center-one">1 lỗ giữa</option>
-                        </select>
-                      )}
+                              }))
+                            }
+                            className={CELL_SELECT}
+                          >
+                            <option value="standard">Tiêu chuẩn</option>
+                            <option value="custom">Theo yêu cầu</option>
+                            <option value="center-one">1 lỗ giữa</option>
+                          </select>
+                        ))}
                       {cp && (
                         <span className="text-[10.5px] text-slate-300">
                           {cp.holeCount ? `${cp.holeCount} lỗ` : 'Tự chia'}

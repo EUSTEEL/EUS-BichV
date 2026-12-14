@@ -55,6 +55,7 @@ export function createDefaultRectBoltConfig(): RectBoltHoleConfig {
     edgeMin: null,
     edgeMax: null,
     skipCornerHoles: false,
+    cornerHolesOnly: false,
     cornerHole: { ...DEFAULT_OVAL_HOLE },
     bodyHole: { ...DEFAULT_OVAL_HOLE },
   };
@@ -62,6 +63,7 @@ export function createDefaultRectBoltConfig(): RectBoltHoleConfig {
 
 /** Lấy quy cách lỗ góc hiệu lực (khi chưa tách riêng thì đồng bộ tuyệt đối với bodyHole) */
 export function getEffectiveCornerHoleSpec(config: RectBoltHoleConfig): HoleSpec {
+  if (config.cornerHolesOnly === true) return config.bodyHole;
   return config.independentCornerHoles ? config.cornerHole : config.bodyHole;
 }
 
@@ -156,6 +158,21 @@ export function computeEdgeHoleDistribution(params: {
       cornerPositions: [],
       bodyPositions: [],
       allPositions: [],
+      steps: [],
+      edgeFromInner: null,
+      firstStepFromCorner: null,
+      nominalStep: 0,
+      warnings: [],
+    };
+  }
+
+  if (config.cornerHolesOnly === true) {
+    const cornerPositions: number[] =
+      K_CAD > 2 * d_lo ? [d_lo, K_CAD - d_lo] : [K_CAD / 2];
+    return {
+      cornerPositions,
+      bodyPositions: [],
+      allPositions: [...cornerPositions],
       steps: [],
       edgeFromInner: null,
       firstStepFromCorner: null,

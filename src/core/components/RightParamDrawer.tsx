@@ -285,6 +285,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                 ...prev.holes,
                 skipCornerHoles: false,
                 independentCornerHoles: false,
+                cornerHolesOnly: false,
                 mode: 'standard',
               },
             }
@@ -1647,131 +1648,135 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
 
                   {isRect && (
                     <>
-                      <div>
-                        <span className={LBL_DARK}>Kiểu chia lỗ</span>
-                        <div className="grid grid-cols-2 gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onChangeState((prev) => ({
-                                ...prev,
-                                holeDistChoice: 'standard',
-                                holes: {
-                                  ...prev.holes,
-                                  enabled: true,
-                                  mode:
-                                    prev.holes.mode === 'center-one'
-                                      ? 'center-one'
-                                      : 'standard',
-                                },
-                                expandedStep: 'holeType',
-                              }))
-                            }
-                            className={`rounded border py-1.5 text-[11px] font-medium ${
-                              state.holeDistChoice === 'standard'
-                                ? 'border-sky-400 bg-sky-600 text-white'
-                                : 'border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800'
-                            }`}
-                          >
-                            Tiêu chuẩn
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onChangeState((prev) => ({
-                                ...prev,
-                                holeDistChoice: 'custom',
-                                holes: {
-                                  ...prev.holes,
-                                  enabled: true,
-                                  mode: 'custom',
-                                },
-                                expandedStep: 'holeType',
-                              }))
-                            }
-                            className={`rounded border py-1.5 text-[11px] font-medium ${
-                              state.holeDistChoice === 'custom'
-                                ? 'border-sky-400 bg-sky-600 text-white'
-                                : 'border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800'
-                            }`}
-                          >
-                            Theo yêu cầu
-                          </button>
-                        </div>
-                      </div>
+                      {!state.holes.cornerHolesOnly && (
+                        <>
+                          <div>
+                            <span className={LBL_DARK}>Kiểu chia lỗ</span>
+                            <div className="grid grid-cols-2 gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onChangeState((prev) => ({
+                                    ...prev,
+                                    holeDistChoice: 'standard',
+                                    holes: {
+                                      ...prev.holes,
+                                      enabled: true,
+                                      mode:
+                                        prev.holes.mode === 'center-one'
+                                          ? 'center-one'
+                                          : 'standard',
+                                    },
+                                    expandedStep: 'holeType',
+                                  }))
+                                }
+                                className={`rounded border py-1.5 text-[11px] font-medium ${
+                                  state.holeDistChoice === 'standard'
+                                    ? 'border-sky-400 bg-sky-600 text-white'
+                                    : 'border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800'
+                                }`}
+                              >
+                                Tiêu chuẩn
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onChangeState((prev) => ({
+                                    ...prev,
+                                    holeDistChoice: 'custom',
+                                    holes: {
+                                      ...prev.holes,
+                                      enabled: true,
+                                      mode: 'custom',
+                                    },
+                                    expandedStep: 'holeType',
+                                  }))
+                                }
+                                className={`rounded border py-1.5 text-[11px] font-medium ${
+                                  state.holeDistChoice === 'custom'
+                                    ? 'border-sky-400 bg-sky-600 text-white'
+                                    : 'border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800'
+                                }`}
+                              >
+                                Theo yêu cầu
+                              </button>
+                            </div>
+                          </div>
 
-                      {state.holeDistChoice === 'custom' && (
-                        <div className="grid grid-cols-3 gap-1.5 rounded border border-amber-500/40 bg-amber-950/25 p-2">
-                          <div>
-                            <label className={LBL_DARK}>Bước lỗ</label>
-                            <NumericDraftInput
-                              value={state.holes.customStep}
-                              allowEmpty
-                              min={20}
-                              max={600}
-                              placeholder="Trống"
-                              onLiveValid={(v) =>
-                                onChangeState((prev) => ({
-                                  ...prev,
-                                  holes: { ...prev.holes, customStep: v },
-                                }))
-                              }
-                              onCommit={(v) =>
-                                onChangeState((prev) => ({
-                                  ...prev,
-                                  holes: { ...prev.holes, customStep: v },
-                                }))
-                              }
-                              className={INPUT_DARK}
-                            />
-                          </div>
-                          <div>
-                            <label className={LBL_DARK}>Mép Min</label>
-                            <NumericDraftInput
-                              value={state.holes.edgeMin}
-                              allowEmpty
-                              min={0}
-                              max={300}
-                              placeholder="Trống"
-                              onLiveValid={(v) =>
-                                onChangeState((prev) => ({
-                                  ...prev,
-                                  holes: { ...prev.holes, edgeMin: v },
-                                }))
-                              }
-                              onCommit={(v) =>
-                                onChangeState((prev) => ({
-                                  ...prev,
-                                  holes: { ...prev.holes, edgeMin: v },
-                                }))
-                              }
-                              className={INPUT_DARK}
-                            />
-                          </div>
-                          <div>
-                            <label className={LBL_DARK}>Mép Max</label>
-                            <NumericDraftInput
-                              value={state.holes.edgeMax}
-                              allowEmpty
-                              min={0}
-                              max={500}
-                              placeholder="Trống"
-                              onLiveValid={(v) =>
-                                onChangeState((prev) => ({
-                                  ...prev,
-                                  holes: { ...prev.holes, edgeMax: v },
-                                }))
-                              }
-                              onCommit={(v) =>
-                                onChangeState((prev) => ({
-                                  ...prev,
-                                  holes: { ...prev.holes, edgeMax: v },
-                                }))
-                              }
-                              className={INPUT_DARK}
-                            />
-                          </div>
-                        </div>
+                          {state.holeDistChoice === 'custom' && (
+                            <div className="grid grid-cols-3 gap-1.5 rounded border border-amber-500/40 bg-amber-950/25 p-2">
+                              <div>
+                                <label className={LBL_DARK}>Bước lỗ</label>
+                                <NumericDraftInput
+                                  value={state.holes.customStep}
+                                  allowEmpty
+                                  min={20}
+                                  max={600}
+                                  placeholder="Trống"
+                                  onLiveValid={(v) =>
+                                    onChangeState((prev) => ({
+                                      ...prev,
+                                      holes: { ...prev.holes, customStep: v },
+                                    }))
+                                  }
+                                  onCommit={(v) =>
+                                    onChangeState((prev) => ({
+                                      ...prev,
+                                      holes: { ...prev.holes, customStep: v },
+                                    }))
+                                  }
+                                  className={INPUT_DARK}
+                                />
+                              </div>
+                              <div>
+                                <label className={LBL_DARK}>Mép Min</label>
+                                <NumericDraftInput
+                                  value={state.holes.edgeMin}
+                                  allowEmpty
+                                  min={0}
+                                  max={300}
+                                  placeholder="Trống"
+                                  onLiveValid={(v) =>
+                                    onChangeState((prev) => ({
+                                      ...prev,
+                                      holes: { ...prev.holes, edgeMin: v },
+                                    }))
+                                  }
+                                  onCommit={(v) =>
+                                    onChangeState((prev) => ({
+                                      ...prev,
+                                      holes: { ...prev.holes, edgeMin: v },
+                                    }))
+                                  }
+                                  className={INPUT_DARK}
+                                />
+                              </div>
+                              <div>
+                                <label className={LBL_DARK}>Mép Max</label>
+                                <NumericDraftInput
+                                  value={state.holes.edgeMax}
+                                  allowEmpty
+                                  min={0}
+                                  max={500}
+                                  placeholder="Trống"
+                                  onLiveValid={(v) =>
+                                    onChangeState((prev) => ({
+                                      ...prev,
+                                      holes: { ...prev.holes, edgeMax: v },
+                                    }))
+                                  }
+                                  onCommit={(v) =>
+                                    onChangeState((prev) => ({
+                                      ...prev,
+                                      holes: { ...prev.holes, edgeMax: v },
+                                    }))
+                                  }
+                                  className={INPUT_DARK}
+                                />
+                              </div>
+                            </div>
+                          )}
+                        </>
                       )}
 
                       {/* Lỗ tùy chọn (gộp trực tiếp trong bước Loại lỗ đột — tùy chọn mở rộng) */}
@@ -1786,16 +1791,18 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                           <input
                             type="checkbox"
                             checked={state.holes.skipCornerHoles}
-                            onChange={(e) =>
+                            onChange={(e) => {
+                              const checked = e.target.checked;
                               onChangeState((prev) => ({
                                 ...prev,
                                 holes: {
                                   ...prev.holes,
                                   enabled: true,
-                                  skipCornerHoles: e.target.checked,
+                                  skipCornerHoles: checked,
+                                  ...(checked ? { cornerHolesOnly: false } : {}),
                                 },
-                              }))
-                            }
+                              }));
+                            }}
                             className="accent-sky-400"
                           />
                           <span>Bỏ 4 lỗ góc (chỉ đột lỗ thân)</span>
@@ -1813,6 +1820,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                                   ...prev.holes,
                                   enabled: true,
                                   independentCornerHoles: checked,
+                                  ...(checked ? { cornerHolesOnly: false } : {}),
                                   cornerHole: checked
                                     ? { ...prev.holes.cornerHole }
                                     : { ...prev.holes.bodyHole },
@@ -1828,27 +1836,60 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                           <input
                             type="checkbox"
                             checked={state.holes.mode === 'center-one'}
-                            onChange={(e) =>
+                            onChange={(e) => {
+                              const checked = e.target.checked;
                               onChangeState((prev) => ({
                                 ...prev,
-                                holeDistChoice: e.target.checked
+                                holeDistChoice: checked
                                   ? (prev.holeDistChoice ?? 'standard')
                                   : prev.holeDistChoice,
                                 holes: {
                                   ...prev.holes,
                                   enabled: true,
-                                  mode: e.target.checked
+                                  ...(checked ? { cornerHolesOnly: false } : {}),
+                                  mode: checked
                                     ? 'center-one'
                                     : (prev.holeDistChoice ?? 'standard'),
                                 },
-                              }))
-                            }
+                              }));
+                            }}
                             className="accent-sky-400"
                           />
                           <span>Lỗ chính giữa (1 lỗ tâm mỗi cạnh)</span>
                         </label>
 
-                        {state.holes.independentCornerHoles && (
+                        <label className="flex cursor-pointer items-center gap-2 rounded border border-slate-700 bg-[#0F1318] px-2.5 py-1.5 text-[11px] font-medium text-slate-200 hover:border-slate-600">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(state.holes.cornerHolesOnly)}
+                            onChange={(e) => {
+                              const checked = e.target.checked;
+                              onChangeState((prev) => ({
+                                ...prev,
+                                holes: {
+                                  ...prev.holes,
+                                  enabled: true,
+                                  cornerHolesOnly: checked,
+                                  ...(checked
+                                    ? {
+                                        skipCornerHoles: false,
+                                        independentCornerHoles: false,
+                                        cornerHole: { ...prev.holes.bodyHole },
+                                        mode:
+                                          prev.holes.mode === 'center-one'
+                                            ? (prev.holeDistChoice ?? 'standard')
+                                            : prev.holes.mode,
+                                      }
+                                    : {}),
+                                },
+                              }));
+                            }}
+                            className="accent-sky-400"
+                          />
+                          <span>Chỉ có lỗ góc (4 lỗ góc trên cạnh phủ)</span>
+                        </label>
+
+                        {state.holes.independentCornerHoles && !state.holes.cornerHolesOnly && (
                           <div className="space-y-2 pt-1">
                             <HoleSpecEditor
                               theme="dark"

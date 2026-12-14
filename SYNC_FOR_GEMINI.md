@@ -18,7 +18,7 @@
      - `Độ Dày` (`1.5 / 2 / 3 / 4 / 5 mm`, đã bỏ `2.5mm`).
      - **`Vật Liệu V`** (bắt buộc chọn ngay sau `Độ Dày` với nhóm Bích V & Vành V tròn: `Mặc định` | `Mạ Điện Phân` | `Mạ Nhúng Nóng`; `Mặc định` không in lên PDF, 2 loại mạ in rõ trên PDF Đột).
      - `Chiều quay`, `Hệ bích`, `Kích thước`.
-     - `Đột Lỗ` (`Đột Lỗ | Không Đột`) → mở **`Loại lỗ đột`** gồm 3 kiểu **`Tiêu chuẩn EUS` (`10×14 mm`) | `Oval` (nhập tay Rộng×Dài) | `Tròn` (nhập tay `D`)**, kiểu chia lỗ (`Tiêu chuẩn | Theo yêu cầu`), và **gộp trực tiếp `Lỗ tùy chọn`** (`Bỏ 4 lỗ góc`, `Lỗ góc khác lỗ còn lại` kèm preset `Ø4/Ø5/Ø6`, `Lỗ chính giữa`) vào ngay trong bước `Loại lỗ đột`.
+     - `Đột Lỗ` (`Đột Lỗ | Không Đột`) → mở **`Loại lỗ đột`** gồm 3 kiểu **`Tiêu chuẩn EUS` (`10×14 mm`) | `Oval` (nhập tay Rộng×Dài) | `Tròn` (nhập tay `D`)**, kiểu chia lỗ (`Tiêu chuẩn | Theo yêu cầu`), và **gộp trực tiếp `Lỗ tùy chọn`** (`Bỏ 4 lỗ góc`, `Lỗ góc khác lỗ còn lại` kèm preset `Ø4/Ø5/Ø6`, `Lỗ chính giữa`, **`Chỉ có lỗ góc`** — loại trừ lẫn nhau với 3 chế độ kia, ẩn bước chia lỗ thân, chỉ đột 4 lỗ góc trên 2 thanh Cạnh phủ, giữ nguyên đinh tán Ø4, đồng bộ 2D/3D/DXF/PDF Đột & Vẽ Hàng Loạt) vào ngay trong bước `Loại lỗ đột`.
      - **`Gia Công`** (bắt buộc chọn `Hàn` hoặc `Tán đinh (Ø4)`; hỗ trợ `Không chia` / `2–4 đoạn` cả `Chia đều` & `Chia không đều` 2 chiều `L/W`; bật/tắt **`Khấu Chấn`** `1×2 mm`).
    - Mục nâng cao giữ mặc định hợp lệ: `Cạnh phủ` (`Tự động`), `Vị trí tim lỗ` (`Mặc định | Lỗ cách mép`).
 3. **Sản phẩm mới `Tai Treo tùy chọn` (`src/flanges/tai-treo-tuy-chon/`):** Chọn dáng nền `Dáng V` hoặc `Dáng U`, bổ sung lỗ đinh tán trên cánh ôm (`D5/D6/D7` hoặc tự do, số lượng `>= 2`, khoảng cách mép trái/phải theo `W` đối xứng hoặc riêng lẻ, mốc đo từ đầu cánh hoặc đường chấn), dựng đủ 2D / Phôi 2D / 3D / PDF / DXF `ACI 2` (không Khắc Số Mục).
@@ -28,7 +28,7 @@
 5. **`Vẽ Hàng Loạt` (`src/batch/BatchTableViewport.tsx`):** Chỉ giữ nút **`Nhập Excel`**, nâng cấp `+ Thêm dòng` thành menu 10 sản phẩm, thêm cột checkbox chọn dòng + **`Xóa mục đã chọn (N)`** & **`Xóa hết`** (có xác nhận), đồng bộ 100% tên cột (`Độ Dày`, `Vật Liệu V`, `Gia Công`, `Ghi chú`, ...).
 6. **PDF Đột & PDF Trải tấm (`pdfExporter.ts`, `PdfPreviewModal.tsx`, `Punch2DViewport.tsx`):**
    - **100% Đen-Trắng `#000000/#FFFFFF`**, nhúng **Logo EUS B&W offline** (`src/assets/eus-logo.png` + `src/assets/eusLogoData.ts`), xem trước **cuộn dọc liên tục** không che đầu trang.
-   - **PDF Đột:** Bỏ khung kẻ dọc chia đôi cố định, tự chọn bố cục max-scale (bên phải hoặc bên dưới khối chữ góc trên trái), ghi rõ `Lỗ oval 10x14`, `Gia Công:`, `Vật liệu V:` (nếu khác Mặc định), `Ghi chú:` (nếu có).
+   - **PDF Đột:** Bỏ khung kẻ dọc chia đôi cố định, tự chọn bố cục max-scale (bên phải hoặc bên dưới khối chữ góc trên trái), ghi rõ `Lỗ oval 10x14`, `Gia Công:`, `Vật liệu V:` (nếu khác Mặc định), `Ghi chú:` (nếu có); chế độ `Chỉ có lỗ góc` in `Cạnh phủ: 2 lỗ.../thanh`, `Cạnh lọt lòng: 0 lỗ`, `Ghi chú lỗ: (Chỉ có lỗ góc)` (không in bước chia lỗ thân).
    - **PDF Trải tấm:** Nhấn nổi bật lớn & đậm nhất 3 thông số đứng máy (**`ĐỘ DÀY`** · **`KHỔ`** · **`FILE` khớp 100% tên `.dxf` xuất ra** qua `buildNestingSheetDxfFilename`), phóng lớn tối đa tấm tôn, số mục tự căn vùng trống an toàn + halo trắng không đè lỗ/viền, chân trang đồng bộ `Độ Dày`.
 7. **Trải tấm (`nestingEngine.ts`, `NestingViewport.tsx`) & DXF (`dxfExporter.ts`, `DxfPreviewModal.tsx`):**
    - Thanh trên 1 dòng cấu hình tấm tôn (`Lề Tấm`, `Cắt Trùng Đường`, hướng xếp, 2 nhóm xoay `0° / 90° / 0°/90°` & `Xoay thông minh`, công tắc `Khắc Số Mục` mặc định TẮT); chuyển toàn bộ chọn mục (`1 mục / Hàng loạt`, lọc `LSX / Độ Dày`, nút xuất `.ZIP / DXF / PDF`) sang **cột dọc cố định bên phải**.
@@ -36,7 +36,7 @@
 8. **An toàn Runtime & Kiểm thử tự động:**
    - `src/core/components/ErrorBoundary.tsx` bọc toàn App, `PdfPreviewModal`, `DxfPreviewModal` và `Viewport3DFrame`.
    - `scripts/check-hooks.mjs` (`npm run check:hooks`) kiểm tra tĩnh AST ngăn lỗi vi phạm React Rules-of-Hooks (`#310`), tự chạy trước mọi lệnh `build` / `build:preview`.
-   - Bộ test Vitest gồm **12 file test / 58 test** (có smoke test 10 sản phẩm ở `tests/v22Round4Smoke.test.ts`).
+   - Bộ test Vitest gồm **13 file test / 64 test** (có smoke test 10 sản phẩm ở `tests/v22Round4Smoke.test.ts` và kiểm thử `Chỉ có lỗ góc` ở `tests/cornerHolesOnly.test.ts`).
 
 ## Bản đồ Kiến trúc 3 lớp (Import một chiều: `flanges` & `batch` chỉ import từ `core`)
 - **`src/core/`**: `types.ts`, `drawingWizard.ts`, `globalSettings.ts`, `thicknessGeometry.ts`, `holeDistribution.ts`, `rectFlangeBase.ts`, `nestingEngine.ts`, `dxfExporter.ts`, `pdfExporter.ts`, `fileNaming.ts`, `vMaterial.ts`, `components/*` (`RightParamDrawer.tsx`, `ErrorBoundary.tsx`, `Cad2DViewport.tsx`, `Cnc2DViewport.tsx`, `NestingViewport.tsx`, `Punch2DViewport.tsx`, `DxfPreviewModal.tsx`, `PdfPreviewModal.tsx`, `GlobalSettingsModal.tsx`, `SmartContextMenu.tsx`, `Viewport3DFrame.tsx`, `HoleSpecEditor.tsx`, ...).

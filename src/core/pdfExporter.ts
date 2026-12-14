@@ -315,7 +315,7 @@ function drawRectFlangeInSlot(
   // 5. 4 Dim tổng
   const stepDimY = oy - (compact ? 5.5 : 8);
   const topTotalDimY =
-    drawing.holesEnabled && drawing.topSteps.length > 0
+    drawing.holesEnabled && !drawing.cornerHolesOnly && drawing.topSteps.length > 0
       ? oy - (compact ? 11.5 : 16.5)
       : oy - (compact ? 6.5 : 9.5);
 
@@ -400,7 +400,9 @@ function drawRectFlangeInSlot(
       }
     }
 
-    const visibleTop = selectVisibleStepIndices(drawing.topSteps.length, 3);
+    const visibleTop = drawing.cornerHolesOnly
+      ? []
+      : selectVisibleStepIndices(drawing.topSteps.length, 3);
     for (const idx of visibleTop) {
       const x1 = mapX(drawing.topHoleXs[idx]);
       const x2 = mapX(drawing.topHoleXs[idx + 1]);
@@ -418,7 +420,9 @@ function drawRectFlangeInSlot(
       );
     }
 
-    const visibleLeft = selectVisibleStepIndices(drawing.leftSteps.length, compact ? 2 : 3);
+    const visibleLeft = drawing.cornerHolesOnly
+      ? []
+      : selectVisibleStepIndices(drawing.leftSteps.length, compact ? 2 : 3);
     for (const idx of visibleLeft) {
       const y1 = mapY(drawing.leftHoleYs[idx]);
       const y2 = mapY(drawing.leftHoleYs[idx + 1]);

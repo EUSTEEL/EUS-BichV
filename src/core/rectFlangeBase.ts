@@ -575,6 +575,8 @@ export function computeRectangularFlange(
   const cornerHalfX = holeHalfExtentAlongBar(cornerSpec);
   const bodyHalfX = holeHalfExtentAlongBar(bodySpec);
 
+  const isCornerHolesOnly = params.holes.cornerHolesOnly === true;
+
   let droppedBoltHolesPerEdgeL = 0;
   const filteredCornerL =
     isSplitL && !effectiveSwap
@@ -599,8 +601,10 @@ export function computeRectangularFlange(
 
   const filteredAllL = [...filteredCornerL, ...filteredBodyL].sort((a, b) => a - b);
   const filteredStepsL: number[] = [];
-  for (let i = 0; i < filteredAllL.length - 1; i++) {
-    filteredStepsL.push(filteredAllL[i + 1] - filteredAllL[i]);
+  if (!isCornerHolesOnly) {
+    for (let i = 0; i < filteredAllL.length - 1; i++) {
+      filteredStepsL.push(filteredAllL[i + 1] - filteredAllL[i]);
+    }
   }
 
   let droppedBoltHolesPerEdgeW = 0;
@@ -627,8 +631,10 @@ export function computeRectangularFlange(
 
   const filteredAllW = [...filteredCornerW, ...filteredBodyW].sort((a, b) => a - b);
   const filteredStepsW: number[] = [];
-  for (let i = 0; i < filteredAllW.length - 1; i++) {
-    filteredStepsW.push(filteredAllW[i + 1] - filteredAllW[i]);
+  if (!isCornerHolesOnly) {
+    for (let i = 0; i < filteredAllW.length - 1; i++) {
+      filteredStepsW.push(filteredAllW[i + 1] - filteredAllW[i]);
+    }
   }
 
   if (droppedBoltHolesPerEdgeL > 0) {
@@ -1322,7 +1328,7 @@ export function computeRectangularFlange(
     // 4 lỗ góc luôn xoay dọc theo Cạnh phủ:
     // - !effectiveSwap (L cạnh phủ): nằm trên thanh ngang L -> rotationRad = 0
     // - effectiveSwap (W cạnh phủ): nằm trên thanh đứng W -> rotationRad = Math.PI / 2
-    if (!params.holes.skipCornerHoles) {
+    if (isCornerHolesOnly || !params.holes.skipCornerHoles) {
       const cornerRot = effectiveSwap ? Math.PI / 2 : 0;
       const cornerXs = effectiveSwap ? [dLo, dims.L_CAD - dLo] : distL.cornerPositions;
       const cornerYs = effectiveSwap ? distW.cornerPositions : [dLo, dims.W_CAD - dLo];
@@ -1376,6 +1382,7 @@ export function computeRectangularFlange(
     holeEdgeOffset: dLo,
     outerBarAxis: outerAxis.outerIsL ? 'L' : 'W',
     holesEnabled: params.holes.enabled,
+    ...(isCornerHolesOnly ? { cornerHolesOnly: true } : {}),
     holes: placedHoles,
     topHoleXs: distL.allPositions,
     leftHoleYs: distW.allPositions,
@@ -1395,15 +1402,16 @@ export function computeRectangularFlange(
   // 6. THỐNG KÊ LỖ THEO TỪNG THANH (CÁCH B) CHO BẢN VẼ PDF ĐỘT
   // =========================================================================
   const barLCornerCount =
-    params.holes.enabled && !effectiveSwap && !params.holes.skipCornerHoles
+    params.holes.enabled && !effectiveSwap && (isCornerHolesOnly || !params.holes.skipCornerHoles)
       ? distL.cornerPositions.length
       : 0;
   const barLBodyCount = params.holes.enabled ? distL.bodyPositions.length : 0;
   const barWCornerCount =
-    params.holes.enabled && effectiveSwap && !params.holes.skipCornerHoles
+    params.holes.enabled && effectiveSwap && (isCornerHolesOnly || !params.holes.skipCornerHoles)
       ? distW.cornerPositions.length
       : 0;
   const barWBodyCount = params.holes.enabled ? distW.bodyPositions.length : 0;
+  const outerCornerCount = effectiveSwap ? barWCornerCount : barLCornerCount;
 
   const longIsL = L >= W;
   const longCorner = longIsL ? barLCornerCount : barWCornerCount;
@@ -1412,7 +1420,9 @@ export function computeRectangularFlange(
   const shortBody = longIsL ? barWBodyCount : barLBodyCount;
 
   const cornerDiffers =
-    params.holes.independentCornerHoles && !areHoleSpecsEqual(cornerSpec, bodySpec);
+    !isCornerHolesOnly &&
+    params.holes.independentCornerHoles &&
+    !areHoleSpecsEqual(cornerSpec, bodySpec);
   const ovalPresets = ctx?.settings ? getDynamicOvalPresets(ctx.settings) : undefined;
   const bodyBoltTag = formatHoleBoltTag(bodySpec, ovalPresets);
   const cornerBoltTag = formatHoleBoltTag(cornerSpec, ovalPresets);
@@ -1496,6 +1506,14 @@ export function computeRectangularFlange(
 
     if (!params.holes.enabled) {
       lines.push({ label: 'Lỗ:', value: 'Không đột lỗ', bold: true, tier: 'normal' });
+    } else if (isCornerHolesOnly) {
+      const outerHoleTxt =
+        outerCornerCount > 0 ? `${formatBarHoleCount(0, outerCornerCount)}/thanh` : '0 lỗ';
+      lines.push(
+        { label: 'Cạnh phủ:', value: outerHoleTxt, bold: true, tier: 'normal' },
+        { label: 'Cạnh lọt lòng:', value: '0 lỗ', tier: 'normal' },
+        { label: 'Ghi chú lỗ:', value: '(Chỉ có lỗ góc)', bold: true, tier: 'normal' },
+      );
     } else {
       lines.push(
         { label: 'Thanh dài:', value: formatBarHoleCount(longBody, longCorner), bold: true, tier: 'normal' },

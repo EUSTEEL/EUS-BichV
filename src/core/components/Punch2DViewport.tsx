@@ -174,7 +174,7 @@ const RectDrawingSvg: React.FC<{
 
   const stepDimY = oy - (compact ? 22 : 26);
   const totalTopY =
-    drawing.holesEnabled && drawing.topSteps.length > 0
+    drawing.holesEnabled && !drawing.cornerHolesOnly && drawing.topSteps.length > 0
       ? oy - (compact ? 48 : 58)
       : oy - (compact ? 26 : 34);
   const totalRightX = ox + drawW + (hasModuleSplitW ? (compact ? 62 : 76) : compact ? 26 : 34);
@@ -182,8 +182,10 @@ const RectDrawingSvg: React.FC<{
   const innerHorizY = oy + drawH - insetB - Math.max(18, drawH * 0.16);
   const innerVertX = ox + insetB + Math.max(24, drawW * 0.14);
 
-  const visibleTop = selectVisibleStepIndices(drawing.topSteps.length, 3);
-  const visibleLeft = selectVisibleStepIndices(drawing.leftSteps.length, compact ? 2 : 3);
+  const visibleTop = drawing.cornerHolesOnly ? [] : selectVisibleStepIndices(drawing.topSteps.length, 3);
+  const visibleLeft = drawing.cornerHolesOnly
+    ? []
+    : selectVisibleStepIndices(drawing.leftSteps.length, compact ? 2 : 3);
   const mainFont = compact ? 13.5 : 15;
   const stepFont = compact ? 11.5 : 12.5;
 

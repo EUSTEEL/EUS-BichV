@@ -426,7 +426,7 @@ export function isStepCompleted(state: WizardState, step: WizardStepId): boolean
           return false;
         }
       }
-      if (isWizardRectFlange(state)) {
+      if (isWizardRectFlange(state) && !state.holes.cornerHolesOnly) {
         if (state.holeDistChoice === null) return false;
         if (state.holeDistChoice === 'custom') {
           if (
@@ -573,14 +573,24 @@ export function buildItemFromWizardState(
     holeEdgeOffset: state.holeEdgeOffset,
     outerBarMode: state.outerBarMode,
     swapOuterBars: state.outerBarMode === 'short',
-    holes: {
-      ...structuredClone(state.holes),
-      enabled: state.holesChoice === 'punch',
-      mode:
-        state.holes.mode === 'center-one'
-          ? 'center-one'
-          : (state.holeDistChoice ?? 'standard'),
-    },
+    holes: state.holes.cornerHolesOnly
+      ? {
+          ...structuredClone(state.holes),
+          enabled: state.holesChoice === 'punch',
+          cornerHolesOnly: true,
+          skipCornerHoles: false,
+          independentCornerHoles: false,
+          cornerHole: { ...state.holes.bodyHole },
+          mode: 'standard',
+        }
+      : {
+          ...structuredClone(state.holes),
+          enabled: state.holesChoice === 'punch',
+          mode:
+            state.holes.mode === 'center-one'
+              ? 'center-one'
+              : (state.holeDistChoice ?? 'standard'),
+        },
     rivet: {
       ...state.rivet,
       mode: state.fabricationChoice ?? 'weld',
@@ -1274,6 +1284,13 @@ export function formatStepSummaryValue(state: WizardState, step: WizardStepId): 
 
       if (!isWizardRectFlange(state)) {
         return typeLabel;
+      }
+
+      if (state.holes.cornerHolesOnly) {
+        if (typeLabel) {
+          return `${typeLabelCompact ?? typeLabel} · Chỉ có lỗ góc`;
+        }
+        return 'Chỉ có lỗ góc (chưa chọn loại lỗ)';
       }
 
       const skipCorner = state.holes.skipCornerHoles;

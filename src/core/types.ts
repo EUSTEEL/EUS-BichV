@@ -138,6 +138,8 @@ export interface RectBoltHoleConfig {
   edgeMin: number | null;
   edgeMax: number | null;
   skipCornerHoles: boolean;
+  /** Chỉ đột đúng 4 lỗ góc trên 2 thanh Cạnh phủ (0 lỗ thân, 2 thanh Cạnh lọt lòng 0 lỗ bulong) */
+  cornerHolesOnly?: boolean;
   cornerHole: HoleSpec;
   bodyHole: HoleSpec;
 }
@@ -404,6 +406,8 @@ export interface RectPunchDrawing {
   /** Trục đang làm Cạnh phủ ('L' = ngang phủ, 'W' = đứng phủ) */
   outerBarAxis: 'L' | 'W';
   holesEnabled: boolean;
+  /** Chế độ chỉ đột 4 lỗ góc (không vẽ kích thước bước chia lỗ thân) */
+  cornerHolesOnly?: boolean;
   holes: PlacedHole2D[];
   topHoleXs: number[];
   leftHoleYs: number[];
