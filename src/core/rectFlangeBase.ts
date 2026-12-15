@@ -1602,3 +1602,201 @@ export function computeRectangularFlange(
     infoLines,
   };
 }
+
+// ============================================================================
+// HELPER TÍNH CHUỖI DIM LỖ ĐỘNG THEO CẠNH PHỦ / CẠNH LỌT LÒNG (2D & PDF ĐỘT)
+// ============================================================================
+
+export type HoleDimAnchorKind = 'outer-edge' | 'inner-seam' | 'hole';
+
+export interface AxisHoleDimSegment {
+  from: number;
+  to: number;
+  value: number;
+  kind: 'start-edge' | 'step' | 'end-edge';
+  fromAnchor: HoleDimAnchorKind;
+  toAnchor: HoleDimAnchorKind;
+}
+
+export interface AxisHoleDimChain {
+  axis: 'L' | 'W';
+  role: 'outer' | 'inner';
+  holePositions: number[];
+  startEdge: AxisHoleDimSegment | null;
+  endEdge: AxisHoleDimSegment | null;
+  steps: AxisHoleDimSegment[];
+  hasDims: boolean;
+}
+
+export interface RectHoleDimPlan {
+  outerAxis: 'L' | 'W';
+  top: AxisHoleDimChain;
+  left: AxisHoleDimChain;
+}
+
+function uniqueSortedCoords(values: number[], eps = 1e-3): number[] {
+  if (values.length === 0) return [];
+  const sorted = [...values].sort((a, b) => a - b);
+  const out: number[] = [sorted[0]];
+  for (let i = 1; i < sorted.length; i++) {
+    if (sorted[i] - out[out.length - 1] > eps) {
+      out.push(sorted[i]);
+    }
+  }
+  return out;
+}
+
+function buildAxisHoleDimChain(args: {
+  axis: 'L' | 'W';
+  role: 'outer' | 'inner';
+  barStart: number;
+  barEnd: number;
+  holePositions: number[];
+  cornerHolesOnly: boolean;
+}): AxisHoleDimChain {
+  const { axis, role, barStart, barEnd, holePositions, cornerHolesOnly } = args;
+  const sorted = uniqueSortedCoords(holePositions);
+  if (sorted.length === 0) {
+    return {
+      axis,
+      role,
+      holePositions: [],
+      startEdge: null,
+      endEdge: null,
+      steps: [],
+      hasDims: false,
+    };
+  }
+
+  const edgeAnchor: HoleDimAnchorKind = role === 'outer' ? 'outer-edge' : 'inner-seam';
+  const first = sorted[0];
+  const last = sorted[sorted.length - 1];
+
+  const startEdge: AxisHoleDimSegment | null =
+    first - barStart > 0.1
+      ? {
+          from: barStart,
+          to: first,
+          value: cleanCoord(first - barStart),
+          kind: 'start-edge',
+          fromAnchor: edgeAnchor,
+          toAnchor: 'hole',
+        }
+      : null;
+
+  const endEdge: AxisHoleDimSegment | null =
+    barEnd - last > 0.1
+      ? {
+          from: last,
+          to: barEnd,
+          value: cleanCoord(barEnd - last),
+          kind: 'end-edge',
+          fromAnchor: 'hole',
+          toAnchor: edgeAnchor,
+        }
+      : null;
+
+  const steps: AxisHoleDimSegment[] = [];
+  if (!cornerHolesOnly) {
+    for (let i = 0; i < sorted.length - 1; i++) {
+      const val = cleanCoord(sorted[i + 1] - sorted[i]);
+      if (val > 0.1) {
+        steps.push({
+          from: sorted[i],
+          to: sorted[i + 1],
+          value: val,
+          kind: 'step',
+          fromAnchor: 'hole',
+          toAnchor: 'hole',
+        });
+      }
+    }
+  }
+
+  return {
+    axis,
+    role,
+    holePositions: sorted,
+    startEdge,
+    endEdge,
+    steps,
+    hasDims: Boolean(startEdge || endEdge || steps.length > 0),
+  };
+}
+
+/**
+ * Tính chuỗi DIM lỗ đồng bộ cho Bản Vẽ 2D & PDF Đột theo đúng vai trò từng thanh:
+ * - Cạnh phủ: gióng từ mép ngoài [0, outerSpan] -> tâm lỗ góc (hoặc lỗ đầu khi Bỏ 4 lỗ góc) + các bước lỗ ở giữa.
+ * - Cạnh lọt lòng: chỉ tính lỗ thuộc chính thanh lọt lòng (bỏ hoàn toàn lỗ góc), gióng từ 2 mép đầu thanh [wingB, outerSpan - wingB] -> lỗ đầu/cuối + các bước giữa.
+ */
+export function buildRectHoleDimPlan(drawing: RectPunchDrawing): RectHoleDimPlan {
+  const outerAxis: 'L' | 'W' = drawing.outerBarAxis ?? 'L';
+  const cornerHolesOnly = Boolean(drawing.cornerHolesOnly);
+  const B = drawing.wingB;
+
+  if (!drawing.holesEnabled || drawing.holes.length === 0) {
+    return {
+      outerAxis,
+      top: buildAxisHoleDimChain({
+        axis: 'L',
+        role: outerAxis === 'L' ? 'outer' : 'inner',
+        barStart: outerAxis === 'L' ? 0 : B,
+        barEnd: outerAxis === 'L' ? drawing.outerW : drawing.outerW - B,
+        holePositions: [],
+        cornerHolesOnly,
+      }),
+      left: buildAxisHoleDimChain({
+        axis: 'W',
+        role: outerAxis === 'W' ? 'outer' : 'inner',
+        barStart: outerAxis === 'W' ? 0 : B,
+        barEnd: outerAxis === 'W' ? drawing.outerH : drawing.outerH - B,
+        holePositions: [],
+        cornerHolesOnly,
+      }),
+    };
+  }
+
+  const cornerXs: number[] = [];
+  const cornerYs: number[] = [];
+  const bodyXs: number[] = [];
+  const bodyYs: number[] = [];
+
+  for (const h of drawing.holes) {
+    if (h.role === 'corner') {
+      cornerXs.push(h.cx);
+      cornerYs.push(h.cy);
+    } else if (h.role === 'body') {
+      // Lỗ thân cạnh ngang L đặt ở rotationRad = 0; cạnh đứng W đặt ở rotationRad = Math.PI / 2
+      if (Math.abs(h.rotationRad) < 0.2) {
+        bodyXs.push(h.cx);
+      } else {
+        bodyYs.push(h.cy);
+      }
+    }
+  }
+
+  const topIsOuter = outerAxis === 'L';
+  const topHolePositions = topIsOuter ? [...cornerXs, ...bodyXs] : bodyXs;
+  const leftHolePositions = topIsOuter ? bodyYs : [...cornerYs, ...bodyYs];
+
+  return {
+    outerAxis,
+    top: buildAxisHoleDimChain({
+      axis: 'L',
+      role: topIsOuter ? 'outer' : 'inner',
+      barStart: topIsOuter ? 0 : B,
+      barEnd: topIsOuter ? drawing.outerW : drawing.outerW - B,
+      holePositions: topHolePositions,
+      cornerHolesOnly,
+    }),
+    left: buildAxisHoleDimChain({
+      axis: 'W',
+      role: topIsOuter ? 'inner' : 'outer',
+      barStart: topIsOuter ? B : 0,
+      barEnd: topIsOuter ? drawing.outerH - B : drawing.outerH,
+      holePositions: leftHolePositions,
+      cornerHolesOnly,
+    }),
+  };
+}
+

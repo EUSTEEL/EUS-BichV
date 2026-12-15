@@ -5,6 +5,7 @@ import { buildNestingSheetDxfFilename } from './fileNaming';
 import { createOvalHolePolyline, samplePolylinePoints } from './geometry2d';
 import { formatCleanNumber, formatPdfStepDim } from './holeDistribution';
 import { resolveNestingRotationMode } from './nestingEngine';
+import { buildRectHoleDimPlan, type AxisHoleDimSegment } from './rectFlangeBase';
 import type {
   AccessoryPunchDrawing,
   CircularPunchDrawing,
@@ -313,9 +314,10 @@ function drawRectFlangeInSlot(
   }
 
   // 5. 4 Dim tổng
+  const dimPlan = buildRectHoleDimPlan(drawing);
   const stepDimY = oy - (compact ? 5.5 : 8);
   const topTotalDimY =
-    drawing.holesEnabled && !drawing.cornerHolesOnly && drawing.topSteps.length > 0
+    drawing.holesEnabled && dimPlan.top.hasDims
       ? oy - (compact ? 11.5 : 16.5)
       : oy - (compact ? 6.5 : 9.5);
 
@@ -368,46 +370,92 @@ function drawRectFlangeInSlot(
     'right',
   );
 
-  // 6. Dim tim lỗ góc & bước lỗ
+  // 6. Dim lỗ động theo Cạnh phủ / Cạnh lọt lòng
   if (drawing.holesEnabled) {
-    const leftStepX = ox - (compact ? 6 : 8);
-    if (drawing.leftHoleYs.length > 0) {
-      const firstY = drawing.leftHoleYs[0];
-      const lastY = drawing.leftHoleYs[drawing.leftHoleYs.length - 1];
-      drawVerticalDim(
-        doc,
-        oy,
-        mapY(firstY),
-        ox,
-        mapX(drawing.holeEdgeOffset),
-        leftStepX,
-        formatCleanNumber(firstY),
-        dimFontStep,
-        'left',
-      );
-      if (Math.abs(drawing.outerH - lastY) > 0.1) {
-        drawVerticalDim(
+    const formatEdgeDimLabel = (seg: AxisHoleDimSegment): string => {
+      const isCornerOffset =
+        (seg.fromAnchor === 'outer-edge' || seg.toAnchor === 'outer-edge') &&
+        Math.abs(seg.value - drawing.holeEdgeOffset) < 1e-3;
+      return isCornerOffset
+        ? formatCleanNumber(seg.value)
+        : formatPdfStepDim(seg.value, options.roundSymmetricInteger);
+    };
+
+    const drawTopOuterEdgeDim = (seg: AxisHoleDimSegment, side: 'left' | 'right') => {
+      const x1 = mapX(seg.from);
+      const x2 = mapX(seg.to);
+      const yRef1 = seg.fromAnchor === 'hole' ? mapY(drawing.holeEdgeOffset) : oy;
+      const yRef2 = seg.toAnchor === 'hole' ? mapY(drawing.holeEdgeOffset) : oy;
+      const tail = compact ? 1.8 : 2.3;
+
+      doc.setDrawColor(0, 0, 0);
+      doc.setLineWidth(0.18);
+      doc.setLineDashPattern([], 0);
+      doc.line(x1, yRef1 - 0.8, x1, stepDimY - 1.4);
+      doc.line(x2, yRef2 - 0.8, x2, stepDimY - 1.4);
+      if (side === 'left') {
+        doc.line(x1 - tail, stepDimY, x2, stepDimY);
+      } else {
+        doc.line(x1, stepDimY, x2 + tail, stepDimY);
+      }
+      drawDimTick(doc, x1, stepDimY, 1.1);
+      drawDimTick(doc, x2, stepDimY, 1.1);
+
+      doc.setFont(FONT_NAME, 'bold');
+      doc.setFontSize(dimFontStep);
+      doc.setTextColor(0, 0, 0);
+      const label = formatEdgeDimLabel(seg);
+      const ty = stepDimY + dimFontStep * 0.12;
+      if (side === 'left') {
+        doc.text(label, x1 - tail - 0.8, ty, { align: 'right' });
+      } else {
+        doc.text(label, x2 + tail + 0.8, ty, { align: 'left' });
+      }
+    };
+
+    // 6a. Dãy DIM trục ngang L (trên đỉnh)
+    if (dimPlan.top.startEdge) {
+      if (dimPlan.top.role === 'outer') {
+        drawTopOuterEdgeDim(dimPlan.top.startEdge, 'left');
+      } else {
+        const seg = dimPlan.top.startEdge;
+        drawHorizontalDim(
           doc,
-          mapY(lastY),
-          oy + drawH,
-          mapX(drawing.holeEdgeOffset),
-          ox,
-          leftStepX,
-          formatCleanNumber(drawing.outerH - lastY),
+          mapX(seg.from),
+          mapX(seg.to),
+          oy,
+          mapY(drawing.holeEdgeOffset),
+          stepDimY,
+          formatEdgeDimLabel(seg),
           dimFontStep,
-          'left',
+        );
+      }
+    }
+    if (dimPlan.top.endEdge) {
+      if (dimPlan.top.role === 'outer') {
+        drawTopOuterEdgeDim(dimPlan.top.endEdge, 'right');
+      } else {
+        const seg = dimPlan.top.endEdge;
+        drawHorizontalDim(
+          doc,
+          mapX(seg.from),
+          mapX(seg.to),
+          mapY(drawing.holeEdgeOffset),
+          oy,
+          stepDimY,
+          formatEdgeDimLabel(seg),
+          dimFontStep,
         );
       }
     }
 
-    const visibleTop = drawing.cornerHolesOnly
-      ? []
-      : selectVisibleStepIndices(drawing.topSteps.length, 3);
+    const visibleTop = selectVisibleStepIndices(dimPlan.top.steps.length, 3);
     for (const idx of visibleTop) {
-      const x1 = mapX(drawing.topHoleXs[idx]);
-      const x2 = mapX(drawing.topHoleXs[idx + 1]);
+      const seg = dimPlan.top.steps[idx];
+      const x1 = mapX(seg.from);
+      const x2 = mapX(seg.to);
       if (x2 - x1 < 4) continue;
-      const label = formatPdfStepDim(drawing.topSteps[idx], options.roundSymmetricInteger);
+      const label = formatPdfStepDim(seg.value, options.roundSymmetricInteger);
       drawHorizontalDim(
         doc,
         x1,
@@ -420,14 +468,44 @@ function drawRectFlangeInSlot(
       );
     }
 
-    const visibleLeft = drawing.cornerHolesOnly
-      ? []
-      : selectVisibleStepIndices(drawing.leftSteps.length, compact ? 2 : 3);
+    // 6b. Dãy DIM trục đứng W (bên trái)
+    const leftStepX = ox - (compact ? 6 : 8);
+    if (dimPlan.left.startEdge) {
+      const seg = dimPlan.left.startEdge;
+      drawVerticalDim(
+        doc,
+        mapY(seg.from),
+        mapY(seg.to),
+        ox,
+        mapX(drawing.holeEdgeOffset),
+        leftStepX,
+        formatEdgeDimLabel(seg),
+        dimFontStep,
+        'left',
+      );
+    }
+    if (dimPlan.left.endEdge) {
+      const seg = dimPlan.left.endEdge;
+      drawVerticalDim(
+        doc,
+        mapY(seg.from),
+        mapY(seg.to),
+        mapX(drawing.holeEdgeOffset),
+        ox,
+        leftStepX,
+        formatEdgeDimLabel(seg),
+        dimFontStep,
+        'left',
+      );
+    }
+
+    const visibleLeft = selectVisibleStepIndices(dimPlan.left.steps.length, compact ? 2 : 3);
     for (const idx of visibleLeft) {
-      const y1 = mapY(drawing.leftHoleYs[idx]);
-      const y2 = mapY(drawing.leftHoleYs[idx + 1]);
+      const seg = dimPlan.left.steps[idx];
+      const y1 = mapY(seg.from);
+      const y2 = mapY(seg.to);
       if (y2 - y1 < 3.5) continue;
-      const label = formatPdfStepDim(drawing.leftSteps[idx], options.roundSymmetricInteger);
+      const label = formatPdfStepDim(seg.value, options.roundSymmetricInteger);
       drawVerticalDim(
         doc,
         y1,

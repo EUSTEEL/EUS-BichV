@@ -3,6 +3,7 @@ import { AlertTriangle, Maximize2, ZoomIn, ZoomOut } from 'lucide-react';
 import { createOvalHolePolyline, polylineToSvgPath } from '../geometry2d';
 import { formatCleanNumber, formatPdfStepDim } from '../holeDistribution';
 import { selectVisibleStepIndices } from '../pdfExporter';
+import { buildRectHoleDimPlan, type AxisHoleDimSegment } from '../rectFlangeBase';
 import type {
   AccessoryPunchDrawing,
   AnyFlangeParams,
@@ -293,17 +294,26 @@ const RectCadSvg: React.FC<{
 
   const insetB = drawing.wingB * scale;
   const insetHole = drawing.holeEdgeOffset * scale;
-  const outerAxis = drawing.outerBarAxis ?? 'L';
+  const dimPlan = buildRectHoleDimPlan(drawing);
+  const outerAxis = dimPlan.outerAxis;
 
   const stepDimY = oy - 28;
-  const totalTopY = drawing.holesEnabled && drawing.topSteps.length > 0 ? oy - 62 : oy - 36;
+  const totalTopY = drawing.holesEnabled && dimPlan.top.hasDims ? oy - 62 : oy - 36;
   const totalRightX = ox + drawW + (hasModuleSplitW ? 82 : 38);
   const leftDimX = ox - 32;
   const innerHorizY = oy + drawH - insetB - Math.max(20, drawH * 0.14);
   const innerVertX = ox + insetB + Math.max(28, drawW * 0.12);
 
-  const visibleTop = selectVisibleStepIndices(drawing.topSteps.length, 3);
-  const visibleLeft = selectVisibleStepIndices(drawing.leftSteps.length, 3);
+  const visibleTop = selectVisibleStepIndices(dimPlan.top.steps.length, 3);
+  const visibleLeft = selectVisibleStepIndices(dimPlan.left.steps.length, 3);
+  const formatEdgeDimLabel = (seg: AxisHoleDimSegment): string => {
+    const isCornerOffset =
+      (seg.fromAnchor === 'outer-edge' || seg.toAnchor === 'outer-edge') &&
+      Math.abs(seg.value - drawing.holeEdgeOffset) < 1e-3;
+    return isCornerOffset
+      ? formatCleanNumber(seg.value)
+      : formatPdfStepDim(seg.value, roundSymmetricInteger);
+  };
 
   return (
     <g>
@@ -548,53 +558,66 @@ const RectCadSvg: React.FC<{
         />
       </g>
 
-      {/* 7. Dim tim lỗ góc & bước lỗ (đúp chuột bước lỗ -> mở menu chỉnh chia lỗ) */}
+      {/* 7. Dim lỗ động theo Cạnh phủ / Cạnh lọt lòng (đúp chuột bước lỗ -> mở menu chỉnh chia lỗ) */}
       {drawing.holesEnabled && (
         <g>
-          {drawing.leftHoleYs.length > 0 && (
-            <g className="pointer-events-none">
-              <line x1={ox - 3} y1={oy} x2={leftDimX - 4} y2={oy} stroke="#64748b" strokeWidth={0.85} />
-              <line x1={mapX(drawing.holeEdgeOffset) - 3} y1={mapY(drawing.leftHoleYs[0])} x2={leftDimX - 4} y2={mapY(drawing.leftHoleYs[0])} stroke="#64748b" strokeWidth={0.85} />
-              <line x1={leftDimX} y1={oy} x2={leftDimX} y2={mapY(drawing.leftHoleYs[0])} stroke="#38bdf8" strokeWidth={1} />
-              <DimTick x={leftDimX} y={oy} />
-              <DimTick x={leftDimX} y={mapY(drawing.leftHoleYs[0])} />
-              <CadDimText
-                x={leftDimX - 8}
-                y={(oy + mapY(drawing.leftHoleYs[0])) / 2 + 4}
-                text={formatCleanNumber(drawing.leftHoleYs[0])}
-                fontSize={12}
-                color="#7dd3fc"
-                textAnchor="end"
-              />
-              {(() => {
-                const lastY = drawing.leftHoleYs[drawing.leftHoleYs.length - 1];
-                const pyLast = mapY(lastY);
-                return (
-                  <>
-                    <line x1={mapX(drawing.holeEdgeOffset) - 3} y1={pyLast} x2={leftDimX - 4} y2={pyLast} stroke="#64748b" strokeWidth={0.85} />
-                    <line x1={ox - 3} y1={oy + drawH} x2={leftDimX - 4} y2={oy + drawH} stroke="#64748b" strokeWidth={0.85} />
-                    <line x1={leftDimX} y1={pyLast} x2={leftDimX} y2={oy + drawH} stroke="#38bdf8" strokeWidth={1} />
-                    <DimTick x={leftDimX} y={pyLast} />
-                    <DimTick x={leftDimX} y={oy + drawH} />
-                    <CadDimText
-                      x={leftDimX - 8}
-                      y={(pyLast + oy + drawH) / 2 + 4}
-                      text={formatCleanNumber(drawing.outerH - lastY)}
-                      fontSize={12}
-                      color="#7dd3fc"
-                      textAnchor="end"
-                    />
-                  </>
-                );
-              })()}
-            </g>
-          )}
+          {/* 7a. Dãy DIM trục ngang L (trên đỉnh) */}
+          {dimPlan.top.startEdge && (() => {
+            const seg = dimPlan.top.startEdge;
+            const x1 = mapX(seg.from);
+            const x2 = mapX(seg.to);
+            const label = formatEdgeDimLabel(seg);
+            const isOuter = dimPlan.top.role === 'outer';
+            return (
+              <g className="pointer-events-none">
+                <line x1={x1} y1={oy - 3} x2={x1} y2={stepDimY - 4} stroke="#64748b" strokeWidth={0.85} />
+                <line x1={x2} y1={mapY(drawing.holeEdgeOffset) - 4} x2={x2} y2={stepDimY - 4} stroke="#64748b" strokeWidth={0.85} />
+                <line x1={isOuter ? x1 - 10 : x1} y1={stepDimY} x2={x2} y2={stepDimY} stroke="#38bdf8" strokeWidth={1} />
+                <DimTick x={x1} y={stepDimY} />
+                <DimTick x={x2} y={stepDimY} />
+                <CadDimText
+                  x={isOuter ? x1 - 13 : (x1 + x2) / 2}
+                  y={isOuter ? stepDimY + 4 : stepDimY - 6}
+                  text={label}
+                  fontSize={12}
+                  color="#7dd3fc"
+                  textAnchor={isOuter ? 'end' : 'middle'}
+                />
+              </g>
+            );
+          })()}
+
+          {dimPlan.top.endEdge && (() => {
+            const seg = dimPlan.top.endEdge;
+            const x1 = mapX(seg.from);
+            const x2 = mapX(seg.to);
+            const label = formatEdgeDimLabel(seg);
+            const isOuter = dimPlan.top.role === 'outer';
+            return (
+              <g className="pointer-events-none">
+                <line x1={x1} y1={mapY(drawing.holeEdgeOffset) - 4} x2={x1} y2={stepDimY - 4} stroke="#64748b" strokeWidth={0.85} />
+                <line x1={x2} y1={oy - 3} x2={x2} y2={stepDimY - 4} stroke="#64748b" strokeWidth={0.85} />
+                <line x1={x1} y1={stepDimY} x2={isOuter ? x2 + 10 : x2} y2={stepDimY} stroke="#38bdf8" strokeWidth={1} />
+                <DimTick x={x1} y={stepDimY} />
+                <DimTick x={x2} y={stepDimY} />
+                <CadDimText
+                  x={isOuter ? x2 + 13 : (x1 + x2) / 2}
+                  y={isOuter ? stepDimY + 4 : stepDimY - 6}
+                  text={label}
+                  fontSize={12}
+                  color="#7dd3fc"
+                  textAnchor={isOuter ? 'start' : 'middle'}
+                />
+              </g>
+            );
+          })()}
 
           {visibleTop.map((idx) => {
-            const x1 = mapX(drawing.topHoleXs[idx]);
-            const x2 = mapX(drawing.topHoleXs[idx + 1]);
+            const seg = dimPlan.top.steps[idx];
+            const x1 = mapX(seg.from);
+            const x2 = mapX(seg.to);
             if (x2 - x1 < 12) return null;
-            const label = formatPdfStepDim(drawing.topSteps[idx], roundSymmetricInteger);
+            const label = formatPdfStepDim(seg.value, roundSymmetricInteger);
             return (
               <g key={`ts-${idx}`}>
                 <line x1={x1} y1={mapY(drawing.holeEdgeOffset) - 4} x2={x1} y2={stepDimY - 4} stroke="#64748b" strokeWidth={0.8} strokeDasharray="3 2" />
@@ -615,11 +638,59 @@ const RectCadSvg: React.FC<{
             );
           })}
 
+          {/* 7b. Dãy DIM trục đứng W (bên trái) */}
+          {dimPlan.left.startEdge && (() => {
+            const seg = dimPlan.left.startEdge;
+            const y1 = mapY(seg.from);
+            const y2 = mapY(seg.to);
+            return (
+              <g className="pointer-events-none">
+                <line x1={ox - 3} y1={y1} x2={leftDimX - 4} y2={y1} stroke="#64748b" strokeWidth={0.85} />
+                <line x1={mapX(drawing.holeEdgeOffset) - 3} y1={y2} x2={leftDimX - 4} y2={y2} stroke="#64748b" strokeWidth={0.85} />
+                <line x1={leftDimX} y1={y1} x2={leftDimX} y2={y2} stroke="#38bdf8" strokeWidth={1} />
+                <DimTick x={leftDimX} y={y1} />
+                <DimTick x={leftDimX} y={y2} />
+                <CadDimText
+                  x={leftDimX - 8}
+                  y={(y1 + y2) / 2 + 4}
+                  text={formatEdgeDimLabel(seg)}
+                  fontSize={12}
+                  color="#7dd3fc"
+                  textAnchor="end"
+                />
+              </g>
+            );
+          })()}
+
+          {dimPlan.left.endEdge && (() => {
+            const seg = dimPlan.left.endEdge;
+            const y1 = mapY(seg.from);
+            const y2 = mapY(seg.to);
+            return (
+              <g className="pointer-events-none">
+                <line x1={mapX(drawing.holeEdgeOffset) - 3} y1={y1} x2={leftDimX - 4} y2={y1} stroke="#64748b" strokeWidth={0.85} />
+                <line x1={ox - 3} y1={y2} x2={leftDimX - 4} y2={y2} stroke="#64748b" strokeWidth={0.85} />
+                <line x1={leftDimX} y1={y1} x2={leftDimX} y2={y2} stroke="#38bdf8" strokeWidth={1} />
+                <DimTick x={leftDimX} y={y1} />
+                <DimTick x={leftDimX} y={y2} />
+                <CadDimText
+                  x={leftDimX - 8}
+                  y={(y1 + y2) / 2 + 4}
+                  text={formatEdgeDimLabel(seg)}
+                  fontSize={12}
+                  color="#7dd3fc"
+                  textAnchor="end"
+                />
+              </g>
+            );
+          })()}
+
           {visibleLeft.map((idx) => {
-            const y1 = mapY(drawing.leftHoleYs[idx]);
-            const y2 = mapY(drawing.leftHoleYs[idx + 1]);
+            const seg = dimPlan.left.steps[idx];
+            const y1 = mapY(seg.from);
+            const y2 = mapY(seg.to);
             if (y2 - y1 < 12) return null;
-            const label = formatPdfStepDim(drawing.leftSteps[idx], roundSymmetricInteger);
+            const label = formatPdfStepDim(seg.value, roundSymmetricInteger);
             return (
               <g key={`ls-${idx}`}>
                 <line x1={mapX(drawing.holeEdgeOffset) - 4} y1={y1} x2={leftDimX - 4} y2={y1} stroke="#64748b" strokeWidth={0.8} strokeDasharray="3 2" />
