@@ -2,11 +2,8 @@ import React, { useMemo } from 'react';
 import * as THREE from 'three';
 import type { ThreeEvent } from '@react-three/fiber';
 import { createHolePolylineFromSpec, samplePolylinePoints } from '../geometry2d';
-import {
-  computeEdgeHoleDistribution,
-  computeRivetPositions,
-  getEffectiveCornerHoleSpec,
-} from '../holeDistribution';
+import { computeRivetPositions } from '../holeDistribution';
+import { resolveRectFourEdgesHoles } from '../rectFlangeBase';
 import {
   computeRectAssemblyDimensions,
   getSimulatedDuctLipMm,
@@ -23,11 +20,6 @@ import type {
 } from '../types';
 
 const MM_TO_SCENE = 0.01;
-
-function holeHalfExtent(spec: HoleSpec): number {
-  if (spec.shape === 'round') return spec.diameter / 2;
-  return spec.ovalLength / 2;
-}
 
 function isNearCut(pos: number, half: number, cuts: number[], minClear = 5): boolean {
   for (const c of cuts) {
@@ -261,48 +253,18 @@ export const RectFlange3DMesh: React.FC<RectFlange3DMeshProps> = ({
     const moduleCutXs = splitPlanL.cutXsOnFrame;
     const moduleCutYs = splitPlanW.cutXsOnFrame;
 
-    const rawDistL = computeEdgeHoleDistribution({
-      K_CAD: dims.L_CAD,
+    const fourEdges = resolveRectFourEdgesHoles({
+      L_CAD: dims.L_CAD,
+      W_CAD: dims.W_CAD,
       wingB: B,
-      holeEdgeOffset: dims.holeEdgeOffset,
-      config: params.holes,
-      axisLabel: 'L',
-    });
-    const rawDistW = computeEdgeHoleDistribution({
-      K_CAD: dims.W_CAD,
-      wingB: B,
-      holeEdgeOffset: dims.holeEdgeOffset,
-      config: params.holes,
-      axisLabel: 'W',
+      defaultHoleEdgeOffset: dims.holeEdgeOffset,
+      holes: params.holes,
+      effectiveSwap: swapOuterBars,
+      moduleCutXs,
+      moduleCutYs,
     });
 
-    const cornerSpec = getEffectiveCornerHoleSpec(params.holes);
-    const bodySpec = params.holes.bodyHole;
-    const cHalf = holeHalfExtent(cornerSpec);
-    const bHalf = holeHalfExtent(bodySpec);
-
-    const distL = {
-      ...rawDistL,
-      cornerPositions:
-        isSplitL && !swapOuterBars
-          ? rawDistL.cornerPositions.filter((x) => !isNearCut(x, cHalf, moduleCutXs, 5))
-          : rawDistL.cornerPositions,
-      bodyPositions: isSplitL
-        ? rawDistL.bodyPositions.filter((x) => !isNearCut(x, bHalf, moduleCutXs, 5))
-        : rawDistL.bodyPositions,
-    };
-    const distW = {
-      ...rawDistW,
-      cornerPositions:
-        isSplitW && swapOuterBars
-          ? rawDistW.cornerPositions.filter((y) => !isNearCut(y, cHalf, moduleCutYs, 5))
-          : rawDistW.cornerPositions,
-      bodyPositions: isSplitW
-        ? rawDistW.bodyPositions.filter((y) => !isNearCut(y, bHalf, moduleCutYs, 5))
-        : rawDistW.bodyPositions,
-    };
-
-    const { L_CAD, W_CAD, L_in, W_in, holeEdgeOffset: dLo } = dims;
+    const { L_CAD, W_CAD, L_in, W_in } = dims;
     const lipDepth = Math.max(0, lipG - t);
 
     // 1. Đinh tán dọc chiều L (ngang) & chiều W (đứng)
@@ -344,7 +306,7 @@ export const RectFlange3DMesh: React.FC<RectFlange3DMeshProps> = ({
       ).map((y) => y - W_CAD / 2);
     }
 
-    // 2. Dựng k đoạn thanh ngang L (Top & Bottom)
+    // 2. Dựng k đoạn thanh ngang L (Top & Bottom — độc lập theo 4 cạnh)
     const segBoundsL: Array<{ x0: number; x1: number }> = [];
     if (!swapOuterBars) {
       let cur = -L_CAD / 2;
@@ -360,31 +322,24 @@ export const RectFlange3DMesh: React.FC<RectFlange3DMeshProps> = ({
       }
     }
 
-    const topBoltY = W_CAD / 2 - dLo;
-    const botBoltY = -(W_CAD / 2 - dLo);
-
     const horizSegments: HorizontalSegmentMeshData[] = segBoundsL.map((seg, segIdx) => {
       const hasLeft = segIdx === 0;
       const hasRight = segIdx === segBoundsL.length - 1;
 
       const topHoles: Array<{ cx: number; cy: number; spec: HoleSpec; rot: number }> = [];
-      if (params.holes.enabled) {
-        if (!swapOuterBars) {
-          for (const xAbs of distL.cornerPositions) {
-            const cx = xAbs - L_CAD / 2;
-            if (cx > seg.x0 + 0.5 && cx < seg.x1 - 0.5) {
-              topHoles.push({ cx, cy: topBoltY, spec: cornerSpec, rot: 0 });
-            }
-          }
-        }
-        for (const xAbs of distL.bodyPositions) {
-          const cx = xAbs - L_CAD / 2;
-          if (cx > seg.x0 + 0.5 && cx < seg.x1 - 0.5) {
-            topHoles.push({ cx, cy: topBoltY, spec: bodySpec, rot: 0 });
-          }
+      for (const h of fourEdges.top.holes) {
+        const cx = h.pos - L_CAD / 2;
+        if (cx > seg.x0 + 0.5 && cx < seg.x1 - 0.5) {
+          topHoles.push({ cx, cy: W_CAD / 2 - h.edgeOffsetY, spec: h.spec, rot: 0 });
         }
       }
-      const botHoles = topHoles.map((h) => ({ ...h, cy: botBoltY }));
+      const botHoles: Array<{ cx: number; cy: number; spec: HoleSpec; rot: number }> = [];
+      for (const h of fourEdges.bottom.holes) {
+        const cx = h.pos - L_CAD / 2;
+        if (cx > seg.x0 + 0.5 && cx < seg.x1 - 0.5) {
+          botHoles.push({ cx, cy: -(W_CAD / 2 - h.edgeOffsetY), spec: h.spec, rot: 0 });
+        }
+      }
 
       const topBoltGeo = makeExtrudedRect(seg.x0, seg.x1, W_in / 2, W_CAD / 2, t, topHoles);
       const botBoltGeo = makeExtrudedRect(seg.x0, seg.x1, -W_CAD / 2, -W_in / 2, t, botHoles);
@@ -453,7 +408,7 @@ export const RectFlange3DMesh: React.FC<RectFlange3DMeshProps> = ({
       return { segIdx, topBoltGeo, botBoltGeo, wingAGeo, lipGeo, topHoles, botHoles };
     });
 
-    // 3. Dựng k đoạn thanh đứng W (Right & Left — hỗ trợ chia module W cho V Tự Chọn)
+    // 3. Dựng k đoạn thanh đứng W (Right & Left — độc lập theo 4 cạnh, Y 3D hướng lên nên cy = W_CAD/2 - pos)
     const segBoundsW: Array<{ y0: number; y1: number }> = [];
     if (swapOuterBars) {
       let cur = -W_CAD / 2;
@@ -469,31 +424,24 @@ export const RectFlange3DMesh: React.FC<RectFlange3DMeshProps> = ({
       }
     }
 
-    const rightBoltX = L_CAD / 2 - dLo;
-    const leftBoltX = -(L_CAD / 2 - dLo);
-
     const vertSegments: VerticalSegmentMeshData[] = segBoundsW.map((seg, segIdx) => {
       const hasBot = segIdx === 0;
       const hasTop = segIdx === segBoundsW.length - 1;
 
       const rightHoles: Array<{ cx: number; cy: number; spec: HoleSpec; rot: number }> = [];
-      if (params.holes.enabled) {
-        if (swapOuterBars) {
-          for (const yAbs of distW.cornerPositions) {
-            const cy = yAbs - W_CAD / 2;
-            if (cy > seg.y0 + 0.5 && cy < seg.y1 - 0.5) {
-              rightHoles.push({ cx: rightBoltX, cy, spec: cornerSpec, rot: Math.PI / 2 });
-            }
-          }
-        }
-        for (const yAbs of distW.bodyPositions) {
-          const cy = yAbs - W_CAD / 2;
-          if (cy > seg.y0 + 0.5 && cy < seg.y1 - 0.5) {
-            rightHoles.push({ cx: rightBoltX, cy, spec: bodySpec, rot: Math.PI / 2 });
-          }
+      for (const h of fourEdges.right.holes) {
+        const cy = W_CAD / 2 - h.pos;
+        if (cy > seg.y0 + 0.5 && cy < seg.y1 - 0.5) {
+          rightHoles.push({ cx: L_CAD / 2 - h.edgeOffsetY, cy, spec: h.spec, rot: Math.PI / 2 });
         }
       }
-      const leftHoles = rightHoles.map((h) => ({ ...h, cx: leftBoltX }));
+      const leftHoles: Array<{ cx: number; cy: number; spec: HoleSpec; rot: number }> = [];
+      for (const h of fourEdges.left.holes) {
+        const cy = W_CAD / 2 - h.pos;
+        if (cy > seg.y0 + 0.5 && cy < seg.y1 - 0.5) {
+          leftHoles.push({ cx: -(L_CAD / 2 - h.edgeOffsetY), cy, spec: h.spec, rot: Math.PI / 2 });
+        }
+      }
 
       const rightBoltGeo = makeExtrudedRect(L_in / 2, L_CAD / 2, seg.y0, seg.y1, t, rightHoles);
       const leftBoltGeo = makeExtrudedRect(-L_CAD / 2, -L_in / 2, seg.y0, seg.y1, t, leftHoles);

@@ -165,11 +165,15 @@ export function RectFlangeParamFields<T extends BichVParams>({
   const holeModeLabel =
     params.holes.mode === 'center-one'
       ? 'Lỗ chính giữa'
-      : params.holes.mode === 'custom'
+      : params.holes.mode === 'center-out'
         ? params.holes.customStep
-          ? `Bước ${params.holes.customStep}`
-          : 'Theo yêu cầu'
-        : 'Tiêu chuẩn';
+          ? `Từ tâm P=${params.holes.customStep}`
+          : 'Từ tâm ra biên'
+        : params.holes.mode === 'custom'
+          ? params.holes.customStep
+            ? `Bước ${params.holes.customStep}`
+            : 'Theo yêu cầu'
+          : 'Tiêu chuẩn';
   const rivetSummaryBadge =
     params.rivet.mode === 'weld' ? 'Hàn' : `Tán Ø${formatCleanNumber(params.rivet.diameter)}`;
   const holeAccordionSummary = params.holes.enabled
@@ -515,11 +519,12 @@ export function RectFlangeParamFields<T extends BichVParams>({
           <div className="space-y-2.5 border-t border-slate-100 p-3">
             {params.holes.enabled && (
               <>
-                <div className="grid grid-cols-3 gap-1">
+                <div className="grid grid-cols-2 gap-1">
                   {(
                     [
                       { id: 'standard', label: 'Tiêu chuẩn' },
                       { id: 'custom', label: 'Theo yêu cầu' },
+                      { id: 'center-out', label: 'Từ tâm ra biên' },
                       { id: 'center-one', label: '1 lỗ giữa cạnh' },
                     ] as const
                   ).map((m) => (
@@ -540,7 +545,7 @@ export function RectFlangeParamFields<T extends BichVParams>({
                   ))}
                 </div>
 
-                {params.holes.mode === 'custom' && (
+                {(params.holes.mode === 'custom' || params.holes.mode === 'center-out') && (
                   <div className="grid grid-cols-3 gap-1.5 rounded-lg border border-sky-200 bg-sky-50/60 p-2">
                     <NumberInput
                       label="Bước lỗ"

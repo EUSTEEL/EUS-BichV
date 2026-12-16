@@ -186,10 +186,22 @@ function drawRectFlangeInSlot(
       drawing.moduleLengthsW &&
       drawing.moduleLengthsW.length > 0,
   );
+  const dimPlan = buildRectHoleDimPlan(drawing);
+  const hasBottomHoleDim = Boolean(
+    drawing.holesEnabled && dimPlan.hasAsymmetricTopBottom && dimPlan.bottom?.hasDims,
+  );
+  const hasRightHoleDim = Boolean(
+    drawing.holesEnabled && dimPlan.hasAsymmetricLeftRight && dimPlan.right?.hasDims,
+  );
+
   const padTop = compact ? 15 : 22;
   const padLeft = compact ? 16 : 22;
-  const padRight = hasModulesW ? (compact ? 22 : 28) : compact ? 14 : 18;
-  const padBottom = hasModules ? (compact ? 11 : 16) : compact ? 7 : 10;
+  const padRight =
+    (hasModulesW ? (compact ? 22 : 28) : compact ? 14 : 18) +
+    (hasRightHoleDim ? (compact ? 9 : 12) : 0);
+  const padBottom =
+    (hasModules ? (compact ? 11 : 16) : compact ? 7 : 10) +
+    (hasBottomHoleDim ? (compact ? 9 : 13) : 0);
 
   const availW = Math.max(20, boxW - padLeft - padRight);
   const availH = Math.max(20, boxH - padTop - padBottom);
@@ -242,7 +254,8 @@ function drawRectFlangeInSlot(
     }
     doc.setLineDashPattern([], 0);
 
-    const modDimY = oy + drawH + (compact ? 5.2 : 7.5);
+    const modDimY =
+      oy + drawH + (hasBottomHoleDim ? (compact ? 12.5 : 16.5) : compact ? 5.2 : 7.5);
     let cursorX = 0;
     for (const segL of drawing.moduleLengths) {
       const x1 = mapX(cursorX);
@@ -273,7 +286,8 @@ function drawRectFlangeInSlot(
     }
     doc.setLineDashPattern([], 0);
 
-    const modDimX = ox + drawW + (compact ? 6 : 8.5);
+    const modDimX =
+      ox + drawW + (hasRightHoleDim ? (compact ? 13 : 17.5) : compact ? 6 : 8.5);
     let cursorY = 0;
     for (const segW of drawing.moduleLengthsW) {
       const y1 = mapY(cursorY);
@@ -314,7 +328,6 @@ function drawRectFlangeInSlot(
   }
 
   // 5. 4 Dim tổng
-  const dimPlan = buildRectHoleDimPlan(drawing);
   const stepDimY = oy - (compact ? 5.5 : 8);
   const topTotalDimY =
     drawing.holesEnabled && dimPlan.top.hasDims
@@ -332,7 +345,11 @@ function drawRectFlangeInSlot(
     dimFontMain,
   );
 
-  const rightTotalDimX = ox + drawW + (hasModulesW ? (compact ? 14 : 18.5) : compact ? 6.5 : 9);
+  const rightTotalDimX =
+    ox +
+    drawW +
+    (hasModulesW ? (compact ? 14 : 18.5) : compact ? 6.5 : 9) +
+    (hasRightHoleDim ? (compact ? 7.5 : 10) : 0);
   drawVerticalDim(
     doc,
     oy,
@@ -370,7 +387,7 @@ function drawRectFlangeInSlot(
     'right',
   );
 
-  // 6. Dim lỗ động theo Cạnh phủ / Cạnh lọt lòng
+  // 6. Dim lỗ động theo Cạnh phủ / Cạnh lọt lòng (tự thêm Dưới & Phải khi bất đối xứng)
   if (drawing.holesEnabled) {
     const formatEdgeDimLabel = (seg: AxisHoleDimSegment): string => {
       const isCornerOffset =
@@ -381,31 +398,39 @@ function drawRectFlangeInSlot(
         : formatPdfStepDim(seg.value, options.roundSymmetricInteger);
     };
 
-    const drawTopOuterEdgeDim = (seg: AxisHoleDimSegment, side: 'left' | 'right') => {
+    const drawHorizOuterEdgeDim = (
+      seg: AxisHoleDimSegment,
+      side: 'left' | 'right',
+      yEdge: number,
+      yHoleRef: number,
+      yLine: number,
+    ) => {
       const x1 = mapX(seg.from);
       const x2 = mapX(seg.to);
-      const yRef1 = seg.fromAnchor === 'hole' ? mapY(drawing.holeEdgeOffset) : oy;
-      const yRef2 = seg.toAnchor === 'hole' ? mapY(drawing.holeEdgeOffset) : oy;
+      const yRef1 = seg.fromAnchor === 'hole' ? yHoleRef : yEdge;
+      const yRef2 = seg.toAnchor === 'hole' ? yHoleRef : yEdge;
+      const dir1 = yLine < yRef1 ? -1 : 1;
+      const dir2 = yLine < yRef2 ? -1 : 1;
       const tail = compact ? 1.8 : 2.3;
 
       doc.setDrawColor(0, 0, 0);
       doc.setLineWidth(0.18);
       doc.setLineDashPattern([], 0);
-      doc.line(x1, yRef1 - 0.8, x1, stepDimY - 1.4);
-      doc.line(x2, yRef2 - 0.8, x2, stepDimY - 1.4);
+      doc.line(x1, yRef1 + dir1 * 0.8, x1, yLine + dir1 * 1.4);
+      doc.line(x2, yRef2 + dir2 * 0.8, x2, yLine + dir2 * 1.4);
       if (side === 'left') {
-        doc.line(x1 - tail, stepDimY, x2, stepDimY);
+        doc.line(x1 - tail, yLine, x2, yLine);
       } else {
-        doc.line(x1, stepDimY, x2 + tail, stepDimY);
+        doc.line(x1, yLine, x2 + tail, yLine);
       }
-      drawDimTick(doc, x1, stepDimY, 1.1);
-      drawDimTick(doc, x2, stepDimY, 1.1);
+      drawDimTick(doc, x1, yLine, 1.1);
+      drawDimTick(doc, x2, yLine, 1.1);
 
       doc.setFont(FONT_NAME, 'bold');
       doc.setFontSize(dimFontStep);
       doc.setTextColor(0, 0, 0);
       const label = formatEdgeDimLabel(seg);
-      const ty = stepDimY + dimFontStep * 0.12;
+      const ty = yLine + dimFontStep * 0.12;
       if (side === 'left') {
         doc.text(label, x1 - tail - 0.8, ty, { align: 'right' });
       } else {
@@ -416,7 +441,7 @@ function drawRectFlangeInSlot(
     // 6a. Dãy DIM trục ngang L (trên đỉnh)
     if (dimPlan.top.startEdge) {
       if (dimPlan.top.role === 'outer') {
-        drawTopOuterEdgeDim(dimPlan.top.startEdge, 'left');
+        drawHorizOuterEdgeDim(dimPlan.top.startEdge, 'left', oy, mapY(drawing.holeEdgeOffset), stepDimY);
       } else {
         const seg = dimPlan.top.startEdge;
         drawHorizontalDim(
@@ -433,7 +458,7 @@ function drawRectFlangeInSlot(
     }
     if (dimPlan.top.endEdge) {
       if (dimPlan.top.role === 'outer') {
-        drawTopOuterEdgeDim(dimPlan.top.endEdge, 'right');
+        drawHorizOuterEdgeDim(dimPlan.top.endEdge, 'right', oy, mapY(drawing.holeEdgeOffset), stepDimY);
       } else {
         const seg = dimPlan.top.endEdge;
         drawHorizontalDim(
@@ -466,6 +491,66 @@ function drawRectFlangeInSlot(
         label,
         dimFontStep,
       );
+    }
+
+    // 6a-2. Dãy DIM cạnh Dưới (chỉ hiện khi Trên ≠ Dưới)
+    if (hasBottomHoleDim && dimPlan.bottom) {
+      const botStepY = oy + drawH + (compact ? 5.5 : 8);
+      const botHoleY = mapY(drawing.outerH - drawing.holeEdgeOffset);
+      if (dimPlan.bottom.startEdge) {
+        if (dimPlan.bottom.role === 'outer') {
+          drawHorizOuterEdgeDim(dimPlan.bottom.startEdge, 'left', oy + drawH, botHoleY, botStepY);
+        } else {
+          const seg = dimPlan.bottom.startEdge;
+          drawHorizontalDim(
+            doc,
+            mapX(seg.from),
+            mapX(seg.to),
+            oy + drawH,
+            botHoleY,
+            botStepY,
+            formatEdgeDimLabel(seg),
+            dimFontStep,
+            true,
+          );
+        }
+      }
+      if (dimPlan.bottom.endEdge) {
+        if (dimPlan.bottom.role === 'outer') {
+          drawHorizOuterEdgeDim(dimPlan.bottom.endEdge, 'right', oy + drawH, botHoleY, botStepY);
+        } else {
+          const seg = dimPlan.bottom.endEdge;
+          drawHorizontalDim(
+            doc,
+            mapX(seg.from),
+            mapX(seg.to),
+            botHoleY,
+            oy + drawH,
+            botStepY,
+            formatEdgeDimLabel(seg),
+            dimFontStep,
+            true,
+          );
+        }
+      }
+      const visibleBot = selectVisibleStepIndices(dimPlan.bottom.steps.length, 3);
+      for (const idx of visibleBot) {
+        const seg = dimPlan.bottom.steps[idx];
+        const x1 = mapX(seg.from);
+        const x2 = mapX(seg.to);
+        if (x2 - x1 < 4) continue;
+        drawHorizontalDim(
+          doc,
+          x1,
+          x2,
+          botHoleY,
+          botHoleY,
+          botStepY,
+          formatPdfStepDim(seg.value, options.roundSymmetricInteger),
+          dimFontStep,
+          true,
+        );
+      }
     }
 
     // 6b. Dãy DIM trục đứng W (bên trái)
@@ -517,6 +602,58 @@ function drawRectFlangeInSlot(
         dimFontStep,
         'left',
       );
+    }
+
+    // 6b-2. Dãy DIM cạnh Phải (chỉ hiện khi Trái ≠ Phải)
+    if (hasRightHoleDim && dimPlan.right) {
+      const rightStepX = ox + drawW + (compact ? 5.5 : 7.5);
+      const rightHoleX = mapX(drawing.outerW - drawing.holeEdgeOffset);
+      if (dimPlan.right.startEdge) {
+        const seg = dimPlan.right.startEdge;
+        drawVerticalDim(
+          doc,
+          mapY(seg.from),
+          mapY(seg.to),
+          ox + drawW,
+          rightHoleX,
+          rightStepX,
+          formatEdgeDimLabel(seg),
+          dimFontStep,
+          'right',
+        );
+      }
+      if (dimPlan.right.endEdge) {
+        const seg = dimPlan.right.endEdge;
+        drawVerticalDim(
+          doc,
+          mapY(seg.from),
+          mapY(seg.to),
+          rightHoleX,
+          ox + drawW,
+          rightStepX,
+          formatEdgeDimLabel(seg),
+          dimFontStep,
+          'right',
+        );
+      }
+      const visibleRight = selectVisibleStepIndices(dimPlan.right.steps.length, compact ? 2 : 3);
+      for (const idx of visibleRight) {
+        const seg = dimPlan.right.steps[idx];
+        const y1 = mapY(seg.from);
+        const y2 = mapY(seg.to);
+        if (y2 - y1 < 3.5) continue;
+        drawVerticalDim(
+          doc,
+          y1,
+          y2,
+          rightHoleX,
+          rightHoleX,
+          rightStepX,
+          formatPdfStepDim(seg.value, options.roundSymmetricInteger),
+          dimFontStep,
+          'right',
+        );
+      }
     }
   }
 

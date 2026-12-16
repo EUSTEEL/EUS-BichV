@@ -13,6 +13,7 @@ import type {
   ComputedFlangeResult,
   ContextTargetKind,
   PlacedHole2D,
+  RectEdgeKey,
   RectPunchDrawing,
   RibbonPopoverId,
   TaiTreoTuyChonParams,
@@ -52,7 +53,12 @@ interface Cad2DViewportProps {
   interactionEnabled?: boolean;
   multiViewSlot?: React.ReactNode;
   onUpdateParams: (next: AnyFlangeParams) => void;
-  onContextMenuTarget: (clientX: number, clientY: number, target: ContextTargetKind) => void;
+  onContextMenuTarget: (
+    clientX: number,
+    clientY: number,
+    target: ContextTargetKind,
+    edge?: RectEdgeKey,
+  ) => void;
   onOpenPopover: (popover: RibbonPopoverId) => void;
 }
 
@@ -86,7 +92,7 @@ const CadHole: React.FC<{
     const r = Math.max(0.25, (hole.spec.diameter / 2) * scale);
     const cr = r + Math.max(2, r * 0.45);
     return (
-      <g data-ctx-target="hole" className="cursor-pointer">
+      <g data-ctx-target="hole" data-ctx-edge={hole.edge} className="cursor-pointer">
         <circle cx={px} cy={py} r={Math.max(10, r + 6)} fill="transparent" />
         <circle
           cx={px}
@@ -133,7 +139,7 @@ const CadHole: React.FC<{
   const rx = (hole.spec.ovalWidth / 2) * scale;
   const cr = rx + Math.max(2, rx * 0.45);
   return (
-    <g data-ctx-target="hole" className="cursor-pointer">
+    <g data-ctx-target="hole" data-ctx-edge={hole.edge} className="cursor-pointer">
       <path
         d={d}
         fill="transparent"
@@ -275,10 +281,19 @@ const RectCadSvg: React.FC<{
       drawing.moduleLengthsW &&
       drawing.moduleLengthsW.length > 1,
   );
+  const dimPlan = buildRectHoleDimPlan(drawing);
+  const outerAxis = dimPlan.outerAxis;
+  const hasBottomHoleDim = Boolean(
+    drawing.holesEnabled && dimPlan.hasAsymmetricTopBottom && dimPlan.bottom?.hasDims,
+  );
+  const hasRightHoleDim = Boolean(
+    drawing.holesEnabled && dimPlan.hasAsymmetricLeftRight && dimPlan.right?.hasDims,
+  );
+
   const padTop = 94;
   const padLeft = 104;
-  const padRight = hasModuleSplitW ? 148 : 98;
-  const padBottom = hasModuleSplit ? 74 : 42;
+  const padRight = (hasModuleSplitW ? 148 : 98) + (hasRightHoleDim ? 54 : 0);
+  const padBottom = (hasModuleSplit ? 74 : 42) + (hasBottomHoleDim ? 42 : 0);
 
   const availW = boxW - padLeft - padRight;
   const availH = boxH - padTop - padBottom;
@@ -294,18 +309,24 @@ const RectCadSvg: React.FC<{
 
   const insetB = drawing.wingB * scale;
   const insetHole = drawing.holeEdgeOffset * scale;
-  const dimPlan = buildRectHoleDimPlan(drawing);
-  const outerAxis = dimPlan.outerAxis;
 
   const stepDimY = oy - 28;
+  const botStepDimY = oy + drawH + 28;
   const totalTopY = drawing.holesEnabled && dimPlan.top.hasDims ? oy - 62 : oy - 36;
-  const totalRightX = ox + drawW + (hasModuleSplitW ? 82 : 38);
+  const rightHoleDimX = ox + drawW + 28;
+  const totalRightX = ox + drawW + (hasModuleSplitW ? 82 : 38) + (hasRightHoleDim ? 46 : 0);
   const leftDimX = ox - 32;
   const innerHorizY = oy + drawH - insetB - Math.max(20, drawH * 0.14);
   const innerVertX = ox + insetB + Math.max(28, drawW * 0.12);
 
   const visibleTop = selectVisibleStepIndices(dimPlan.top.steps.length, 3);
   const visibleLeft = selectVisibleStepIndices(dimPlan.left.steps.length, 3);
+  const visibleBottom = dimPlan.bottom
+    ? selectVisibleStepIndices(dimPlan.bottom.steps.length, 3)
+    : [];
+  const visibleRight = dimPlan.right
+    ? selectVisibleStepIndices(dimPlan.right.steps.length, 3)
+    : [];
   const formatEdgeDimLabel = (seg: AxisHoleDimSegment): string => {
     const isCornerOffset =
       (seg.fromAnchor === 'outer-edge' || seg.toAnchor === 'outer-edge') &&
@@ -330,6 +351,49 @@ const RectCadSvg: React.FC<{
         vectorEffect="non-scaling-stroke"
         className="cursor-pointer"
       />
+      {/* 1b. 4 dải hit-zone nhận diện chuột phải trực tiếp lên từng cạnh (Trên / Dưới / Trái / Phải) */}
+      <g>
+        <rect
+          data-ctx-target="body"
+          data-ctx-edge="top"
+          x={ox + (outerAxis === 'W' ? insetB : 0)}
+          y={oy}
+          width={Math.max(4, outerAxis === 'W' ? drawW - 2 * insetB : drawW)}
+          height={Math.max(8, insetB)}
+          fill="transparent"
+          className="cursor-pointer"
+        />
+        <rect
+          data-ctx-target="body"
+          data-ctx-edge="bottom"
+          x={ox + (outerAxis === 'W' ? insetB : 0)}
+          y={oy + drawH - Math.max(8, insetB)}
+          width={Math.max(4, outerAxis === 'W' ? drawW - 2 * insetB : drawW)}
+          height={Math.max(8, insetB)}
+          fill="transparent"
+          className="cursor-pointer"
+        />
+        <rect
+          data-ctx-target="body"
+          data-ctx-edge="left"
+          x={ox}
+          y={oy + (outerAxis === 'L' ? insetB : 0)}
+          width={Math.max(8, insetB)}
+          height={Math.max(4, outerAxis === 'L' ? drawH - 2 * insetB : drawH)}
+          fill="transparent"
+          className="cursor-pointer"
+        />
+        <rect
+          data-ctx-target="body"
+          data-ctx-edge="right"
+          x={ox + drawW - Math.max(8, insetB)}
+          y={oy + (outerAxis === 'L' ? insetB : 0)}
+          width={Math.max(8, insetB)}
+          height={Math.max(4, outerAxis === 'L' ? drawH - 2 * insetB : drawH)}
+          fill="transparent"
+          className="cursor-pointer"
+        />
+      </g>
       {/* 2. Khung Lọt lòng & 4 đường ghép đầu thanh theo Cạnh phủ ('L' | 'W') */}
       <rect
         data-ctx-target="body"
@@ -711,6 +775,168 @@ const RectCadSvg: React.FC<{
               </g>
             );
           })}
+          {/* 7c. Dãy DIM cạnh Dưới (chỉ hiện khi Trên ≠ Dưới) */}
+          {hasBottomHoleDim && dimPlan.bottom && (
+            <>
+              {dimPlan.bottom.startEdge && (() => {
+                const seg = dimPlan.bottom.startEdge;
+                const x1 = mapX(seg.from);
+                const x2 = mapX(seg.to);
+                const label = formatEdgeDimLabel(seg);
+                const isOuter = dimPlan.bottom.role === 'outer';
+                const yHole = mapY(drawing.outerH - drawing.holeEdgeOffset);
+                return (
+                  <g className="pointer-events-none">
+                    <line x1={x1} y1={oy + drawH + 3} x2={x1} y2={botStepDimY + 4} stroke="#64748b" strokeWidth={0.85} />
+                    <line x1={x2} y1={yHole + 4} x2={x2} y2={botStepDimY + 4} stroke="#64748b" strokeWidth={0.85} />
+                    <line x1={isOuter ? x1 - 10 : x1} y1={botStepDimY} x2={x2} y2={botStepDimY} stroke="#38bdf8" strokeWidth={1} />
+                    <DimTick x={x1} y={botStepDimY} />
+                    <DimTick x={x2} y={botStepDimY} />
+                    <CadDimText
+                      x={isOuter ? x1 - 13 : (x1 + x2) / 2}
+                      y={isOuter ? botStepDimY + 4 : botStepDimY + 15}
+                      text={label}
+                      fontSize={12}
+                      color="#7dd3fc"
+                      textAnchor={isOuter ? 'end' : 'middle'}
+                    />
+                  </g>
+                );
+              })()}
+
+              {dimPlan.bottom.endEdge && (() => {
+                const seg = dimPlan.bottom.endEdge;
+                const x1 = mapX(seg.from);
+                const x2 = mapX(seg.to);
+                const label = formatEdgeDimLabel(seg);
+                const isOuter = dimPlan.bottom.role === 'outer';
+                const yHole = mapY(drawing.outerH - drawing.holeEdgeOffset);
+                return (
+                  <g className="pointer-events-none">
+                    <line x1={x1} y1={yHole + 4} x2={x1} y2={botStepDimY + 4} stroke="#64748b" strokeWidth={0.85} />
+                    <line x1={x2} y1={oy + drawH + 3} x2={x2} y2={botStepDimY + 4} stroke="#64748b" strokeWidth={0.85} />
+                    <line x1={x1} y1={botStepDimY} x2={isOuter ? x2 + 10 : x2} y2={botStepDimY} stroke="#38bdf8" strokeWidth={1} />
+                    <DimTick x={x1} y={botStepDimY} />
+                    <DimTick x={x2} y={botStepDimY} />
+                    <CadDimText
+                      x={isOuter ? x2 + 13 : (x1 + x2) / 2}
+                      y={isOuter ? botStepDimY + 4 : botStepDimY + 15}
+                      text={label}
+                      fontSize={12}
+                      color="#7dd3fc"
+                      textAnchor={isOuter ? 'start' : 'middle'}
+                    />
+                  </g>
+                );
+              })()}
+
+              {visibleBottom.map((idx) => {
+                const seg = dimPlan.bottom!.steps[idx];
+                const x1 = mapX(seg.from);
+                const x2 = mapX(seg.to);
+                if (x2 - x1 < 12) return null;
+                const yHole = mapY(drawing.outerH - drawing.holeEdgeOffset);
+                return (
+                  <g key={`bs-${idx}`}>
+                    <line x1={x1} y1={yHole + 4} x2={x1} y2={botStepDimY + 4} stroke="#64748b" strokeWidth={0.8} strokeDasharray="3 2" />
+                    <line x1={x2} y1={yHole + 4} x2={x2} y2={botStepDimY + 4} stroke="#64748b" strokeWidth={0.8} strokeDasharray="3 2" />
+                    <line x1={x1} y1={botStepDimY} x2={x2} y2={botStepDimY} stroke="#38bdf8" strokeWidth={1} />
+                    <DimTick x={x1} y={botStepDimY} />
+                    <DimTick x={x2} y={botStepDimY} />
+                    <CadDimText
+                      x={(x1 + x2) / 2}
+                      y={botStepDimY + 15}
+                      text={formatPdfStepDim(seg.value, roundSymmetricInteger)}
+                      fontSize={12}
+                      color="#cbd5e1"
+                      onDblClickAction={onDblClickStep}
+                      titleHint="Đúp chuột để mở nhanh cấu hình Chia lỗ"
+                    />
+                  </g>
+                );
+              })}
+            </>
+          )}
+
+          {/* 7d. Dãy DIM cạnh Phải (chỉ hiện khi Trái ≠ Phải) */}
+          {hasRightHoleDim && dimPlan.right && (
+            <>
+              {dimPlan.right.startEdge && (() => {
+                const seg = dimPlan.right.startEdge;
+                const y1 = mapY(seg.from);
+                const y2 = mapY(seg.to);
+                const xHole = mapX(drawing.outerW - drawing.holeEdgeOffset);
+                return (
+                  <g className="pointer-events-none">
+                    <line x1={ox + drawW + 3} y1={y1} x2={rightHoleDimX + 4} y2={y1} stroke="#64748b" strokeWidth={0.85} />
+                    <line x1={xHole + 3} y1={y2} x2={rightHoleDimX + 4} y2={y2} stroke="#64748b" strokeWidth={0.85} />
+                    <line x1={rightHoleDimX} y1={y1} x2={rightHoleDimX} y2={y2} stroke="#38bdf8" strokeWidth={1} />
+                    <DimTick x={rightHoleDimX} y={y1} />
+                    <DimTick x={rightHoleDimX} y={y2} />
+                    <CadDimText
+                      x={rightHoleDimX + 8}
+                      y={(y1 + y2) / 2 + 4}
+                      text={formatEdgeDimLabel(seg)}
+                      fontSize={12}
+                      color="#7dd3fc"
+                      textAnchor="start"
+                    />
+                  </g>
+                );
+              })()}
+
+              {dimPlan.right.endEdge && (() => {
+                const seg = dimPlan.right.endEdge;
+                const y1 = mapY(seg.from);
+                const y2 = mapY(seg.to);
+                const xHole = mapX(drawing.outerW - drawing.holeEdgeOffset);
+                return (
+                  <g className="pointer-events-none">
+                    <line x1={xHole + 3} y1={y1} x2={rightHoleDimX + 4} y2={y1} stroke="#64748b" strokeWidth={0.85} />
+                    <line x1={ox + drawW + 3} y1={y2} x2={rightHoleDimX + 4} y2={y2} stroke="#64748b" strokeWidth={0.85} />
+                    <line x1={rightHoleDimX} y1={y1} x2={rightHoleDimX} y2={y2} stroke="#38bdf8" strokeWidth={1} />
+                    <DimTick x={rightHoleDimX} y={y1} />
+                    <DimTick x={rightHoleDimX} y={y2} />
+                    <CadDimText
+                      x={rightHoleDimX + 8}
+                      y={(y1 + y2) / 2 + 4}
+                      text={formatEdgeDimLabel(seg)}
+                      fontSize={12}
+                      color="#7dd3fc"
+                      textAnchor="start"
+                    />
+                  </g>
+                );
+              })()}
+
+              {visibleRight.map((idx) => {
+                const seg = dimPlan.right!.steps[idx];
+                const y1 = mapY(seg.from);
+                const y2 = mapY(seg.to);
+                if (y2 - y1 < 12) return null;
+                const xHole = mapX(drawing.outerW - drawing.holeEdgeOffset);
+                return (
+                  <g key={`rs-${idx}`}>
+                    <line x1={xHole + 4} y1={y1} x2={rightHoleDimX + 4} y2={y1} stroke="#64748b" strokeWidth={0.8} strokeDasharray="3 2" />
+                    <line x1={xHole + 4} y1={y2} x2={rightHoleDimX + 4} y2={y2} stroke="#64748b" strokeWidth={0.8} strokeDasharray="3 2" />
+                    <line x1={rightHoleDimX} y1={y1} x2={rightHoleDimX} y2={y2} stroke="#38bdf8" strokeWidth={1} />
+                    <DimTick x={rightHoleDimX} y={y1} />
+                    <DimTick x={rightHoleDimX} y={y2} />
+                    <CadDimText
+                      x={rightHoleDimX + 8}
+                      y={(y1 + y2) / 2 + 4}
+                      text={formatPdfStepDim(seg.value, roundSymmetricInteger)}
+                      fontSize={12}
+                      color="#cbd5e1"
+                      textAnchor="start"
+                      onDblClickAction={onDblClickStep}
+                      titleHint="Đúp chuột để mở nhanh cấu hình Chia lỗ"
+                    />
+                  </g>
+                );
+              })}
+            </>
+          )}
         </g>
       )}
     </g>
@@ -1349,9 +1575,17 @@ export const Cad2DViewport: React.FC<Cad2DViewportProps> = ({
 
         const el = e.target as Element | null;
         const hitTarget = el?.closest('[data-ctx-target]')?.getAttribute('data-ctx-target');
+        const hitEdgeRaw = el?.closest('[data-ctx-edge]')?.getAttribute('data-ctx-edge');
+        const hitEdge: RectEdgeKey | undefined =
+          hitEdgeRaw === 'top' ||
+          hitEdgeRaw === 'bottom' ||
+          hitEdgeRaw === 'left' ||
+          hitEdgeRaw === 'right'
+            ? hitEdgeRaw
+            : undefined;
         const target: ContextTargetKind =
           hitTarget === 'hole' ? 'hole' : hitTarget === 'body' ? 'body' : 'canvas';
-        onContextMenuTarget(e.clientX, e.clientY, target);
+        onContextMenuTarget(e.clientX, e.clientY, target, hitEdge);
       }}
       onDoubleClick={(e) => {
         const el = e.target as Element | null;

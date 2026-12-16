@@ -86,15 +86,18 @@ describe('DXF AC1021, PDF A4 Unicode, Tên file trống LSX/Mục, Excel Paste &
     expect(cutEntities.length).toBeGreaterThan(10);
     expect(dimEntities.length).toBeGreaterThan(0);
 
-    for (const e of cutEntities) {
-      expect(e.type).toBe('LWPOLYLINE');
+    const contourAndOvalEnts = cutEntities.filter((e) => e.type === 'LWPOLYLINE');
+    const circleEnts = cutEntities.filter((e) => e.type === 'CIRCLE');
+    expect(contourAndOvalEnts.length + circleEnts.length).toBe(cutEntities.length);
+    for (const e of contourAndOvalEnts) {
       expect(e.pairs.some(([c, v]) => c === '70' && v === '1')).toBe(true);
     }
 
-    const holeEntities = cutEntities.filter((e) =>
+    const ovalHoleEntities = contourAndOvalEnts.filter((e) =>
       e.pairs.some(([c, v]) => c === '42' && Math.abs(Number(v) - 1) < 1e-6),
     );
-    expect(holeEntities.length).toBe(
+    expect(circleEnts.length).toBeGreaterThan(0);
+    expect(ovalHoleEntities.length + circleEnts.length).toBe(
       computed.cncParts.reduce((sum, p) => sum + p.holes.length, 0),
     );
 

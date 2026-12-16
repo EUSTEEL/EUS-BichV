@@ -10,6 +10,7 @@ import {
 import type { LWPolylineVertex } from '@tarikjabiri/dxf';
 import { buildNestingSheetDxfFilename } from './fileNaming';
 import {
+  cleanCoord,
   computePolylinesBBox,
   deduplicateCoEdgeContours,
   translatePolyline,
@@ -41,7 +42,6 @@ export const ACI_COLOR_PRESETS: AciColorPreset[] = [
   { aci: 2, label: 'ACI 2 · Vàng (Bodor Ô 1 — Big Graph)', hex: '#FFE600' },
   { aci: 1, label: 'ACI 1 · Đỏ', hex: '#FF3B30' },
   { aci: 3, label: 'ACI 3 · Xanh lá', hex: '#00E676' },
-  { aci: 4, label: 'ACI 4 · Cyan (Xanh ngọc)', hex: '#00E5FF' },
   { aci: 5, label: 'ACI 5 · Xanh dương', hex: '#3B82F6' },
   { aci: 6, label: 'ACI 6 · Tím hồng (Magenta)', hex: '#FF40FF' },
   { aci: 7, label: 'ACI 7 · Trắng', hex: '#FFFFFF' },
@@ -59,7 +59,10 @@ export function aciToCssHex(aci: number, fallback = '#FFE600'): string {
 export function resolveDxfColors(colors?: Partial<DxfLayerColors>): DxfLayerColors {
   const clampAci = (val: unknown, fb: number): number => {
     const n = Number(val);
-    return Number.isFinite(n) && n >= 1 && n <= 255 ? Math.round(n) : fb;
+    if (!Number.isFinite(n) || n < 1 || n > 255) return fb;
+    const rounded = Math.round(n);
+    // Chặn tuyệt đối ACI 4 (Cyan) — Bodor Thinker 3.0 yêu cầu CUT dùng Vàng ACI 2
+    return rounded === 4 ? fb : rounded;
   };
   return {
     cut: clampAci(colors?.cut, DEFAULT_DXF_COLORS.cut),
@@ -377,10 +380,48 @@ function extractSheetCutPolylines(
 }
 
 /**
+ * Nhận diện đa tuyến lỗ tròn (2 đỉnh đối kính + 2 cung 180° bulge = ±1 cùng dấu)
+ * — bất biến qua mọi phép tịnh tiến và phép quay Nesting.
+ */
+export function extractCircleFromHolePolyline(
+  poly: Polyline2D,
+): { cx: number; cy: number; radius: number } | null {
+  if (!poly.closed || poly.vertices.length !== 2) return null;
+  const [v0, v1] = poly.vertices;
+  const b0 = v0.bulge ?? 0;
+  const b1 = v1.bulge ?? 0;
+  if (Math.abs(Math.abs(b0) - 1) > 1e-4 || Math.abs(Math.abs(b1) - 1) > 1e-4) return null;
+  if (b0 * b1 <= 0) return null;
+  const radius = Math.hypot(v1.x - v0.x, v1.y - v0.y) / 2;
+  if (!Number.isFinite(radius) || radius < 1e-4) return null;
+  return {
+    cx: cleanCoord((v0.x + v1.x) / 2),
+    cy: cleanCoord((v0.y + v1.y) / 2),
+    radius: cleanCoord(radius),
+  };
+}
+
+function emitCutHoleEntity(dxf: DxfWriter, hole: Polyline2D, colorNumber: number): void {
+  const circle = extractCircleFromHolePolyline(hole);
+  if (circle) {
+    dxf.addCircle(point3d(circle.cx, circle.cy, 0), circle.radius, {
+      layerName: 'CUT',
+      colorNumber,
+    });
+    return;
+  }
+  dxf.addLWPolyline(toDxfVertices(hole), {
+    flags: LWPolylineFlags.Closed,
+    layerName: 'CUT',
+    colorNumber,
+  });
+}
+
+/**
  * Tạo nội dung file `.DXF` chuẩn AC1021 cho 1 mục hoặc gộp LSX:
- * - `CUT`: chỉ `LWPOLYLINE` khép kín biên phôi (có sẵn Khấu Chấn 1×2 mm) + lỗ (`bulge = 1`),
+ * - `CUT`: biên phôi `LWPOLYLINE` khép kín (có sẵn Khấu Chấn 1×2 mm) + lỗ tròn `CIRCLE` + lỗ Oval `LWPOLYLINE` 4 đỉnh (`bulge = 1`),
  *   gán màu ACI mặc định 2 (Vàng — Bodor Thinker 3.0 Ô 1 Big Graph) cả ở Layer lẫn từng Entity.
- * - `DIM`: chỉ `DIMENSION` gốc AutoCAD (bật/tắt qua `options.includeDim`).
+ * - `DIM`: chỉ `DIMENSION` gốc AutoCAD (màu White ACI 7, chỉ tạo khi `options.includeDim === true`).
  * - `MARK`: chỉ xuất khi phôi có nét khắc số 1 nét `txt.shx` (`LWPOLYLINE` hở, không dùng TEXT).
  */
 export function buildDxfFromLayout(
@@ -396,12 +437,14 @@ export function buildDxfFromLayout(
     layout.placedParts.some((p) => (p.part.marks?.length ?? 0) > 0);
 
   dxf.addLayer('CUT', aci.cut, 'Continuous');
-  dxf.addLayer('DIM', Colors.Cyan, 'Continuous');
+  if (options.includeDim) {
+    dxf.addLayer('DIM', Colors.White, 'Continuous');
+  }
   if (hasMarks) {
     dxf.addLayer('MARK', aci.mark, 'Continuous');
   }
 
-  // 1. Layer CUT (cùng màu ACI trên mọi entity LWPOLYLINE để Bodor Thinker nhận đúng layer)
+  // 1. Layer CUT (cùng màu ACI 2 trên mọi entity để Bodor Thinker nhận đúng layer)
   dxf.setCurrentLayerName('CUT');
   for (const placed of layout.placedParts) {
     const { part, offsetX, offsetY } = placed;
@@ -415,11 +458,7 @@ export function buildDxfFromLayout(
     }
     for (const hole of part.holes) {
       const moved = translatePolyline(hole, offsetX, offsetY);
-      dxf.addLWPolyline(toDxfVertices(moved), {
-        flags: LWPolylineFlags.Closed,
-        layerName: 'CUT',
-        colorNumber: aci.cut,
-      });
+      emitCutHoleEntity(dxf, moved, aci.cut);
     }
   }
 
@@ -636,13 +675,9 @@ export function exportNestingSheetToDxf(
     });
   }
 
-  // Mọi lỗ cắt CNC trên tấm đều xuất là LWPOLYLINE khép kín (bulge = 1)
+  // Mọi lỗ cắt CNC trên tấm: lỗ tròn -> CIRCLE, lỗ Oval -> LWPOLYLINE kín 4 đỉnh (bulge = 1)
   for (const hole of cutHoles) {
-    dxf.addLWPolyline(toDxfVertices(hole), {
-      flags: LWPolylineFlags.Closed,
-      layerName: 'CUT',
-      colorNumber: aci.cut,
-    });
+    emitCutHoleEntity(dxf, hole, aci.cut);
   }
 
   // 3. Khắc số 1 nét trên layer MARK

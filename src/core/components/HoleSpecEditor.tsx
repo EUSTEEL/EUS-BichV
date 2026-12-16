@@ -18,6 +18,7 @@ interface HoleSpecEditorProps {
   quickSmallRoundSizes?: number[];
   selectedShape?: 'oval' | 'round' | null;
   sizeSelected?: boolean;
+  compact?: boolean;
   onSelectShape?: (shape: 'oval' | 'round') => void;
   onChange: (next: HoleSpec, source?: 'preset' | 'manual' | 'shape') => void;
 }
@@ -31,6 +32,7 @@ export const HoleSpecEditor: React.FC<HoleSpecEditorProps> = ({
   quickSmallRoundSizes,
   selectedShape,
   sizeSelected,
+  compact = false,
   onSelectShape,
   onChange,
 }) => {
@@ -69,12 +71,14 @@ export const HoleSpecEditor: React.FC<HoleSpecEditorProps> = ({
   };
 
   return (
-    <div className={`rounded-lg border p-2.5 transition-opacity ${cardCls}`}>
-      <div className="mb-2 flex items-center justify-between gap-2">
-        <span className={`text-xs font-semibold ${dark ? 'text-slate-200' : 'text-slate-800'}`}>
-          {title}
-        </span>
-      </div>
+    <div className={`rounded-lg border transition-opacity ${compact ? 'p-2' : 'p-2.5'} ${cardCls}`}>
+      {title && (
+        <div className={`${compact ? 'mb-1.5' : 'mb-2'} flex items-center justify-between gap-2`}>
+          <span className={`text-xs font-semibold ${dark ? 'text-slate-200' : 'text-slate-800'}`}>
+            {title}
+          </span>
+        </div>
+      )}
 
       {/* 3 kiểu lỗ đột: Tiêu chuẩn EUS | Oval | Tròn */}
       <div className="mb-2 grid grid-cols-3 gap-1">

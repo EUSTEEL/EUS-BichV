@@ -1,4 +1,10 @@
-import type { HoleSpec, RectBoltHoleConfig, ValidationMessage } from './types';
+import type {
+  CustomEdgeHolesMap,
+  HoleSpec,
+  RectBoltHoleConfig,
+  RectEdgeKey,
+  ValidationMessage,
+} from './types';
 
 /** Preset lỗ Oval tiêu chuẩn xưởng (thống nhất trên toàn app v1.3) */
 export interface OvalPreset {
@@ -143,6 +149,33 @@ export interface EdgeHoleDistribution {
   warnings: ValidationMessage[];
 }
 
+export const RECT_EDGE_KEYS: RectEdgeKey[] = ['top', 'bottom', 'left', 'right'];
+
+export function hasActiveCustomEdgeHoles(config: RectBoltHoleConfig): boolean {
+  const map = config.customEdgeHoles;
+  if (!map) return false;
+  return RECT_EDGE_KEYS.some((k) => {
+    const ov = map[k];
+    return ov !== undefined && ov.mode !== 'inherit';
+  });
+}
+
+export function sanitizeCustomEdgeHoles(
+  map?: CustomEdgeHolesMap,
+): CustomEdgeHolesMap | undefined {
+  if (!map) return undefined;
+  const cleaned: CustomEdgeHolesMap = {};
+  let hasAny = false;
+  for (const k of RECT_EDGE_KEYS) {
+    const ov = map[k];
+    if (ov && ov.mode !== 'inherit') {
+      cleaned[k] = ov;
+      hasAny = true;
+    }
+  }
+  return hasAny ? cleaned : undefined;
+}
+
 export function computeEdgeHoleDistribution(params: {
   K_CAD: number;
   wingB: number;
@@ -150,8 +183,18 @@ export function computeEdgeHoleDistribution(params: {
   config: RectBoltHoleConfig;
   axisLabel: string;
   standardMaxStep?: number;
+  /** Vai trò thanh khi chia Từ tâm ra biên ('outer' = mốc tâm lỗ góc/mép ngoài, 'inner' = mốc mép đầu thanh wingB) */
+  barRole?: 'outer' | 'inner';
 }): EdgeHoleDistribution {
-  const { K_CAD, wingB, holeEdgeOffset: d_lo, config, axisLabel, standardMaxStep = 150 } = params;
+  const {
+    K_CAD,
+    wingB,
+    holeEdgeOffset: d_lo,
+    config,
+    axisLabel,
+    standardMaxStep = 150,
+    barRole = 'inner',
+  } = params;
 
   if (!config.enabled) {
     return {
@@ -208,6 +251,80 @@ export function computeEdgeHoleDistribution(params: {
       nominalStep = step;
       for (let i = 1; i < N; i++) {
         bodyPositions.push(d_lo + i * step);
+      }
+    }
+  } else if (config.mode === 'center-out') {
+    // Chia đối xứng Từ tâm ra biên: đặt 1 lỗ tâm tại K_CAD / 2, rải ±P, ±2P... tới mốc DIM mới
+    if (
+      config.customStep === null ||
+      !Number.isFinite(config.customStep) ||
+      config.customStep <= 0 ||
+      config.edgeMin === null ||
+      !Number.isFinite(config.edgeMin) ||
+      config.edgeMin < 0 ||
+      config.edgeMax === null ||
+      !Number.isFinite(config.edgeMax) ||
+      config.edgeMax < config.edgeMin
+    ) {
+      warnings.push({
+        severity: 'warning',
+        code: 'CENTER_OUT_PARAMS_REQUIRED',
+        message: `Cạnh ${axisLabel}: chế độ Từ tâm ra biên cần nhập đủ Bước cố định P, Lỗ mép Min và Lỗ mép Max.`,
+      });
+    } else {
+      const step = Math.max(10, config.customStep);
+      const edgeMin = Math.max(0, config.edgeMin);
+      const edgeMax = Math.max(edgeMin, config.edgeMax);
+      const anchorStart =
+        barRole === 'outer' ? (config.skipCornerHoles ? 0 : d_lo) : wingB;
+      const anchorEnd = K_CAD - anchorStart;
+      const mid = K_CAD / 2;
+      const halfSpan = mid - anchorStart;
+      nominalStep = step;
+
+      if (halfSpan < edgeMin - 1e-6) {
+        warnings.push({
+          severity: 'error',
+          code: `CENTER_OUT_SPAN_TOO_SMALL_${axisLabel}`,
+          message: `Cạnh ${axisLabel}: nửa nhịp ${formatCleanNumber(Math.max(0, halfSpan), 1)} mm < Mép Min (${formatCleanNumber(edgeMin)} mm).`,
+        });
+      } else {
+        let kMax = Math.floor(halfSpan / step);
+        let rem = halfSpan - kMax * step;
+        if (kMax >= 1 && rem < edgeMin - 1e-6) {
+          kMax -= 1;
+          rem = halfSpan - kMax * step;
+        }
+
+        bodyPositions.push(mid);
+        for (let k = 1; k <= kMax; k++) {
+          bodyPositions.push(mid - k * step, mid + k * step);
+        }
+
+        if (rem > edgeMax + 1e-6) {
+          const pinOffset = Math.round((edgeMin + edgeMax) / 2);
+          const gapToAdj = rem - pinOffset;
+          if (
+            pinOffset >= edgeMin - 1e-6 &&
+            pinOffset <= edgeMax + 1e-6 &&
+            gapToAdj >= edgeMin - 1e-6 &&
+            anchorStart + pinOffset < mid - 1e-6
+          ) {
+            bodyPositions.push(anchorStart + pinOffset, anchorEnd - pinOffset);
+            edgeFromInner = pinOffset;
+          } else {
+            edgeFromInner = rem;
+            warnings.push({
+              severity: 'error',
+              code: `CENTER_OUT_PIN_CONFLICT_${axisLabel}`,
+              message: `Cạnh ${axisLabel}: dư biên ${formatCleanNumber(rem, 1)} mm > Max (${formatCleanNumber(edgeMax)} mm) nhưng không chèn được lỗ chốt ${pinOffset} mm (cách lỗ kề ${formatCleanNumber(gapToAdj, 1)} < Min ${formatCleanNumber(edgeMin)} mm).`,
+            });
+          }
+        } else {
+          edgeFromInner = rem;
+        }
+
+        bodyPositions.sort((a, b) => a - b);
       }
     }
   } else {

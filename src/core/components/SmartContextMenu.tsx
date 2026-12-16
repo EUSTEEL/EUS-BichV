@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { getEusStandardOvalSpec } from '../globalSettings';
 import { DEFAULT_OVAL_HOLE, DEFAULT_ROUND_HOLE, formatCleanNumber } from '../holeDistribution';
+import { RECT_EDGE_LABELS } from '../rectFlangeBase';
 import {
   isAccessoryId,
   isRectFlangeId,
@@ -31,6 +32,7 @@ import type {
   NestingSheetConfig,
   OuterBarMode,
   Phase1FlangeId,
+  RectEdgeKey,
   RibbonPopoverId,
   SmartContextMenuState,
   TaiTreoTuyChonParams,
@@ -58,6 +60,7 @@ interface SmartContextMenuProps {
   onFit: () => void;
   onSwitchViewport: (tab: 'cad' | 'cnc2d' | '3d') => void;
   onOpenPopover: (popover: RibbonPopoverId) => void;
+  onOpenEdgeHoleEditor?: (edge?: RectEdgeKey) => void;
   onOpenPdfPreview: () => void;
   onExportSingleDxf: () => void;
   onOpenSettings: () => void;
@@ -86,6 +89,7 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
   onFit,
   onSwitchViewport,
   onOpenPopover,
+  onOpenEdgeHoleEditor,
   onOpenPdfPreview,
   onExportSingleDxf,
   onOpenSettings,
@@ -262,11 +266,12 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
               <>
                 <div className="px-1">
                   <div className="mb-1 text-[10px] font-semibold text-slate-400">Chế độ chia lỗ</div>
-                  <div className="grid grid-cols-3 gap-1">
+                  <div className="grid grid-cols-2 gap-1">
                     {(
                       [
                         { id: 'standard', lbl: 'Tiêu chuẩn' },
                         { id: 'custom', lbl: 'Theo yêu cầu' },
+                        { id: 'center-out', lbl: 'Từ tâm ra biên' },
                         { id: 'center-one', lbl: '1 lỗ giữa' },
                       ] as const
                     ).map((m) => (
@@ -278,7 +283,7 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
                             ...rectP,
                             holes: { ...rectP.holes, enabled: true, mode: m.id },
                           });
-                          if (m.id === 'custom') {
+                          if (m.id === 'custom' || m.id === 'center-out') {
                             onOpenPopover('customHole');
                           }
                           onClose();
@@ -336,6 +341,24 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
                     {rectP.holes.independentCornerHoles ? 'Đang bật' : 'Đồng bộ'}
                   </span>
                 </button>
+
+                {onOpenEdgeHoleEditor && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onOpenEdgeHoleEditor(menu.edge);
+                      onClose();
+                    }}
+                    className="flex w-full items-center justify-between rounded-md border border-sky-500/40 bg-sky-950/50 px-2.5 py-1.5 text-left font-semibold text-sky-200 hover:bg-sky-900/60"
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <SlidersHorizontal className="h-3.5 w-3.5 text-sky-400" />
+                      {menu.edge
+                        ? `Sửa lỗ cạnh ${RECT_EDGE_LABELS[menu.edge]} / Tự do...`
+                        : 'Sửa lỗ từng cạnh / Tự do...'}
+                    </span>
+                  </button>
+                )}
               </>
             )}
 
@@ -592,6 +615,24 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
                       })}
                     </div>
                   </div>
+                )}
+
+                {onOpenEdgeHoleEditor && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onOpenEdgeHoleEditor(menu.edge);
+                      onClose();
+                    }}
+                    className="flex w-full items-center justify-between rounded-md border border-sky-500/40 bg-sky-950/50 px-2.5 py-1.5 text-left font-semibold text-sky-200 hover:bg-sky-900/60"
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <SlidersHorizontal className="h-3.5 w-3.5 text-sky-400" />
+                      {menu.edge
+                        ? `Sửa lỗ cạnh ${RECT_EDGE_LABELS[menu.edge]} / Tự do...`
+                        : 'Sửa lỗ từng cạnh / Tự do...'}
+                    </span>
+                  </button>
                 )}
               </>
             )}

@@ -16,6 +16,7 @@ import { BatchTableViewport } from './batch/BatchTableViewport';
 import { Cad2DViewport } from './core/components/Cad2DViewport';
 import { Cnc2DViewport } from './core/components/Cnc2DViewport';
 import { DxfPreviewModal, type DxfPreviewMode } from './core/components/DxfPreviewModal';
+import { EdgeHoleEditorModal } from './core/components/EdgeHoleEditorModal';
 import { ErrorBoundary } from './core/components/ErrorBoundary';
 import {
   GlobalSettingsModal,
@@ -70,6 +71,7 @@ import {
 import type {
   AnyFlangeParams,
   BatchFlangeItem,
+  BichUParams,
   BichVParams,
   ComputedFlangeResult,
   ContextTargetKind,
@@ -83,6 +85,8 @@ import type {
   PdfExportOptions,
   Phase1FlangeId,
   ProductAddPresetId,
+  RectEdgeKey,
+  RectFlangeId,
   RibbonPopoverId,
   SmartContextMenuState,
   TaiTreoTuyChonParams,
@@ -211,6 +215,11 @@ export const App: React.FC = () => {
     mode: DxfPreviewMode;
     initialSheetIndex: number;
   }>({ open: false, mode: 'single', initialSheetIndex: 0 });
+  const [edgeHoleEditorState, setEdgeHoleEditorState] = useState<{
+    open: boolean;
+    targetItemId: string | null;
+    initialEdge?: RectEdgeKey;
+  }>({ open: false, targetItemId: null });
 
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const viewportStageRef = useRef<HTMLDivElement | null>(null);
@@ -915,9 +924,16 @@ export const App: React.FC = () => {
     y: number,
     target: ContextTargetKind,
     itemId?: string,
+    edge?: RectEdgeKey,
   ) => {
     if (itemId) setContextItemId(itemId);
-    setSmartMenu({ x, y, target });
+    setSmartMenu({ x, y, target, edge });
+  };
+
+  const openEdgeHoleEditor = (targetItemId: string | null, initialEdge?: RectEdgeKey) => {
+    if (!targetItemId) return;
+    setSmartMenu(null);
+    setEdgeHoleEditorState({ open: true, targetItemId, initialEdge });
   };
 
   const handle3DMeshContextMenu = (_x: number, _y: number, target: ContextTargetKind) => {
@@ -1046,7 +1062,7 @@ export const App: React.FC = () => {
           interactionEnabled={interactionEnabled}
           multiViewSlot={compact ? undefined : multiViewControlSlot}
           onUpdateParams={(next) => handleUpdateParamsForItem(entry.id, next)}
-          onContextMenuTarget={(cx, cy, t) => openSmartContextMenu(cx, cy, t, entry.id)}
+          onContextMenuTarget={(cx, cy, t, edge) => openSmartContextMenu(cx, cy, t, entry.id, edge)}
           onOpenPopover={handleOpenDrawerSection}
         />
       );
@@ -1239,6 +1255,7 @@ export const App: React.FC = () => {
               onOpenSettingsGeometry={() =>
                 setSettingsModal({ open: true, initialTab: 'geometry' })
               }
+              onOpenEdgeHoleEditor={() => openEdgeHoleEditor(wizardItem?.id ?? null)}
             />
 
             <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
@@ -1491,6 +1508,7 @@ export const App: React.FC = () => {
             onFit={() => setFitSignal((s) => s + 1)}
             onSwitchViewport={(tab) => handleSwitchWorkspaceTab(tab)}
             onOpenPopover={handleOpenDrawerSection}
+            onOpenEdgeHoleEditor={(edge) => openEdgeHoleEditor(contextEntry.id, edge)}
             onOpenPdfPreview={() => openPdfPreview('punch', 0)}
             onExportSingleDxf={() => openDxfPreview('single', 0)}
             onOpenSettings={() =>
@@ -1500,6 +1518,43 @@ export const App: React.FC = () => {
           />
         )}
       </main>
+
+      {/* === MODAL SỬA LỖ TỪNG CẠNH / TỰ DO === */}
+      {(() => {
+        const targetItem =
+          edgeHoleEditorState.targetItemId && wizardItem?.id === edgeHoleEditorState.targetItemId
+            ? wizardItem
+            : items.find((it) => it.id === edgeHoleEditorState.targetItemId) ?? null;
+        if (!targetItem || !isRectFlangeId(targetItem.flangeType)) return null;
+        const rectFlangeType = targetItem.flangeType as RectFlangeId;
+        const rectParams = targetItem.params as BichVParams | BichUParams;
+        return (
+          <ErrorBoundary
+            compact
+            title="Lỗi cửa sổ Sửa lỗ từng cạnh / Tự do"
+            description="Đã phát sinh lỗi khi mở trình sửa lỗ từng cạnh. Dữ liệu bản vẽ vẫn được giữ nguyên."
+            resetKey={`edge-holes-${edgeHoleEditorState.open}-${targetItem.id}-${edgeHoleEditorState.initialEdge ?? ''}`}
+            onDismiss={() => setEdgeHoleEditorState((prev) => ({ ...prev, open: false }))}
+          >
+            <EdgeHoleEditorModal
+              open={edgeHoleEditorState.open}
+              flangeType={rectFlangeType}
+              params={rectParams}
+              globalSettings={globalSettings}
+              initialEdge={edgeHoleEditorState.initialEdge}
+              onApply={(nextHoles) => {
+                handleUpdateParamsForItem(targetItem.id, {
+                  ...rectParams,
+                  holes: nextHoles,
+                });
+                setEdgeHoleEditorState((prev) => ({ ...prev, open: false }));
+                notify('Đã áp dụng cấu hình lỗ từng cạnh.');
+              }}
+              onClose={() => setEdgeHoleEditorState((prev) => ({ ...prev, open: false }))}
+            />
+          </ErrorBoundary>
+        );
+      })()}
 
       {/* === MODAL XEM TRƯỚC PDF A4 NGANG ĐEN-TRẮNG === */}
       <ErrorBoundary

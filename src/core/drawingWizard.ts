@@ -7,6 +7,7 @@ import {
   DEFAULT_OVAL_HOLE,
   formatCleanNumber,
   formatHoleSpecShort,
+  hasActiveCustomEdgeHoles,
 } from './holeDistribution';
 import {
   DEFAULT_MARK_CONFIG,
@@ -113,7 +114,7 @@ export interface WizardState {
   customOvalW: number | null;
   customOvalL: number | null;
   customRoundD: number | null;
-  holeDistChoice: 'standard' | 'custom' | null;
+  holeDistChoice: 'standard' | 'custom' | 'center-out' | null;
   holeShapeChoice: 'oval' | 'round' | null;
   holeSpecChosen: boolean;
   fabricationChoice: 'weld' | 'rivet' | null;
@@ -428,7 +429,7 @@ export function isStepCompleted(state: WizardState, step: WizardStepId): boolean
       }
       if (isWizardRectFlange(state) && !state.holes.cornerHolesOnly) {
         if (state.holeDistChoice === null) return false;
-        if (state.holeDistChoice === 'custom') {
+        if (state.holeDistChoice === 'custom' || state.holeDistChoice === 'center-out') {
           if (
             state.holes.customStep === null ||
             !Number.isFinite(state.holes.customStep) ||
@@ -582,6 +583,7 @@ export function buildItemFromWizardState(
           independentCornerHoles: false,
           cornerHole: { ...state.holes.bodyHole },
           mode: 'standard',
+          customEdgeHoles: undefined,
         }
       : {
           ...structuredClone(state.holes),
@@ -751,7 +753,12 @@ export function applyParamsPatchToWizard(
     outerBarMode: p.outerBarMode ?? (p.swapOuterBars ? 'short' : 'auto'),
     holesChoice: p.holes.enabled ? 'punch' : 'none',
     ...inferHoleTypeFromSpec(p.holes.bodyHole),
-    holeDistChoice: p.holes.mode === 'custom' ? 'custom' : 'standard',
+    holeDistChoice:
+      p.holes.mode === 'custom'
+        ? 'custom'
+        : p.holes.mode === 'center-out'
+          ? 'center-out'
+          : 'standard',
     holeShapeChoice: p.holes.bodyHole.shape,
     holeSpecChosen: true,
     holes: structuredClone(p.holes),
@@ -1296,23 +1303,30 @@ export function formatStepSummaryValue(state: WizardState, step: WizardStepId): 
       const skipCorner = state.holes.skipCornerHoles;
       const indepCorner = state.holes.independentCornerHoles;
       const isCenterOne = state.holes.mode === 'center-one';
+      const hasCustomEdges = hasActiveCustomEdgeHoles(state.holes);
 
       const distLabel = isCenterOne
         ? '1 lỗ giữa'
-        : state.holeDistChoice === 'custom'
-          ? 'Theo yêu cầu'
-          : state.holeDistChoice === 'standard'
-            ? 'Tiêu chuẩn'
-            : null;
+        : state.holeDistChoice === 'center-out'
+          ? 'Từ tâm ra biên'
+          : state.holeDistChoice === 'custom'
+            ? 'Theo yêu cầu'
+            : state.holeDistChoice === 'standard'
+              ? 'Tiêu chuẩn'
+              : null;
       const distShort = isCenterOne
         ? '1 lỗ giữa'
-        : state.holeDistChoice === 'custom'
-          ? 'YC'
-          : state.holeDistChoice === 'standard'
-            ? 'TC'
-            : null;
+        : state.holeDistChoice === 'center-out'
+          ? 'Tâm→biên'
+          : state.holeDistChoice === 'custom'
+            ? 'YC'
+            : state.holeDistChoice === 'standard'
+              ? 'TC'
+              : null;
 
       if (!typeLabel && !distLabel) return null;
+
+      const customSuffix = hasCustomEdges ? ' · Tùy chỉnh cạnh' : '';
 
       if (indepCorner && state.holeSpecChosen) {
         const cornerCompact = formatCompactHole(state.holes.cornerHole);
@@ -1324,24 +1338,28 @@ export function formatStepSummaryValue(state: WizardState, step: WizardStepId): 
           parts.push(`Góc ${cornerCompact}`, `Thân ${bodyCompact}`);
         }
         if (distShort) parts.push(distShort);
+        if (hasCustomEdges) parts.push('Tùy chỉnh cạnh');
         return parts.join(' · ');
       }
 
       if (typeLabel && distLabel) {
-        if (skipCorner || isCenterOne) {
+        if (skipCorner || isCenterOne || hasCustomEdges) {
           const parts: string[] = [typeLabelCompact ?? typeLabel];
           if (skipCorner) parts.push('Bỏ 4 lỗ góc');
           if (isCenterOne) {
             parts.push('1 lỗ giữa');
+          } else if (state.holeDistChoice === 'center-out') {
+            parts.push('Từ tâm ra biên');
           } else if (state.holeDistChoice === 'custom') {
             parts.push('Theo yêu cầu');
           }
+          if (hasCustomEdges) parts.push('Tùy chỉnh cạnh');
           return parts.join(' · ');
         }
         return `${typeLabel} · ${distLabel}`;
       }
-      if (typeLabel) return `${typeLabel} (chưa chọn chia lỗ)`;
-      return `${distLabel} (chưa chọn loại lỗ)`;
+      if (typeLabel) return `${typeLabel} (chưa chọn chia lỗ)${customSuffix}`;
+      return `${distLabel} (chưa chọn loại lỗ)${customSuffix}`;
     }
     case 'fabrication': {
       if (!isWizardRectFlange(state) || state.fabricationChoice === null) return null;

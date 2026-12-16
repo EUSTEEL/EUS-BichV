@@ -152,10 +152,23 @@ const RectDrawingSvg: React.FC<{
       drawing.moduleLengthsW &&
       drawing.moduleLengthsW.length > 1,
   );
+  const dimPlan = buildRectHoleDimPlan(drawing);
+  const outerAxis = dimPlan.outerAxis;
+  const hasBottomHoleDim = Boolean(
+    drawing.holesEnabled && dimPlan.hasAsymmetricTopBottom && dimPlan.bottom?.hasDims,
+  );
+  const hasRightHoleDim = Boolean(
+    drawing.holesEnabled && dimPlan.hasAsymmetricLeftRight && dimPlan.right?.hasDims,
+  );
+
   const padTop = compact ? 68 : 86;
   const padLeft = compact ? 74 : 86;
-  const padRight = hasModuleSplitW ? (compact ? 105 : 120) : compact ? 68 : 74;
-  const padBottom = hasModuleSplit ? (compact ? 48 : 66) : compact ? 24 : 38;
+  const padRight =
+    (hasModuleSplitW ? (compact ? 105 : 120) : compact ? 68 : 74) +
+    (hasRightHoleDim ? (compact ? 38 : 48) : 0);
+  const padBottom =
+    (hasModuleSplit ? (compact ? 48 : 66) : compact ? 24 : 38) +
+    (hasBottomHoleDim ? (compact ? 32 : 42) : 0);
 
   const availW = boxW - padLeft - padRight;
   const availH = boxH - padTop - padBottom;
@@ -171,21 +184,31 @@ const RectDrawingSvg: React.FC<{
 
   const insetB = drawing.wingB * scale;
   const insetHole = drawing.holeEdgeOffset * scale;
-  const dimPlan = buildRectHoleDimPlan(drawing);
-  const outerAxis = dimPlan.outerAxis;
 
   const stepDimY = oy - (compact ? 22 : 26);
+  const botStepDimY = oy + drawH + (compact ? 22 : 26);
   const totalTopY =
     drawing.holesEnabled && dimPlan.top.hasDims
       ? oy - (compact ? 48 : 58)
       : oy - (compact ? 26 : 34);
-  const totalRightX = ox + drawW + (hasModuleSplitW ? (compact ? 62 : 76) : compact ? 26 : 34);
+  const rightHoleDimX = ox + drawW + (compact ? 22 : 26);
+  const totalRightX =
+    ox +
+    drawW +
+    (hasModuleSplitW ? (compact ? 62 : 76) : compact ? 26 : 34) +
+    (hasRightHoleDim ? (compact ? 32 : 40) : 0);
   const leftDimX = ox - (compact ? 24 : 28);
   const innerHorizY = oy + drawH - insetB - Math.max(18, drawH * 0.16);
   const innerVertX = ox + insetB + Math.max(24, drawW * 0.14);
 
   const visibleTop = selectVisibleStepIndices(dimPlan.top.steps.length, 3);
   const visibleLeft = selectVisibleStepIndices(dimPlan.left.steps.length, compact ? 2 : 3);
+  const visibleBottom = dimPlan.bottom
+    ? selectVisibleStepIndices(dimPlan.bottom.steps.length, 3)
+    : [];
+  const visibleRight = dimPlan.right
+    ? selectVisibleStepIndices(dimPlan.right.steps.length, compact ? 2 : 3)
+    : [];
   const formatEdgeDimLabel = (seg: AxisHoleDimSegment): string => {
     const isCornerOffset =
       (seg.fromAnchor === 'outer-edge' || seg.toAnchor === 'outer-edge') &&
@@ -545,6 +568,151 @@ const RectDrawingSvg: React.FC<{
               </g>
             );
           })}
+          {/* 8c. Dãy DIM cạnh Dưới (chỉ hiện khi Trên ≠ Dưới) */}
+          {hasBottomHoleDim && dimPlan.bottom && (
+            <>
+              {dimPlan.bottom.startEdge && (() => {
+                const seg = dimPlan.bottom.startEdge;
+                const x1 = mapX(seg.from);
+                const x2 = mapX(seg.to);
+                const label = formatEdgeDimLabel(seg);
+                const isOuter = dimPlan.bottom.role === 'outer';
+                const tail = compact ? 7 : 9;
+                const yHole = mapY(drawing.outerH - drawing.holeEdgeOffset);
+                return (
+                  <g>
+                    <line x1={x1} y1={oy + drawH + 3} x2={x1} y2={botStepDimY + 4} stroke="#000000" strokeWidth={0.8} />
+                    <line x1={x2} y1={yHole + 4} x2={x2} y2={botStepDimY + 4} stroke="#000000" strokeWidth={0.8} />
+                    <line x1={isOuter ? x1 - tail : x1} y1={botStepDimY} x2={x2} y2={botStepDimY} stroke="#000000" strokeWidth={0.95} />
+                    <DimTick x={x1} y={botStepDimY} />
+                    <DimTick x={x2} y={botStepDimY} />
+                    <text
+                      x={isOuter ? x1 - tail - 3 : (x1 + x2) / 2}
+                      y={isOuter ? botStepDimY + 4 : botStepDimY + (compact ? 12 : 14)}
+                      textAnchor={isOuter ? 'end' : 'middle'}
+                      fontSize={stepFont}
+                      fontWeight={700}
+                      fill="#000000"
+                    >
+                      {label}
+                    </text>
+                  </g>
+                );
+              })()}
+
+              {dimPlan.bottom.endEdge && (() => {
+                const seg = dimPlan.bottom.endEdge;
+                const x1 = mapX(seg.from);
+                const x2 = mapX(seg.to);
+                const label = formatEdgeDimLabel(seg);
+                const isOuter = dimPlan.bottom.role === 'outer';
+                const tail = compact ? 7 : 9;
+                const yHole = mapY(drawing.outerH - drawing.holeEdgeOffset);
+                return (
+                  <g>
+                    <line x1={x1} y1={yHole + 4} x2={x1} y2={botStepDimY + 4} stroke="#000000" strokeWidth={0.8} />
+                    <line x1={x2} y1={oy + drawH + 3} x2={x2} y2={botStepDimY + 4} stroke="#000000" strokeWidth={0.8} />
+                    <line x1={x1} y1={botStepDimY} x2={isOuter ? x2 + tail : x2} y2={botStepDimY} stroke="#000000" strokeWidth={0.95} />
+                    <DimTick x={x1} y={botStepDimY} />
+                    <DimTick x={x2} y={botStepDimY} />
+                    <text
+                      x={isOuter ? x2 + tail + 3 : (x1 + x2) / 2}
+                      y={isOuter ? botStepDimY + 4 : botStepDimY + (compact ? 12 : 14)}
+                      textAnchor={isOuter ? 'start' : 'middle'}
+                      fontSize={stepFont}
+                      fontWeight={700}
+                      fill="#000000"
+                    >
+                      {label}
+                    </text>
+                  </g>
+                );
+              })()}
+
+              {visibleBottom.map((idx) => {
+                const seg = dimPlan.bottom!.steps[idx];
+                const x1 = mapX(seg.from);
+                const x2 = mapX(seg.to);
+                if (x2 - x1 < 12) return null;
+                const yHole = mapY(drawing.outerH - drawing.holeEdgeOffset);
+                return (
+                  <g key={`bs-${idx}`}>
+                    <line x1={x1} y1={yHole + 4} x2={x1} y2={botStepDimY + 4} stroke="#000000" strokeWidth={0.75} strokeDasharray="3 2" />
+                    <line x1={x2} y1={yHole + 4} x2={x2} y2={botStepDimY + 4} stroke="#000000" strokeWidth={0.75} strokeDasharray="3 2" />
+                    <line x1={x1} y1={botStepDimY} x2={x2} y2={botStepDimY} stroke="#000000" strokeWidth={0.95} />
+                    <DimTick x={x1} y={botStepDimY} />
+                    <DimTick x={x2} y={botStepDimY} />
+                    <text x={(x1 + x2) / 2} y={botStepDimY + (compact ? 12 : 14)} textAnchor="middle" fontSize={stepFont} fontWeight={700} fill="#000000">
+                      {formatPdfStepDim(seg.value, roundSymmetricInteger)}
+                    </text>
+                  </g>
+                );
+              })}
+            </>
+          )}
+
+          {/* 8d. Dãy DIM cạnh Phải (chỉ hiện khi Trái ≠ Phải) */}
+          {hasRightHoleDim && dimPlan.right && (
+            <>
+              {dimPlan.right.startEdge && (() => {
+                const seg = dimPlan.right.startEdge;
+                const y1 = mapY(seg.from);
+                const y2 = mapY(seg.to);
+                const xHole = mapX(drawing.outerW - drawing.holeEdgeOffset);
+                return (
+                  <g>
+                    <line x1={ox + drawW + 3} y1={y1} x2={rightHoleDimX + 4} y2={y1} stroke="#000000" strokeWidth={0.8} />
+                    <line x1={xHole + 3} y1={y2} x2={rightHoleDimX + 4} y2={y2} stroke="#000000" strokeWidth={0.8} />
+                    <line x1={rightHoleDimX} y1={y1} x2={rightHoleDimX} y2={y2} stroke="#000000" strokeWidth={0.95} />
+                    <DimTick x={rightHoleDimX} y={y1} />
+                    <DimTick x={rightHoleDimX} y={y2} />
+                    <text x={rightHoleDimX + 7} y={(y1 + y2) / 2 + 4} textAnchor="start" fontSize={stepFont} fontWeight={700} fill="#000000">
+                      {formatEdgeDimLabel(seg)}
+                    </text>
+                  </g>
+                );
+              })()}
+
+              {dimPlan.right.endEdge && (() => {
+                const seg = dimPlan.right.endEdge;
+                const y1 = mapY(seg.from);
+                const y2 = mapY(seg.to);
+                const xHole = mapX(drawing.outerW - drawing.holeEdgeOffset);
+                return (
+                  <g>
+                    <line x1={xHole + 3} y1={y1} x2={rightHoleDimX + 4} y2={y1} stroke="#000000" strokeWidth={0.8} />
+                    <line x1={ox + drawW + 3} y1={y2} x2={rightHoleDimX + 4} y2={y2} stroke="#000000" strokeWidth={0.8} />
+                    <line x1={rightHoleDimX} y1={y1} x2={rightHoleDimX} y2={y2} stroke="#000000" strokeWidth={0.95} />
+                    <DimTick x={rightHoleDimX} y={y1} />
+                    <DimTick x={rightHoleDimX} y={y2} />
+                    <text x={rightHoleDimX + 7} y={(y1 + y2) / 2 + 4} textAnchor="start" fontSize={stepFont} fontWeight={700} fill="#000000">
+                      {formatEdgeDimLabel(seg)}
+                    </text>
+                  </g>
+                );
+              })()}
+
+              {visibleRight.map((idx) => {
+                const seg = dimPlan.right!.steps[idx];
+                const y1 = mapY(seg.from);
+                const y2 = mapY(seg.to);
+                if (y2 - y1 < 11) return null;
+                const xHole = mapX(drawing.outerW - drawing.holeEdgeOffset);
+                return (
+                  <g key={`rs-${idx}`}>
+                    <line x1={xHole + 4} y1={y1} x2={rightHoleDimX + 4} y2={y1} stroke="#000000" strokeWidth={0.75} strokeDasharray="3 2" />
+                    <line x1={xHole + 4} y1={y2} x2={rightHoleDimX + 4} y2={y2} stroke="#000000" strokeWidth={0.75} strokeDasharray="3 2" />
+                    <line x1={rightHoleDimX} y1={y1} x2={rightHoleDimX} y2={y2} stroke="#000000" strokeWidth={0.95} />
+                    <DimTick x={rightHoleDimX} y={y1} />
+                    <DimTick x={rightHoleDimX} y={y2} />
+                    <text x={rightHoleDimX + 7} y={(y1 + y2) / 2 + 4} textAnchor="start" fontSize={stepFont} fontWeight={700} fill="#000000">
+                      {formatPdfStepDim(seg.value, roundSymmetricInteger)}
+                    </text>
+                  </g>
+                );
+              })}
+            </>
+          )}
         </>
       )}
 

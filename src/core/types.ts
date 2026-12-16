@@ -26,7 +26,8 @@ export type OuterBarMode = 'auto' | 'long' | 'short';
 export type NestingPackDirection = 'left-to-right' | 'bottom-to-top';
 export type NestingRotationMode = '0' | '90' | '0-90' | 'smart';
 export type MultiViewCount = 1 | 2 | 4;
-export type HoleMode = 'standard' | 'custom' | 'center-one';
+export type HoleMode = 'standard' | 'custom' | 'center-out' | 'center-one';
+export type RectEdgeKey = 'top' | 'bottom' | 'left' | 'right';
 export type HoleShape = 'round' | 'oval';
 export type ConnectionMode = 'weld' | 'rivet';
 export type OvalOrientation = 'along' | 'across';
@@ -47,6 +48,8 @@ export interface SmartContextMenuState {
   x: number;
   y: number;
   target: ContextTargetKind;
+  /** Cạnh cụ thể của bích chữ nhật khi chuột phải trực tiếp lên cạnh trên Bản Vẽ 2D */
+  edge?: RectEdgeKey;
 }
 
 export interface SheetSizePreset {
@@ -129,6 +132,46 @@ export interface HoleSpec {
   circularOvalOrientation?: CircularOvalOrientation;
 }
 
+/** Chế độ tùy chỉnh lỗ riêng cho từng cạnh trong Modal Sửa lỗ từng cạnh / Tự do */
+export type EdgeHoleOverrideMode = 'inherit' | 'rule' | 'free';
+
+/** 1 lỗ tự do hoàn toàn trên 1 cạnh (pos tính dọc theo chiều dài khung K_CAD từ 0..K_CAD) */
+export interface CustomFreeHole {
+  id: string;
+  /** Tọa độ tim lỗ dọc theo trục cạnh trong hệ khung K_CAD (mm) */
+  pos: number;
+  role: 'corner' | 'body';
+  spec: HoleSpec;
+  /** Khoảng cách tim lỗ tới mép ngoài cánh B (mm); null = theo tim lỗ mặc định của bích */
+  edgeOffsetY: number | null;
+}
+
+/** Cấu hình quy luật riêng cho 1 cạnh (khi mode = 'rule') */
+export interface EdgeRuleHoleConfig {
+  enabled: boolean;
+  mode: HoleMode;
+  customStep: number | null;
+  edgeMin: number | null;
+  edgeMax: number | null;
+  skipCornerHoles: boolean;
+  cornerHolesOnly?: boolean;
+  independentCornerHoles: boolean;
+  cornerHole: HoleSpec;
+  bodyHole: HoleSpec;
+  /** Tim lỗ Y riêng cho cạnh này (mm tính từ mép ngoài cánh B); null = dùng mặc định của bích */
+  holeEdgeOffset: number | null;
+}
+
+/** Ghi đè lỗ cho 1 cạnh cụ thể */
+export interface CustomEdgeHoleOverride {
+  mode: EdgeHoleOverrideMode;
+  rule?: EdgeRuleHoleConfig;
+  freeHoles?: CustomFreeHole[];
+}
+
+/** Bảng ghi đè lỗ theo 4 cạnh (mặc định undefined để giữ nguyên hành vi cũ 100%) */
+export type CustomEdgeHolesMap = Partial<Record<RectEdgeKey, CustomEdgeHoleOverride>>;
+
 /** Cấu hình chia lỗ đột dùng chung cho bích vuông */
 export interface RectBoltHoleConfig {
   enabled: boolean;
@@ -142,6 +185,8 @@ export interface RectBoltHoleConfig {
   cornerHolesOnly?: boolean;
   cornerHole: HoleSpec;
   bodyHole: HoleSpec;
+  /** Tùy chỉnh lỗ riêng từng cạnh / tự do hoàn toàn (mặc định undefined) */
+  customEdgeHoles?: CustomEdgeHolesMap;
 }
 
 /** Cấu hình liên kết đuôi bích (Hàn hoặc Tán đinh) */
@@ -392,6 +437,8 @@ export interface PlacedHole2D {
   spec: HoleSpec;
   rotationRad: number;
   role: 'corner' | 'body' | 'circular';
+  /** Cạnh chứa lỗ (dùng cho bích chữ nhật để tách DIM 4 cạnh chính xác) */
+  edge?: RectEdgeKey;
 }
 
 /** Bản vẽ đột 2D/PDF cho bích chữ nhật (V & U) */
@@ -408,9 +455,13 @@ export interface RectPunchDrawing {
   holesEnabled: boolean;
   /** Chế độ chỉ đột 4 lỗ góc (không vẽ kích thước bước chia lỗ thân) */
   cornerHolesOnly?: boolean;
+  /** Có đang bật tùy chỉnh lỗ riêng từng cạnh / tự do hay không */
+  hasCustomEdgeHoles?: boolean;
   holes: PlacedHole2D[];
   topHoleXs: number[];
   leftHoleYs: number[];
+  bottomHoleXs?: number[];
+  rightHoleYs?: number[];
   topSteps: number[];
   leftSteps: number[];
   /** Chiều dài thực tế các đoạn thanh L khi chia module */

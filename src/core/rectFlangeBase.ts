@@ -11,6 +11,7 @@ import {
   formatCleanNumber,
   formatHoleBoltTag,
   getEffectiveCornerHoleSpec,
+  hasActiveCustomEdgeHoles,
 } from './holeDistribution';
 import {
   computeRectAssemblyDimensions,
@@ -36,12 +37,15 @@ import type {
   ComputeContext,
   ComputedFlangeResult,
   Dimension2D,
+  EdgeRuleHoleConfig,
   FlatPart2D,
   FlangeItemMeta,
   HoleSpec,
   InfoBlockLine,
   PlacedHole2D,
   Polyline2D,
+  RectBoltHoleConfig,
+  RectEdgeKey,
   RectFlangeId,
   RectGeometryMode,
   RectPunchDrawing,
@@ -64,6 +68,374 @@ function isNearModuleCut(pos: number, halfExtent: number, cutXs: number[], minCl
     }
   }
   return false;
+}
+
+export const RECT_EDGE_LABELS: Record<RectEdgeKey, string> = {
+  top: 'Trên',
+  bottom: 'Dưới',
+  left: 'Trái',
+  right: 'Phải',
+};
+
+export interface ResolvedEdgeHole {
+  pos: number;
+  role: 'corner' | 'body';
+  spec: HoleSpec;
+  edgeOffsetY: number;
+}
+
+export interface ResolvedEdgeHolesResult {
+  edge: RectEdgeKey;
+  axis: 'L' | 'W';
+  role: 'outer' | 'inner';
+  barStart: number;
+  barEnd: number;
+  holes: ResolvedEdgeHole[];
+  cornerCount: number;
+  bodyCount: number;
+  allPositions: number[];
+  steps: number[];
+  firstStepFromCorner: number | null;
+  edgeFromInner: number | null;
+  droppedByModuleCount: number;
+  warnings: ValidationMessage[];
+  isCustom: boolean;
+}
+
+export interface ResolvedFourEdgesHoles {
+  top: ResolvedEdgeHolesResult;
+  bottom: ResolvedEdgeHolesResult;
+  left: ResolvedEdgeHolesResult;
+  right: ResolvedEdgeHolesResult;
+  hasCustom: boolean;
+  topBottomEqual: boolean;
+  leftRightEqual: boolean;
+  warnings: ValidationMessage[];
+}
+
+function areResolvedEdgesEqual(a: ResolvedEdgeHolesResult, b: ResolvedEdgeHolesResult): boolean {
+  if (a.holes.length !== b.holes.length) return false;
+  for (let i = 0; i < a.holes.length; i++) {
+    const ha = a.holes[i];
+    const hb = b.holes[i];
+    if (Math.abs(ha.pos - hb.pos) > 0.05) return false;
+    if (Math.abs(ha.edgeOffsetY - hb.edgeOffsetY) > 0.05) return false;
+    if (ha.role !== hb.role) return false;
+    if (!areHoleSpecsEqual(ha.spec, hb.spec)) return false;
+  }
+  return true;
+}
+
+function ruleToBoltConfig(rule: EdgeRuleHoleConfig): RectBoltHoleConfig {
+  return {
+    enabled: rule.enabled,
+    mode: rule.mode,
+    customStep: rule.customStep,
+    edgeMin: rule.edgeMin,
+    edgeMax: rule.edgeMax,
+    skipCornerHoles: rule.skipCornerHoles,
+    cornerHolesOnly: rule.cornerHolesOnly,
+    independentCornerHoles: rule.independentCornerHoles,
+    cornerHole: rule.cornerHole,
+    bodyHole: rule.bodyHole,
+  };
+}
+
+/**
+ * Bộ giải lỗ thống nhất cho cả 4 cạnh (Trên / Dưới / Trái / Phải) — dùng chung cho
+ * Phôi 2D CNC, Bản Vẽ 2D, 3D và PDF Đột để đảm bảo đồng bộ tuyệt đối 100%.
+ */
+export function resolveRectFourEdgesHoles(args: {
+  L_CAD: number;
+  W_CAD: number;
+  wingB: number;
+  defaultHoleEdgeOffset: number;
+  holes: RectBoltHoleConfig;
+  effectiveSwap: boolean;
+  moduleCutXs: number[];
+  moduleCutYs: number[];
+  standardMaxStep?: number;
+}): ResolvedFourEdgesHoles {
+  const {
+    L_CAD,
+    W_CAD,
+    wingB: B,
+    defaultHoleEdgeOffset,
+    holes,
+    effectiveSwap,
+    moduleCutXs,
+    moduleCutYs,
+    standardMaxStep = 150,
+  } = args;
+
+  const hasCustom = hasActiveCustomEdgeHoles(holes);
+  const clampEdgeY = (val: number | null | undefined): number => {
+    const raw = val !== null && val !== undefined && Number.isFinite(val) ? val : defaultHoleEdgeOffset;
+    return cleanCoord(Math.max(2, Math.min(Math.max(2, B - 2), raw)));
+  };
+
+  const resolveFromRule = (
+    edge: RectEdgeKey,
+    axis: 'L' | 'W',
+    role: 'outer' | 'inner',
+    cfg: RectBoltHoleConfig,
+    edgeOffsetY: number,
+    isCustom: boolean,
+    axisLabel: string,
+  ): ResolvedEdgeHolesResult => {
+    const K_CAD = axis === 'L' ? L_CAD : W_CAD;
+    const barStart = role === 'outer' ? 0 : B;
+    const barEnd = role === 'outer' ? K_CAD : K_CAD - B;
+    const cuts = axis === 'L' ? moduleCutXs : moduleCutYs;
+    const isSplit = cuts.length > 0;
+
+    const rawDist = computeEdgeHoleDistribution({
+      K_CAD,
+      wingB: B,
+      holeEdgeOffset: edgeOffsetY,
+      config: cfg,
+      axisLabel,
+      standardMaxStep,
+      barRole: role,
+    });
+
+    const cornerSpec = getEffectiveCornerHoleSpec(cfg);
+    const bodySpec = cfg.bodyHole;
+    const cornerHalfX = holeHalfExtentAlongBar(cornerSpec);
+    const bodyHalfX = holeHalfExtentAlongBar(bodySpec);
+    const isCornerOnly = cfg.cornerHolesOnly === true;
+
+    let dropped = 0;
+    const resolved: ResolvedEdgeHole[] = [];
+
+    if (cfg.enabled) {
+      if (role === 'outer') {
+        for (const cx of rawDist.cornerPositions) {
+          if (isSplit && isNearModuleCut(cx, cornerHalfX, cuts, 5)) {
+            dropped++;
+            continue;
+          }
+          resolved.push({
+            pos: cleanCoord(cx),
+            role: 'corner',
+            spec: { ...cornerSpec },
+            edgeOffsetY,
+          });
+        }
+      }
+
+      if (!isCornerOnly) {
+        for (const bx of rawDist.bodyPositions) {
+          if (role === 'inner' && (bx <= barStart + 1e-4 || bx >= barEnd - 1e-4)) {
+            continue;
+          }
+          if (isSplit && isNearModuleCut(bx, bodyHalfX, cuts, 5)) {
+            dropped++;
+            continue;
+          }
+          resolved.push({
+            pos: cleanCoord(bx),
+            role: 'body',
+            spec: { ...bodySpec },
+            edgeOffsetY,
+          });
+        }
+      }
+    }
+
+    resolved.sort((a, b) => a.pos - b.pos);
+    const cornerCount = resolved.filter((h) => h.role === 'corner').length;
+    const bodyCount = resolved.length - cornerCount;
+    const allPositions = resolved.map((h) => h.pos);
+    const steps: number[] = [];
+    if (!isCornerOnly) {
+      for (let i = 0; i < allPositions.length - 1; i++) {
+        steps.push(cleanCoord(allPositions[i + 1] - allPositions[i]));
+      }
+    }
+
+    return {
+      edge,
+      axis,
+      role,
+      barStart,
+      barEnd,
+      holes: resolved,
+      cornerCount,
+      bodyCount,
+      allPositions,
+      steps,
+      firstStepFromCorner: rawDist.firstStepFromCorner,
+      edgeFromInner: rawDist.edgeFromInner,
+      droppedByModuleCount: dropped,
+      warnings: [...rawDist.warnings],
+      isCustom,
+    };
+  };
+
+  const resolveFreeEdge = (
+    edge: RectEdgeKey,
+    axis: 'L' | 'W',
+    role: 'outer' | 'inner',
+  ): ResolvedEdgeHolesResult => {
+    const K_CAD = axis === 'L' ? L_CAD : W_CAD;
+    const barStart = role === 'outer' ? 0 : B;
+    const barEnd = role === 'outer' ? K_CAD : K_CAD - B;
+    const cuts = axis === 'L' ? moduleCutXs : moduleCutYs;
+    const isSplit = cuts.length > 0;
+    const ov = holes.customEdgeHoles?.[edge];
+    const freeList = ov?.freeHoles ?? [];
+    const warnings: ValidationMessage[] = [];
+    let dropped = 0;
+
+    const resolved: ResolvedEdgeHole[] = [];
+    if (holes.enabled) {
+      for (const fh of freeList) {
+        if (!Number.isFinite(fh.pos)) continue;
+        const halfX = holeHalfExtentAlongBar(fh.spec);
+        const yOff = clampEdgeY(fh.edgeOffsetY);
+        if (fh.pos - halfX < barStart + 0.5 || fh.pos + halfX > barEnd - 0.5) {
+          warnings.push({
+            severity: 'warning',
+            code: `FREE_HOLE_NEAR_EDGE_${edge}`,
+            message: `Cạnh ${RECT_EDGE_LABELS[edge]}: lỗ tại ${formatCleanNumber(fh.pos, 1)} mm quá sát hoặc vượt biên thanh [${formatCleanNumber(barStart)}..${formatCleanNumber(barEnd)}].`,
+          });
+        }
+        if (fh.pos <= barStart + 0.5 || fh.pos >= barEnd - 0.5) {
+          continue;
+        }
+        if (isSplit && isNearModuleCut(fh.pos, halfX, cuts, 5)) {
+          dropped++;
+          continue;
+        }
+        resolved.push({
+          pos: cleanCoord(fh.pos),
+          role: role === 'outer' ? fh.role : 'body',
+          spec: { ...fh.spec },
+          edgeOffsetY: yOff,
+        });
+      }
+    }
+
+    resolved.sort((a, b) => a.pos - b.pos);
+    for (let i = 0; i < resolved.length - 1; i++) {
+      const gap =
+        resolved[i + 1].pos -
+        resolved[i].pos -
+        holeHalfExtentAlongBar(resolved[i].spec) -
+        holeHalfExtentAlongBar(resolved[i + 1].spec);
+      if (gap < 2) {
+        warnings.push({
+          severity: 'error',
+          code: `FREE_HOLE_OVERLAP_${edge}`,
+          message: `Cạnh ${RECT_EDGE_LABELS[edge]}: 2 lỗ tại ${formatCleanNumber(resolved[i].pos, 1)} & ${formatCleanNumber(resolved[i + 1].pos, 1)} mm bị chồng hoặc quá sát (< 2 mm).`,
+        });
+        break;
+      }
+    }
+
+    const cornerCount = resolved.filter((h) => h.role === 'corner').length;
+    const bodyCount = resolved.length - cornerCount;
+    const allPositions = resolved.map((h) => h.pos);
+    const steps: number[] = [];
+    for (let i = 0; i < allPositions.length - 1; i++) {
+      steps.push(cleanCoord(allPositions[i + 1] - allPositions[i]));
+    }
+
+    return {
+      edge,
+      axis,
+      role,
+      barStart,
+      barEnd,
+      holes: resolved,
+      cornerCount,
+      bodyCount,
+      allPositions,
+      steps,
+      firstStepFromCorner: steps.length > 0 ? steps[0] : null,
+      edgeFromInner: allPositions.length > 0 ? cleanCoord(allPositions[0] - barStart) : null,
+      droppedByModuleCount: dropped,
+      warnings,
+      isCustom: true,
+    };
+  };
+
+  // Nhánh chuẩn (không tùy chỉnh cạnh): tính đúng 1 lần mỗi trục L/W -> giữ 100% tương thích ngược
+  const baseL = resolveFromRule(
+    'top',
+    'L',
+    effectiveSwap ? 'inner' : 'outer',
+    holes,
+    defaultHoleEdgeOffset,
+    false,
+    'L',
+  );
+  const baseW = resolveFromRule(
+    'left',
+    'W',
+    effectiveSwap ? 'outer' : 'inner',
+    holes,
+    defaultHoleEdgeOffset,
+    false,
+    'W',
+  );
+
+  const resolveOneEdge = (edge: RectEdgeKey): ResolvedEdgeHolesResult => {
+    const axis: 'L' | 'W' = edge === 'top' || edge === 'bottom' ? 'L' : 'W';
+    const role: 'outer' | 'inner' =
+      (axis === 'L' && !effectiveSwap) || (axis === 'W' && effectiveSwap) ? 'outer' : 'inner';
+    const ov = holes.customEdgeHoles?.[edge];
+    if (!ov || ov.mode === 'inherit') {
+      const base = axis === 'L' ? baseL : baseW;
+      return {
+        ...base,
+        edge,
+        holes: base.holes.map((h) => ({ ...h, spec: { ...h.spec } })),
+        warnings: edge === 'top' || edge === 'left' ? [...base.warnings] : [],
+      };
+    }
+    if (ov.mode === 'free') {
+      return resolveFreeEdge(edge, axis, role);
+    }
+    if (ov.mode === 'rule' && ov.rule) {
+      const yOff = clampEdgeY(ov.rule.holeEdgeOffset);
+      return resolveFromRule(
+        edge,
+        axis,
+        role,
+        ruleToBoltConfig(ov.rule),
+        yOff,
+        true,
+        RECT_EDGE_LABELS[edge],
+      );
+    }
+    const base = axis === 'L' ? baseL : baseW;
+    return { ...base, edge, warnings: [] };
+  };
+
+  const top = resolveOneEdge('top');
+  const bottom = resolveOneEdge('bottom');
+  const left = resolveOneEdge('left');
+  const right = resolveOneEdge('right');
+
+  const allWarnings: ValidationMessage[] = [
+    ...top.warnings,
+    ...bottom.warnings,
+    ...left.warnings,
+    ...right.warnings,
+  ];
+
+  return {
+    top,
+    bottom,
+    left,
+    right,
+    hasCustom,
+    topBottomEqual: areResolvedEdgesEqual(top, bottom),
+    leftRightEqual: areResolvedEdgesEqual(left, right),
+    warnings: allWarnings,
+  };
 }
 
 /** Dựng biên CCW cho 1 đoạn thanh phủ bì (nguyên thanh hoặc 1 mảnh khi chia module chiều L ở chế độ L phủ bì) */
@@ -550,125 +922,49 @@ export function computeRectangularFlange(
   const standardMaxStep = ctx?.settings?.holes.standardMaxStep ?? 150;
 
   // =========================================================================
-  // 2. PHÂN BỐ LỖ ĐỘT (tự động bỏ lỗ cách vết cắt chia module < 5 mm ở cả L & W)
+  // 2. PHÂN BỐ LỖ ĐỘT 4 CẠNH ĐỘC LẬP (hỗ trợ center-out & customEdgeHoles?)
   // =========================================================================
-  const rawDistL = computeEdgeHoleDistribution({
-    K_CAD: dims.L_CAD,
+  const fourEdges = resolveRectFourEdgesHoles({
+    L_CAD: dims.L_CAD,
+    W_CAD: dims.W_CAD,
     wingB: B,
-    holeEdgeOffset: dims.holeEdgeOffset,
-    config: params.holes,
-    axisLabel: 'L',
+    defaultHoleEdgeOffset: dims.holeEdgeOffset,
+    holes: params.holes,
+    effectiveSwap,
+    moduleCutXs,
+    moduleCutYs,
     standardMaxStep,
   });
-  const rawDistW = computeEdgeHoleDistribution({
-    K_CAD: dims.W_CAD,
-    wingB: B,
-    holeEdgeOffset: dims.holeEdgeOffset,
-    config: params.holes,
-    axisLabel: 'W',
-    standardMaxStep,
-  });
-  messages.push(...rawDistL.warnings, ...rawDistW.warnings);
+  messages.push(...fourEdges.warnings);
 
   const cornerSpec = getEffectiveCornerHoleSpec(params.holes);
   const bodySpec = params.holes.bodyHole;
-  const cornerHalfX = holeHalfExtentAlongBar(cornerSpec);
-  const bodyHalfX = holeHalfExtentAlongBar(bodySpec);
+  const isCornerHolesOnly = !fourEdges.hasCustom && params.holes.cornerHolesOnly === true;
 
-  const isCornerHolesOnly = params.holes.cornerHolesOnly === true;
-
-  let droppedBoltHolesPerEdgeL = 0;
-  const filteredCornerL =
-    isSplitL && !effectiveSwap
-      ? rawDistL.cornerPositions.filter((cx) => {
-          if (isNearModuleCut(cx, cornerHalfX, moduleCutXs, 5)) {
-            droppedBoltHolesPerEdgeL++;
-            return false;
-          }
-          return true;
-        })
-      : rawDistL.cornerPositions;
-
-  const filteredBodyL = isSplitL
-    ? rawDistL.bodyPositions.filter((cx) => {
-        if (isNearModuleCut(cx, bodyHalfX, moduleCutXs, 5)) {
-          droppedBoltHolesPerEdgeL++;
-          return false;
-        }
-        return true;
-      })
-    : rawDistL.bodyPositions;
-
-  const filteredAllL = [...filteredCornerL, ...filteredBodyL].sort((a, b) => a - b);
-  const filteredStepsL: number[] = [];
-  if (!isCornerHolesOnly) {
-    for (let i = 0; i < filteredAllL.length - 1; i++) {
-      filteredStepsL.push(filteredAllL[i + 1] - filteredAllL[i]);
-    }
-  }
-
-  let droppedBoltHolesPerEdgeW = 0;
-  const filteredCornerW =
-    isSplitW && effectiveSwap
-      ? rawDistW.cornerPositions.filter((cy) => {
-          if (isNearModuleCut(cy, cornerHalfX, moduleCutYs, 5)) {
-            droppedBoltHolesPerEdgeW++;
-            return false;
-          }
-          return true;
-        })
-      : rawDistW.cornerPositions;
-
-  const filteredBodyW = isSplitW
-    ? rawDistW.bodyPositions.filter((cy) => {
-        if (isNearModuleCut(cy, bodyHalfX, moduleCutYs, 5)) {
-          droppedBoltHolesPerEdgeW++;
-          return false;
-        }
-        return true;
-      })
-    : rawDistW.bodyPositions;
-
-  const filteredAllW = [...filteredCornerW, ...filteredBodyW].sort((a, b) => a - b);
-  const filteredStepsW: number[] = [];
-  if (!isCornerHolesOnly) {
-    for (let i = 0; i < filteredAllW.length - 1; i++) {
-      filteredStepsW.push(filteredAllW[i + 1] - filteredAllW[i]);
-    }
-  }
-
-  if (droppedBoltHolesPerEdgeL > 0) {
+  const droppedTotalL = fourEdges.top.droppedByModuleCount + fourEdges.bottom.droppedByModuleCount;
+  const droppedTotalW = fourEdges.left.droppedByModuleCount + fourEdges.right.droppedByModuleCount;
+  if (droppedTotalL > 0) {
     messages.push({
       severity: 'info',
       code: 'MODULE_HOLES_DROPPED',
-      message: `Chia ${splitPlanL.count} đoạn chiều L: tự bỏ ${droppedBoltHolesPerEdgeL * 2} lỗ nằm cách vết cắt < 5 mm.`,
+      message: `Chia ${splitPlanL.count} đoạn chiều L: tự bỏ ${droppedTotalL} lỗ nằm cách vết cắt < 5 mm.`,
     });
   }
-  if (droppedBoltHolesPerEdgeW > 0) {
+  if (droppedTotalW > 0) {
     messages.push({
       severity: 'info',
       code: 'MODULE_W_HOLES_DROPPED',
-      message: `Chia ${splitPlanW.count} đoạn chiều W: tự bỏ ${droppedBoltHolesPerEdgeW * 2} lỗ nằm cách vết cắt < 5 mm.`,
+      message: `Chia ${splitPlanW.count} đoạn chiều W: tự bỏ ${droppedTotalW} lỗ nằm cách vết cắt < 5 mm.`,
     });
   }
 
-  const distL = {
-    ...rawDistL,
-    cornerPositions: filteredCornerL,
-    bodyPositions: filteredBodyL,
-    allPositions: filteredAllL,
-    steps: filteredStepsL,
-  };
-  const distW = {
-    ...rawDistW,
-    cornerPositions: filteredCornerW,
-    bodyPositions: filteredBodyW,
-    allPositions: filteredAllW,
-    steps: filteredStepsW,
-  };
+  const outerEdge1 = effectiveSwap ? fourEdges.left : fourEdges.top;
+  const outerEdge2 = effectiveSwap ? fourEdges.right : fourEdges.bottom;
+  const innerEdge1 = effectiveSwap ? fourEdges.top : fourEdges.left;
+  const innerEdge2 = effectiveSwap ? fourEdges.bottom : fourEdges.right;
+  const outerPairEqual = effectiveSwap ? fourEdges.leftRightEqual : fourEdges.topBottomEqual;
+  const innerPairEqual = effectiveSwap ? fourEdges.topBottomEqual : fourEdges.leftRightEqual;
 
-  const outerDist = effectiveSwap ? distW : distL;
-  const innerDist = effectiveSwap ? distL : distW;
   const outerSplitPlan = effectiveSwap ? splitPlanW : splitPlanL;
   const innerSplitPlan = effectiveSwap ? splitPlanL : splitPlanW;
   const outerCutXs = outerSplitPlan.cutXsOnFrame;
@@ -681,7 +977,8 @@ export function computeRectangularFlange(
   const yB0 = lipG;
   const yB1 = lipG + B;
   const yA1 = blankH;
-  const yBolt = mode === 'inward' ? yB1 - dims.holeEdgeOffset : yB0 + dims.holeEdgeOffset;
+  const yBoltForOffset = (edgeOffY: number) =>
+    cleanCoord(mode === 'inward' ? yB1 - edgeOffY : yB0 + edgeOffY);
   const yRivet = yB1 + A / 2;
 
   // Trên phôi phẳng 2D CNC, mọi thanh đều đặt nằm ngang -> lỗ Oval LUÔN xoay 0° dọc chiều dài thanh!
@@ -738,66 +1035,64 @@ export function computeRectangularFlange(
     dimensions: Dimension2D[];
   }
 
-  const outerTemplateSegments: BuiltBarSeg[] = [];
+  const buildOuterSegmentsForEdge = (edgeRes: ResolvedEdgeHolesResult): BuiltBarSeg[] => {
+    const outSegs: BuiltBarSeg[] = [];
 
-  outerSegBounds.forEach((seg, segIdx) => {
-    const segLen = cleanCoord(seg.x1 - seg.x0);
-    const hasLeftEnd = segIdx === 0;
-    const hasRightEnd = segIdx === outerSegBounds.length - 1;
+    outerSegBounds.forEach((seg, segIdx) => {
+      const segLen = cleanCoord(seg.x1 - seg.x0);
+      const hasLeftEnd = segIdx === 0;
+      const hasRightEnd = segIdx === outerSegBounds.length - 1;
 
-    const built = buildOuterBarSegmentContour({
-      segLen,
-      hasLeftEnd,
-      hasRightEnd,
-      mode,
-      isU,
-      lipG,
-      wingB: B,
-      wingA: A,
-      outerInsertNotch: dims.outerInsertNotchLength,
-      outwardWrapChamfer: dims.outwardWrapChamfer,
-      bendNotch,
-    });
+      const built = buildOuterBarSegmentContour({
+        segLen,
+        hasLeftEnd,
+        hasRightEnd,
+        mode,
+        isU,
+        lipG,
+        wingB: B,
+        wingA: A,
+        outerInsertNotch: dims.outerInsertNotchLength,
+        outwardWrapChamfer: dims.outwardWrapChamfer,
+        bendNotch,
+      });
 
-    const segHoles: Polyline2D[] = [];
-    if (params.holes.enabled) {
-      for (const cx of outerDist.cornerPositions) {
-        if (cx > seg.x0 + 1e-4 && cx < seg.x1 - 1e-4) {
+      const segHoles: Polyline2D[] = [];
+      for (const h of edgeRes.holes) {
+        if (h.pos > seg.x0 + 1e-4 && h.pos < seg.x1 - 1e-4) {
           segHoles.push(
-            createHolePolylineFromSpec(cx - seg.x0, yBolt, cornerSpec, flatHoleRot, 'hole-corner'),
+            createHolePolylineFromSpec(
+              h.pos - seg.x0,
+              yBoltForOffset(h.edgeOffsetY),
+              h.spec,
+              flatHoleRot,
+              h.role === 'corner' ? 'hole-corner' : 'hole-body',
+            ),
           );
         }
       }
-      for (const cx of outerDist.bodyPositions) {
-        if (cx > seg.x0 + 1e-4 && cx < seg.x1 - 1e-4) {
+
+      const localRivetXs: number[] = [];
+      for (const rx of outerRivetPositions) {
+        if (rx > seg.x0 + 1e-4 && rx < seg.x1 - 1e-4) {
+          const lx = rx - seg.x0;
+          localRivetXs.push(lx);
           segHoles.push(
-            createHolePolylineFromSpec(cx - seg.x0, yBolt, bodySpec, flatHoleRot, 'hole-body'),
+            createHolePolylineFromSpec(
+              lx,
+              yRivet,
+              {
+                shape: 'round',
+                diameter: params.rivet.diameter,
+                ovalWidth: params.rivet.diameter,
+                ovalLength: params.rivet.diameter,
+              },
+              0,
+              'hole-rivet',
+            ),
           );
         }
       }
-    }
-
-    const localRivetXs: number[] = [];
-    for (const rx of outerRivetPositions) {
-      if (rx > seg.x0 + 1e-4 && rx < seg.x1 - 1e-4) {
-        const lx = rx - seg.x0;
-        localRivetXs.push(lx);
-        segHoles.push(
-          createHolePolylineFromSpec(
-            lx,
-            yRivet,
-            {
-              shape: 'round',
-              diameter: params.rivet.diameter,
-              ovalWidth: params.rivet.diameter,
-              ovalLength: params.rivet.diameter,
-            },
-            0,
-            'hole-rivet',
-          ),
-        );
-      }
-    }
 
     const segTag = outerSegBounds.length > 1 ? `${rawBaseTag}-${segIdx + 1}` : rawBaseTag;
     const pdfLabelPos = computeSafePdfLabelPosOnWingA(
@@ -1000,19 +1295,27 @@ export function computeRectangularFlange(
       }
     }
 
-    outerTemplateSegments.push({
-      segIdx,
-      segLen,
-      contour: built.contour,
-      holes: segHoles,
-      marks,
-      markText,
-      pdfLabel: segTag,
-      pdfLabelPos,
-      bendGuides: built.bendGuides,
-      dimensions: segDims,
+      outSegs.push({
+        segIdx,
+        segLen,
+        contour: built.contour,
+        holes: segHoles,
+        marks,
+        markText,
+        pdfLabel: segTag,
+        pdfLabelPos,
+        bendGuides: built.bendGuides,
+        dimensions: segDims,
+      });
     });
-  });
+
+    return outSegs;
+  };
+
+  const outerSegments1 = buildOuterSegmentsForEdge(outerEdge1);
+  const outerSegments2 = outerPairEqual
+    ? outerSegments1
+    : buildOuterSegmentsForEdge(outerEdge2);
 
   // =========================================================================
   // 4. DỰNG 2 CẠNH LỌT LÒNG (nguyên thanh hoặc chia k đoạn theo trục lọt lòng)
@@ -1034,42 +1337,47 @@ export function computeRectangularFlange(
       : r.positions;
   }
 
-  const innerTemplateSegments: BuiltBarSeg[] = [];
-  let accInnerBolt = 0;
+  const buildInnerSegmentsForEdge = (edgeRes: ResolvedEdgeHolesResult): BuiltBarSeg[] => {
+    const inSegs: BuiltBarSeg[] = [];
+    let accInnerBolt = 0;
 
-  innerSegBoltLengths.forEach((segBoltLen, segIdx) => {
-    const frameBoltX0 = cleanCoord(B + accInnerBolt);
-    const frameBoltX1 = cleanCoord(frameBoltX0 + segBoltLen);
-    accInnerBolt += segBoltLen;
+    innerSegBoltLengths.forEach((segBoltLen, segIdx) => {
+      const frameBoltX0 = cleanCoord(B + accInnerBolt);
+      const frameBoltX1 = cleanCoord(frameBoltX0 + segBoltLen);
+      accInnerBolt += segBoltLen;
 
-    const hasLeftEnd = segIdx === 0;
-    const hasRightEnd = segIdx === innerSegBoltLengths.length - 1;
+      const hasLeftEnd = segIdx === 0;
+      const hasRightEnd = segIdx === innerSegBoltLengths.length - 1;
 
-    const built = buildInnerBarSegmentContour({
-      segBoltLen,
-      hasLeftEnd,
-      hasRightEnd,
-      mode,
-      isU,
-      lipG,
-      closedCorners,
-      wingB: B,
-      wingA: A,
-      thickness: t,
-      bendNotch,
-    });
+      const built = buildInnerBarSegmentContour({
+        segBoltLen,
+        hasLeftEnd,
+        hasRightEnd,
+        mode,
+        isU,
+        lipG,
+        closedCorners,
+        wingB: B,
+        wingA: A,
+        thickness: t,
+        bendNotch,
+      });
 
-    const segHoles: Polyline2D[] = [];
-    if (params.holes.enabled) {
-      for (const xFull of innerDist.bodyPositions) {
-        if (xFull > frameBoltX0 + 1e-4 && xFull < frameBoltX1 - 1e-4) {
-          const lx = cleanCoord(built.boltStartLocalX + (xFull - frameBoltX0));
+      const segHoles: Polyline2D[] = [];
+      for (const h of edgeRes.holes) {
+        if (h.pos > frameBoltX0 + 1e-4 && h.pos < frameBoltX1 - 1e-4) {
+          const lx = cleanCoord(built.boltStartLocalX + (h.pos - frameBoltX0));
           segHoles.push(
-            createHolePolylineFromSpec(lx, yBolt, bodySpec, flatHoleRot, 'hole-body'),
+            createHolePolylineFromSpec(
+              lx,
+              yBoltForOffset(h.edgeOffsetY),
+              h.spec,
+              flatHoleRot,
+              h.role === 'corner' ? 'hole-corner' : 'hole-body',
+            ),
           );
         }
       }
-    }
 
     const localRivetXs: number[] = [];
     for (const rxFull of innerRivetFullPositions) {
@@ -1258,28 +1566,41 @@ export function computeRectangularFlange(
       }
     }
 
-    innerTemplateSegments.push({
-      segIdx,
-      segLen: built.totalWidth,
-      contour: built.contour,
-      holes: segHoles,
-      marks,
-      markText,
-      pdfLabel: segTag,
-      pdfLabelPos,
-      bendGuides: built.bendGuides,
-      dimensions: segDims,
+      inSegs.push({
+        segIdx,
+        segLen: built.totalWidth,
+        contour: built.contour,
+        holes: segHoles,
+        marks,
+        markText,
+        pdfLabel: segTag,
+        pdfLabelPos,
+        bendGuides: built.bendGuides,
+        dimensions: segDims,
+      });
     });
-  });
+
+    return inSegs;
+  };
+
+  const innerSegments1 = buildInnerSegmentsForEdge(innerEdge1);
+  const innerSegments2 = innerPairEqual
+    ? innerSegments1
+    : buildInnerSegmentsForEdge(innerEdge2);
 
   // Tập hợp danh sách chi tiết phôi CNC: 2 hàng Cạnh phủ + 2 hàng Cạnh lọt lòng
   const cncParts: FlatPart2D[] = [];
-  for (let barCopy = 1; barCopy <= 2; barCopy++) {
-    for (const seg of outerTemplateSegments) {
-      const segSuffix = outerTemplateSegments.length > 1 ? ` · Đ${seg.segIdx + 1}` : '';
+  const outerPairs: Array<{ copy: 1 | 2; segs: BuiltBarSeg[]; edge: RectEdgeKey }> = [
+    { copy: 1, segs: outerSegments1, edge: outerEdge1.edge },
+    { copy: 2, segs: outerSegments2, edge: outerEdge2.edge },
+  ];
+  for (const { copy, segs, edge } of outerPairs) {
+    for (const seg of segs) {
+      const segSuffix = segs.length > 1 ? ` · Đ${seg.segIdx + 1}` : '';
+      const edgeTag = outerPairEqual ? '' : ` (${RECT_EDGE_LABELS[edge]})`;
       cncParts.push({
-        id: `outer-${barCopy}-seg-${seg.segIdx + 1}`,
-        label: `Cạnh phủ #${barCopy}${segSuffix}`,
+        id: `outer-${copy}-seg-${seg.segIdx + 1}`,
+        label: `Cạnh phủ #${copy}${edgeTag}${segSuffix}`,
         quantity: 1,
         width: seg.segLen,
         height: blankH,
@@ -1291,17 +1612,22 @@ export function computeRectangularFlange(
         pdfLabelPos: seg.pdfLabelPos,
         nestingKind: 'rect-bar',
         bendGuides: seg.bendGuides,
-        dimensions: barCopy === 1 ? seg.dimensions : [],
+        dimensions: copy === 1 ? seg.dimensions : [],
       });
     }
   }
 
-  for (let barCopy = 1; barCopy <= 2; barCopy++) {
-    for (const seg of innerTemplateSegments) {
-      const segSuffix = innerTemplateSegments.length > 1 ? ` · Đ${seg.segIdx + 1}` : '';
+  const innerPairs: Array<{ copy: 1 | 2; segs: BuiltBarSeg[]; edge: RectEdgeKey }> = [
+    { copy: 1, segs: innerSegments1, edge: innerEdge1.edge },
+    { copy: 2, segs: innerSegments2, edge: innerEdge2.edge },
+  ];
+  for (const { copy, segs, edge } of innerPairs) {
+    for (const seg of segs) {
+      const segSuffix = segs.length > 1 ? ` · Đ${seg.segIdx + 1}` : '';
+      const edgeTag = innerPairEqual ? '' : ` (${RECT_EDGE_LABELS[edge]})`;
       cncParts.push({
-        id: `inner-${barCopy}-seg-${seg.segIdx + 1}`,
-        label: `Cạnh lọt lòng #${barCopy}${segSuffix}`,
+        id: `inner-${copy}-seg-${seg.segIdx + 1}`,
+        label: `Cạnh lọt lòng #${copy}${edgeTag}${segSuffix}`,
         quantity: 1,
         width: seg.segLen,
         height: blankH,
@@ -1313,55 +1639,56 @@ export function computeRectangularFlange(
         pdfLabelPos: seg.pdfLabelPos,
         nestingKind: 'rect-bar',
         bendGuides: seg.bendGuides,
-        dimensions: barCopy === 2 ? seg.dimensions : [],
+        dimensions: copy === 2 ? seg.dimensions : [],
       });
     }
   }
 
   // =========================================================================
-  // 5. DỰNG BẢN VẼ ĐỘT 2D / PDF (xoay 4 lỗ góc ĐÚNG theo thanh cạnh phủ!)
+  // 5. DỰNG BẢN VẼ ĐỘT 2D / PDF TỪ ĐÚNG 4 CẠNH ĐỘC LẬP
   // =========================================================================
   const placedHoles: PlacedHole2D[] = [];
   const dLo = dims.holeEdgeOffset;
 
-  if (params.holes.enabled) {
-    // 4 lỗ góc luôn xoay dọc theo Cạnh phủ:
-    // - !effectiveSwap (L cạnh phủ): nằm trên thanh ngang L -> rotationRad = 0
-    // - effectiveSwap (W cạnh phủ): nằm trên thanh đứng W -> rotationRad = Math.PI / 2
-    if (isCornerHolesOnly || !params.holes.skipCornerHoles) {
-      const cornerRot = effectiveSwap ? Math.PI / 2 : 0;
-      const cornerXs = effectiveSwap ? [dLo, dims.L_CAD - dLo] : distL.cornerPositions;
-      const cornerYs = effectiveSwap ? distW.cornerPositions : [dLo, dims.W_CAD - dLo];
-      for (const cx of cornerXs) {
-        for (const cy of cornerYs) {
-          placedHoles.push({ cx, cy, spec: cornerSpec, rotationRad: cornerRot, role: 'corner' });
-        }
-      }
-    }
-
-    // Lỗ thân cạnh ngang L (luôn nằm ngang 0 rad)
-    for (const bx of distL.bodyPositions) {
-      placedHoles.push({ cx: bx, cy: dLo, spec: bodySpec, rotationRad: 0, role: 'body' });
-      placedHoles.push({
-        cx: bx,
-        cy: dims.W_CAD - dLo,
-        spec: bodySpec,
-        rotationRad: 0,
-        role: 'body',
-      });
-    }
-
-    // Lỗ thân cạnh đứng W (luôn nằm dọc Math.PI / 2 rad)
-    for (const by of distW.bodyPositions) {
-      placedHoles.push({ cx: dLo, cy: by, spec: bodySpec, rotationRad: Math.PI / 2, role: 'body' });
-      placedHoles.push({
-        cx: dims.L_CAD - dLo,
-        cy: by,
-        spec: bodySpec,
-        rotationRad: Math.PI / 2,
-        role: 'body',
-      });
-    }
+  for (const h of fourEdges.top.holes) {
+    placedHoles.push({
+      cx: h.pos,
+      cy: h.edgeOffsetY,
+      spec: h.spec,
+      rotationRad: 0,
+      role: h.role,
+      edge: 'top',
+    });
+  }
+  for (const h of fourEdges.bottom.holes) {
+    placedHoles.push({
+      cx: h.pos,
+      cy: cleanCoord(dims.W_CAD - h.edgeOffsetY),
+      spec: h.spec,
+      rotationRad: 0,
+      role: h.role,
+      edge: 'bottom',
+    });
+  }
+  for (const h of fourEdges.left.holes) {
+    placedHoles.push({
+      cx: h.edgeOffsetY,
+      cy: h.pos,
+      spec: h.spec,
+      rotationRad: Math.PI / 2,
+      role: h.role,
+      edge: 'left',
+    });
+  }
+  for (const h of fourEdges.right.holes) {
+    placedHoles.push({
+      cx: cleanCoord(dims.L_CAD - h.edgeOffsetY),
+      cy: h.pos,
+      spec: h.spec,
+      rotationRad: Math.PI / 2,
+      role: h.role,
+      edge: 'right',
+    });
   }
 
   const totalBoltHoles = placedHoles.length;
@@ -1372,6 +1699,25 @@ export function computeRectangularFlange(
       ? `Tán đinh Ø${formatCleanNumber(params.rivet.diameter)} (${totalRivetHoles} lỗ, bước ${formatCleanNumber(Math.max(outerRivetStep, innerRivetStep), 1)} mm)`
       : undefined;
 
+  const buildLegacyAxisSummary = (
+    edgeRes: ResolvedEdgeHolesResult,
+    span: number,
+  ): { allPositions: number[]; steps: number[] } => {
+    if (fourEdges.hasCustom || isCornerHolesOnly || !params.holes.enabled || params.holes.skipCornerHoles) {
+      return { allPositions: edgeRes.allPositions, steps: edgeRes.steps };
+    }
+    const corners = span > 2 * dLo ? [dLo, cleanCoord(span - dLo)] : [cleanCoord(span / 2)];
+    const combined = Array.from(new Set([...corners, ...edgeRes.allPositions])).sort((a, b) => a - b);
+    const steps: number[] = [];
+    for (let i = 0; i < combined.length - 1; i++) {
+      steps.push(cleanCoord(combined[i + 1] - combined[i]));
+    }
+    return { allPositions: combined, steps };
+  };
+
+  const legacyTop = buildLegacyAxisSummary(fourEdges.top, dims.L_CAD);
+  const legacyLeft = buildLegacyAxisSummary(fourEdges.left, dims.W_CAD);
+
   const punchDrawing: RectPunchDrawing = {
     kind: 'rect',
     outerW: dims.L_CAD,
@@ -1381,13 +1727,16 @@ export function computeRectangularFlange(
     wingB: B,
     holeEdgeOffset: dLo,
     outerBarAxis: outerAxis.outerIsL ? 'L' : 'W',
-    holesEnabled: params.holes.enabled,
+    holesEnabled: params.holes.enabled || totalBoltHoles > 0,
     ...(isCornerHolesOnly ? { cornerHolesOnly: true } : {}),
+    ...(fourEdges.hasCustom ? { hasCustomEdgeHoles: true } : {}),
     holes: placedHoles,
-    topHoleXs: distL.allPositions,
-    leftHoleYs: distW.allPositions,
-    topSteps: distL.steps,
-    leftSteps: distW.steps,
+    topHoleXs: legacyTop.allPositions,
+    leftHoleYs: legacyLeft.allPositions,
+    ...(!fourEdges.topBottomEqual ? { bottomHoleXs: fourEdges.bottom.allPositions } : {}),
+    ...(!fourEdges.leftRightEqual ? { rightHoleYs: fourEdges.right.allPositions } : {}),
+    topSteps: legacyTop.steps,
+    leftSteps: legacyLeft.steps,
     moduleLengths: isSplitL ? activeSplitLengthsL : undefined,
     moduleCutXs: isSplitL ? moduleCutXs : undefined,
     moduleLengthsW: isSplitW ? activeSplitLengthsW : undefined,
@@ -1401,16 +1750,10 @@ export function computeRectangularFlange(
   // =========================================================================
   // 6. THỐNG KÊ LỖ THEO TỪNG THANH (CÁCH B) CHO BẢN VẼ PDF ĐỘT
   // =========================================================================
-  const barLCornerCount =
-    params.holes.enabled && !effectiveSwap && (isCornerHolesOnly || !params.holes.skipCornerHoles)
-      ? distL.cornerPositions.length
-      : 0;
-  const barLBodyCount = params.holes.enabled ? distL.bodyPositions.length : 0;
-  const barWCornerCount =
-    params.holes.enabled && effectiveSwap && (isCornerHolesOnly || !params.holes.skipCornerHoles)
-      ? distW.cornerPositions.length
-      : 0;
-  const barWBodyCount = params.holes.enabled ? distW.bodyPositions.length : 0;
+  const barLCornerCount = fourEdges.top.cornerCount;
+  const barLBodyCount = fourEdges.top.bodyCount;
+  const barWCornerCount = fourEdges.left.cornerCount;
+  const barWBodyCount = fourEdges.left.bodyCount;
   const outerCornerCount = effectiveSwap ? barWCornerCount : barLCornerCount;
 
   const longIsL = L >= W;
@@ -1434,6 +1777,18 @@ export function computeRectangularFlange(
       return `${bodyCnt} lỗ ${bodyBoltTag} + ${cornerCnt} lỗ góc ${cornerBoltTag}`;
     }
     return `${bodyCnt + cornerCnt} lỗ ${bodyBoltTag}`;
+  };
+
+  const formatCustomEdgeSummary = (edgeRes: ResolvedEdgeHolesResult): string => {
+    if (edgeRes.holes.length === 0) return '0 lỗ';
+    const counts = new Map<string, number>();
+    for (const h of edgeRes.holes) {
+      const tag = formatHoleBoltTag(h.spec, ovalPresets);
+      counts.set(tag, (counts.get(tag) ?? 0) + 1);
+    }
+    return Array.from(counts.entries())
+      .map(([tag, cnt]) => `${cnt} lỗ ${tag}`)
+      .join(' + ');
   };
 
   const ductLipMm = getSimulatedDuctLipMm(flangeType, ductType, orientation, A, B);
@@ -1504,8 +1859,35 @@ export function computeRectangularFlange(
       });
     }
 
-    if (!params.holes.enabled) {
+    if (!params.holes.enabled && totalBoltHoles === 0) {
       lines.push({ label: 'Lỗ:', value: 'Không đột lỗ', bold: true, tier: 'normal' });
+    } else if (fourEdges.hasCustom) {
+      if (fourEdges.topBottomEqual) {
+        lines.push({
+          label: 'Cạnh Trên/Dưới:',
+          value: formatCustomEdgeSummary(fourEdges.top),
+          bold: true,
+          tier: 'normal',
+        });
+      } else {
+        lines.push(
+          { label: 'Cạnh Trên:', value: formatCustomEdgeSummary(fourEdges.top), bold: true, tier: 'normal' },
+          { label: 'Cạnh Dưới:', value: formatCustomEdgeSummary(fourEdges.bottom), tier: 'normal' },
+        );
+      }
+      if (fourEdges.leftRightEqual) {
+        lines.push({
+          label: 'Cạnh Trái/Phải:',
+          value: formatCustomEdgeSummary(fourEdges.left),
+          tier: 'normal',
+        });
+      } else {
+        lines.push(
+          { label: 'Cạnh Trái:', value: formatCustomEdgeSummary(fourEdges.left), tier: 'normal' },
+          { label: 'Cạnh Phải:', value: formatCustomEdgeSummary(fourEdges.right), tier: 'normal' },
+        );
+      }
+      lines.push({ label: 'Ghi chú lỗ:', value: 'Tùy chỉnh từng cạnh', tier: 'normal' });
     } else if (isCornerHolesOnly) {
       const outerHoleTxt =
         outerCornerCount > 0 ? `${formatBarHoleCount(0, outerCornerCount)}/thanh` : '0 lỗ';
@@ -1521,6 +1903,12 @@ export function computeRectangularFlange(
       );
       if (params.holes.mode === 'center-one') {
         lines.push({ label: 'Chia lỗ:', value: '1 lỗ giữa mỗi cạnh', tier: 'normal' });
+      } else if (params.holes.mode === 'center-out' && params.holes.customStep) {
+        lines.push({
+          label: 'Chia lỗ:',
+          value: `Từ tâm ra biên (P=${formatCleanNumber(params.holes.customStep)})`,
+          tier: 'normal',
+        });
       }
       if (params.holes.skipCornerHoles) {
         lines.push({ label: 'Ghi chú lỗ:', value: 'Bỏ 4 lỗ góc', tier: 'normal' });
@@ -1575,22 +1963,23 @@ export function computeRectangularFlange(
         innerBarBoltLength: Q_in,
         inwardNotchWidth: dims.inwardNotchWidth,
         outwardWrapChamfer: dims.outwardWrapChamfer,
-        firstStepL: distL.firstStepFromCorner ?? 0,
-        firstStepW: distW.firstStepFromCorner ?? 0,
-        topStepCount: distL.steps.length,
-        leftStepCount: distW.steps.length,
-        edgeFromInnerL: distL.edgeFromInner ?? 0,
-        edgeFromInnerW: distW.edgeFromInner ?? 0,
+        firstStepL: fourEdges.top.firstStepFromCorner ?? 0,
+        firstStepW: fourEdges.left.firstStepFromCorner ?? 0,
+        topStepCount: fourEdges.top.steps.length,
+        leftStepCount: fourEdges.left.steps.length,
+        edgeFromInnerL: fourEdges.top.edgeFromInner ?? 0,
+        edgeFromInnerW: fourEdges.left.edgeFromInner ?? 0,
         longBarHoleCount: longBody + longCorner,
         shortBarHoleCount: shortBody + shortCorner,
         lipG,
         closedCorners,
-        holesEnabled: params.holes.enabled,
+        holesEnabled: params.holes.enabled || totalBoltHoles > 0,
+        hasCustomEdgeHoles: fourEdges.hasCustom,
         moduleCount: splitPlanL.count,
         moduleCountW: splitPlanW.count,
         moduleOffsetNote: splitPlanL.offsetNote ?? '',
         moduleWOffsetNote: splitPlanW.offsetNote ?? '',
-        droppedBoltHolesCount: (droppedBoltHolesPerEdgeL + droppedBoltHolesPerEdgeW) * 2,
+        droppedBoltHolesCount: droppedTotalL + droppedTotalW,
         bendNotchEnabled: bendNotch.enabled,
         markEnabled,
         markHeight,
@@ -1632,6 +2021,12 @@ export interface RectHoleDimPlan {
   outerAxis: 'L' | 'W';
   top: AxisHoleDimChain;
   left: AxisHoleDimChain;
+  /** Chỉ non-null khi cạnh Dưới có phân bố lỗ khác cạnh Trên */
+  bottom: AxisHoleDimChain | null;
+  /** Chỉ non-null khi cạnh Phải có phân bố lỗ khác cạnh Trái */
+  right: AxisHoleDimChain | null;
+  hasAsymmetricTopBottom: boolean;
+  hasAsymmetricLeftRight: boolean;
 }
 
 function uniqueSortedCoords(values: number[], eps = 1e-3): number[] {
@@ -1644,6 +2039,14 @@ function uniqueSortedCoords(values: number[], eps = 1e-3): number[] {
     }
   }
   return out;
+}
+
+function areCoordListsEqual(a: number[], b: number[], eps = 0.05): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (Math.abs(a[i] - b[i]) > eps) return false;
+  }
+  return true;
 }
 
 function buildAxisHoleDimChain(args: {
@@ -1728,75 +2131,134 @@ function buildAxisHoleDimChain(args: {
  * Tính chuỗi DIM lỗ đồng bộ cho Bản Vẽ 2D & PDF Đột theo đúng vai trò từng thanh:
  * - Cạnh phủ: gióng từ mép ngoài [0, outerSpan] -> tâm lỗ góc (hoặc lỗ đầu khi Bỏ 4 lỗ góc) + các bước lỗ ở giữa.
  * - Cạnh lọt lòng: chỉ tính lỗ thuộc chính thanh lọt lòng (bỏ hoàn toàn lỗ góc), gióng từ 2 mép đầu thanh [wingB, outerSpan - wingB] -> lỗ đầu/cuối + các bước giữa.
+ * - Khi 2 cạnh đối diện khác nhau (customEdgeHoles), tự động trả thêm chuỗi `bottom` / `right`.
  */
 export function buildRectHoleDimPlan(drawing: RectPunchDrawing): RectHoleDimPlan {
   const outerAxis: 'L' | 'W' = drawing.outerBarAxis ?? 'L';
   const cornerHolesOnly = Boolean(drawing.cornerHolesOnly);
   const B = drawing.wingB;
+  const topIsOuter = outerAxis === 'L';
 
   if (!drawing.holesEnabled || drawing.holes.length === 0) {
     return {
       outerAxis,
       top: buildAxisHoleDimChain({
         axis: 'L',
-        role: outerAxis === 'L' ? 'outer' : 'inner',
-        barStart: outerAxis === 'L' ? 0 : B,
-        barEnd: outerAxis === 'L' ? drawing.outerW : drawing.outerW - B,
+        role: topIsOuter ? 'outer' : 'inner',
+        barStart: topIsOuter ? 0 : B,
+        barEnd: topIsOuter ? drawing.outerW : drawing.outerW - B,
         holePositions: [],
         cornerHolesOnly,
       }),
       left: buildAxisHoleDimChain({
         axis: 'W',
-        role: outerAxis === 'W' ? 'outer' : 'inner',
-        barStart: outerAxis === 'W' ? 0 : B,
-        barEnd: outerAxis === 'W' ? drawing.outerH : drawing.outerH - B,
+        role: topIsOuter ? 'inner' : 'outer',
+        barStart: topIsOuter ? B : 0,
+        barEnd: topIsOuter ? drawing.outerH - B : drawing.outerH,
         holePositions: [],
         cornerHolesOnly,
       }),
+      bottom: null,
+      right: null,
+      hasAsymmetricTopBottom: false,
+      hasAsymmetricLeftRight: false,
     };
   }
 
-  const cornerXs: number[] = [];
-  const cornerYs: number[] = [];
-  const bodyXs: number[] = [];
-  const bodyYs: number[] = [];
+  const topPos: number[] = [];
+  const bottomPos: number[] = [];
+  const leftPos: number[] = [];
+  const rightPos: number[] = [];
 
   for (const h of drawing.holes) {
+    if (h.edge === 'top') {
+      if (topIsOuter || h.role !== 'corner') topPos.push(h.cx);
+      continue;
+    }
+    if (h.edge === 'bottom') {
+      if (topIsOuter || h.role !== 'corner') bottomPos.push(h.cx);
+      continue;
+    }
+    if (h.edge === 'left') {
+      if (!topIsOuter || h.role !== 'corner') leftPos.push(h.cy);
+      continue;
+    }
+    if (h.edge === 'right') {
+      if (!topIsOuter || h.role !== 'corner') rightPos.push(h.cy);
+      continue;
+    }
+
+    // Fallback cho dữ liệu cũ chưa có field edge
     if (h.role === 'corner') {
-      cornerXs.push(h.cx);
-      cornerYs.push(h.cy);
-    } else if (h.role === 'body') {
-      // Lỗ thân cạnh ngang L đặt ở rotationRad = 0; cạnh đứng W đặt ở rotationRad = Math.PI / 2
-      if (Math.abs(h.rotationRad) < 0.2) {
-        bodyXs.push(h.cx);
+      if (topIsOuter) {
+        if (h.cy <= drawing.outerH / 2) topPos.push(h.cx);
+        else bottomPos.push(h.cx);
       } else {
-        bodyYs.push(h.cy);
+        if (h.cx <= drawing.outerW / 2) leftPos.push(h.cy);
+        else rightPos.push(h.cy);
+      }
+    } else if (h.role === 'body') {
+      if (Math.abs(h.rotationRad) < 0.2) {
+        if (h.cy <= drawing.outerH / 2) topPos.push(h.cx);
+        else bottomPos.push(h.cx);
+      } else {
+        if (h.cx <= drawing.outerW / 2) leftPos.push(h.cy);
+        else rightPos.push(h.cy);
       }
     }
   }
 
-  const topIsOuter = outerAxis === 'L';
-  const topHolePositions = topIsOuter ? [...cornerXs, ...bodyXs] : bodyXs;
-  const leftHolePositions = topIsOuter ? bodyYs : [...cornerYs, ...bodyYs];
+  const topChain = buildAxisHoleDimChain({
+    axis: 'L',
+    role: topIsOuter ? 'outer' : 'inner',
+    barStart: topIsOuter ? 0 : B,
+    barEnd: topIsOuter ? drawing.outerW : drawing.outerW - B,
+    holePositions: topPos,
+    cornerHolesOnly,
+  });
+  const bottomChain = buildAxisHoleDimChain({
+    axis: 'L',
+    role: topIsOuter ? 'outer' : 'inner',
+    barStart: topIsOuter ? 0 : B,
+    barEnd: topIsOuter ? drawing.outerW : drawing.outerW - B,
+    holePositions: bottomPos,
+    cornerHolesOnly,
+  });
+
+  const leftChain = buildAxisHoleDimChain({
+    axis: 'W',
+    role: topIsOuter ? 'inner' : 'outer',
+    barStart: topIsOuter ? B : 0,
+    barEnd: topIsOuter ? drawing.outerH - B : drawing.outerH,
+    holePositions: leftPos,
+    cornerHolesOnly,
+  });
+  const rightChain = buildAxisHoleDimChain({
+    axis: 'W',
+    role: topIsOuter ? 'inner' : 'outer',
+    barStart: topIsOuter ? B : 0,
+    barEnd: topIsOuter ? drawing.outerH - B : drawing.outerH,
+    holePositions: rightPos,
+    cornerHolesOnly,
+  });
+
+  const hasAsymmetricTopBottom = !areCoordListsEqual(
+    topChain.holePositions,
+    bottomChain.holePositions,
+  );
+  const hasAsymmetricLeftRight = !areCoordListsEqual(
+    leftChain.holePositions,
+    rightChain.holePositions,
+  );
 
   return {
     outerAxis,
-    top: buildAxisHoleDimChain({
-      axis: 'L',
-      role: topIsOuter ? 'outer' : 'inner',
-      barStart: topIsOuter ? 0 : B,
-      barEnd: topIsOuter ? drawing.outerW : drawing.outerW - B,
-      holePositions: topHolePositions,
-      cornerHolesOnly,
-    }),
-    left: buildAxisHoleDimChain({
-      axis: 'W',
-      role: topIsOuter ? 'inner' : 'outer',
-      barStart: topIsOuter ? B : 0,
-      barEnd: topIsOuter ? drawing.outerH - B : drawing.outerH,
-      holePositions: leftHolePositions,
-      cornerHolesOnly,
-    }),
+    top: topChain,
+    left: leftChain,
+    bottom: hasAsymmetricTopBottom ? bottomChain : null,
+    right: hasAsymmetricLeftRight ? rightChain : null,
+    hasAsymmetricTopBottom,
+    hasAsymmetricLeftRight,
   };
 }
 

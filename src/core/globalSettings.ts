@@ -143,7 +143,12 @@ export function normalizeGlobalSettings(raw: unknown): GlobalSettings {
       d.defaults.connectionMode = src.connectionMode;
     }
     d.defaults.holesEnabled = boolOr(src.holesEnabled, d.defaults.holesEnabled);
-    if (src.holeMode === 'standard' || src.holeMode === 'custom' || src.holeMode === 'center-one') {
+    if (
+      src.holeMode === 'standard' ||
+      src.holeMode === 'custom' ||
+      src.holeMode === 'center-out' ||
+      src.holeMode === 'center-one'
+    ) {
       d.defaults.holeMode = src.holeMode;
     }
     if (src.holeShape === 'oval' || src.holeShape === 'round') {
@@ -270,11 +275,17 @@ export function normalizeGlobalSettings(raw: unknown): GlobalSettings {
       src.nestingPackDirection === 'bottom-to-top' ? 'bottom-to-top' : 'left-to-right';
     if (src.dxfColors && typeof src.dxfColors === 'object') {
       const dc = src.dxfColors as Record<string, unknown>;
+      const rawCut = Math.round(numOr(dc.cut, d.output.dxfColors.cut, 1, 255));
+      const rawMark = Math.round(numOr(dc.mark, d.output.dxfColors.mark, 1, 255));
+      const rawSheet = Math.round(numOr(dc.sheet, d.output.dxfColors.sheet, 1, 255));
       d.output.dxfColors = {
-        cut: Math.round(numOr(dc.cut, d.output.dxfColors.cut, 1, 255)),
-        mark: Math.round(numOr(dc.mark, d.output.dxfColors.mark, 1, 255)),
-        sheet: Math.round(numOr(dc.sheet, d.output.dxfColors.sheet, 1, 255)),
+        cut: rawCut === 4 ? 2 : rawCut,
+        mark: rawMark === 4 ? 1 : rawMark,
+        sheet: rawSheet === 4 ? 8 : rawSheet,
       };
+    } else if (src.cutColor !== undefined) {
+      const rawCut = Math.round(numOr(src.cutColor, d.output.dxfColors.cut, 1, 255));
+      d.output.dxfColors.cut = rawCut === 4 ? 2 : rawCut;
     }
     d.output.markDefaultEnabled = boolOr(src.markDefaultEnabled, d.output.markDefaultEnabled);
     d.output.markHeight =
@@ -290,7 +301,27 @@ export function normalizeGlobalSettings(raw: unknown): GlobalSettings {
     );
   }
 
+  if (r.cutColor !== undefined) {
+    const rawRootCut = Math.round(numOr(r.cutColor, d.output.dxfColors.cut, 1, 255));
+    d.output.dxfColors.cut = rawRootCut === 4 ? 2 : rawRootCut;
+  }
+
   return d;
+}
+
+function hasLegacyCyanCutColor(raw: unknown): boolean {
+  if (!raw || typeof raw !== 'object') return false;
+  const r = raw as Record<string, unknown>;
+  if (Number(r.cutColor) === 4) return true;
+  if (r.output && typeof r.output === 'object') {
+    const out = r.output as Record<string, unknown>;
+    if (Number(out.cutColor) === 4) return true;
+    if (out.dxfColors && typeof out.dxfColors === 'object') {
+      const dc = out.dxfColors as Record<string, unknown>;
+      if (Number(dc.cut) === 4) return true;
+    }
+  }
+  return false;
 }
 
 export function loadGlobalSettings(): GlobalSettings {
@@ -300,7 +331,16 @@ export function loadGlobalSettings(): GlobalSettings {
     }
     const raw = window.localStorage.getItem(GLOBAL_SETTINGS_STORAGE_KEY);
     if (!raw) return createDefaultGlobalSettings();
-    return normalizeGlobalSettings(JSON.parse(raw));
+    const parsed: unknown = JSON.parse(raw);
+    const normalized = normalizeGlobalSettings(parsed);
+    if (hasLegacyCyanCutColor(parsed)) {
+      try {
+        window.localStorage.setItem(GLOBAL_SETTINGS_STORAGE_KEY, JSON.stringify(normalized));
+      } catch {
+        // Bỏ qua lỗi quota / sandbox
+      }
+    }
+    return normalized;
   } catch {
     return createDefaultGlobalSettings();
   }
