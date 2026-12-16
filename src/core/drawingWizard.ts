@@ -291,23 +291,23 @@ export function getRequiredStepsForWizard(state: WizardState): WizardStepId[] {
     state.holesChoice === 'punch' ? ['holes', 'holeType'] : ['holes'];
 
   if (pc === 'v3' || pc === 'v4' || pc === 'v5') {
-    steps.push('thickness', 'vMaterial', 'orientation', 'ductType', 'dimensions', ...holeSteps, 'fabrication');
+    steps.push('thickness', 'vMaterial', 'orientation', 'ductType', 'dimensions', 'fabrication', ...holeSteps);
     return steps;
   }
   if (pc === 'bich-v8') {
-    steps.push('thickness', 'vMaterial', 'orientation', 'dimensions', ...holeSteps, 'fabrication');
+    steps.push('thickness', 'vMaterial', 'orientation', 'dimensions', 'fabrication', ...holeSteps);
     return steps;
   }
   if (pc === 'bich-v-tuy-chon') {
-    steps.push('wings', 'thickness', 'vMaterial', 'orientation', 'ductType', 'dimensions', ...holeSteps, 'fabrication');
+    steps.push('wings', 'thickness', 'vMaterial', 'orientation', 'ductType', 'dimensions', 'fabrication', ...holeSteps);
     return steps;
   }
   if (pc === 'bich-u-vuong') {
-    steps.push('uSpec', 'thickness', 'orientation', 'dimensions', ...holeSteps, 'fabrication');
+    steps.push('uSpec', 'thickness', 'orientation', 'dimensions', 'fabrication', ...holeSteps);
     return steps;
   }
   if (pc === 'vanh-v-tron') {
-    steps.push('thickness', 'vMaterial', 'dimensions', ...holeSteps, 'segments');
+    steps.push('thickness', 'vMaterial', 'dimensions', 'segments', ...holeSteps);
     return steps;
   }
   if (pc === 'tai-treo') {
@@ -472,19 +472,52 @@ export function getNextIncompleteRequiredStep(state: WizardState): WizardStepId 
   return null;
 }
 
-export function isWizardReady(state: WizardState): boolean {
+/**
+ * Mốc 1 — Đủ điều kiện dựng hình xem trước (2D | Phôi 2D | 3D):
+ * - Bích chữ nhật: chọn xong đến hết "Gia Công" (trước bước "Đột Lỗ").
+ * - Vành V tròn: chọn xong đến hết "Chia mảnh Lego" (trước bước "Đột Lỗ").
+ * - Tai Treo: giữ nguyên quy chuẩn cũ (đủ toàn bộ bước bắt buộc).
+ */
+export function isWizardReadyToPreview(state: WizardState): boolean {
+  const fType = resolveFlangeTypeFromWizard(state);
+  if (!fType) return false;
+  const req = getRequiredStepsForWizard(state);
+  if (isWizardRectFlange(state) || fType === 'vanh-v-tron') {
+    const holesIdx = req.indexOf('holes');
+    const previewSteps = holesIdx >= 0 ? req.slice(0, holesIdx) : req;
+    return previewSteps.every((s) => isStepCompleted(state, s));
+  }
+  return req.every((s) => isStepCompleted(state, s));
+}
+
+/**
+ * Mốc 2 — Đủ điều kiện Lưu vẽ hàng loạt & Xuất PDF/DXF:
+ * Bắt buộc hoàn thành 100% các bước (bao gồm Đột Lỗ và Loại lỗ đột nếu chọn Đột Lỗ).
+ */
+export function isWizardReadyToSave(state: WizardState): boolean {
   const fType = resolveFlangeTypeFromWizard(state);
   if (!fType) return false;
   const req = getRequiredStepsForWizard(state);
   return req.every((s) => isStepCompleted(state, s));
 }
 
+export const isReadyToPreview = isWizardReadyToPreview;
+export const isReadyToSave = isWizardReadyToSave;
+
+export function isWizardReady(state: WizardState): boolean {
+  return isWizardReadyToSave(state);
+}
+
 export function buildItemFromWizardState(
   state: WizardState,
   _settings: GlobalSettings,
   itemId?: string,
+  options?: { allowPreview?: boolean },
 ): BatchFlangeItem | null {
-  if (!isWizardReady(state)) return null;
+  const allowPreview = options?.allowPreview === true;
+  if (allowPreview ? !isWizardReadyToPreview(state) : !isWizardReadyToSave(state)) {
+    return null;
+  }
   const fType = resolveFlangeTypeFromWizard(state);
   if (!fType) return null;
 
@@ -501,12 +534,14 @@ export function buildItemFromWizardState(
   const thk = state.thickness!;
 
   if (fType === 'vanh-v-tron') {
+    const circularHolesActive =
+      state.holesChoice === 'punch' && isStepCompleted(state, 'holeType');
     const params: VanhVTronParams = {
       dIn: state.dIn!,
       rimWidth: state.rimWidth!,
       bcd: state.bcd,
       thickness: thk,
-      holesEnabled: state.holesChoice === 'punch',
+      holesEnabled: circularHolesActive,
       holeCount: state.circularHoleCount,
       holeSpec: structuredClone(state.circularHoleSpec),
       segments: state.segments!,
@@ -562,6 +597,10 @@ export function buildItemFromWizardState(
     return { id: effectiveId, flangeType: fType, meta, params };
   }
 
+  const rectHolesActive =
+    state.holesChoice === 'punch' &&
+    (isStepCompleted(state, 'holeType') || hasActiveCustomEdgeHoles(state.holes));
+
   const baseRect: BichVParams = {
     L: state.L!,
     W: state.W!,
@@ -577,7 +616,7 @@ export function buildItemFromWizardState(
     holes: state.holes.cornerHolesOnly
       ? {
           ...structuredClone(state.holes),
-          enabled: state.holesChoice === 'punch',
+          enabled: rectHolesActive,
           cornerHolesOnly: true,
           skipCornerHoles: false,
           independentCornerHoles: false,
@@ -587,7 +626,7 @@ export function buildItemFromWizardState(
         }
       : {
           ...structuredClone(state.holes),
-          enabled: state.holesChoice === 'punch',
+          enabled: rectHolesActive,
           mode:
             state.holes.mode === 'center-one'
               ? 'center-one'

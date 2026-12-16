@@ -36,6 +36,7 @@ import {
   generateRandomWizardState,
   getProductDisplayLabel,
   isVMaterialFlangeType,
+  isWizardReadyToSave,
   resolveFlangeTypeFromWizard,
   type WizardState,
   type WizardStepId,
@@ -245,13 +246,17 @@ export const App: React.FC = () => {
     }, 3500);
   };
 
-  // Mục đang dựng/sửa trong wizard bên trái (null nếu chưa chọn đủ bước bắt buộc)
+  // Mốc 2: đủ điều kiện Lưu & Xuất PDF/DXF (chọn xong Đột Lỗ + Loại lỗ đột nếu đột)
+  const wizardReadyToSave = useMemo(() => isWizardReadyToSave(wizardState), [wizardState]);
+
+  // Mốc 1: Mục dựng hình xem trước live trong wizard (ngay khi xong Gia Công / Chia mảnh)
   const wizardItem = useMemo(
     () =>
       buildItemFromWizardState(
         wizardState,
         globalSettings,
         wizardState.editingItemId ?? '__wizard__',
+        { allowPreview: true },
       ),
     [wizardState, globalSettings],
   );
@@ -304,6 +309,9 @@ export const App: React.FC = () => {
     };
   }, [wizardItem, wizardComputed, wizardLsx]);
 
+  // Mục đang vẽ chỉ được phép xuất PDF/DXF khi đã đạt mốc isWizardReadyToSave
+  const exportableWizardEntry = wizardReadyToSave ? wizardEntry : null;
+
   // Danh sách hiển thị trong chế độ Xem 2 Mục / Xem 4 Mục (cuộn dọc qua toàn bộ mục)
   const stageEntries = useMemo<ComputedEntry[]>(() => {
     if (wizardEntry && wizardState.editingItemId === null) {
@@ -319,8 +327,10 @@ export const App: React.FC = () => {
     return computedEntries;
   }, [wizardEntry, wizardState.editingItemId, computedEntries]);
 
-  // Mục ưu tiên dùng cho xuất 1 mục / ngữ cảnh chuột phải
+  // Mục ưu tiên dùng cho ngữ cảnh chuột phải / hiển thị
   const primaryActiveEntry = wizardEntry ?? computedEntries[0] ?? null;
+  // Mục ưu tiên dùng cho xuất 1 mục PDF / DXF (chặn mục đang preview chưa chọn xong Đột Lỗ)
+  const primaryExportEntry = exportableWizardEntry ?? computedEntries[0] ?? null;
 
   const batchLsxLabel = useMemo(() => {
     const set = new Set<string>();
@@ -342,15 +352,15 @@ export const App: React.FC = () => {
     [dxfOptions, globalSettings.output.dxfColors],
   );
 
-  // Phạm vi Trải tấm: 1 mục hiện tại | Hàng loạt (Vẽ Hàng Loạt đã lọc)
+  // Phạm vi Trải tấm: 1 mục hiện tại (đã hoàn thành) | Hàng loạt (Vẽ Hàng Loạt đã lọc)
   const nestingSourceItems = useMemo(() => {
     if (nestingScope === 'single') {
-      if (wizardItem) return [wizardItem];
+      if (wizardItem && wizardReadyToSave) return [wizardItem];
       if (items.length > 0) return [items[0]];
       return [];
     }
     return items.filter((it) => selectedNestingIds.includes(it.id));
-  }, [nestingScope, wizardItem, items, selectedNestingIds]);
+  }, [nestingScope, wizardItem, wizardReadyToSave, items, selectedNestingIds]);
 
   const nestingLsxLabel = useMemo(() => {
     if (nestingScope === 'single') {
@@ -700,11 +710,19 @@ export const App: React.FC = () => {
     setSmartMenu(null);
     if (mode === 'nesting') {
       if (nestingResult.sheets.length === 0) {
-        notify('Chưa có tấm tôn Trải tấm — hãy chọn thông số vẽ hoặc thêm mục vào Vẽ Hàng Loạt.');
+        notify(
+          wizardEntry && !wizardReadyToSave
+            ? 'Vui lòng chọn xong Đột Lỗ trước khi trải tấm hoặc xuất PDF.'
+            : 'Chưa có tấm tôn Trải tấm — hãy chọn thông số vẽ hoặc thêm mục vào Vẽ Hàng Loạt.',
+        );
         return;
       }
-    } else if (!wizardEntry && computedEntries.length === 0) {
-      notify('Chưa có mục nào để xuất PDF — hãy chọn đủ thông số vẽ ở cột trái hoặc thêm vào Vẽ Hàng Loạt.');
+    } else if (!exportableWizardEntry && computedEntries.length === 0) {
+      notify(
+        wizardEntry && !wizardReadyToSave
+          ? 'Đã dựng hình xem trước — vui lòng chọn xong Đột Lỗ (và Loại lỗ đột nếu đột) để mở khóa xuất PDF.'
+          : 'Chưa có mục nào để xuất PDF — hãy chọn đủ thông số vẽ ở cột trái hoặc thêm vào Vẽ Hàng Loạt.',
+      );
       return;
     }
     setPdfModalState({ open: true, mode, initialSheetIndex });
@@ -716,8 +734,12 @@ export const App: React.FC = () => {
       notify('Vẽ Hàng Loạt đang trống — hãy lưu mục trước khi xem DXF cả danh sách.');
       return;
     }
-    if (mode === 'single' && !primaryActiveEntry) {
-      notify('Chưa có mục nào để xem trước DXF — hãy chọn thông số ở cột trái.');
+    if (mode === 'single' && !primaryExportEntry) {
+      notify(
+        wizardEntry && !wizardReadyToSave
+          ? 'Đã dựng hình xem trước — vui lòng chọn xong Đột Lỗ (và Loại lỗ đột nếu đột) để mở khóa xuất DXF.'
+          : 'Chưa có mục nào để xem trước DXF — hãy chọn thông số ở cột trái.',
+      );
       return;
     }
     if (mode.startsWith('nesting') && nestingResult.sheets.length === 0) {
@@ -740,7 +762,7 @@ export const App: React.FC = () => {
       openDxfPreview(nestingResult.sheets.length > 1 ? 'nesting-zip' : 'nesting-sheet', 0);
       return;
     }
-    if (viewportTab === 'table' || (!wizardEntry && computedEntries.length > 0)) {
+    if (viewportTab === 'table' || (!exportableWizardEntry && computedEntries.length > 0)) {
       openDxfPreview('batch', 0);
       return;
     }
@@ -750,8 +772,8 @@ export const App: React.FC = () => {
   const dxfPreviewSheets = useMemo<DxfPreviewSheet[]>(() => {
     if (!dxfPreviewState.open) return [];
     if (dxfPreviewState.mode === 'single') {
-      if (!primaryActiveEntry) return [];
-      const e = primaryActiveEntry;
+      if (!primaryExportEntry) return [];
+      const e = primaryExportEntry;
       const fn = buildSingleExportFilename(e.lsx, e.meta.itemNo, 'dxf');
       const title = e.meta.itemNo.trim()
         ? `Số mục ${e.meta.itemNo.trim()} — ${getProductDisplayLabel(e.item.flangeType, e.item.params)}`
@@ -785,7 +807,7 @@ export const App: React.FC = () => {
   }, [
     dxfPreviewState.open,
     dxfPreviewState.mode,
-    primaryActiveEntry,
+    primaryExportEntry,
     effectiveDxfOptions,
     computedEntries,
     nestingLsxLabel,
@@ -795,19 +817,21 @@ export const App: React.FC = () => {
   // === THỰC THI TẢI FILE TỪ MODAL XEM TRƯỚC ===
   const pdfModalEntries = useMemo<ComputedEntry[]>(() => {
     if (computedEntries.length > 0) {
-      if (wizardEntry && wizardState.editingItemId === null) {
-        return [wizardEntry, ...computedEntries];
+      if (exportableWizardEntry && wizardState.editingItemId === null) {
+        return [exportableWizardEntry, ...computedEntries];
       }
-      if (wizardEntry && wizardState.editingItemId) {
-        return computedEntries.map((e) => (e.id === wizardEntry.id ? wizardEntry : e));
+      if (exportableWizardEntry && wizardState.editingItemId) {
+        return computedEntries.map((e) =>
+          e.id === exportableWizardEntry.id ? exportableWizardEntry : e,
+        );
       }
       return computedEntries;
     }
-    return wizardEntry ? [wizardEntry] : [];
-  }, [computedEntries, wizardEntry, wizardState.editingItemId]);
+    return exportableWizardEntry ? [exportableWizardEntry] : [];
+  }, [computedEntries, exportableWizardEntry, wizardState.editingItemId]);
 
   const executeDownloadSinglePdf = () => {
-    const target = primaryActiveEntry ?? pdfModalEntries[0];
+    const target = primaryExportEntry ?? pdfModalEntries[0];
     if (!target) return;
     const blob = exportPdfToBlob(
       target.lsx,
@@ -843,7 +867,7 @@ export const App: React.FC = () => {
 
   const executeDownloadDxfAt = (sheetIndex: number) => {
     if (dxfPreviewState.mode === 'single') {
-      const target = primaryActiveEntry;
+      const target = primaryExportEntry;
       if (!target) return;
       const dxfContent = exportSingleItemToDxf(target.result, effectiveDxfOptions);
       const filename = buildSingleExportFilename(target.lsx, target.meta.itemNo, 'dxf');

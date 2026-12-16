@@ -40,7 +40,7 @@ function makeRectDimensionsComplete(base: WizardState): WizardState {
 }
 
 describe('Nâng cấp v2.2 Lượt 3 — Luồng bắt buộc Đột Lỗ/Gia Công, Vật Liệu V, Lỗ cách mép & Khấu Chấn', () => {
-  it('1. Nhóm Bích vuông: chọn xong Kích thước vẫn chưa dựng hình cho đến khi chọn đủ Đột Lỗ & Gia Công', () => {
+  it('1. Nhóm Bích vuông: chọn xong Kích thước -> Gia Công dựng hình xem trước, chọn đủ Đột Lỗ mới mở khóa Lưu', () => {
     const settings = createDefaultGlobalSettings();
     const blank = createBlankWizardState(settings, '26-03');
     expect(blank.vMaterial).toBeNull();
@@ -61,39 +61,51 @@ describe('Nâng cấp v2.2 Lượt 3 — Luồng bắt buộc Đột Lỗ/Gia C�
     const atDims = makeRectDimensionsComplete(blank);
     expect(isWizardReady(atDims)).toBe(false);
     expect(buildItemFromWizardState(atDims, settings)).toBeNull();
-    expect(getNextIncompleteRequiredStep(atDims)).toBe('holes');
+    expect(buildItemFromWizardState(atDims, settings, 'prev-0', { allowPreview: true })).toBeNull();
+    // Thứ tự bước mới: Gia Công đứng ngay sau Kích thước và trước Đột Lỗ
+    expect(getNextIncompleteRequiredStep(atDims)).toBe('fabrication');
     expect(formatStepSummaryValue(atDims, 'holes')).toBeNull();
     expect(formatStepSummaryValue(atDims, 'fabrication')).toBeNull();
     expect(formatStepSummaryValue(atDims, 'vMaterial')).toBe('Mặc định');
 
-    // Nhánh A: Không Đột -> hoàn tất Đột Lỗ và chuyển sang Gia Công
-    const noPunch: WizardState = {
+    // Chọn xong Gia Công = Hàn -> dựng được bản xem trước (chưa có lỗ bulong), bước kế tiếp là Đột Lỗ
+    const atWeld: WizardState = {
       ...atDims,
-      holesChoice: 'none',
-      holes: { ...atDims.holes, enabled: false },
-    };
-    expect(isStepCompleted(noPunch, 'holes')).toBe(true);
-    expect(formatStepSummaryValue(noPunch, 'holes')).toBe('Không Đột');
-    expect(getNextIncompleteRequiredStep(noPunch)).toBe('fabrication');
-    expect(isWizardReady(noPunch)).toBe(false);
-
-    const noPunchWeld: WizardState = {
-      ...noPunch,
       fabricationChoice: 'weld',
-      rivet: { ...noPunch.rivet, mode: 'weld' },
+      rivet: { ...atDims.rivet, mode: 'weld' },
     };
+    expect(getNextIncompleteRequiredStep(atWeld)).toBe('holes');
+    expect(isWizardReady(atWeld)).toBe(false);
+    const previewWeld = buildItemFromWizardState(atWeld, settings, 'prev-weld', { allowPreview: true });
+    expect(previewWeld).not.toBeNull();
+    expect((previewWeld!.params as BichVParams).holes.enabled).toBe(false);
+
+    // Nhánh A: Không Đột -> hoàn tất Đột Lỗ & mở khóa Lưu
+    const noPunchWeld: WizardState = {
+      ...atWeld,
+      holesChoice: 'none',
+      holes: { ...atWeld.holes, enabled: false },
+    };
+    expect(isStepCompleted(noPunchWeld, 'holes')).toBe(true);
+    expect(formatStepSummaryValue(noPunchWeld, 'holes')).toBe('Không Đột');
     expect(isWizardReady(noPunchWeld)).toBe(true);
     const builtNoPunch = buildItemFromWizardState(noPunchWeld, settings, 'no-punch');
     expect(builtNoPunch).not.toBeNull();
     expect((builtNoPunch!.params as BichVParams).holes.enabled).toBe(false);
 
-    // Nhánh B: Đột Lỗ -> mở bước Loại lỗ đột; Theo yêu cầu phải nhập đủ Bước lỗ/Mép Min/Mép Max & chọn kiểu lỗ
-    const punchMissingDist: WizardState = {
+    // Nhánh B: Gia Công = Tán đinh -> Đột Lỗ -> mở bước Loại lỗ đột; Theo yêu cầu phải nhập đủ Bước lỗ/Mép Min/Mép Max & chọn kiểu lỗ
+    const atRivet: WizardState = {
       ...atDims,
+      fabricationChoice: 'rivet',
+      rivet: { ...atDims.rivet, mode: 'rivet' },
+    };
+    const punchMissingDist: WizardState = {
+      ...atRivet,
       holesChoice: 'punch',
     };
     expect(isStepCompleted(punchMissingDist, 'holes')).toBe(true);
     expect(isStepCompleted(punchMissingDist, 'holeType')).toBe(false);
+    expect(isWizardReady(punchMissingDist)).toBe(false);
 
     const punchCustomEmpty: WizardState = {
       ...punchMissingDist,
@@ -105,7 +117,7 @@ describe('Nâng cấp v2.2 Lượt 3 — Luồng bắt buộc Đột Lỗ/Gia C�
     };
     expect(isStepCompleted(punchCustomEmpty, 'holeType')).toBe(false);
 
-    const punchCustomDone: WizardState = {
+    const readyRivet: WizardState = {
       ...punchCustomEmpty,
       holes: {
         ...punchCustomEmpty.holes,
@@ -115,14 +127,8 @@ describe('Nâng cấp v2.2 Lượt 3 — Luồng bắt buộc Đột Lỗ/Gia C�
         edgeMax: 120,
       },
     };
-    expect(isStepCompleted(punchCustomDone, 'holeType')).toBe(true);
-    expect(getNextIncompleteRequiredStep(punchCustomDone)).toBe('fabrication');
-
-    const readyRivet: WizardState = {
-      ...punchCustomDone,
-      fabricationChoice: 'rivet',
-      rivet: { ...punchCustomDone.rivet, mode: 'rivet' },
-    };
+    expect(isStepCompleted(readyRivet, 'holeType')).toBe(true);
+    expect(getNextIncompleteRequiredStep(readyRivet)).toBeNull();
     expect(isWizardReady(readyRivet)).toBe(true);
     const builtRivet = buildItemFromWizardState(readyRivet, settings, 'custom-rivet');
     expect(builtRivet).not.toBeNull();
@@ -130,11 +136,11 @@ describe('Nâng cấp v2.2 Lượt 3 — Luồng bắt buộc Đột Lỗ/Gia C�
     expect((builtRivet!.params as BichVParams).rivet.mode).toBe('rivet');
   });
 
-  it('2. Vành V tròn & Tai Treo đều bắt buộc chọn Đột Lỗ / Không Đột trước khi dựng hình', () => {
+  it('2. Vành V tròn (Chia mảnh trước Đột Lỗ) & Tai Treo (giữ nguyên) đều bắt buộc chọn Đột Lỗ / Không Đột trước khi lưu', () => {
     const settings = createDefaultGlobalSettings();
     const blank = createBlankWizardState(settings, '26-04');
 
-    // Vành V tròn
+    // Vành V tròn: Chia mảnh Lego đứng trước Đột Lỗ; chọn xong Chia mảnh thì xem trước được nhưng chưa lưu được
     const vanhAtSeg: WizardState = {
       ...blank,
       productChoice: 'vanh-v-tron',
@@ -144,9 +150,16 @@ describe('Nâng cấp v2.2 Lượt 3 — Luồng bắt buộc Đột Lỗ/Gia C�
       rimWidth: 40,
       segments: 2,
     };
-    expect(getRequiredStepsForWizard(vanhAtSeg)).toContain('holes');
+    const vanhSteps = getRequiredStepsForWizard(vanhAtSeg);
+    expect(vanhSteps.indexOf('segments')).toBeLessThan(vanhSteps.indexOf('holes'));
     expect(isWizardReady(vanhAtSeg)).toBe(false);
     expect(getNextIncompleteRequiredStep(vanhAtSeg)).toBe('holes');
+
+    const vanhPreview = buildItemFromWizardState(vanhAtSeg, settings, 'vanh-prev', {
+      allowPreview: true,
+    });
+    expect(vanhPreview).not.toBeNull();
+    expect((vanhPreview!.params as VanhVTronParams).holesEnabled).toBe(false);
 
     const vanhReady = buildItemFromWizardState(
       { ...vanhAtSeg, holesChoice: 'none', circularHolesEnabled: false },
@@ -155,7 +168,7 @@ describe('Nâng cấp v2.2 Lượt 3 — Luồng bắt buộc Đột Lỗ/Gia C�
     expect(vanhReady).not.toBeNull();
     expect((vanhReady!.params as VanhVTronParams).holesEnabled).toBe(false);
 
-    // Tai Treo
+    // Tai Treo: giữ nguyên luồng bắt buộc
     const taiAtDims: WizardState = {
       ...blank,
       productChoice: 'tai-treo',

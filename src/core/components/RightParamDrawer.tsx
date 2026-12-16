@@ -16,7 +16,8 @@ import {
   getNextIncompleteRequiredStep,
   getRequiredStepsForWizard,
   isStepCompleted,
-  isWizardReady,
+  isWizardReadyToPreview,
+  isWizardReadyToSave,
   isWizardRectFlange,
   resolveFlangeTypeFromWizard,
   type ProductChoiceId,
@@ -155,7 +156,8 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
   onOpenSettingsGeometry,
   onOpenEdgeHoleEditor,
 }) => {
-  const ready = useMemo(() => isWizardReady(state), [state]);
+  const readyToPreview = useMemo(() => isWizardReadyToPreview(state), [state]);
+  const readyToSave = useMemo(() => isWizardReadyToSave(state), [state]);
   const fType = resolveFlangeTypeFromWizard(state);
   const reqSteps = useMemo(() => getRequiredStepsForWizard(state), [state]);
   const nextIncomplete = useMemo(() => getNextIncompleteRequiredStep(state), [state]);
@@ -401,7 +403,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
           <div className="flex min-w-0 items-center gap-1.5">
             <span
               className={`h-2 w-2 shrink-0 rounded-full ${
-                isEditing ? 'bg-amber-400' : ready ? 'bg-emerald-400' : 'bg-sky-400'
+                isEditing ? 'bg-amber-400' : readyToSave ? 'bg-emerald-400' : 'bg-sky-400'
               }`}
             />
             <span className="truncate text-xs font-semibold text-white">
@@ -1961,10 +1963,10 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                         {onOpenEdgeHoleEditor && (
                           <button
                             type="button"
-                            disabled={!ready || state.L === null || state.W === null}
+                            disabled={!readyToPreview || state.L === null || state.W === null}
                             onClick={() => onOpenEdgeHoleEditor()}
                             className={`flex w-full items-center justify-between gap-2 rounded border px-2.5 py-1.5 text-[11px] font-medium transition-colors ${
-                              !ready || state.L === null || state.W === null
+                              !readyToPreview || state.L === null || state.W === null
                                 ? 'cursor-not-allowed border-slate-800 bg-slate-900/50 text-slate-500'
                                 : hasActiveCustomEdgeHoles(state.holes)
                                   ? 'border-sky-400 bg-sky-950/60 text-sky-200 hover:bg-sky-900/60'
@@ -2699,7 +2701,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
         })}
 
         {/* === CÁC MỤC TÙY CHỌN MẶC ĐỊNH HỢP LỆ (CHỈ HIỆN SAU KHI ĐỦ BƯỚC BẮT BUỘC) === */}
-        {ready && fType && (isRect || fType === 'vanh-v-tron') && (
+        {readyToPreview && fType && (isRect || fType === 'vanh-v-tron') && (
           <div className="space-y-1.5 border-t border-slate-800 pt-2">
             <div className="px-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
               Tùy chỉnh nâng cao (bấm để mở)
@@ -2947,10 +2949,10 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
 
         <button
           type="button"
-          disabled={!ready}
+          disabled={!readyToSave}
           onClick={onSaveOrUpdate}
           className={`flex w-full items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold shadow-md transition-colors ${
-            ready
+            readyToSave
               ? isEditing
                 ? 'bg-sky-600 text-white hover:bg-sky-500'
                 : 'bg-emerald-600 text-white hover:bg-emerald-500'
@@ -2961,9 +2963,11 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
           <span>{isEditing ? 'Cập nhật mục' : 'Lưu vẽ hàng loạt'}</span>
         </button>
 
-        {!ready && (
+        {!readyToSave && (
           <p className="text-center text-[10px] text-slate-500">
-            Vui lòng chọn đủ các mục từ trên xuống để dựng hình & lưu.
+            {readyToPreview
+              ? 'Đã dựng hình xem trước — chọn xong Đột Lỗ để mở khóa Lưu & Xuất PDF/DXF.'
+              : 'Vui lòng chọn đủ các mục từ trên xuống để dựng hình & lưu.'}
           </p>
         )}
       </div>
