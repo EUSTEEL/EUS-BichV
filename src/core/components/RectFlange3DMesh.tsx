@@ -134,12 +134,23 @@ function makeWingASegmentGeo(
   });
 }
 
+interface BoxTab3D {
+  cx: number;
+  cy: number;
+  cz: number;
+  sx: number;
+  sy: number;
+  sz: number;
+}
+
 interface HorizontalSegmentMeshData {
   segIdx: number;
   topBoltGeo: THREE.ExtrudeGeometry;
   botBoltGeo: THREE.ExtrudeGeometry;
   wingAGeo: THREE.ExtrudeGeometry | null;
   lipGeo: THREE.ExtrudeGeometry | null;
+  topEndLipTabs: BoxTab3D[];
+  botEndLipTabs: BoxTab3D[];
   topHoles: Array<{ cx: number; cy: number; spec: HoleSpec; rot: number }>;
   botHoles: Array<{ cx: number; cy: number; spec: HoleSpec; rot: number }>;
 }
@@ -150,6 +161,8 @@ interface VerticalSegmentMeshData {
   leftBoltGeo: THREE.ExtrudeGeometry;
   wingAGeo: THREE.ExtrudeGeometry | null;
   lipGeo: THREE.ExtrudeGeometry | null;
+  rightEndLipTabs: BoxTab3D[];
+  leftEndLipTabs: BoxTab3D[];
   rightHoles: Array<{ cx: number; cy: number; spec: HoleSpec; rot: number }>;
   leftHoles: Array<{ cx: number; cy: number; spec: HoleSpec; rot: number }>;
 }
@@ -382,6 +395,8 @@ export const RectFlange3DMesh: React.FC<RectFlange3DMeshProps> = ({
 
       // Gờ ngoài G của thanh ngang L (chỉ Bích U)
       let lipGeo: THREE.ExtrudeGeometry | null = null;
+      const topEndLipTabs: BoxTab3D[] = [];
+      const botEndLipTabs: BoxTab3D[] = [];
       if (isU && lipDepth > 0.4) {
         let lx0 = seg.x0;
         let lx1 = seg.x1;
@@ -389,23 +404,43 @@ export const RectFlange3DMesh: React.FC<RectFlange3DMeshProps> = ({
           if (mode === 'inward') {
             if (hasLeft) lx0 = Math.min(seg.x1, seg.x0 + B);
             if (hasRight) lx1 = Math.max(lx0, seg.x1 - B);
+          } else if (mode === 'outward-insert' && closedCorners) {
+            // Tai gờ đầu ngắn gập 90° về phía -Z tại 2 đầu mút ngoài cùng Cạnh phủ (kín góc ngoài, không xuyên cắt Cạnh lọt lòng)
+            const endTabLen = Math.max(0.5, B - t);
+            const cz = -(t + lipDepth / 2);
+            const cyTop = W_in / 2 + endTabLen / 2;
+            const cyBot = -cyTop;
+            if (hasLeft) {
+              const cx = seg.x0 + t / 2;
+              topEndLipTabs.push({ cx, cy: cyTop, cz, sx: t, sy: endTabLen, sz: lipDepth });
+              botEndLipTabs.push({ cx, cy: cyBot, cz, sx: t, sy: endTabLen, sz: lipDepth });
+            }
+            if (hasRight) {
+              const cx = seg.x1 - t / 2;
+              topEndLipTabs.push({ cx, cy: cyTop, cz, sx: t, sy: endTabLen, sz: lipDepth });
+              botEndLipTabs.push({ cx, cy: cyBot, cz, sx: t, sy: endTabLen, sz: lipDepth });
+            }
           }
-        } else {
-          if (mode === 'outward-insert' && closedCorners) {
-            const ear = Math.max(0, B - t);
-            if (hasLeft) lx0 = seg.x0 - ear;
-            if (hasRight) lx1 = seg.x1 + ear;
-          } else if (mode === 'inward' && closedCorners) {
-            if (hasLeft) lx0 = seg.x0 + t;
-            if (hasRight) lx1 = seg.x1 - t;
-          }
+        } else if (mode === 'inward' && closedCorners) {
+          if (hasLeft) lx0 = seg.x0 + t;
+          if (hasRight) lx1 = seg.x1 - t;
         }
         if (lx1 - lx0 > 1) {
           lipGeo = makeExtrudedRect(lx0, lx1, 0, lipDepth, t);
         }
       }
 
-      return { segIdx, topBoltGeo, botBoltGeo, wingAGeo, lipGeo, topHoles, botHoles };
+      return {
+        segIdx,
+        topBoltGeo,
+        botBoltGeo,
+        wingAGeo,
+        lipGeo,
+        topEndLipTabs,
+        botEndLipTabs,
+        topHoles,
+        botHoles,
+      };
     });
 
     // 3. Dựng k đoạn thanh đứng W (Right & Left — độc lập theo 4 cạnh, Y 3D hướng lên nên cy = W_CAD/2 - pos)
@@ -480,6 +515,8 @@ export const RectFlange3DMesh: React.FC<RectFlange3DMeshProps> = ({
           : null;
 
       let lipGeo: THREE.ExtrudeGeometry | null = null;
+      const rightEndLipTabs: BoxTab3D[] = [];
+      const leftEndLipTabs: BoxTab3D[] = [];
       if (isU && lipDepth > 0.4) {
         let ly0 = seg.y0;
         let ly1 = seg.y1;
@@ -487,23 +524,43 @@ export const RectFlange3DMesh: React.FC<RectFlange3DMeshProps> = ({
           if (mode === 'inward') {
             if (hasBot) ly0 = Math.min(seg.y1, seg.y0 + B);
             if (hasTop) ly1 = Math.max(ly0, seg.y1 - B);
+          } else if (mode === 'outward-insert' && closedCorners) {
+            // Tai gờ đầu ngắn gập 90° về phía -Z tại 2 đầu mút ngoài cùng Cạnh phủ đứng
+            const endTabLen = Math.max(0.5, B - t);
+            const cz = -(t + lipDepth / 2);
+            const cxRight = L_in / 2 + endTabLen / 2;
+            const cxLeft = -cxRight;
+            if (hasBot) {
+              const cy = seg.y0 + t / 2;
+              rightEndLipTabs.push({ cx: cxRight, cy, cz, sx: endTabLen, sy: t, sz: lipDepth });
+              leftEndLipTabs.push({ cx: cxLeft, cy, cz, sx: endTabLen, sy: t, sz: lipDepth });
+            }
+            if (hasTop) {
+              const cy = seg.y1 - t / 2;
+              rightEndLipTabs.push({ cx: cxRight, cy, cz, sx: endTabLen, sy: t, sz: lipDepth });
+              leftEndLipTabs.push({ cx: cxLeft, cy, cz, sx: endTabLen, sy: t, sz: lipDepth });
+            }
           }
-        } else {
-          if (mode === 'outward-insert' && closedCorners) {
-            const ear = Math.max(0, B - t);
-            if (hasBot) ly0 = seg.y0 - ear;
-            if (hasTop) ly1 = seg.y1 + ear;
-          } else if (mode === 'inward' && closedCorners) {
-            if (hasBot) ly0 = seg.y0 + t;
-            if (hasTop) ly1 = seg.y1 - t;
-          }
+        } else if (mode === 'inward' && closedCorners) {
+          if (hasBot) ly0 = seg.y0 + t;
+          if (hasTop) ly1 = seg.y1 - t;
         }
         if (ly1 - ly0 > 1) {
           lipGeo = makeExtrudedRect(ly0, ly1, 0, lipDepth, t);
         }
       }
 
-      return { segIdx, rightBoltGeo, leftBoltGeo, wingAGeo, lipGeo, rightHoles, leftHoles };
+      return {
+        segIdx,
+        rightBoltGeo,
+        leftBoltGeo,
+        wingAGeo,
+        lipGeo,
+        rightEndLipTabs,
+        leftEndLipTabs,
+        rightHoles,
+        leftHoles,
+      };
     });
 
     const wingAY =
@@ -715,6 +772,27 @@ export const RectFlange3DMesh: React.FC<RectFlange3DMeshProps> = ({
                   <meshStandardMaterial {...mat} />
                 </mesh>
               )}
+              {seg.topEndLipTabs.map((tab, ti) => (
+                <mesh
+                  key={`top-end-lip-${seg.segIdx}-${ti}`}
+                  position={[
+                    tab.cx * MM_TO_SCENE,
+                    tab.cy * MM_TO_SCENE,
+                    tab.cz * MM_TO_SCENE,
+                  ]}
+                  castShadow
+                  receiveShadow
+                >
+                  <boxGeometry
+                    args={[
+                      tab.sx * MM_TO_SCENE,
+                      tab.sy * MM_TO_SCENE,
+                      tab.sz * MM_TO_SCENE,
+                    ]}
+                  />
+                  <meshStandardMaterial {...mat} />
+                </mesh>
+              ))}
             </group>
 
             {/* Đoạn dưới (BOTTOM) */}
@@ -749,6 +827,27 @@ export const RectFlange3DMesh: React.FC<RectFlange3DMeshProps> = ({
                   <meshStandardMaterial {...mat} />
                 </mesh>
               )}
+              {seg.botEndLipTabs.map((tab, ti) => (
+                <mesh
+                  key={`bot-end-lip-${seg.segIdx}-${ti}`}
+                  position={[
+                    tab.cx * MM_TO_SCENE,
+                    tab.cy * MM_TO_SCENE,
+                    tab.cz * MM_TO_SCENE,
+                  ]}
+                  castShadow
+                  receiveShadow
+                >
+                  <boxGeometry
+                    args={[
+                      tab.sx * MM_TO_SCENE,
+                      tab.sy * MM_TO_SCENE,
+                      tab.sz * MM_TO_SCENE,
+                    ]}
+                  />
+                  <meshStandardMaterial {...mat} />
+                </mesh>
+              ))}
             </group>
           </React.Fragment>
         );
@@ -798,6 +897,27 @@ export const RectFlange3DMesh: React.FC<RectFlange3DMeshProps> = ({
                   <meshStandardMaterial {...vMat} />
                 </mesh>
               )}
+              {vseg.rightEndLipTabs.map((tab, ti) => (
+                <mesh
+                  key={`right-end-lip-${vseg.segIdx}-${ti}`}
+                  position={[
+                    tab.cx * MM_TO_SCENE,
+                    tab.cy * MM_TO_SCENE,
+                    tab.cz * MM_TO_SCENE,
+                  ]}
+                  castShadow
+                  receiveShadow
+                >
+                  <boxGeometry
+                    args={[
+                      tab.sx * MM_TO_SCENE,
+                      tab.sy * MM_TO_SCENE,
+                      tab.sz * MM_TO_SCENE,
+                    ]}
+                  />
+                  <meshStandardMaterial {...vMat} />
+                </mesh>
+              ))}
             </group>
 
             <group position={[-vSideShiftX, vSegShiftY, 0]}>
@@ -831,6 +951,27 @@ export const RectFlange3DMesh: React.FC<RectFlange3DMeshProps> = ({
                   <meshStandardMaterial {...vMat} />
                 </mesh>
               )}
+              {vseg.leftEndLipTabs.map((tab, ti) => (
+                <mesh
+                  key={`left-end-lip-${vseg.segIdx}-${ti}`}
+                  position={[
+                    tab.cx * MM_TO_SCENE,
+                    tab.cy * MM_TO_SCENE,
+                    tab.cz * MM_TO_SCENE,
+                  ]}
+                  castShadow
+                  receiveShadow
+                >
+                  <boxGeometry
+                    args={[
+                      tab.sx * MM_TO_SCENE,
+                      tab.sy * MM_TO_SCENE,
+                      tab.sz * MM_TO_SCENE,
+                    ]}
+                  />
+                  <meshStandardMaterial {...vMat} />
+                </mesh>
+              ))}
             </group>
           </React.Fragment>
         );

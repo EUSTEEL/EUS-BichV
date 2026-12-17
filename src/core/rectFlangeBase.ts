@@ -446,6 +446,7 @@ function buildOuterBarSegmentContour(args: {
   mode: RectGeometryMode;
   isU: boolean;
   lipG: number;
+  closedCorners: boolean;
   wingB: number;
   wingA: number;
   outerInsertNotch: number;
@@ -453,6 +454,10 @@ function buildOuterBarSegmentContour(args: {
   bendNotch: BendNotchConfig;
 }): {
   contour: Polyline2D;
+  totalWidth: number;
+  boltStartLocalX: number;
+  earLeft: number;
+  earRight: number;
   bendGuides: NonNullable<FlatPart2D['bendGuides']>;
   wingALeftX: number;
   wingARightX: number;
@@ -464,6 +469,7 @@ function buildOuterBarSegmentContour(args: {
     mode,
     isU,
     lipG,
+    closedCorners,
     wingB: B,
     wingA: A,
     outerInsertNotch,
@@ -475,6 +481,15 @@ function buildOuterBarSegmentContour(args: {
   const yB1 = lipG + B;
   const yA1 = lipG + B + A;
   const verts: Vertex2D[] = [];
+
+  // Bích U Quay Ngoài + Kín 4 góc ngoài: tai gờ bẻ G × B nhô ra tại 2 đầu mút ngắn vùng Cánh lỗ B
+  // (chỉ ở 2 đầu mút ngoài cùng khi chia module, không có ở mối ghép giữa)
+  const hasClosedOuterLipTabs = isU && mode === 'outward-insert' && closedCorners && lipG > 0;
+  const earLeft = hasClosedOuterLipTabs && hasLeftEnd ? cleanCoord(lipG) : 0;
+  const earRight = hasClosedOuterLipTabs && hasRightEnd ? cleanCoord(lipG) : 0;
+  const x0 = earLeft;
+  const x1 = cleanCoord(earLeft + segLen);
+  const totalWidth = cleanCoord(earLeft + segLen + earRight);
 
   const notchGInwardU = isU && lipG > 0 && mode === 'inward';
   if (notchGInwardU) {
@@ -491,11 +506,11 @@ function buildOuterBarSegmentContour(args: {
       );
     }
   } else {
-    verts.push({ x: 0, y: 0 }, { x: cleanCoord(segLen), y: 0 });
+    verts.push({ x: x0, y: 0 }, { x: x1, y: 0 });
   }
 
-  let wingALeftX = 0;
-  let wingARightX = segLen;
+  let wingALeftX = x0;
+  let wingARightX = x1;
 
   if (mode === 'outward-wrap') {
     const chR = hasRightEnd ? Math.min(outwardWrapChamfer, segLen / 2) : 0;
@@ -523,27 +538,65 @@ function buildOuterBarSegmentContour(args: {
   } else if (mode === 'outward-insert') {
     const nR = hasRightEnd ? Math.min(outerInsertNotch, Math.max(0, segLen - 10)) : 0;
     const nL = hasLeftEnd ? Math.min(outerInsertNotch, Math.max(0, segLen - nR - 10)) : 0;
-    wingALeftX = nL;
-    wingARightX = segLen - nR;
+    wingALeftX = cleanCoord(x0 + nL);
+    wingARightX = cleanCoord(x1 - nR);
 
-    if (nR > 0.2) {
+    // Đầu phải (đi lên từ (x1, 0) tới đỉnh phải cánh ôm A)
+    if (earRight > 0) {
+      // Chừa góc cắt vuông G × G giao gờ dọc -> tai gờ G × B (yB0..yB1) -> tránh vùng khấu cánh ôm A
       verts.push(
-        { x: cleanCoord(segLen), y: cleanCoord(yB1) },
-        { x: cleanCoord(segLen - nR), y: cleanCoord(yB1) },
-        { x: cleanCoord(segLen - nR), y: cleanCoord(yA1) },
+        { x: x1, y: cleanCoord(yB0) },
+        { x: cleanCoord(x1 + earRight), y: cleanCoord(yB0) },
+        { x: cleanCoord(x1 + earRight), y: cleanCoord(yB1) },
+      );
+      if (nR > 0.2) {
+        verts.push(
+          { x: cleanCoord(x1 - nR), y: cleanCoord(yB1) },
+          { x: cleanCoord(x1 - nR), y: cleanCoord(yA1) },
+        );
+      } else {
+        verts.push(
+          { x: x1, y: cleanCoord(yB1) },
+          { x: x1, y: cleanCoord(yA1) },
+        );
+      }
+    } else if (nR > 0.2) {
+      verts.push(
+        { x: x1, y: cleanCoord(yB1) },
+        { x: cleanCoord(x1 - nR), y: cleanCoord(yB1) },
+        { x: cleanCoord(x1 - nR), y: cleanCoord(yA1) },
       );
     } else {
-      verts.push({ x: cleanCoord(segLen), y: cleanCoord(yA1) });
+      verts.push({ x: x1, y: cleanCoord(yA1) });
     }
 
-    if (nL > 0.2) {
+    // Đầu trái (đi từ đỉnh trái cánh ôm A xuống đóng về (x0, 0))
+    if (earLeft > 0) {
+      if (nL > 0.2) {
+        verts.push(
+          { x: cleanCoord(x0 + nL), y: cleanCoord(yA1) },
+          { x: cleanCoord(x0 + nL), y: cleanCoord(yB1) },
+        );
+      } else {
+        verts.push(
+          { x: x0, y: cleanCoord(yA1) },
+          { x: x0, y: cleanCoord(yB1) },
+        );
+      }
+      // Tai gờ trái G × B (x: 0..x0, y: yB0..yB1) -> góc cắt vuông G × G giao gờ dọc
       verts.push(
-        { x: cleanCoord(nL), y: cleanCoord(yA1) },
-        { x: cleanCoord(nL), y: cleanCoord(yB1) },
         { x: 0, y: cleanCoord(yB1) },
+        { x: 0, y: cleanCoord(yB0) },
+        { x: x0, y: cleanCoord(yB0) },
+      );
+    } else if (nL > 0.2) {
+      verts.push(
+        { x: cleanCoord(x0 + nL), y: cleanCoord(yA1) },
+        { x: cleanCoord(x0 + nL), y: cleanCoord(yB1) },
+        { x: x0, y: cleanCoord(yB1) },
       );
     } else {
-      verts.push({ x: 0, y: cleanCoord(yA1) });
+      verts.push({ x: x0, y: cleanCoord(yA1) });
     }
   } else {
     verts.push({ x: cleanCoord(segLen), y: cleanCoord(yA1) }, { x: 0, y: cleanCoord(yA1) });
@@ -561,20 +614,35 @@ function buildOuterBarSegmentContour(args: {
 
   const bendGuides: NonNullable<FlatPart2D['bendGuides']> = [
     {
-      x1: mode === 'outward-insert' ? wingALeftX : 0,
+      x1: mode === 'outward-insert' ? wingALeftX : x0,
       y1: yB1,
-      x2: mode === 'outward-insert' ? wingARightX : segLen,
+      x2: mode === 'outward-insert' ? wingARightX : x1,
       y2: yB1,
       label: 'Chấn B-A',
     },
   ];
   if (isU && lipG > 0) {
-    const gx1 = notchGInwardU && hasLeftEnd ? Math.min(B, segLen / 2) : 0;
-    const gx2 = notchGInwardU && hasRightEnd ? Math.max(segLen - B, segLen / 2) : segLen;
+    const gx1 = notchGInwardU && hasLeftEnd ? Math.min(B, segLen / 2) : x0;
+    const gx2 = notchGInwardU && hasRightEnd ? Math.max(segLen - B, segLen / 2) : x1;
     bendGuides.push({ x1: gx1, y1: yB0, x2: gx2, y2: yB0, label: 'Chấn G-B' });
+    if (earLeft > 0) {
+      bendGuides.push({ x1: x0, y1: yB0, x2: x0, y2: yB1, label: 'Chấn G đầu trái' });
+    }
+    if (earRight > 0) {
+      bendGuides.push({ x1: x1, y1: yB0, x2: x1, y2: yB1, label: 'Chấn G đầu phải' });
+    }
   }
 
-  return { contour, bendGuides, wingALeftX, wingARightX };
+  return {
+    contour,
+    totalWidth,
+    boltStartLocalX: x0,
+    earLeft,
+    earRight,
+    bendGuides,
+    wingALeftX,
+    wingARightX,
+  };
 }
 
 /** Dựng biên CCW cho 1 đoạn thanh lọt lòng (nguyên thanh hoặc 1 mảnh khi chia module chiều L ở chế độ L lọt lòng) */
@@ -692,44 +760,8 @@ function buildInnerBarSegmentContour(args: {
     if (isU && lipG > 0) {
       bendGuides.push({ x1: notchLeft, y1: yB0, x2: notchLeft + segBoltLen, y2: yB0 });
     }
-  } else if (mode === 'outward-insert' && isU && lipG > t && closedCorners && (hasLeftEnd || hasRightEnd)) {
-    const ear = Math.max(0, B - t);
-    const earL = hasLeftEnd ? ear : 0;
-    const earR = hasRightEnd ? ear : 0;
-    const earH = Math.max(1, lipG - t);
-    notchLeft = earL;
-    notchRight = earR;
-    totalWidth = cleanCoord(earL + segBoltLen + earR);
-    boltStartLocalX = earL;
-    wingALeftX = earL;
-    wingARightX = cleanCoord(earL + segBoltLen);
-    rivetSafeStart = earL;
-    rivetSafeEnd = cleanCoord(earL + segBoltLen);
-
-    rawVerts.push({ x: 0, y: 0 }, { x: totalWidth, y: 0 });
-    if (earR > 0.2) {
-      rawVerts.push(
-        { x: totalWidth, y: cleanCoord(earH) },
-        { x: cleanCoord(earL + segBoltLen), y: cleanCoord(earH) },
-      );
-    }
-    rawVerts.push(
-      { x: cleanCoord(earL + segBoltLen), y: cleanCoord(yA1) },
-      { x: cleanCoord(earL), y: cleanCoord(yA1) },
-    );
-    if (earL > 0.2) {
-      rawVerts.push(
-        { x: cleanCoord(earL), y: cleanCoord(earH) },
-        { x: 0, y: cleanCoord(earH) },
-      );
-    }
-
-    bendGuides.push(
-      { x1: earL, y1: yB1, x2: earL + segBoltLen, y2: yB1 },
-      { x1: earL, y1: yB0, x2: earL + segBoltLen, y2: yB0 },
-    );
   } else {
-    // Tấm vuông trơn hoàn toàn (outward-wrap, outward-insert V8/EI/Bích U Hở 4 góc, hoặc đoạn giữa module)
+    // Tấm vuông trơn hoàn toàn (outward-wrap, outward-insert V8/EI/Bích U cả Hở & Kín 4 góc, hoặc đoạn giữa module)
     rawVerts.push(
       { x: 0, y: 0 },
       { x: cleanCoord(segBoltLen), y: 0 },
@@ -1050,6 +1082,7 @@ export function computeRectangularFlange(
         mode,
         isU,
         lipG,
+        closedCorners,
         wingB: B,
         wingA: A,
         outerInsertNotch: dims.outerInsertNotchLength,
@@ -1062,7 +1095,7 @@ export function computeRectangularFlange(
         if (h.pos > seg.x0 + 1e-4 && h.pos < seg.x1 - 1e-4) {
           segHoles.push(
             createHolePolylineFromSpec(
-              h.pos - seg.x0,
+              cleanCoord(built.boltStartLocalX + (h.pos - seg.x0)),
               yBoltForOffset(h.edgeOffsetY),
               h.spec,
               flatHoleRot,
@@ -1075,7 +1108,7 @@ export function computeRectangularFlange(
       const localRivetXs: number[] = [];
       for (const rx of outerRivetPositions) {
         if (rx > seg.x0 + 1e-4 && rx < seg.x1 - 1e-4) {
-          const lx = rx - seg.x0;
+          const lx = cleanCoord(built.boltStartLocalX + (rx - seg.x0));
           localRivetXs.push(lx);
           segHoles.push(
             createHolePolylineFromSpec(
@@ -1124,37 +1157,63 @@ export function computeRectangularFlange(
       }
     }
 
-    // Dim phân tầng chống đè chữ + đầy đủ Dim góc khấu / vát cho Thanh phủ bì #1
+    // Dim phân tầng chống đè chữ + đầy đủ Dim góc khấu / vát / tai gờ G cho Thanh phủ bì #1
     const segDims: Dimension2D[] = [];
+    const x0 = built.boltStartLocalX;
+    const x1 = cleanCoord(x0 + segLen);
+    const totalW = built.totalWidth;
+    const earL = built.earLeft;
+    const earR = built.earRight;
+
     if (outerSegBounds.length === 1) {
       if (mode === 'outward-insert' && dims.outerInsertNotchLength > 0) {
         const nL = dims.outerInsertNotchLength;
+        if (earL > 0) {
+          segDims.push({
+            kind: 'linear',
+            p1: { x: 0, y: yA1 },
+            p2: { x: x0, y: yA1 },
+            angle: 0,
+            offset: 18,
+            label: formatCleanNumber(earL),
+          });
+        }
         segDims.push(
           {
             kind: 'linear',
-            p1: { x: 0, y: yA1 },
-            p2: { x: nL, y: yA1 },
+            p1: { x: x0, y: yA1 },
+            p2: { x: cleanCoord(x0 + nL), y: yA1 },
             angle: 0,
             offset: 18,
             label: formatCleanNumber(nL),
           },
           {
             kind: 'linear',
-            p1: { x: nL, y: yA1 },
-            p2: { x: segLen - nL, y: yA1 },
+            p1: { x: cleanCoord(x0 + nL), y: yA1 },
+            p2: { x: cleanCoord(x1 - nL), y: yA1 },
             angle: 0,
             offset: 18,
             label: formatCleanNumber(segLen - 2 * nL),
           },
           {
             kind: 'linear',
-            p1: { x: segLen - nL, y: yA1 },
-            p2: { x: segLen, y: yA1 },
+            p1: { x: cleanCoord(x1 - nL), y: yA1 },
+            p2: { x: x1, y: yA1 },
             angle: 0,
             offset: 18,
             label: formatCleanNumber(nL),
           },
         );
+        if (earR > 0) {
+          segDims.push({
+            kind: 'linear',
+            p1: { x: x1, y: yA1 },
+            p2: { x: totalW, y: yA1 },
+            angle: 0,
+            offset: 18,
+            label: formatCleanNumber(earR),
+          });
+        }
       } else if (mode === 'outward-wrap' && dims.outwardWrapChamfer > 0) {
         const ch = dims.outwardWrapChamfer;
         segDims.push(
@@ -1187,58 +1246,97 @@ export function computeRectangularFlange(
 
       const hasDetailTier =
         (mode === 'outward-insert' && dims.outerInsertNotchLength > 0) ||
-        (mode === 'outward-wrap' && dims.outwardWrapChamfer > 0);
+        (mode === 'outward-wrap' && dims.outwardWrapChamfer > 0) ||
+        earL > 0 ||
+        earR > 0;
       segDims.push({
         kind: 'linear',
         p1: { x: 0, y: yA1 },
-        p2: { x: segLen, y: yA1 },
+        p2: { x: totalW, y: yA1 },
         angle: 0,
         offset: hasDetailTier ? 46 : 22,
-        label: formatCleanNumber(segLen),
+        label: formatCleanNumber(totalW),
       });
 
       if (mode === 'outward-insert') {
-        segDims.push(
-          {
-            kind: 'linear',
-            p1: { x: segLen, y: yB1 },
-            p2: { x: segLen, y: yA1 },
-            angle: 90,
-            offset: 22,
-            label: formatCleanNumber(A),
-          },
-          {
-            kind: 'linear',
-            p1: { x: segLen, y: 0 },
-            p2: { x: segLen, y: yB1 },
-            angle: 90,
-            offset: 22,
-            label: formatCleanNumber(yB1),
-          },
-          {
-            kind: 'linear',
-            p1: { x: segLen, y: 0 },
-            p2: { x: segLen, y: yA1 },
-            angle: 90,
-            offset: 54,
-            label: formatCleanNumber(blankH),
-          },
-        );
+        if (earR > 0 && lipG > 0) {
+          segDims.push(
+            {
+              kind: 'linear',
+              p1: { x: totalW, y: 0 },
+              p2: { x: totalW, y: yB0 },
+              angle: 90,
+              offset: 22,
+              label: formatCleanNumber(lipG),
+            },
+            {
+              kind: 'linear',
+              p1: { x: totalW, y: yB0 },
+              p2: { x: totalW, y: yB1 },
+              angle: 90,
+              offset: 22,
+              label: formatCleanNumber(B),
+            },
+            {
+              kind: 'linear',
+              p1: { x: totalW, y: yB1 },
+              p2: { x: totalW, y: yA1 },
+              angle: 90,
+              offset: 22,
+              label: formatCleanNumber(A),
+            },
+            {
+              kind: 'linear',
+              p1: { x: totalW, y: 0 },
+              p2: { x: totalW, y: yA1 },
+              angle: 90,
+              offset: 54,
+              label: formatCleanNumber(blankH),
+            },
+          );
+        } else {
+          segDims.push(
+            {
+              kind: 'linear',
+              p1: { x: totalW, y: yB1 },
+              p2: { x: totalW, y: yA1 },
+              angle: 90,
+              offset: 22,
+              label: formatCleanNumber(A),
+            },
+            {
+              kind: 'linear',
+              p1: { x: totalW, y: 0 },
+              p2: { x: totalW, y: yB1 },
+              angle: 90,
+              offset: 22,
+              label: formatCleanNumber(yB1),
+            },
+            {
+              kind: 'linear',
+              p1: { x: totalW, y: 0 },
+              p2: { x: totalW, y: yA1 },
+              angle: 90,
+              offset: 54,
+              label: formatCleanNumber(blankH),
+            },
+          );
+        }
       } else if (mode === 'outward-wrap' && dims.outwardWrapChamfer > 0) {
         const ch = dims.outwardWrapChamfer;
         segDims.push(
           {
             kind: 'linear',
-            p1: { x: segLen, y: yA1 - ch },
-            p2: { x: segLen, y: yA1 },
+            p1: { x: totalW, y: yA1 - ch },
+            p2: { x: totalW, y: yA1 },
             angle: 90,
             offset: 22,
             label: formatCleanNumber(ch),
           },
           {
             kind: 'linear',
-            p1: { x: segLen, y: 0 },
-            p2: { x: segLen, y: yA1 },
+            p1: { x: totalW, y: 0 },
+            p2: { x: totalW, y: yA1 },
             angle: 90,
             offset: 54,
             label: formatCleanNumber(blankH),
@@ -1247,19 +1345,29 @@ export function computeRectangularFlange(
       } else {
         segDims.push({
           kind: 'linear',
-          p1: { x: segLen, y: 0 },
-          p2: { x: segLen, y: yA1 },
+          p1: { x: totalW, y: 0 },
+          p2: { x: totalW, y: yA1 },
           angle: 90,
           offset: 24,
           label: formatCleanNumber(blankH),
         });
       }
     } else {
-      if (hasLeftEnd && mode === 'outward-insert' && dims.outerInsertNotchLength > 0) {
+      if (earL > 0) {
         segDims.push({
           kind: 'linear',
           p1: { x: 0, y: yA1 },
-          p2: { x: dims.outerInsertNotchLength, y: yA1 },
+          p2: { x: x0, y: yA1 },
+          angle: 0,
+          offset: 18,
+          label: formatCleanNumber(earL),
+        });
+      }
+      if (hasLeftEnd && mode === 'outward-insert' && dims.outerInsertNotchLength > 0) {
+        segDims.push({
+          kind: 'linear',
+          p1: { x: x0, y: yA1 },
+          p2: { x: cleanCoord(x0 + dims.outerInsertNotchLength), y: yA1 },
           angle: 0,
           offset: 18,
           label: formatCleanNumber(dims.outerInsertNotchLength),
@@ -1268,26 +1376,36 @@ export function computeRectangularFlange(
       if (hasRightEnd && mode === 'outward-insert' && dims.outerInsertNotchLength > 0) {
         segDims.push({
           kind: 'linear',
-          p1: { x: segLen - dims.outerInsertNotchLength, y: yA1 },
-          p2: { x: segLen, y: yA1 },
+          p1: { x: cleanCoord(x1 - dims.outerInsertNotchLength), y: yA1 },
+          p2: { x: x1, y: yA1 },
           angle: 0,
           offset: 18,
           label: formatCleanNumber(dims.outerInsertNotchLength),
         });
       }
+      if (earR > 0) {
+        segDims.push({
+          kind: 'linear',
+          p1: { x: x1, y: yA1 },
+          p2: { x: totalW, y: yA1 },
+          angle: 0,
+          offset: 18,
+          label: formatCleanNumber(earR),
+        });
+      }
       segDims.push({
         kind: 'linear',
         p1: { x: 0, y: yA1 },
-        p2: { x: segLen, y: yA1 },
+        p2: { x: totalW, y: yA1 },
         angle: 0,
         offset: 44,
-        label: formatCleanNumber(segLen),
+        label: formatCleanNumber(totalW),
       });
       if (hasRightEnd) {
         segDims.push({
           kind: 'linear',
-          p1: { x: segLen, y: 0 },
-          p2: { x: segLen, y: yA1 },
+          p1: { x: totalW, y: 0 },
+          p2: { x: totalW, y: yA1 },
           angle: 90,
           offset: 24,
           label: formatCleanNumber(blankH),
@@ -1297,7 +1415,7 @@ export function computeRectangularFlange(
 
       outSegs.push({
         segIdx,
-        segLen,
+        segLen: built.totalWidth,
         contour: built.contour,
         holes: segHoles,
         marks,
@@ -1492,35 +1610,6 @@ export function computeRectangularFlange(
             p2: { x: Q_A, y: yA1 },
             angle: 90,
             offset: 54,
-            label: formatCleanNumber(blankH),
-          },
-        );
-      } else if (mode === 'outward-insert' && isU && lipG > t && closedCorners) {
-        const ear = built.notchLeft;
-        const totalG = built.totalWidth;
-        segDims.push(
-          {
-            kind: 'linear',
-            p1: { x: ear, y: 0 },
-            p2: { x: ear + Q_in, y: 0 },
-            angle: 0,
-            offset: -20,
-            label: formatCleanNumber(Q_in),
-          },
-          {
-            kind: 'linear',
-            p1: { x: 0, y: 0 },
-            p2: { x: totalG, y: 0 },
-            angle: 0,
-            offset: -48,
-            label: formatCleanNumber(totalG),
-          },
-          {
-            kind: 'linear',
-            p1: { x: totalG, y: 0 },
-            p2: { x: totalG, y: yA1 },
-            angle: 90,
-            offset: 24,
             label: formatCleanNumber(blankH),
           },
         );
