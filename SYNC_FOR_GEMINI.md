@@ -21,7 +21,7 @@
 ## 3. Rào chắn bất biến (Quy chuẩn xưởng — Không tự ý thay đổi)
 1. **Không trừ chấn:** Khổ phôi trải phẳng Bích V = `A + B`; Bích U = `A + B + G`.
 2. **Công thức `L_CAD`, `W_CAD`:** Quay Trong = `L - 3`, `W - 3`; Quay Ngoài + Ống thường = `L + 5 + 2*B`; Quay Ngoài + EI-30..120 = `L - 3 + 2*B` (`EI-120` bắt buộc `V40x40`, tim lỗ `8 mm` từ mép ngoài).
-3. **Bù trừ độ dày `t` & mép ống 3D:** V Quay Trong (2 thanh phủ chữ nhật, 2 thanh lọt lòng ngàm `B - t`); V Quay Ngoài (2 thanh phủ vát `45°` cánh ôm, 2 thanh lọt lòng chữ nhật); Bích U mặc định Hở 4 góc / tùy chọn Kín 4 góc; 3D lật mép `+8 mm` cho V ngoài ống thường (`V30/V40/V50`), còn lại `+0 mm`.
+3. **Bù trừ độ dày `t` & mép ống 3D:** V Quay Trong (2 thanh phủ chữ nhật, 2 thanh lọt lòng ngàm `B - t`); V Quay Ngoài (2 thanh phủ vát `45°` cánh ôm, 2 thanh lọt lòng chữ nhật); Bích U mặc định Hở 4 góc / tùy chọn **Kín 4 góc ngoài** (Cạnh lọt lòng giữ phôi chữ nhật phẳng `K_in × (A+B+G)`; Cạnh phủ thêm 2 tai gờ bẻ `G × B` ở 2 đầu mút ngoài cùng vùng Cánh lỗ `B` kèm góc cắt vuông `G × G`, 2 đường chấn dọc dài `B` & vết Khấu Chấn V `1.0 × 2.0 mm` trên mép ngang trên, gập 90° trên 3D); 3D lật mép `+8 mm` cho V ngoài ống thường (`V30/V40/V50`), còn lại `+0 mm`.
 4. **Triết lý "Vẽ là phải chọn":** Không có bản nháp hay giá trị mặc định ngầm. Thứ tự bước bắt buộc:
    - **Bích chữ nhật:** `... → Kích thước → Gia Công → Đột Lỗ → Loại lỗ đột`.
    - **Vành V tròn:** `... → Kích thước → Chia mảnh Lego → Đột Lỗ → Loại lỗ đột`.
@@ -35,15 +35,16 @@
 
 ## 4. Trạng thái các Đợt (Đã hoàn thiện trên `main` & Production)
 - **Mốc v2.2 Production (nền tảng):** Giao diện 2 cột, 10 sản phẩm (gồm `Tai Treo tùy chọn` Dáng V/U), `Vật Liệu V`, `Chỉ có lỗ góc`, chuỗi DIM lỗ động `buildRectHoleDimPlan`, Trải tấm hướng Dưới→Lên + Xoay `0°/90°/Thông minh`, PDF Đột/Trải tấm B&W + `ErrorBoundary` + `check-hooks`.
-- **Mốc v2.3 Production (vừa hoàn thiện & phát hành `main`):**
+- **Mốc v2.3 Production (đã phát hành `main` & trang chính):**
   1. **Sửa 2 lỗi DXF Bodor (TDD):** Khóa cứng màu Vàng `ACI 2` (chặn tuyệt đối `ACI 4`, tự migrate `localStorage`) và chuẩn hóa 100% lỗ tròn → `CIRCLE`, lỗ Oval → `LWPOLYLINE` kín 4 đỉnh (kể cả Nesting xoay).
   2. **Chia lỗ "Từ tâm ra biên" (`center-out`):** Đặt 1 lỗ tại tâm cạnh `K_CAD / 2`, rải đối xứng `±P, ±2P...` theo mốc khớp DIM động (`outer` = tâm lỗ góc, `inner` = mép đầu thanh `wingB`); tự bỏ cặp ngoài nếu `< Min`, chèn cặp lỗ chốt cách mốc biên `Math.round((Min + Max) / 2)` nếu `> Max` và cách lỗ kề `>= Min`, ngược lại báo lỗi đỏ gọn.
-  3. **Modal 2 cột "Sửa lỗ từng cạnh / Tự do" (`EdgeHoleEditorModal.tsx` — thay thế hoàn toàn kế hoạch V Tyren Ống/Cút):** Mở từ nút gọn cuối `Lỗ tùy chọn` hoặc chuột phải trên `Cad2DViewport`; chọn cặp hoặc từng cạnh với 3 chế độ (`Theo quy luật chung` | `Quy luật riêng` | `Tự do hoàn toàn`), lưu trường tùy chọn `customEdgeHoles?` (mặc định `undefined`), đồng bộ 100% 2D / Phôi 2D / 3D / PDF Đột (tự hiện DIM Dưới/Phải khi bất đối xứng) / DXF / Nesting.
+  3. **Modal 2 cột "Sửa lỗ từng cạnh / Tự do" (`EdgeHoleEditorModal.tsx` — thay thế hoàn toàn kế hoạch V Tyren Ống/Cút):** Phóng to gần full-screen (`98vw × 96vh`, cột bản vẽ trái rộng ~65–70%+ có Zoom lăn chuột/`+`/`-`/`Fit` & Pan 1:1 mượt, cột phải cố định `390px` cuộn độc lập); mở từ nút gọn cuối `Lỗ tùy chọn` hoặc chuột phải trên `Cad2DViewport`; chọn cặp hoặc từng cạnh với 3 chế độ (`Theo quy luật chung` | `Quy luật riêng` | `Tự do hoàn toàn`), lưu `customEdgeHoles?` (mặc định `undefined`), đồng bộ 100% 2D / Phôi 2D / 3D / PDF Đột / DXF / Nesting.
   4. **Đổi thứ tự bước `Gia Công` / `Chia mảnh Lego` trước `Đột Lỗ` & tách 2 mốc `isReadyToPreview` / `isReadyToSave`:** Dựng hình xem trước tức thì sau `Gia Công`, cập nhật live khi cấu hình lỗ, chỉ mở khóa Lưu & Xuất PDF/DXF khi chọn xong `Đột Lỗ`.
+  5. **Sửa Bích U "Kín 4 góc ngoài" (TDD):** Bỏ 2 đuôi `G` trên Cạnh lọt lòng (trở về phôi chữ nhật phẳng `K_in × (A+B+G)`); chuyển thành 2 tai gờ bẻ `G × B` ở 2 đầu mút ngoài cùng vùng Cánh lỗ `B` của Cạnh phủ kèm 2 đường chấn dọc dài `B`, vết Khấu Chấn V `1.0 × 2.0 mm` trên mép ngang trên (liền 1 đường bao kín `CUT` ACI 2) và gập 90° đồng bộ trên 3D / Phôi 2D / DXF / PDF / Nesting; giữ nguyên 100% chế độ Hở 4 góc ngoài.
 - **Kết quả kiểm chứng (`/eus-verify`):**
   - `npm run check:hooks`: 0 vi phạm (74 file `src/`).
   - `npx tsc --noEmit`: 0 lỗi.
-  - `npm test`: **18 file test / 83 test PASS 100%** (gồm 4 file mới: `dxfBodorFixes.test.ts`, `centerOutHoles.test.ts`, `customEdgeHoles.test.ts`, `wizardStepOrderAndPreview.test.ts`).
+  - `npm test`: **18 file test / 85 test PASS 100%** (gồm `tests/bichU.test.ts` 4 test TDD Bích U, `dxfBodorFixes.test.ts`, `centerOutHoles.test.ts`, `customEdgeHoles.test.ts`, `wizardStepOrderAndPreview.test.ts`).
   - `npm run build`: Thành công sạch lỗi.
 
 ## 5. Mục tiêu Đợt tiếp theo
