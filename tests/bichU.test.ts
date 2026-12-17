@@ -125,24 +125,36 @@ describe('Bích U vuông — Hở 4 góc ngoài & Kín 4 góc ngoài (tai gờ G
     expect(outerBar.width).toBe(1101);
     expect(outerBar.height).toBe(92);
 
+    // 12 đỉnh cơ bản + 2 vết Khấu Chấn V (mỗi vết 3 đỉnh tại mép ngang trên y=52, tim x=12 & x=1089) = 18 đỉnh
     const outerVerts = outerBar.contours[0].vertices;
-    expect(outerVerts).toHaveLength(12);
-    // Gờ dọc G nằm giữa [12, 1089], chừa góc cắt vuông G × G (12×12) ở 2 đầu
+    expect(outerVerts).toHaveLength(18);
+    // Gờ dọc G nằm giữa [12, 1089], chừa góc cắt vuông G × G (12×12) ở 2 đầu (đầu dưới KHÔNG khấu)
     expect(outerVerts).toContainEqual({ x: 12, y: 0 });
     expect(outerVerts).toContainEqual({ x: 1089, y: 0 });
     expect(outerVerts).toContainEqual({ x: 1089, y: 12 });
     // Tai gờ phải 12 × 40 (x ∈ [1089, 1101], y ∈ [12, 52])
     expect(outerVerts).toContainEqual({ x: 1101, y: 12 });
     expect(outerVerts).toContainEqual({ x: 1101, y: 52 });
+    // Vết Khấu Chấn V 1.0×2.0 mm trên mép ngang trên y=52 tại tim đường chấn dọc phải x=1089
+    expect(outerVerts).toContainEqual({ x: 1089.5, y: 52 });
+    expect(outerVerts).toContainEqual({ x: 1089, y: 50 }); // sâu 2.0 mm dọc tim đường chấn gờ G
+    expect(outerVerts).toContainEqual({ x: 1088.5, y: 52 });
     // Tránh vùng khấu cánh ôm A (n = B + t = 42 -> x ∈ [12+42=54, 1089-42=1047], y ∈ [52, 92])
     expect(outerVerts).toContainEqual({ x: 1047, y: 52 });
     expect(outerVerts).toContainEqual({ x: 1047, y: 92 });
     expect(outerVerts).toContainEqual({ x: 54, y: 92 });
     expect(outerVerts).toContainEqual({ x: 54, y: 52 });
-    // Tai gờ trái 12 × 40 (x ∈ [0, 12], y ∈ [12, 52]) & góc cắt vuông G × G trái
+    // Vết Khấu Chấn V 1.0×2.0 mm trên mép ngang trên y=52 tại tim đường chấn dọc trái x=12
+    expect(outerVerts).toContainEqual({ x: 12.5, y: 52 });
+    expect(outerVerts).toContainEqual({ x: 12, y: 50 }); // sâu 2.0 mm dọc tim đường chấn gờ G
+    expect(outerVerts).toContainEqual({ x: 11.5, y: 52 });
+    // Tai gờ trái 12 × 40 (x ∈ [0, 12], y ∈ [12, 52]) & góc cắt vuông G × G trái (đầu dưới KHÔNG khấu)
     expect(outerVerts).toContainEqual({ x: 0, y: 52 });
     expect(outerVerts).toContainEqual({ x: 0, y: 12 });
     expect(outerVerts).toContainEqual({ x: 12, y: 12 });
+
+    // Khi tắt Khấu Chấn -> Cạnh phủ chỉ còn đúng 12 đỉnh cơ bản (không có dấu V tai G)
+    expect(noNotchClosed.cncParts[0].contours[0].vertices).toHaveLength(12);
 
     // Bổ sung 2 đường chấn dọc dài B = 40 tại x = 12 và x = 1089 (y: 12 -> 52)
     const verticalGuides = (outerBar.bendGuides ?? []).filter(
@@ -192,7 +204,7 @@ describe('Bích U vuông — Hở 4 góc ngoài & Kín 4 góc ngoài (tai gờ G
     expect(lines.some((l) => l.label === 'Góc U:' && l.value === 'Kín 4 góc')).toBe(true);
   });
 
-  it('3. Bích U Kín 4 góc ngoài + Chia 3 đoạn module chiều L (L phủ bì): chỉ có tai G ở 2 đầu mút ngoài cùng, KHÔNG có ở mối ghép giữa', () => {
+  it('3. Bích U Kín 4 góc ngoài + Chia 3 đoạn module chiều L (L phủ bì): chỉ có tai G & Khấu Chấn V tai G ở 2 đầu mút ngoài cùng, KHÔNG có ở mối ghép giữa', () => {
     const params = createDefaultBichUParams();
     params.L = 3000;
     params.W = 600;
@@ -214,13 +226,16 @@ describe('Bích U vuông — Hở 4 góc ngoài & Kín 4 góc ngoài (tai gờ G
       p.id.startsWith('outer-1-seg-'),
     );
 
-    // Đoạn 1 (đầu mút trái): thêm đúng 1 tai G bên trái (+12 mm), 1 đường chấn dọc ở x=12
+    // Đoạn 1 (đầu mút trái): thêm đúng 1 tai G bên trái (+12 mm), 1 đường chấn dọc & 1 Khấu Chấn V ở x=12, y=52->50
     expect(seg1.width).toBeCloseTo(openSegs[0].width + 12, 2);
     const vGuides1 = (seg1.bendGuides ?? []).filter(
       (g) => Math.abs(g.x1 - g.x2) < 1e-6 && Math.abs(Math.abs(g.y2 - g.y1) - 40) < 1e-6,
     );
     expect(vGuides1).toHaveLength(1);
     expect(vGuides1[0].x1).toBe(12);
+    expect(seg1.contours[0].vertices).toContainEqual({ x: 12.5, y: 52 });
+    expect(seg1.contours[0].vertices).toContainEqual({ x: 12, y: 50 });
+    expect(seg1.contours[0].vertices).toContainEqual({ x: 11.5, y: 52 });
     // Đầu phải của đoạn 1 là mối ghép giữa -> biên đi thẳng đứng đến y=92 và có Khấu Chấn V ở y=12 & y=52
     expect(seg1.contours[0].vertices).toContainEqual({ x: seg1.width, y: 0 });
     expect(seg1.contours[0].vertices).toContainEqual({ x: seg1.width, y: 92 });
@@ -230,13 +245,16 @@ describe('Bích U vuông — Hở 4 góc ngoài & Kín 4 góc ngoài (tai gờ G
     const vGuides2 = (seg2.bendGuides ?? []).filter((g) => Math.abs(g.x1 - g.x2) < 1e-6);
     expect(vGuides2).toHaveLength(0);
 
-    // Đoạn 3 (đầu mút phải): thêm đúng 1 tai G bên phải (+12 mm), 1 đường chấn dọc ở x = openSegs[2].width
+    // Đoạn 3 (đầu mút phải): thêm đúng 1 tai G bên phải (+12 mm), 1 đường chấn dọc & 1 Khấu Chấn V ở x = openSegs[2].width
     expect(seg3.width).toBeCloseTo(openSegs[2].width + 12, 2);
     const vGuides3 = (seg3.bendGuides ?? []).filter(
       (g) => Math.abs(g.x1 - g.x2) < 1e-6 && Math.abs(Math.abs(g.y2 - g.y1) - 40) < 1e-6,
     );
     expect(vGuides3).toHaveLength(1);
     expect(vGuides3[0].x1).toBeCloseTo(openSegs[2].width, 2);
+    expect(seg3.contours[0].vertices).toContainEqual({ x: Number((openSegs[2].width + 0.5).toFixed(4)), y: 52 });
+    expect(seg3.contours[0].vertices).toContainEqual({ x: Number(openSegs[2].width.toFixed(4)), y: 50 });
+    expect(seg3.contours[0].vertices).toContainEqual({ x: Number((openSegs[2].width - 0.5).toFixed(4)), y: 52 });
     // Đầu trái đoạn 3 là mối ghép giữa -> không có tai trái
     expect(seg3.contours[0].vertices).toContainEqual({ x: 0, y: 0 });
     expect(seg3.contours[0].vertices).toContainEqual({ x: 0, y: 92 });

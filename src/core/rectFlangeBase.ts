@@ -541,15 +541,32 @@ function buildOuterBarSegmentContour(args: {
     wingALeftX = cleanCoord(x0 + nL);
     wingARightX = cleanCoord(x1 - nR);
 
+    const notchEnabled = Boolean(bendNotch?.enabled);
+    const notchHalfW = Math.max(0.2, bendNotch?.width ?? 1.0) / 2;
+    const notchDepth = Math.max(0.2, bendNotch?.depth ?? 2.0);
+    const canNotchVerticalTab = (earLen: number, insetLen: number) =>
+      notchEnabled &&
+      earLen > notchHalfW + 0.15 &&
+      insetLen > notchHalfW + 0.15 &&
+      B > notchDepth + 0.2;
+
     // Đầu phải (đi lên từ (x1, 0) tới đỉnh phải cánh ôm A)
     if (earRight > 0) {
-      // Chừa góc cắt vuông G × G giao gờ dọc -> tai gờ G × B (yB0..yB1) -> tránh vùng khấu cánh ôm A
+      // Chừa góc cắt vuông G × G giao gờ dọc (đầu dưới KHÔNG khấu) -> tai gờ G × B (yB0..yB1) -> tránh vùng khấu cánh ôm A
       verts.push(
         { x: x1, y: cleanCoord(yB0) },
         { x: cleanCoord(x1 + earRight), y: cleanCoord(yB0) },
         { x: cleanCoord(x1 + earRight), y: cleanCoord(yB1) },
       );
       if (nR > 0.2) {
+        if (canNotchVerticalTab(earRight, nR)) {
+          // Khấu Chấn chữ V 1.0×2.0 mm trên mép ngang trên y=yB1 dọc tim đường chấn dọc x=x1
+          verts.push(
+            { x: cleanCoord(x1 + notchHalfW), y: cleanCoord(yB1) },
+            { x: x1, y: cleanCoord(yB1 - notchDepth) },
+            { x: cleanCoord(x1 - notchHalfW), y: cleanCoord(yB1) },
+          );
+        }
         verts.push(
           { x: cleanCoord(x1 - nR), y: cleanCoord(yB1) },
           { x: cleanCoord(x1 - nR), y: cleanCoord(yA1) },
@@ -577,13 +594,21 @@ function buildOuterBarSegmentContour(args: {
           { x: cleanCoord(x0 + nL), y: cleanCoord(yA1) },
           { x: cleanCoord(x0 + nL), y: cleanCoord(yB1) },
         );
+        if (canNotchVerticalTab(earLeft, nL)) {
+          // Khấu Chấn chữ V 1.0×2.0 mm trên mép ngang trên y=yB1 dọc tim đường chấn dọc x=x0
+          verts.push(
+            { x: cleanCoord(x0 + notchHalfW), y: cleanCoord(yB1) },
+            { x: x0, y: cleanCoord(yB1 - notchDepth) },
+            { x: cleanCoord(x0 - notchHalfW), y: cleanCoord(yB1) },
+          );
+        }
       } else {
         verts.push(
           { x: x0, y: cleanCoord(yA1) },
           { x: x0, y: cleanCoord(yB1) },
         );
       }
-      // Tai gờ trái G × B (x: 0..x0, y: yB0..yB1) -> góc cắt vuông G × G giao gờ dọc
+      // Tai gờ trái G × B (x: 0..x0, y: yB0..yB1) -> góc cắt vuông G × G giao gờ dọc (đầu dưới KHÔNG khấu)
       verts.push(
         { x: 0, y: cleanCoord(yB1) },
         { x: 0, y: cleanCoord(yB0) },

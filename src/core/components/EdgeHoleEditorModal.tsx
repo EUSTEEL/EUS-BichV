@@ -1,15 +1,18 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Copy,
   Download,
   FlipHorizontal2,
+  Maximize2,
   Plus,
   RotateCcw,
   Save,
   SlidersHorizontal,
   Trash2,
   X,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import { cleanCoord, createOvalHolePolyline, polylineToSvgPath } from '../geometry2d';
 import {
@@ -57,6 +60,9 @@ interface EdgeHoleEditorModalProps {
 
 const INPUT_CLS =
   'w-full rounded border border-slate-600 bg-slate-900 px-2 py-1 text-xs font-medium tabular-nums text-white placeholder:text-slate-500 focus:border-sky-400 focus:outline-none';
+
+const MIN_MODAL_ZOOM = 0.5;
+const MAX_MODAL_ZOOM = 12;
 
 function makeHoleUid(): string {
   return `fh-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
@@ -110,10 +116,41 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
   const [freeInputMode, setFreeInputMode] = useState<'cumulative' | 'step'>('cumulative');
   const [freeSymmetric, setFreeSymmetric] = useState(false);
 
+  // Camera Zoom & Pan 1:1 cho khung bản vẽ bên trái (đặt toàn bộ Hook trước if (!open) return null)
+  const [cam, setCam] = useState<{ zoom: number; panX: number; panY: number }>({
+    zoom: 1,
+    panX: 0,
+    panY: 0,
+  });
+  const [isPanning, setIsPanning] = useState(false);
+  const svgRef = useRef<SVGSVGElement | null>(null);
+  const dragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    startPanX: number;
+    startPanY: number;
+    moved: boolean;
+  } | null>(null);
+
+  const resetFitView = useCallback(() => {
+    setCam({ zoom: 1, panX: 0, panY: 0 });
+  }, []);
+
+  const zoomByFactor = useCallback((factor: number) => {
+    setCam((prev) => ({
+      ...prev,
+      zoom: Math.min(MAX_MODAL_ZOOM, Math.max(MIN_MODAL_ZOOM, Number((prev.zoom * factor).toFixed(3)))),
+    }));
+  }, []);
+
   useEffect(() => {
     if (!open) return;
     setDraftHoles(structuredClone(params.holes));
     setSelection(initialEdge ?? 'pair-outer');
+    setCam({ zoom: 1, panX: 0, panY: 0 });
+    setIsPanning(false);
+    dragRef.current = null;
   }, [open, params.holes, initialEdge]);
 
   useEffect(() => {
@@ -416,13 +453,13 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
     }));
   };
 
-  // === DỰNG SƠ ĐỒ SVG 4 CẠNH + DIM TỨC THÌ (CỘT TRÁI) ===
-  const svgW = 540;
-  const svgH = 400;
-  const padT = 62;
-  const padB = dimPlan.hasAsymmetricTopBottom ? 62 : 34;
-  const padL = 68;
-  const padR = dimPlan.hasAsymmetricLeftRight ? 68 : 42;
+  // === DỰNG SƠ ĐỒ SVG 4 CẠNH + DIM TỨC THÌ (CỘT TRÁI — FIT SÁT VIỀN + ZOOM/PAN 1:1) ===
+  const svgW = 900;
+  const svgH = 620;
+  const padT = 56;
+  const padB = dimPlan.hasAsymmetricTopBottom ? 54 : 26;
+  const padL = 62;
+  const padR = dimPlan.hasAsymmetricLeftRight ? 62 : 34;
   const availW = svgW - padL - padR;
   const availH = svgH - padT - padB;
   const scale = Math.min(availW / Math.max(1, drawing.outerW), availH / Math.max(1, drawing.outerH));
@@ -433,6 +470,98 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
   const mapX = (x: number) => ox + x * scale;
   const mapY = (y: number) => oy + y * scale;
   const insetB = drawing.wingB * scale;
+
+  const vbW = svgW / cam.zoom;
+  const vbH = svgH / cam.zoom;
+  const vbX = (svgW - vbW) / 2 - cam.panX;
+  const vbY = (svgH - vbH) / 2 - cam.panY;
+
+  const handleSvgWheel = (e: React.WheelEvent<SVGSVGElement>) => {
+    e.preventDefault();
+    const svgEl = svgRef.current;
+    if (!svgEl) return;
+    const rect = svgEl.getBoundingClientRect();
+    const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+    setCam((prev) => {
+      const nextZoom = Math.min(
+        MAX_MODAL_ZOOM,
+        Math.max(MIN_MODAL_ZOOM, Number((prev.zoom * factor).toFixed(4))),
+      );
+      if (Math.abs(nextZoom - prev.zoom) < 1e-6) return prev;
+      const prevVbW = svgW / prev.zoom;
+      const prevVbH = svgH / prev.zoom;
+      const unitsPerPx = Math.max(
+        prevVbW / Math.max(1, rect.width),
+        prevVbH / Math.max(1, rect.height),
+      );
+      // Tọa độ con trỏ tương đối so với tâm khung SVG (tính bằng đơn vị SVG trước zoom)
+      const cxSvg = (e.clientX - (rect.left + rect.width / 2)) * unitsPerPx;
+      const cySvg = (e.clientY - (rect.top + rect.height / 2)) * unitsPerPx;
+      const worldX = svgW / 2 - prev.panX + cxSvg;
+      const worldY = svgH / 2 - prev.panY + cySvg;
+
+      const nextUnitsPerPx = unitsPerPx * (prev.zoom / nextZoom);
+      const nextCxSvg = (e.clientX - (rect.left + rect.width / 2)) * nextUnitsPerPx;
+      const nextCySvg = (e.clientY - (rect.top + rect.height / 2)) * nextUnitsPerPx;
+      return {
+        zoom: nextZoom,
+        panX: svgW / 2 + nextCxSvg - worldX,
+        panY: svgH / 2 + nextCySvg - worldY,
+      };
+    });
+  };
+
+  const handleSvgPointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (e.button !== 0 && e.button !== 1) return;
+    dragRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      startPanX: cam.panX,
+      startPanY: cam.panY,
+      moved: false,
+    };
+  };
+
+  const handleSvgPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    const dxPx = e.clientX - drag.startX;
+    const dyPx = e.clientY - drag.startY;
+    if (!drag.moved) {
+      if (Math.hypot(dxPx, dyPx) < 4) return;
+      drag.moved = true;
+      setIsPanning(true);
+      try {
+        svgRef.current?.setPointerCapture(e.pointerId);
+      } catch {
+        // Bỏ qua nếu môi trường test không hỗ trợ pointer capture
+      }
+    }
+    const svgEl = svgRef.current;
+    if (!svgEl) return;
+    const rect = svgEl.getBoundingClientRect();
+    const unitsPerPx = Math.max(vbW / Math.max(1, rect.width), vbH / Math.max(1, rect.height));
+    setCam((prev) => ({
+      ...prev,
+      panX: drag.startPanX + dxPx * unitsPerPx,
+      panY: drag.startPanY + dyPx * unitsPerPx,
+    }));
+  };
+
+  const handleSvgPointerUpOrCancel = (e: React.PointerEvent<SVGSVGElement>) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    if (drag.moved) {
+      try {
+        svgRef.current?.releasePointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+    }
+    dragRef.current = null;
+    setIsPanning(false);
+  };
 
   const isEdgeSelected = (e: RectEdgeKey) => targetEdges.includes(e);
   const getEdgeStatusColor = (e: RectEdgeKey): string => {
@@ -451,17 +580,17 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
     const vis = selectVisibleStepIndices(chain.steps.length, 3);
     const fmt = (seg: AxisHoleDimSegment) =>
       formatPdfStepDim(seg.value, globalSettings.output.pdfRoundSymmetricInteger);
-    const ty = isBottom ? yLine + 13 : yLine - 5;
+    const ty = isBottom ? yLine + 14 : yLine - 6;
     return (
       <g className="pointer-events-none">
         {chain.startEdge && (
           <g>
-            <line x1={mapX(chain.startEdge.from)} y1={yLine} x2={mapX(chain.startEdge.to)} y2={yLine} stroke="#38bdf8" strokeWidth={1} />
+            <line x1={mapX(chain.startEdge.from)} y1={yLine} x2={mapX(chain.startEdge.to)} y2={yLine} stroke="#38bdf8" strokeWidth={1} vectorEffect="non-scaling-stroke" />
             <text
-              x={chain.role === 'outer' ? mapX(chain.startEdge.from) - 4 : (mapX(chain.startEdge.from) + mapX(chain.startEdge.to)) / 2}
+              x={chain.role === 'outer' ? mapX(chain.startEdge.from) - 5 : (mapX(chain.startEdge.from) + mapX(chain.startEdge.to)) / 2}
               y={chain.role === 'outer' ? yLine + 3.5 : ty}
               textAnchor={chain.role === 'outer' ? 'end' : 'middle'}
-              fontSize={10}
+              fontSize={11}
               fontWeight={600}
               fill="#7dd3fc"
             >
@@ -471,12 +600,12 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
         )}
         {chain.endEdge && (
           <g>
-            <line x1={mapX(chain.endEdge.from)} y1={yLine} x2={mapX(chain.endEdge.to)} y2={yLine} stroke="#38bdf8" strokeWidth={1} />
+            <line x1={mapX(chain.endEdge.from)} y1={yLine} x2={mapX(chain.endEdge.to)} y2={yLine} stroke="#38bdf8" strokeWidth={1} vectorEffect="non-scaling-stroke" />
             <text
-              x={chain.role === 'outer' ? mapX(chain.endEdge.to) + 4 : (mapX(chain.endEdge.from) + mapX(chain.endEdge.to)) / 2}
+              x={chain.role === 'outer' ? mapX(chain.endEdge.to) + 5 : (mapX(chain.endEdge.from) + mapX(chain.endEdge.to)) / 2}
               y={chain.role === 'outer' ? yLine + 3.5 : ty}
               textAnchor={chain.role === 'outer' ? 'start' : 'middle'}
-              fontSize={10}
+              fontSize={11}
               fontWeight={600}
               fill="#7dd3fc"
             >
@@ -491,8 +620,8 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
           if (x2 - x1 < 14) return null;
           return (
             <g key={`${isBottom ? 'b' : 't'}-${idx}`}>
-              <line x1={x1} y1={yLine} x2={x2} y2={yLine} stroke="#38bdf8" strokeWidth={1} />
-              <text x={(x1 + x2) / 2} y={ty} textAnchor="middle" fontSize={10} fontWeight={600} fill="#e2e8f0">
+              <line x1={x1} y1={yLine} x2={x2} y2={yLine} stroke="#38bdf8" strokeWidth={1} vectorEffect="non-scaling-stroke" />
+              <text x={(x1 + x2) / 2} y={ty} textAnchor="middle" fontSize={11} fontWeight={600} fill="#e2e8f0">
                 {fmt(s)}
               </text>
             </g>
@@ -511,22 +640,22 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
     const vis = selectVisibleStepIndices(chain.steps.length, 2);
     const fmt = (seg: AxisHoleDimSegment) =>
       formatPdfStepDim(seg.value, globalSettings.output.pdfRoundSymmetricInteger);
-    const tx = isRight ? xLine + 6 : xLine - 6;
+    const tx = isRight ? xLine + 7 : xLine - 7;
     const anchor = isRight ? 'start' : 'end';
     return (
       <g className="pointer-events-none">
         {chain.startEdge && (
           <g>
-            <line x1={xLine} y1={mapY(chain.startEdge.from)} x2={xLine} y2={mapY(chain.startEdge.to)} stroke="#38bdf8" strokeWidth={1} />
-            <text x={tx} y={(mapY(chain.startEdge.from) + mapY(chain.startEdge.to)) / 2 + 3.5} textAnchor={anchor} fontSize={10} fontWeight={600} fill="#7dd3fc">
+            <line x1={xLine} y1={mapY(chain.startEdge.from)} x2={xLine} y2={mapY(chain.startEdge.to)} stroke="#38bdf8" strokeWidth={1} vectorEffect="non-scaling-stroke" />
+            <text x={tx} y={(mapY(chain.startEdge.from) + mapY(chain.startEdge.to)) / 2 + 3.5} textAnchor={anchor} fontSize={11} fontWeight={600} fill="#7dd3fc">
               {fmt(chain.startEdge)}
             </text>
           </g>
         )}
         {chain.endEdge && (
           <g>
-            <line x1={xLine} y1={mapY(chain.endEdge.from)} x2={xLine} y2={mapY(chain.endEdge.to)} stroke="#38bdf8" strokeWidth={1} />
-            <text x={tx} y={(mapY(chain.endEdge.from) + mapY(chain.endEdge.to)) / 2 + 3.5} textAnchor={anchor} fontSize={10} fontWeight={600} fill="#7dd3fc">
+            <line x1={xLine} y1={mapY(chain.endEdge.from)} x2={xLine} y2={mapY(chain.endEdge.to)} stroke="#38bdf8" strokeWidth={1} vectorEffect="non-scaling-stroke" />
+            <text x={tx} y={(mapY(chain.endEdge.from) + mapY(chain.endEdge.to)) / 2 + 3.5} textAnchor={anchor} fontSize={11} fontWeight={600} fill="#7dd3fc">
               {fmt(chain.endEdge)}
             </text>
           </g>
@@ -538,8 +667,8 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
           if (y2 - y1 < 14) return null;
           return (
             <g key={`${isRight ? 'r' : 'l'}-${idx}`}>
-              <line x1={xLine} y1={y1} x2={xLine} y2={y2} stroke="#38bdf8" strokeWidth={1} />
-              <text x={tx} y={(y1 + y2) / 2 + 3.5} textAnchor={anchor} fontSize={10} fontWeight={600} fill="#e2e8f0">
+              <line x1={xLine} y1={y1} x2={xLine} y2={y2} stroke="#38bdf8" strokeWidth={1} vectorEffect="non-scaling-stroke" />
+              <text x={tx} y={(y1 + y2) / 2 + 3.5} textAnchor={anchor} fontSize={11} fontWeight={600} fill="#e2e8f0">
                 {fmt(s)}
               </text>
             </g>
@@ -554,15 +683,15 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-2 backdrop-blur-xs"
       onClick={onClose}
     >
       <div
-        className="flex h-[90vh] w-full max-w-6xl flex-col overflow-hidden rounded-xl border border-slate-700 bg-[#111720] text-slate-100 shadow-2xl"
+        className="flex h-[96vh] w-[98vw] max-w-none flex-col overflow-hidden rounded-xl border border-slate-700 bg-[#111720] text-slate-100 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex shrink-0 items-center justify-between border-b border-slate-800 bg-[#0B0F16] px-4 py-2.5">
+        <div className="flex shrink-0 items-center justify-between border-b border-slate-800 bg-[#0B0F16] px-4 py-2">
           <div className="flex items-center gap-2">
             <SlidersHorizontal className="h-4 w-4 text-sky-400" />
             <div>
@@ -582,12 +711,12 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
           </button>
         </div>
 
-        {/* Body 2 cột */}
-        <div className="grid min-h-0 flex-1 grid-cols-1 divide-y divide-slate-800 lg:grid-cols-[1.05fr_1fr] lg:divide-x lg:divide-y-0">
+        {/* Body 2 cột: Trái bản vẽ rộng ~65–70%+, Phải tùy chọn cố định gọn 390px cuộn dọc độc lập */}
+        <div className="grid min-h-0 flex-1 grid-cols-1 divide-y divide-slate-800 lg:grid-cols-[minmax(0,1fr)_390px] lg:divide-x lg:divide-y-0">
           {/* === CỘT TRÁI: CHỌN CẠNH + SƠ ĐỒ 4 CẠNH + DIM TỨC THÌ === */}
-          <div className="flex min-h-0 flex-col gap-2.5 overflow-y-auto bg-[#0D1219] p-3">
+          <div className="flex min-h-0 flex-col gap-2 overflow-hidden bg-[#0D1219] p-3">
             {/* Bộ chọn nhanh cặp cạnh & từng cạnh */}
-            <div className="space-y-1.5">
+            <div className="shrink-0 space-y-1.5">
               <div className="grid grid-cols-2 gap-1.5">
                 <button
                   type="button"
@@ -649,11 +778,66 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
               </div>
             </div>
 
-            {/* Sơ đồ 4 cạnh + DIM tức thì */}
-            <div className="relative flex-1 overflow-hidden rounded-lg border border-slate-800 bg-[#171D25]">
-              <svg viewBox={`0 0 ${svgW} ${svgH}`} className="h-full min-h-[260px] w-full select-none">
+            {/* Sơ đồ 4 cạnh + DIM tức thì có Zoom & Pan 1:1 mượt */}
+            <div className="relative min-h-[260px] flex-1 overflow-hidden rounded-lg border border-slate-800 bg-[#171D25]">
+              {/* Cụm nút điều khiển Zoom (- / % / + / Fit) */}
+              <div className="absolute right-2.5 top-2.5 z-10 flex items-center gap-1 rounded-lg border border-slate-700/90 bg-slate-950/85 p-1 shadow-lg backdrop-blur-xs">
+                <button
+                  type="button"
+                  onClick={() => zoomByFactor(1 / 1.25)}
+                  title="Thu nhỏ (-)"
+                  className="rounded p-1 text-slate-300 hover:bg-slate-800 hover:text-white"
+                >
+                  <ZoomOut className="h-3.5 w-3.5" />
+                </button>
+                <span className="min-w-[40px] text-center text-[10.5px] font-semibold tabular-nums text-slate-200">
+                  {Math.round(cam.zoom * 100)}%
+                </span>
+                <button
+                  type="button"
+                  onClick={() => zoomByFactor(1.25)}
+                  title="Phóng to (+)"
+                  className="rounded p-1 text-slate-300 hover:bg-slate-800 hover:text-white"
+                >
+                  <ZoomIn className="h-3.5 w-3.5" />
+                </button>
+                <div className="mx-0.5 h-3.5 w-px bg-slate-700" />
+                <button
+                  type="button"
+                  onClick={resetFitView}
+                  title="Fit sát viền bích"
+                  className="inline-flex items-center gap-1 rounded px-1.5 py-1 text-[10.5px] font-medium text-sky-300 hover:bg-slate-800 hover:text-sky-200"
+                >
+                  <Maximize2 className="h-3 w-3" />
+                  <span>Fit</span>
+                </button>
+              </div>
+
+              <svg
+                ref={svgRef}
+                viewBox={`${vbX} ${vbY} ${vbW} ${vbH}`}
+                preserveAspectRatio="xMidYMid meet"
+                onWheel={handleSvgWheel}
+                onPointerDown={handleSvgPointerDown}
+                onPointerMove={handleSvgPointerMove}
+                onPointerUp={handleSvgPointerUpOrCancel}
+                onPointerCancel={handleSvgPointerUpOrCancel}
+                onDoubleClick={resetFitView}
+                className={`h-full w-full select-none touch-none ${
+                  isPanning ? 'cursor-grabbing' : 'cursor-grab'
+                }`}
+              >
                 {/* Khung ngoài & khung trong */}
-                <rect x={ox} y={oy} width={drawW} height={drawH} fill="rgba(56,189,248,0.05)" stroke="#e2e8f0" strokeWidth={1.4} />
+                <rect
+                  x={ox}
+                  y={oy}
+                  width={drawW}
+                  height={drawH}
+                  fill="rgba(56,189,248,0.05)"
+                  stroke="#e2e8f0"
+                  strokeWidth={1.4}
+                  vectorEffect="non-scaling-stroke"
+                />
                 <rect
                   x={ox + insetB}
                   y={oy + insetB}
@@ -662,6 +846,7 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
                   fill="#171D25"
                   stroke="#38bdf8"
                   strokeWidth={1}
+                  vectorEffect="non-scaling-stroke"
                 />
 
                 {/* 4 vùng cạnh tương tác + highlight cạnh đang chọn */}
@@ -708,8 +893,13 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
                       fill={sel ? 'rgba(56, 189, 248, 0.22)' : 'transparent'}
                       stroke={sel ? '#38bdf8' : 'none'}
                       strokeWidth={sel ? 1.5 : 0}
+                      vectorEffect="non-scaling-stroke"
                       className="cursor-pointer transition-colors hover:fill-sky-400/15"
-                      onClick={() => setSelection(r.edge)}
+                      onClick={(e) => {
+                        if (dragRef.current?.moved) return;
+                        e.stopPropagation();
+                        setSelection(r.edge);
+                      }}
                     />
                   );
                 })}
@@ -717,17 +907,17 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
                 {/* 4 đường ghép thanh */}
                 {outerAxis === 'L' ? (
                   <g stroke="#94a3b8" strokeWidth={1}>
-                    <line x1={ox} y1={oy + insetB} x2={ox + insetB} y2={oy + insetB} />
-                    <line x1={ox + drawW - insetB} y1={oy + insetB} x2={ox + drawW} y2={oy + insetB} />
-                    <line x1={ox} y1={oy + drawH - insetB} x2={ox + insetB} y2={oy + drawH - insetB} />
-                    <line x1={ox + drawW - insetB} y1={oy + drawH - insetB} x2={ox + drawW} y2={oy + drawH - insetB} />
+                    <line x1={ox} y1={oy + insetB} x2={ox + insetB} y2={oy + insetB} vectorEffect="non-scaling-stroke" />
+                    <line x1={ox + drawW - insetB} y1={oy + insetB} x2={ox + drawW} y2={oy + insetB} vectorEffect="non-scaling-stroke" />
+                    <line x1={ox} y1={oy + drawH - insetB} x2={ox + insetB} y2={oy + drawH - insetB} vectorEffect="non-scaling-stroke" />
+                    <line x1={ox + drawW - insetB} y1={oy + drawH - insetB} x2={ox + drawW} y2={oy + drawH - insetB} vectorEffect="non-scaling-stroke" />
                   </g>
                 ) : (
                   <g stroke="#94a3b8" strokeWidth={1}>
-                    <line x1={ox + insetB} y1={oy} x2={ox + insetB} y2={oy + insetB} />
-                    <line x1={ox + drawW - insetB} y1={oy} x2={ox + drawW - insetB} y2={oy + insetB} />
-                    <line x1={ox + insetB} y1={oy + drawH - insetB} x2={ox + insetB} y2={oy + drawH} />
-                    <line x1={ox + drawW - insetB} y1={oy + drawH - insetB} x2={ox + drawW - insetB} y2={oy + drawH} />
+                    <line x1={ox + insetB} y1={oy} x2={ox + insetB} y2={oy + insetB} vectorEffect="non-scaling-stroke" />
+                    <line x1={ox + drawW - insetB} y1={oy} x2={ox + drawW - insetB} y2={oy + insetB} vectorEffect="non-scaling-stroke" />
+                    <line x1={ox + insetB} y1={oy + drawH - insetB} x2={ox + insetB} y2={oy + drawH} vectorEffect="non-scaling-stroke" />
+                    <line x1={ox + drawW - insetB} y1={oy + drawH - insetB} x2={ox + drawW - insetB} y2={oy + drawH} vectorEffect="non-scaling-stroke" />
                   </g>
                 )}
 
@@ -745,6 +935,7 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
                         fill="#171D25"
                         stroke={stroke}
                         strokeWidth={highlight ? 1.4 : 1}
+                        vectorEffect="non-scaling-stroke"
                       />
                     );
                   }
@@ -763,6 +954,7 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
                       fill="#171D25"
                       stroke={stroke}
                       strokeWidth={highlight ? 1.4 : 1}
+                      vectorEffect="non-scaling-stroke"
                     />
                   );
                 })}
@@ -774,15 +966,20 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
                 {dimPlan.right && renderSvgDimChainVert(dimPlan.right, ox + drawW + 18, true)}
 
                 {/* Chú thích kích thước tổng */}
-                <text x={ox + drawW / 2} y={oy - 38} textAnchor="middle" fontSize={11.5} fontWeight={700} fill="#f8fafc">
+                <text x={ox + drawW / 2} y={oy - 38} textAnchor="middle" fontSize={12} fontWeight={700} fill="#f8fafc">
                   {formatCleanNumber(drawing.outerW)} × {formatCleanNumber(drawing.outerH)} mm
                 </text>
               </svg>
+
+              {/* Gợi ý thao tác gọn góc dưới trái */}
+              <div className="pointer-events-none absolute bottom-2 left-2.5 rounded bg-slate-950/75 px-2 py-0.5 text-[10px] text-slate-400">
+                Lăn chuột để Zoom · Kéo thả để Pan · Click cạnh để chọn · Nháy đúp để Fit
+              </div>
             </div>
 
             {/* Cảnh báo tức thì */}
             {draftComputed.messages.length > 0 && (
-              <div className="max-h-24 space-y-1 overflow-y-auto">
+              <div className="max-h-24 shrink-0 space-y-1 overflow-y-auto">
                 {draftComputed.messages.map((m, i) => (
                   <div
                     key={i}
@@ -802,7 +999,7 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
             )}
           </div>
 
-          {/* === CỘT PHẢI: 3 CHẾ ĐỘ SỬA LỖ === */}
+          {/* === CỘT PHẢI: 3 CHẾ ĐỘ SỬA LỖ (cố định gọn ~390px, cuộn dọc độc lập) === */}
           <div className="flex min-h-0 flex-col gap-3 overflow-y-auto p-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="text-xs font-semibold text-white">
