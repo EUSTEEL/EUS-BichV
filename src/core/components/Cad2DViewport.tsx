@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Maximize2, ZoomIn, ZoomOut } from 'lucide-react';
 import { createOvalHolePolyline, polylineToSvgPath } from '../geometry2d';
-import { formatCleanNumber, formatPdfStepDim } from '../holeDistribution';
+import { formatDimValue } from '../globalSettings';
+import { formatCleanNumber } from '../holeDistribution';
 import { selectVisibleStepIndices } from '../pdfExporter';
 import { buildRectHoleDimPlan, type AxisHoleDimSegment } from '../rectFlangeBase';
 import type {
@@ -333,7 +334,7 @@ const RectCadSvg: React.FC<{
       Math.abs(seg.value - drawing.holeEdgeOffset) < 1e-3;
     return isCornerOffset
       ? formatCleanNumber(seg.value)
-      : formatPdfStepDim(seg.value, roundSymmetricInteger);
+      : formatDimValue(seg.value, roundSymmetricInteger);
   };
 
   return (
@@ -681,7 +682,7 @@ const RectCadSvg: React.FC<{
             const x1 = mapX(seg.from);
             const x2 = mapX(seg.to);
             if (x2 - x1 < 12) return null;
-            const label = formatPdfStepDim(seg.value, roundSymmetricInteger);
+            const label = formatDimValue(seg.value, roundSymmetricInteger);
             return (
               <g key={`ts-${idx}`}>
                 <line x1={x1} y1={mapY(drawing.holeEdgeOffset) - 4} x2={x1} y2={stepDimY - 4} stroke="#64748b" strokeWidth={0.8} strokeDasharray="3 2" />
@@ -754,7 +755,7 @@ const RectCadSvg: React.FC<{
             const y1 = mapY(seg.from);
             const y2 = mapY(seg.to);
             if (y2 - y1 < 12) return null;
-            const label = formatPdfStepDim(seg.value, roundSymmetricInteger);
+            const label = formatDimValue(seg.value, roundSymmetricInteger);
             return (
               <g key={`ls-${idx}`}>
                 <line x1={mapX(drawing.holeEdgeOffset) - 4} y1={y1} x2={leftDimX - 4} y2={y1} stroke="#64748b" strokeWidth={0.8} strokeDasharray="3 2" />
@@ -846,7 +847,7 @@ const RectCadSvg: React.FC<{
                     <CadDimText
                       x={(x1 + x2) / 2}
                       y={botStepDimY + 15}
-                      text={formatPdfStepDim(seg.value, roundSymmetricInteger)}
+                      text={formatDimValue(seg.value, roundSymmetricInteger)}
                       fontSize={12}
                       color="#cbd5e1"
                       onDblClickAction={onDblClickStep}
@@ -925,7 +926,7 @@ const RectCadSvg: React.FC<{
                     <CadDimText
                       x={rightHoleDimX + 8}
                       y={(y1 + y2) / 2 + 4}
-                      text={formatPdfStepDim(seg.value, roundSymmetricInteger)}
+                      text={formatDimValue(seg.value, roundSymmetricInteger)}
                       fontSize={12}
                       color="#cbd5e1"
                       textAnchor="start"

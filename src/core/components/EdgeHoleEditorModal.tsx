@@ -15,9 +15,9 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { cleanCoord, createOvalHolePolyline, polylineToSvgPath } from '../geometry2d';
+import { formatDimValue, getRoundDim } from '../globalSettings';
 import {
   formatCleanNumber,
-  formatPdfStepDim,
   sanitizeCustomEdgeHoles,
 } from '../holeDistribution';
 import { selectVisibleStepIndices } from '../pdfExporter';
@@ -579,7 +579,7 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
     if (!chain || !chain.hasDims) return null;
     const vis = selectVisibleStepIndices(chain.steps.length, 3);
     const fmt = (seg: AxisHoleDimSegment) =>
-      formatPdfStepDim(seg.value, globalSettings.output.pdfRoundSymmetricInteger);
+      formatDimValue(seg.value, getRoundDim(globalSettings));
     const ty = isBottom ? yLine + 14 : yLine - 6;
     return (
       <g className="pointer-events-none">
@@ -639,7 +639,7 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
     if (!chain || !chain.hasDims) return null;
     const vis = selectVisibleStepIndices(chain.steps.length, 2);
     const fmt = (seg: AxisHoleDimSegment) =>
-      formatPdfStepDim(seg.value, globalSettings.output.pdfRoundSymmetricInteger);
+      formatDimValue(seg.value, getRoundDim(globalSettings));
     const tx = isRight ? xLine + 7 : xLine - 7;
     const anchor = isRight ? 'start' : 'end';
     return (

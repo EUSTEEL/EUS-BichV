@@ -60,7 +60,10 @@ import {
 } from './core/fileNaming';
 import {
   createNestingConfigFromSettings,
+  getRoundDim,
   loadGlobalSettings,
+  saveGlobalSettings,
+  withRoundDim,
 } from './core/globalSettings';
 import { computeNestingLayout, resolveNestingTagMap } from './core/nestingEngine';
 import { exportNestingPdfBlob, exportPdfToBlob } from './core/pdfExporter';
@@ -344,12 +347,13 @@ export const App: React.FC = () => {
     return wizardLsx || primaryActiveEntry?.lsx || '';
   }, [items, wizardLsx, primaryActiveEntry]);
 
-  const effectiveDxfOptions = useMemo<DxfExportOptions>(
+  const effectiveDxfOptions = useMemo(
     () => ({
       ...dxfOptions,
       colors: globalSettings.output.dxfColors,
+      roundDim: pdfOptions.roundSymmetricInteger,
     }),
-    [dxfOptions, globalSettings.output.dxfColors],
+    [dxfOptions, globalSettings.output.dxfColors, pdfOptions.roundSymmetricInteger],
   );
 
   // Phạm vi Trải tấm: 1 mục hiện tại (đã hoàn thành) | Hàng loạt (Vẽ Hàng Loạt đã lọc)
@@ -928,11 +932,28 @@ export const App: React.FC = () => {
     notify(`Đã xuất gói ZIP Trải tấm (${fileNames.length} file DXF): ${filename}`);
   };
 
+  const handleToggleRoundDim = (nextRound: boolean) => {
+    const saved = saveGlobalSettings(withRoundDim(globalSettings, nextRound));
+    setGlobalSettings(saved);
+    setPdfOptions((prev) => ({
+      ...prev,
+      roundSymmetricInteger: nextRound,
+    }));
+  };
+
+  const handleChangePdfOptions = (next: PdfExportOptions) => {
+    setPdfOptions(next);
+    if (next.roundSymmetricInteger !== getRoundDim(globalSettings)) {
+      const saved = saveGlobalSettings(withRoundDim(globalSettings, next.roundSymmetricInteger));
+      setGlobalSettings(saved);
+    }
+  };
+
   const handleSaveGlobalSettings = (next: GlobalSettings) => {
     setGlobalSettings(next);
     setPdfOptions({
       itemsPerPage: next.output.pdfItemsPerPage,
-      roundSymmetricInteger: next.output.pdfRoundSymmetricInteger,
+      roundSymmetricInteger: getRoundDim(next),
       breakPageOnLsxChange: next.output.pdfBreakOnLsxChange,
     });
     setNestingConfig(createNestingConfigFromSettings(next));
@@ -1097,6 +1118,8 @@ export const App: React.FC = () => {
           computed={entry.result}
           includeDim={dxfOptions.includeDim}
           onToggleDim={(v) => setDxfOptions((prev) => ({ ...prev, includeDim: v }))}
+          roundDim={pdfOptions.roundSymmetricInteger}
+          onToggleRoundDim={handleToggleRoundDim}
           markEnabled={
             !isAccessoryId(entry.item.flangeType) &&
             (Boolean((entry.item.params as BichVParams | VanhVTronParams).mark?.enabled) ||
@@ -1596,7 +1619,7 @@ export const App: React.FC = () => {
           entries={pdfModalEntries}
           canDownloadBatch={items.length > 0}
           pdfOptions={pdfOptions}
-          onChangePdfOptions={setPdfOptions}
+          onChangePdfOptions={handleChangePdfOptions}
           onSelectEntry={(id) => {
             if (items.some((it) => it.id === id)) {
               handleSelectEditItem(id);

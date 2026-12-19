@@ -295,10 +295,14 @@ export function normalizeGlobalSettings(raw: unknown): GlobalSettings {
     d.output.markEdgeOffset = numOr(src.markEdgeOffset, d.output.markEdgeOffset, 5, 150);
     d.output.pdfItemsPerPage = src.pdfItemsPerPage === 2 ? 2 : 1;
     d.output.pdfBreakOnLsxChange = boolOr(src.pdfBreakOnLsxChange, d.output.pdfBreakOnLsxChange);
-    d.output.pdfRoundSymmetricInteger = boolOr(
-      src.pdfRoundSymmetricInteger,
-      d.output.pdfRoundSymmetricInteger,
-    );
+    const resolvedRoundDim =
+      typeof src.roundDim === 'boolean'
+        ? src.roundDim
+        : boolOr(src.pdfRoundSymmetricInteger, d.output.pdfRoundSymmetricInteger);
+    d.output.pdfRoundSymmetricInteger = resolvedRoundDim;
+    (d.output as Record<string, unknown>).roundDim = resolvedRoundDim;
+  } else {
+    (d.output as Record<string, unknown>).roundDim = d.output.pdfRoundSymmetricInteger;
   }
 
   if (r.cutColor !== undefined) {
@@ -307,6 +311,41 @@ export function normalizeGlobalSettings(raw: unknown): GlobalSettings {
   }
 
   return d;
+}
+
+/**
+ * Định dạng chữ số hiển thị DIM (2D, Phôi 2D, Modal sửa lỗ, PDF, DXF layer DIM):
+ * - Khi `roundDim = true` (mặc định): làm tròn số nguyên, giữ đối xứng `.5` (72.5 -> 72).
+ * - Khi `roundDim = false`: hiển thị số thực chính xác tối đa 2 chữ số thập phân, cắt số 0 thừa (150, 137.5, 142.33).
+ */
+export function formatDimValue(val: number, roundDim = true): string {
+  if (!Number.isFinite(val)) return '0';
+  if (!roundDim) {
+    const rounded = Number(val.toFixed(2));
+    return String(Object.is(rounded, -0) ? 0 : rounded);
+  }
+  const frac = Math.abs(val - Math.floor(val));
+  if (Math.abs(frac - 0.5) < 1e-6) {
+    const floored = Math.floor(val);
+    return String(Object.is(floored, -0) ? 0 : floored);
+  }
+  const rounded = Math.round(val);
+  return String(Object.is(rounded, -0) ? 0 : rounded);
+}
+
+/** Đọc cờ chung `roundDim` (mặc định true, đồng bộ với `pdfRoundSymmetricInteger`) */
+export function getRoundDim(settings: GlobalSettings): boolean {
+  const out = settings.output as Record<string, unknown>;
+  if (typeof out.roundDim === 'boolean') return out.roundDim;
+  return settings.output.pdfRoundSymmetricInteger !== false;
+}
+
+/** Trả về bản sao `GlobalSettings` đã cập nhật đồng bộ cả `roundDim` và `pdfRoundSymmetricInteger` */
+export function withRoundDim(settings: GlobalSettings, roundDim: boolean): GlobalSettings {
+  const next = normalizeGlobalSettings(settings);
+  next.output.pdfRoundSymmetricInteger = roundDim;
+  (next.output as Record<string, unknown>).roundDim = roundDim;
+  return next;
 }
 
 function hasLegacyCyanCutColor(raw: unknown): boolean {

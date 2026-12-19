@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Maximize2, ZoomIn, ZoomOut } from 'lucide-react';
 import { arrangeSingleItemParts } from '../dxfExporter';
 import { computePolylinesBBox, polylineToSvgPath, translatePolyline } from '../geometry2d';
+import { formatDimValue } from '../globalSettings';
 import { formatCleanNumber } from '../holeDistribution';
 import { isAccessoryId } from '../thicknessGeometry';
 import type {
@@ -15,6 +16,8 @@ interface Cnc2DViewportProps {
   computed: ComputedFlangeResult;
   includeDim: boolean;
   onToggleDim: (val: boolean) => void;
+  roundDim?: boolean;
+  onToggleRoundDim?: (val: boolean) => void;
   markEnabled?: boolean;
   fitSignal?: number;
   compactTile?: boolean;
@@ -28,6 +31,8 @@ export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
   computed,
   includeDim,
   onToggleDim,
+  roundDim = true,
+  onToggleRoundDim,
   markEnabled = false,
   fitSignal = 0,
   compactTile = false,
@@ -208,7 +213,7 @@ export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
             fontWeight={600}
             textAnchor="middle"
           >
-            {dim.label ?? `Ø${formatCleanNumber(dist)}`}
+            {dim.label ?? `Ø${formatDimValue(dist, roundDim)}`}
           </text>
         </g>
       );
@@ -222,7 +227,7 @@ export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
       // Dim ngang: offset dương -> lên trên (Y SVG nhỏ hơn); offset âm -> xuống dưới (Y SVG lớn hơn)
       const yLine = p1.y - offset;
       const dist = Math.abs(dim.p2.x - dim.p1.x);
-      const textStr = dim.label ?? formatCleanNumber(dist);
+      const textStr = dim.label ?? formatDimValue(dist, roundDim);
       const estTextW = textStr.length * dimFont * 0.62;
       let mx = (p1.x + p2.x) / 2;
 
@@ -279,7 +284,7 @@ export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
     const xLine = p1.x + offset;
     const my = (p1.y + p2.y) / 2;
     const dist = Math.abs(dim.p2.y - dim.p1.y);
-    const textStr = dim.label ?? formatCleanNumber(dist);
+    const textStr = dim.label ?? formatDimValue(dist, roundDim);
     const estTextW = textStr.length * dimFont * 0.62;
     const textX = xLine + (offset >= 0 ? 5 : -5);
     return (
@@ -349,6 +354,20 @@ export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
             />
             Ẩn/Hiện DIM
           </label>
+          {onToggleRoundDim && (
+            <label
+              className="inline-flex cursor-pointer items-center gap-1.5 text-sky-200"
+              title="Bật: làm tròn số nguyên đối xứng (.5). Tắt: hiển thị số thực tối đa 2 chữ số thập phân."
+            >
+              <input
+                type="checkbox"
+                checked={roundDim}
+                onChange={(e) => onToggleRoundDim(e.target.checked)}
+                className="accent-sky-500"
+              />
+              Làm tròn DIM
+            </label>
+          )}
           {!isCircular && (
             <label className="inline-flex cursor-pointer items-center gap-1.5 text-amber-300/90">
               <input

@@ -154,7 +154,7 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
                     }
                     className="accent-sky-500"
                   />
-                  <span>Làm tròn bước lỗ đối xứng</span>
+                  <span>Làm tròn DIM</span>
                 </label>
 
                 <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-medium text-slate-300">

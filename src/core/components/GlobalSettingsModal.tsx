@@ -953,7 +953,7 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
                       }
                       className="accent-sky-500"
                     />
-                    Làm tròn bước lỗ đối xứng (72.5 → 72 - 72)
+                    Làm tròn DIM (72.5 → 72 - 72)
                   </label>
                 </div>
               </div>

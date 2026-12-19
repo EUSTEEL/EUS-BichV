@@ -9,6 +9,7 @@ import {
 } from '@tarikjabiri/dxf';
 import type { LWPolylineVertex } from '@tarikjabiri/dxf';
 import { buildNestingSheetDxfFilename } from './fileNaming';
+import { formatDimValue } from './globalSettings';
 import {
   cleanCoord,
   computePolylinesBBox,
@@ -266,7 +267,9 @@ function toDxfVertices(poly: Polyline2D): LWPolylineVertex[] {
   }));
 }
 
-function configureStandardDxfHeader(dxf: DxfWriter): void {
+export type DxfExportOptionsWithDim = DxfExportOptions & { roundDim?: boolean };
+
+function configureStandardDxfHeader(dxf: DxfWriter, roundDim = true): void {
   dxf.setUnits(Units.Millimeters);
   dxf.setVariable('$INSUNITS', { 70: 4 });
   dxf.setVariable('$MEASUREMENT', { 70: 1 });
@@ -277,7 +280,7 @@ function configureStandardDxfHeader(dxf: DxfWriter): void {
   ds.DIMEXO = 2.5;
   ds.DIMEXE = 3.5;
   ds.DIMGAP = 2;
-  ds.DIMDEC = 1;
+  ds.DIMDEC = roundDim ? 0 : 2;
   ds.DIMZIN = 8;
   ds.DIMTAD = 1;
 }
@@ -287,24 +290,33 @@ function addDimensionEntity(
   dim: Dimension2D,
   dx: number,
   dy: number,
+  roundDim = true,
 ): void {
   const p1 = point3d(dim.p1.x + dx, dim.p1.y + dy, 0);
   const p2 = point3d(dim.p2.x + dx, dim.p2.y + dy, 0);
 
   if (dim.kind === 'diameter') {
-    dxf.addDiameterDim(p1, p2, {
+    const ent = dxf.addDiameterDim(p1, p2, {
       layerName: 'DIM',
       styleName: 'STANDARD',
     });
+    const dist = Math.hypot(dim.p2.x - dim.p1.x, dim.p2.y - dim.p1.y);
+    (ent as unknown as { text?: string }).text = dim.label ?? `%%c${formatDimValue(dist, roundDim)}`;
     return;
   }
 
-  dxf.addLinearDim(p1, p2, {
-    angle: dim.angle ?? 0,
+  const angle = dim.angle ?? 0;
+  const ent = dxf.addLinearDim(p1, p2, {
+    angle,
     offset: dim.offset ?? 15,
     layerName: 'DIM',
     styleName: 'STANDARD',
   });
+  const dist =
+    Math.abs(angle) === 90
+      ? Math.abs(dim.p2.y - dim.p1.y)
+      : Math.abs(dim.p2.x - dim.p1.x);
+  (ent as unknown as { text?: string }).text = dim.label ?? formatDimValue(dist, roundDim);
 }
 
 function emitMarkPolylines(
@@ -426,10 +438,11 @@ function emitCutHoleEntity(dxf: DxfWriter, hole: Polyline2D, colorNumber: number
  */
 export function buildDxfFromLayout(
   layout: ArrangedCncLayout,
-  options: DxfExportOptions = { includeDim: true, includeMark: true },
+  options: DxfExportOptionsWithDim = { includeDim: true, includeMark: true },
 ): string {
+  const roundDim = options.roundDim !== false;
   const dxf = new DxfWriter();
-  configureStandardDxfHeader(dxf);
+  configureStandardDxfHeader(dxf, roundDim);
   const aci = resolveDxfColors(options.colors);
 
   const hasMarks =
@@ -477,7 +490,7 @@ export function buildDxfFromLayout(
     for (const placed of layout.placedParts) {
       const { part, offsetX, offsetY } = placed;
       for (const dim of part.dimensions) {
-        addDimensionEntity(dxf, dim, offsetX, offsetY);
+        addDimensionEntity(dxf, dim, offsetX, offsetY, roundDim);
       }
     }
   }
@@ -487,7 +500,7 @@ export function buildDxfFromLayout(
 
 export function exportSingleItemToDxf(
   result: ComputedFlangeResult,
-  options: DxfExportOptions = { includeDim: true, includeMark: true },
+  options: DxfExportOptionsWithDim = { includeDim: true, includeMark: true },
 ): string {
   const layout = arrangeSingleItemParts(result);
   return buildDxfFromLayout(layout, options);
@@ -495,7 +508,7 @@ export function exportSingleItemToDxf(
 
 export function exportBatchToDxf(
   items: Array<{ itemNo: string; result: ComputedFlangeResult }>,
-  options: DxfExportOptions = { includeDim: true, includeMark: true },
+  options: DxfExportOptionsWithDim = { includeDim: true, includeMark: true },
 ): string {
   const layout = arrangeBatchItems(items);
   return buildDxfFromLayout(layout, options);
@@ -509,7 +522,7 @@ export function buildLayoutDxfPreviewData(
   id: string,
   title: string,
   filename: string,
-  options: DxfExportOptions = { includeDim: true, includeMark: true },
+  options: DxfExportOptionsWithDim = { includeDim: true, includeMark: true },
   subtitle?: string,
 ): DxfPreviewSheet {
   const cutContours: Polyline2D[] = [];
@@ -518,6 +531,7 @@ export function buildLayoutDxfPreviewData(
   const dimensions: Dimension2D[] = [];
   const includeMark = options.includeMark !== false;
   const includeDim = options.includeDim;
+  const roundDim = options.roundDim !== false;
 
   for (const placed of layout.placedParts) {
     const { part, offsetX, offsetY } = placed;
@@ -534,8 +548,20 @@ export function buildLayoutDxfPreviewData(
     }
     if (includeDim) {
       for (const dim of part.dimensions) {
+        const dist =
+          dim.kind === 'diameter'
+            ? Math.hypot(dim.p2.x - dim.p1.x, dim.p2.y - dim.p1.y)
+            : Math.abs(dim.angle ?? 0) === 90
+              ? Math.abs(dim.p2.y - dim.p1.y)
+              : Math.abs(dim.p2.x - dim.p1.x);
+        const formattedLabel =
+          dim.label ??
+          (dim.kind === 'diameter'
+            ? `Ø${formatDimValue(dist, roundDim)}`
+            : formatDimValue(dist, roundDim));
         dimensions.push({
           ...dim,
+          label: formattedLabel,
           p1: { x: dim.p1.x + offsetX, y: dim.p1.y + offsetY },
           p2: { x: dim.p2.x + offsetX, y: dim.p2.y + offsetY },
         });

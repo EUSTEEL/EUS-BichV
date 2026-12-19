@@ -3,7 +3,8 @@ import { EUS_LOGO_ASPECT_RATIO, EUS_LOGO_BW_DATA_URL } from '../assets/eusLogoDa
 import { ROBOTO_BOLD_BASE64, ROBOTO_REGULAR_BASE64 } from '../assets/fonts/robotoFontData';
 import { buildNestingSheetDxfFilename } from './fileNaming';
 import { createOvalHolePolyline, samplePolylinePoints } from './geometry2d';
-import { formatCleanNumber, formatPdfStepDim } from './holeDistribution';
+import { formatDimValue } from './globalSettings';
+import { formatCleanNumber } from './holeDistribution';
 import { resolveNestingRotationMode } from './nestingEngine';
 import { buildRectHoleDimPlan, type AxisHoleDimSegment } from './rectFlangeBase';
 import type {
@@ -341,7 +342,7 @@ function drawRectFlangeInSlot(
     oy,
     oy,
     topTotalDimY,
-    formatCleanNumber(drawing.outerW),
+    formatDimValue(drawing.outerW, options.roundSymmetricInteger),
     dimFontMain,
   );
 
@@ -357,7 +358,7 @@ function drawRectFlangeInSlot(
     ox + drawW,
     ox + drawW,
     rightTotalDimX,
-    formatCleanNumber(drawing.outerH),
+    formatDimValue(drawing.outerH, options.roundSymmetricInteger),
     dimFontMain,
     'right',
   );
@@ -370,7 +371,7 @@ function drawRectFlangeInSlot(
     oy + drawH - insetB,
     oy + drawH - insetB,
     innerHorizY,
-    formatCleanNumber(drawing.innerW),
+    formatDimValue(drawing.innerW, options.roundSymmetricInteger),
     dimFontMain,
   );
 
@@ -382,21 +383,15 @@ function drawRectFlangeInSlot(
     ox + insetB,
     ox + insetB,
     innerVertX,
-    formatCleanNumber(drawing.innerH),
+    formatDimValue(drawing.innerH, options.roundSymmetricInteger),
     dimFontMain,
     'right',
   );
 
   // 6. Dim lỗ động theo Cạnh phủ / Cạnh lọt lòng (tự thêm Dưới & Phải khi bất đối xứng)
   if (drawing.holesEnabled) {
-    const formatEdgeDimLabel = (seg: AxisHoleDimSegment): string => {
-      const isCornerOffset =
-        (seg.fromAnchor === 'outer-edge' || seg.toAnchor === 'outer-edge') &&
-        Math.abs(seg.value - drawing.holeEdgeOffset) < 1e-3;
-      return isCornerOffset
-        ? formatCleanNumber(seg.value)
-        : formatPdfStepDim(seg.value, options.roundSymmetricInteger);
-    };
+    const formatEdgeDimLabel = (seg: AxisHoleDimSegment): string =>
+      formatDimValue(seg.value, options.roundSymmetricInteger);
 
     const drawHorizOuterEdgeDim = (
       seg: AxisHoleDimSegment,
@@ -480,7 +475,7 @@ function drawRectFlangeInSlot(
       const x1 = mapX(seg.from);
       const x2 = mapX(seg.to);
       if (x2 - x1 < 4) continue;
-      const label = formatPdfStepDim(seg.value, options.roundSymmetricInteger);
+      const label = formatDimValue(seg.value, options.roundSymmetricInteger);
       drawHorizontalDim(
         doc,
         x1,
@@ -546,7 +541,7 @@ function drawRectFlangeInSlot(
           botHoleY,
           botHoleY,
           botStepY,
-          formatPdfStepDim(seg.value, options.roundSymmetricInteger),
+          formatDimValue(seg.value, options.roundSymmetricInteger),
           dimFontStep,
           true,
         );
@@ -590,7 +585,7 @@ function drawRectFlangeInSlot(
       const y1 = mapY(seg.from);
       const y2 = mapY(seg.to);
       if (y2 - y1 < 3.5) continue;
-      const label = formatPdfStepDim(seg.value, options.roundSymmetricInteger);
+      const label = formatDimValue(seg.value, options.roundSymmetricInteger);
       drawVerticalDim(
         doc,
         y1,
@@ -649,7 +644,7 @@ function drawRectFlangeInSlot(
           rightHoleX,
           rightHoleX,
           rightStepX,
-          formatPdfStepDim(seg.value, options.roundSymmetricInteger),
+          formatDimValue(seg.value, options.roundSymmetricInteger),
           dimFontStep,
           'right',
         );
