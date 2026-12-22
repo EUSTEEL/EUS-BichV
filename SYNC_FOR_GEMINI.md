@@ -12,8 +12,8 @@
   - `src/App.tsx` là composition root duy nhất.
 
 ## 2. Bản đồ file lõi
-- **`src/core/`**: `types.ts`, `drawingWizard.ts`, `globalSettings.ts`, `thicknessGeometry.ts`, `holeDistribution.ts`, `rectFlangeBase.ts`, `nestingEngine.ts`, `dxfExporter.ts`, `pdfExporter.ts`, `fileNaming.ts`, `vMaterial.ts`, `txtFontVector.ts`.
-- **`src/core/components/`**: `RightParamDrawer.tsx`, `EdgeHoleEditorModal.tsx`, `Cad2DViewport.tsx`, `Cnc2DViewport.tsx`, `Punch2DViewport.tsx`, `RectFlange3DMesh.tsx`, `Viewport3DFrame.tsx`, `NestingViewport.tsx`, `DxfPreviewModal.tsx`, `PdfPreviewModal.tsx`, `GlobalSettingsModal.tsx`, `SmartContextMenu.tsx`, `HoleSpecEditor.tsx`, `ErrorBoundary.tsx`.
+- **`src/core/`**: `types.ts`, `drawingWizard.ts`, `globalSettings.ts`, `historyStorage.ts`, `templateStorage.ts`, `thicknessGeometry.ts`, `holeDistribution.ts`, `rectFlangeBase.ts`, `nestingEngine.ts`, `dxfExporter.ts`, `pdfExporter.ts`, `fileNaming.ts`, `vMaterial.ts`, `txtFontVector.ts`.
+- **`src/core/components/`**: `RightParamDrawer.tsx`, `EdgeHoleEditorModal.tsx`, `HistoryModal.tsx`, `SaveHistoryDialog.tsx`, `TemplatesModal.tsx` (gồm `SaveTemplateDialog`), `Cad2DViewport.tsx`, `Cnc2DViewport.tsx`, `Punch2DViewport.tsx`, `RectFlange3DMesh.tsx`, `Viewport3DFrame.tsx`, `NestingViewport.tsx`, `DxfPreviewModal.tsx`, `PdfPreviewModal.tsx`, `GlobalSettingsModal.tsx`, `SmartContextMenu.tsx`, `HoleSpecEditor.tsx`, `ErrorBoundary.tsx`.
 - **`src/flanges/`**: `registry.ts` + 8 module (`bich-v-vuong`, `bich-v8`, `bich-v-tuy-chon`, `bich-u-vuong`, `vanh-v-tron`, `tai-treo-v`, `tai-treo-u`, `tai-treo-tuy-chon`).
 - **`src/batch/`**: `BatchDock.tsx`, `BatchTableViewport.tsx`, `excelFileImporter.ts`, `excelPasteParser.ts`.
 - **`src/App.tsx`**: Composition root duy nhất; **`scripts/check-hooks.mjs`**: Kiểm tra tĩnh Rules-of-Hooks (chạy tự động trước mọi build).
@@ -26,28 +26,32 @@
    - **Bích chữ nhật:** `... → Kích thước → Gia Công → Đột Lỗ → Loại lỗ đột`.
    - **Vành V tròn:** `... → Kích thước → Chia mảnh Lego → Đột Lỗ → Loại lỗ đột`.
    - **Tai Treo:** Giữ nguyên (`... → Kích thước → Đột Lỗ → Loại lỗ đột` / `Lỗ đinh tán cánh ôm`).
-   - **2 mốc trạng thái:** `isWizardReadyToPreview` (`isReadyToPreview`) dựng hình 2D/Phôi 2D/3D tức thì ngay khi xong `Gia Công` / `Chia mảnh Lego` (đủ khung, Khấu Chấn, chia module, đinh tán Ø4; tạm chưa có lỗ bulong) và cập nhật live từng thao tác ở `Đột Lỗ` / `Loại lỗ đột` / Modal; `isWizardReadyToSave` (`isReadyToSave`) chỉ mở khóa `Lưu vẽ hàng loạt` & xuất PDF/DXF mục đang vẽ khi đã chọn xong `Đột Lỗ` (+ `Loại lỗ đột` nếu đột).
+   - **2 mốc trạng thái:** `isWizardReadyToPreview` dựng hình xem trước tức thì khi xong `Gia Công` / `Chia mảnh Lego`; `isWizardReadyToSave` chỉ mở khóa `Lưu vẽ hàng loạt`, `Lưu làm mẫu` & xuất PDF/DXF khi chọn xong `Đột Lỗ` (+ `Loại lỗ đột`).
 5. **Chuẩn DXF Bodor Thinker 3.0 (`AC1021`):**
-   - `$INSUNITS = 4` (mm), tỷ lệ 1:1, trục Y hướng lên.
-   - Ép màu **Vàng ACI 2 (`62 = 2`)** trên cả `LAYER CUT` lẫn từng entity thuộc `CUT` (DXF đơn, batch, Nesting sheet & `.ZIP`); chặn tuyệt đối ACI 4 (Cyan), tự migrate `localStorage` cũ `cut === 4 → 2`; layer `DIM` màu White (`7`, chỉ tạo khi `includeDim = true`).
-   - **100% lỗ tròn** (bulong tròn, đinh tán Ø4, Vành V tròn, Tai Treo, kể cả sau xoay Nesting) xuất đúng **1 entity `CIRCLE`**; **100% lỗ Oval** xuất **1 `LWPOLYLINE` kín 4 đỉnh** (`bulge = 1`).
-6. **PDF Đột & PDF Trải tấm:** 100% Đen-Trắng `#000000/#FFFFFF`, nhúng Logo EUS B&W offline, làm tròn đối xứng `.5` mặc định (tắt được); chuỗi **DIM lỗ động** (`buildRectHoleDimPlan`) khớp Cạnh phủ / Cạnh lọt lòng và tự hiện thêm DIM cạnh Dưới/Phải khi 2 cạnh đối diện khác nhau.
+   - `$INSUNITS = 4` (mm), tỷ lệ 1:1, trục Y hướng lên; ép màu **Vàng ACI 2 (`62 = 2`)** trên `LAYER CUT` & từng entity `CUT` (chặn tuyệt đối ACI 4); layer `DIM` màu White (`7`, chỉ tạo khi `includeDim = true`).
+   - **100% lỗ tròn** xuất đúng **1 entity `CIRCLE`**; **100% lỗ Oval** xuất **1 `LWPOLYLINE` kín 4 đỉnh** (`bulge = 1`).
+6. **PDF Đột, PDF Trải tấm & Làm tròn DIM (`roundDim`):** 100% Đen-Trắng `#000000/#FFFFFF`, nhúng Logo EUS B&W offline; công tắc `roundDim` đồng bộ làm tròn đối xứng `.5` giữa 2D, Modal sửa lỗ, PDF và layer `DIM` DXF; chuỗi **DIM lỗ động** (`buildRectHoleDimPlan`) khớp Cạnh phủ / Cạnh lọt lòng.
+7. **Kho Offline & Ngôn ngữ phổ thông:** Giao diện 100% từ phổ thông (`File Vẽ`, `File Mẫu`, `Thư mục lưu trên máy tính`, `Bộ nhớ trình duyệt`; không lộ `JSON`/`schemaVersion`/`IndexedDB`). `Mẫu hay dùng` lưu 100% quy cách kỹ thuật trong thư mục con `MauHayDung\` (tự fallback Bộ nhớ trình duyệt), **không lưu cứng** `L×W`, `D_in`, `bcd`, `SL`, `Số mục`, `LSX`.
 
 ## 4. Trạng thái các Đợt (Đã hoàn thiện trên `main` & Production)
-- **Mốc v2.2 Production (nền tảng):** Giao diện 2 cột, 10 sản phẩm (gồm `Tai Treo tùy chọn` Dáng V/U), `Vật Liệu V`, `Chỉ có lỗ góc`, chuỗi DIM lỗ động `buildRectHoleDimPlan`, Trải tấm hướng Dưới→Lên + Xoay `0°/90°/Thông minh`, PDF Đột/Trải tấm B&W + `ErrorBoundary` + `check-hooks`.
-- **Mốc v2.3 Production (đã phát hành `main` & trang chính):**
-  1. **Sửa 2 lỗi DXF Bodor (TDD):** Khóa cứng màu Vàng `ACI 2` (chặn tuyệt đối `ACI 4`, tự migrate `localStorage`) và chuẩn hóa 100% lỗ tròn → `CIRCLE`, lỗ Oval → `LWPOLYLINE` kín 4 đỉnh (kể cả Nesting xoay).
-  2. **Chia lỗ "Từ tâm ra biên" (`center-out`):** Đặt 1 lỗ tại tâm cạnh `K_CAD / 2`, rải đối xứng `±P, ±2P...` theo mốc khớp DIM động (`outer` = tâm lỗ góc, `inner` = mép đầu thanh `wingB`); tự bỏ cặp ngoài nếu `< Min`, chèn cặp lỗ chốt cách mốc biên `Math.round((Min + Max) / 2)` nếu `> Max` và cách lỗ kề `>= Min`, ngược lại báo lỗi đỏ gọn.
-  3. **Modal 2 cột "Sửa lỗ từng cạnh / Tự do" (`EdgeHoleEditorModal.tsx` — thay thế hoàn toàn kế hoạch V Tyren Ống/Cút):** Phóng to gần full-screen (`98vw × 96vh`, cột bản vẽ trái rộng ~65–70%+ có Zoom lăn chuột/`+`/`-`/`Fit` & Pan 1:1 mượt, cột phải cố định `390px` cuộn độc lập); mở từ nút gọn cuối `Lỗ tùy chọn` hoặc chuột phải trên `Cad2DViewport`; chọn cặp hoặc từng cạnh với 3 chế độ (`Theo quy luật chung` | `Quy luật riêng` | `Tự do hoàn toàn`), lưu `customEdgeHoles?` (mặc định `undefined`), đồng bộ 100% 2D / Phôi 2D / 3D / PDF Đột / DXF / Nesting.
-  4. **Đổi thứ tự bước `Gia Công` / `Chia mảnh Lego` trước `Đột Lỗ` & tách 2 mốc `isReadyToPreview` / `isReadyToSave`:** Dựng hình xem trước tức thì sau `Gia Công`, cập nhật live khi cấu hình lỗ, chỉ mở khóa Lưu & Xuất PDF/DXF khi chọn xong `Đột Lỗ`.
-  5. **Sửa Bích U "Kín 4 góc ngoài" (TDD):** Bỏ 2 đuôi `G` trên Cạnh lọt lòng (trở về phôi chữ nhật phẳng `K_in × (A+B+G)`); chuyển thành 2 tai gờ bẻ `G × B` ở 2 đầu mút ngoài cùng vùng Cánh lỗ `B` của Cạnh phủ kèm 2 đường chấn dọc dài `B`, vết Khấu Chấn V `1.0 × 2.0 mm` trên mép ngang trên (liền 1 đường bao kín `CUT` ACI 2) và gập 90° đồng bộ trên 3D / Phôi 2D / DXF / PDF / Nesting; giữ nguyên 100% chế độ Hở 4 góc ngoài.
+- **Mốc v2.2 & v2.3 Production (nền tảng):** 10 sản phẩm (gồm `Tai Treo tùy chọn` Dáng V/U), `Vật Liệu V`, `Chỉ có lỗ góc`, DXF Bodor (`ACI 2` + `CIRCLE`), chia lỗ `Từ tâm ra biên`, Modal `Sửa lỗ từng cạnh / Tự do`, Bích U `Kín 4 góc ngoài` kèm Khấu Chấn V, Trải tấm + PDF B&W.
+- **Mốc v2.4 Production (vừa chốt phát hành lên `main` & trang chính):**
+  1. **Đồng bộ làm tròn DIM (`roundDim`):** Công tắc làm tròn kích thước đối xứng `.5` đồng bộ xuyên suốt 2D, Modal sửa lỗ từng cạnh, PDF và layer `DIM` DXF.
+  2. **Lịch sử vẽ Offline (`historyStorage.ts`, `HistoryModal.tsx`, `SaveHistoryDialog.tsx`):** Lưu mỗi LSX thành 1 `File Vẽ` trong thư mục máy tính đã chọn (fallback `Bộ nhớ trình duyệt`), tự động lưu khi tải PDF (tùy chọn bật/tắt), xử lý trùng tên/thiếu LSX, lọc tìm kiếm, sao lưu & nhập `File Vẽ`, mở lại `Thay thế` / `Gộp thêm`.
+  3. **Header 1 dòng tối ưu (1366px+):** Đưa nút **`Lưu lịch sử`** cỡ lớn lên thanh trên ngay bên trái `PDF | DXF | Cài đặt` (gỡ nút nhỏ ở đáy `BatchDock`); đặt nút **`Mẫu hay dùng`** ngay cạnh `Lịch sử vẽ`.
+  4. **Mẫu hay dùng & Vẽ hàng loạt nhanh Cách 1 (`templateStorage.ts`, `TemplatesModal.tsx`):**
+     - Tái sử dụng handle thư mục PC từ `historyStorage.ts`, tự tạo thư mục con `MauHayDung\` (fallback kho trình duyệt riêng `EUS_BICHV_TEMPLATES_DB`).
+     - Hỗ trợ Ghim ⭐, Nhóm phân loại, Ghi chú, cảnh báo trùng tên, đếm số lần dùng, Xuất bộ mẫu & Nhập File Mẫu, nhãn nhắc nhẹ khi mẫu có `Sửa lỗ tự do` hoặc `Chia đoạn không đều`.
+     - Luồng **`Vẽ 1 mục`** nạp sẵn quy cách, để trống `L×W`/`D_in` và tự focus ô nhập (giữ trọn triết lý "Vẽ là phải chọn").
+     - Luồng **`Vẽ hàng loạt` (Cách 1)** khóa quy cách mẫu ngay trong modal, chỉ hiện các ô thay đổi theo họ sản phẩm (`Tab` chuyển ô, `Enter` tự thêm dòng), đẩy 1 lượt vào `Vẽ Hàng Loạt`.
+     - Đủ 3 điểm vào: `Lưu làm mẫu` trong `Bản Vẽ`, `Lưu làm mẫu` trên từng dòng bảng và `+ Từ mẫu` cạnh `+ Thêm dòng` trong `BatchTableViewport`.
 - **Kết quả kiểm chứng (`/eus-verify`):**
-  - `npm run check:hooks`: 0 vi phạm (74 file `src/`).
+  - `npm run check:hooks`: 0 vi phạm (**79 file `src/`**).
   - `npx tsc --noEmit`: 0 lỗi.
-  - `npm test`: **18 file test / 85 test PASS 100%** (gồm `tests/bichU.test.ts` 4 test TDD Bích U, `dxfBodorFixes.test.ts`, `centerOutHoles.test.ts`, `customEdgeHoles.test.ts`, `wizardStepOrderAndPreview.test.ts`).
+  - `npm test`: **21 file test / 101 test PASS 100%** (gồm `tests/templateStorage.test.ts`, `tests/historyStorage.test.ts`, `tests/roundDim.test.ts`, `tests/dxfPdfArch.test.ts`).
   - `npm run build`: Thành công sạch lỗi.
 
 ## 5. Mục tiêu Đợt tiếp theo
 1. **`Cài đặt → Từ khóa Vẽ nhanh`:** Nhập 1 đoạn chữ mô tả nhanh để tự dựng Bích V.
-2. **`Cài đặt → Lịch sử vẽ (Google Sheet)`:** Lưu và mở lại lịch sử LSX trên Google Sheet riêng.
+2. **`Cài đặt → Lịch sử vẽ (Google Sheet)`:** Đồng bộ metadata LSX đã lưu lên Google Sheet riêng.
 3. **Xếp tấm tự do (Free-form Nesting):** Kéo thả, xoay tay và tối ưu phôi tự do trên tấm tôn.

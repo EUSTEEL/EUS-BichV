@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Bookmark,
   Box,
   Compass,
   Dices,
@@ -9,6 +10,7 @@ import {
   Layers,
   ListChecks,
   PencilRuler,
+  Save,
   Settings,
 } from 'lucide-react';
 import eusLogo from './assets/eus-logo.png';
@@ -32,6 +34,7 @@ import {
   type SaveHistoryDialogState,
 } from './core/components/SaveHistoryDialog';
 import { SmartContextMenu } from './core/components/SmartContextMenu';
+import { SaveTemplateDialog, TemplatesModal } from './core/components/TemplatesModal';
 import { Viewport3DFrame } from './core/components/Viewport3DFrame';
 import {
   applyParamsPatchToWizard,
@@ -79,6 +82,11 @@ import {
 import { computeNestingLayout, resolveNestingTagMap } from './core/nestingEngine';
 import { exportNestingPdfBlob, exportPdfToBlob } from './core/pdfExporter';
 import {
+  createWizardStateFromTemplate,
+  incrementTemplateUsage,
+  TEMPLATE_SUBDIR_NAME,
+} from './core/templateStorage';
+import {
   DEFAULT_MARK_CONFIG,
   isAccessoryId,
   isRectFlangeId,
@@ -91,6 +99,7 @@ import type {
   ComputedFlangeResult,
   ContextTargetKind,
   DrawingHistoryRecord,
+  DrawingTemplateRecord,
   DxfExportOptions,
   FlangeItemMeta,
   GlobalSettings,
@@ -240,6 +249,12 @@ export const App: React.FC = () => {
   }>({ open: false, targetItemId: null });
 
   const [historyModalOpen, setHistoryModalOpen] = useState(false);
+  const [templatesModalOpen, setTemplatesModalOpen] = useState(false);
+  const [templatesHintBatch, setTemplatesHintBatch] = useState(false);
+  const [saveTemplateSourceItem, setSaveTemplateSourceItem] = useState<BatchFlangeItem | null>(
+    null,
+  );
+  const [focusDimensionSignal, setFocusDimensionSignal] = useState(0);
   const [historyStorageStatus, setHistoryStorageStatus] = useState<HistoryStorageStatus | null>(
     null,
   );
@@ -1183,6 +1198,64 @@ export const App: React.FC = () => {
     }
   };
 
+  // === MẪU HAY DÙNG (LƯU MẪU · VẼ 1 MỤC · VẼ HÀNG LOẠT CÁCH 1) ===
+  const getNextAutoItemNo = (): number => {
+    const maxNo = items.reduce((mx, it) => {
+      const n = Number(it.meta.itemNo);
+      return Number.isFinite(n) && n > 0 ? Math.max(mx, Math.floor(n)) : mx;
+    }, 0);
+    return maxNo > 0 ? maxNo + 1 : items.length + 1;
+  };
+
+  const handleOpenTemplatesModal = (hintBatchMode = false) => {
+    setSmartMenu(null);
+    setTemplatesHintBatch(hintBatchMode);
+    setTemplatesModalOpen(true);
+  };
+
+  const handleOpenSaveTemplateFromWizard = () => {
+    const built = buildItemFromWizardState(wizardState, globalSettings, '__tpl_src__');
+    if (!built) {
+      notify('Vui lòng chọn đủ các thông số bắt buộc (gồm cả Đột Lỗ) trước khi lưu làm mẫu.');
+      return;
+    }
+    setSaveTemplateSourceItem(structuredClone(built));
+  };
+
+  const handleOpenSaveTemplateFromRow = (item: BatchFlangeItem) => {
+    setSaveTemplateSourceItem(structuredClone(item));
+  };
+
+  const handleApplyTemplateSingle = (template: DrawingTemplateRecord) => {
+    const nextWizard = createWizardStateFromTemplate(template, wizardState.lsx, globalSettings);
+    setWizardState(nextWizard);
+    setDrawerCollapsed(false);
+    setSmartMenu(null);
+    setTemplatesModalOpen(false);
+    setViewportTab('cad');
+    setFocusDimensionSignal((s) => s + 1);
+    void incrementTemplateUsage(template);
+    const promptHint = isRectFlangeId(template.flangeType)
+      ? 'Hãy nhập L × W để dựng hình.'
+      : template.flangeType === 'vanh-v-tron'
+        ? 'Hãy nhập ĐK trong để dựng hình.'
+        : 'Kiểm tra số lượng và bấm Lưu vẽ hàng loạt.';
+    notify(`Đã nạp mẫu "${template.name}". ${promptHint}`);
+  };
+
+  const handleApplyTemplateBatch = (
+    newItems: BatchFlangeItem[],
+    template: DrawingTemplateRecord,
+  ) => {
+    if (newItems.length === 0) return;
+    setItems((prev) => [...prev, ...newItems]);
+    setSmartMenu(null);
+    setTemplatesModalOpen(false);
+    setViewportTab('table');
+    void incrementTemplateUsage(template);
+    notify(`Đã đưa ${newItems.length} mục từ mẫu "${template.name}" vào Vẽ Hàng Loạt.`);
+  };
+
   const executeDownloadDxfAt = (sheetIndex: number) => {
     if (dxfPreviewState.mode === 'single') {
       const target = primaryExportEntry;
@@ -1485,30 +1558,30 @@ export const App: React.FC = () => {
 
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#0B0E14] text-slate-100">
-      {/* === HEADER 1 DÒNG DUY NHẤT === */}
-      <header className="z-30 flex h-14 shrink-0 items-center justify-between gap-2.5 overflow-x-auto border-b border-slate-800 bg-[#111720] px-3.5 text-sm">
+      {/* === HEADER 1 DÒNG DUY NHẤT (GỌN ĐẸP TỪ 1366PX TRỞ LÊN) === */}
+      <header className="z-30 flex h-14 shrink-0 items-center justify-between gap-1.5 overflow-x-auto border-b border-slate-800 bg-[#111720] px-2.5 text-sm 2xl:gap-2.5 2xl:px-3.5">
         {/* TRÁI: Thương hiệu */}
-        <div className="flex shrink-0 items-center gap-2.5">
-          <div className="flex h-8 shrink-0 items-center justify-center rounded-md border border-slate-700/70 bg-white/95 px-2 py-0.5 shadow-sm">
+        <div className="flex shrink-0 items-center gap-2 2xl:gap-2.5">
+          <div className="flex h-8 shrink-0 items-center justify-center rounded-md border border-slate-700/70 bg-white/95 px-1.5 py-0.5 shadow-sm 2xl:px-2">
             <img
               src={eusLogo}
               alt="EUS"
-              className="h-6 w-auto object-contain"
+              className="h-5 w-auto object-contain 2xl:h-6"
             />
           </div>
-          <span className="whitespace-nowrap text-sm font-semibold tracking-tight text-slate-100">
+          <span className="whitespace-nowrap text-[13px] font-semibold tracking-tight text-slate-100 2xl:text-sm">
             Auto Bích V by VietEUSHP
           </span>
         </div>
 
-        {/* GIỮA: Bản Vẽ | Phôi 2D | 3D · Vẽ Hàng Loạt (N) | Trải tấm | Lịch sử vẽ */}
-        <div className="flex shrink-0 items-center gap-2.5">
-          <div className="inline-flex shrink-0 items-center rounded-lg border border-sky-500/35 bg-slate-900/95 p-1 shadow-sm">
+        {/* GIỮA: Bản Vẽ | Phôi 2D | 3D · Vẽ Hàng Loạt (N) | Trải tấm | Lịch sử vẽ | Mẫu hay dùng */}
+        <div className="flex shrink-0 items-center gap-1.5 2xl:gap-2.5">
+          <div className="inline-flex shrink-0 items-center rounded-lg border border-sky-500/35 bg-slate-900/95 p-0.5 shadow-sm 2xl:p-1">
             {(
               [
-                { id: 'cad', label: 'Bản Vẽ', icon: <PencilRuler className="h-4 w-4" /> },
-                { id: 'cnc2d', label: 'Phôi 2D', icon: <Compass className="h-4 w-4" /> },
-                { id: '3d', label: '3D', icon: <Box className="h-4 w-4" /> },
+                { id: 'cad', label: 'Bản Vẽ', icon: <PencilRuler className="h-3.5 w-3.5 2xl:h-4 2xl:w-4" /> },
+                { id: 'cnc2d', label: 'Phôi 2D', icon: <Compass className="h-3.5 w-3.5 2xl:h-4 2xl:w-4" /> },
+                { id: '3d', label: '3D', icon: <Box className="h-3.5 w-3.5 2xl:h-4 2xl:w-4" /> },
               ] as Array<{ id: ViewportTab; label: string; icon: React.ReactNode }>
             ).map((tab) => {
               const active = viewportTab === tab.id;
@@ -1517,7 +1590,7 @@ export const App: React.FC = () => {
                   key={tab.id}
                   type="button"
                   onClick={() => handleSwitchWorkspaceTab(tab.id)}
-                  className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1.5 text-[13px] font-medium transition-colors ${
+                  className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 py-1.5 text-[12px] font-medium transition-colors 2xl:gap-1.5 2xl:px-3 2xl:text-[13px] ${
                     active
                       ? 'bg-sky-600 text-white shadow-xs'
                       : 'text-slate-300 hover:bg-slate-800 hover:text-white'
@@ -1532,35 +1605,35 @@ export const App: React.FC = () => {
 
           <div className="h-6 w-px shrink-0 bg-slate-800" />
 
-          <div className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-700/80 bg-slate-900/80 p-1">
+          <div className="inline-flex shrink-0 items-center gap-0.5 rounded-lg border border-slate-700/80 bg-slate-900/80 p-0.5 2xl:gap-1 2xl:p-1">
             <button
               type="button"
               onClick={() => handleSwitchWorkspaceTab('table')}
-              className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1.5 text-[13px] font-medium transition-colors ${
+              className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 py-1.5 text-[12px] font-medium transition-colors 2xl:gap-1.5 2xl:px-3 2xl:text-[13px] ${
                 viewportTab === 'table'
                   ? 'bg-indigo-600 text-white shadow-xs'
                   : 'text-slate-300 hover:bg-slate-800 hover:text-white'
               }`}
             >
-              <ListChecks className="h-4 w-4" />
+              <ListChecks className="h-3.5 w-3.5 2xl:h-4 2xl:w-4" />
               <span>Vẽ Hàng Loạt ({items.length})</span>
             </button>
             <button
               type="button"
               onClick={() => handleSwitchWorkspaceTab('nesting')}
-              className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1.5 text-[13px] font-medium transition-colors ${
+              className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 py-1.5 text-[12px] font-medium transition-colors 2xl:gap-1.5 2xl:px-3 2xl:text-[13px] ${
                 viewportTab === 'nesting'
                   ? 'bg-emerald-600 text-white shadow-xs'
                   : 'text-slate-300 hover:bg-slate-800 hover:text-white'
               }`}
             >
-              <Layers className="h-4 w-4" />
+              <Layers className="h-3.5 w-3.5 2xl:h-4 2xl:w-4" />
               <span>Trải tấm</span>
             </button>
             <button
               type="button"
               onClick={() => setHistoryModalOpen(true)}
-              className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1.5 text-[13px] font-medium transition-colors ${
+              className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 py-1.5 text-[12px] font-medium transition-colors 2xl:gap-1.5 2xl:px-3 2xl:text-[13px] ${
                 historyModalOpen
                   ? 'bg-sky-600 text-white shadow-xs'
                   : 'text-slate-200 hover:bg-slate-800 hover:text-white'
@@ -1571,41 +1644,69 @@ export const App: React.FC = () => {
                   : 'Mở danh sách Lịch sử vẽ đã lưu'
               }
             >
-              <History className="h-4 w-4 text-sky-300" />
+              <History className="h-3.5 w-3.5 text-sky-300 2xl:h-4 2xl:w-4" />
               <span>Lịch sử vẽ</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleOpenTemplatesModal(false)}
+              className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 py-1.5 text-[12px] font-medium transition-colors 2xl:gap-1.5 2xl:px-3 2xl:text-[13px] ${
+                templatesModalOpen
+                  ? 'bg-amber-600 text-white shadow-xs'
+                  : 'text-amber-200 hover:bg-slate-800 hover:text-white'
+              }`}
+              title={
+                historyStorageStatus?.activeBackend === 'pc-folder' && historyStorageStatus.folderName
+                  ? `Mẫu hay dùng — Thư mục lưu trên máy tính: ${historyStorageStatus.folderName}\\${TEMPLATE_SUBDIR_NAME}`
+                  : 'Mở danh sách Mẫu hay dùng để vẽ 1 mục hoặc vẽ hàng loạt nhanh'
+              }
+            >
+              <Bookmark className="h-3.5 w-3.5 text-amber-300 2xl:h-4 2xl:w-4" />
+              <span>Mẫu hay dùng</span>
             </button>
           </div>
         </div>
 
-        {/* PHẢI: PDF · DXF · Cài đặt */}
-        <div className="flex shrink-0 items-center gap-2">
+        {/* PHẢI: Lưu lịch sử · PDF · DXF · Cài đặt */}
+        <div className="flex shrink-0 items-center gap-1.5 2xl:gap-2">
+          <button
+            type="button"
+            disabled={pdfModalEntries.length === 0 || savingHistory}
+            onClick={handleManualSaveHistory}
+            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-indigo-500/70 bg-indigo-600/25 px-2.5 py-1.5 text-[12px] font-semibold text-indigo-100 hover:bg-indigo-600/40 disabled:cursor-not-allowed disabled:opacity-40 2xl:gap-1.5 2xl:px-3 2xl:text-[13px]"
+            title="Lưu lịch sử vẽ hiện tại thành File Vẽ"
+          >
+            <Save className="h-3.5 w-3.5 text-indigo-300 2xl:h-4 2xl:w-4" />
+            <span>{savingHistory ? 'Đang lưu...' : 'Lưu lịch sử'}</span>
+          </button>
+
           <button
             type="button"
             onClick={handleHeaderPdfClick}
-            className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-slate-700 bg-slate-800/90 px-3 py-1.5 text-[13px] font-medium text-amber-200 hover:border-amber-500/60 hover:bg-slate-800"
+            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-slate-700 bg-slate-800/90 px-2.5 py-1.5 text-[12px] font-medium text-amber-200 hover:border-amber-500/60 hover:bg-slate-800 2xl:gap-1.5 2xl:px-3 2xl:text-[13px]"
             title="Mở cửa sổ xem trước & xuất PDF A4 Đen-Trắng"
           >
-            <FileText className="h-4 w-4 text-amber-300" />
+            <FileText className="h-3.5 w-3.5 text-amber-300 2xl:h-4 2xl:w-4" />
             <span>PDF</span>
           </button>
 
           <button
             type="button"
             onClick={handleHeaderDxfClick}
-            className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-yellow-500/60 bg-yellow-500/15 px-3 py-1.5 text-[13px] font-medium text-yellow-200 hover:bg-yellow-500/25"
+            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-yellow-500/60 bg-yellow-500/15 px-2.5 py-1.5 text-[12px] font-medium text-yellow-200 hover:bg-yellow-500/25 2xl:gap-1.5 2xl:px-3 2xl:text-[13px]"
             title="Mở cửa sổ xem trước & tải file DXF AC1021 chuẩn Bodor"
           >
-            <Download className="h-4 w-4 text-yellow-300" />
+            <Download className="h-3.5 w-3.5 text-yellow-300 2xl:h-4 2xl:w-4" />
             <span>DXF</span>
           </button>
 
           <button
             type="button"
             onClick={() => setSettingsModal({ open: true, initialTab: 'geometry' })}
-            className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-slate-700 bg-slate-800/90 px-3 py-1.5 text-[13px] font-medium text-slate-200 hover:border-slate-500 hover:bg-slate-800"
+            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-slate-700 bg-slate-800/90 px-2.5 py-1.5 text-[12px] font-medium text-slate-200 hover:border-slate-500 hover:bg-slate-800 2xl:gap-1.5 2xl:px-3 2xl:text-[13px]"
             title="Cài đặt hệ thống (Bù trừ lắp ghép, Lỗ đột, Trải tấm, PDF, Lịch sử vẽ)"
           >
-            <Settings className="h-4 w-4 text-sky-400" />
+            <Settings className="h-3.5 w-3.5 text-sky-400 2xl:h-4 2xl:w-4" />
             <span>Cài đặt</span>
           </button>
         </div>
@@ -1629,6 +1730,8 @@ export const App: React.FC = () => {
               onResetCurrent={handleResetCurrentWizard}
               onRandomize={handleRandomizeWizard}
               onSaveOrUpdate={handleSaveOrUpdateWizard}
+              onSaveAsTemplate={handleOpenSaveTemplateFromWizard}
+              focusDimensionSignal={focusDimensionSignal}
               onCancelEdit={handleCancelWizardEdit}
               onOpenSettingsGeometry={() =>
                 setSettingsModal({ open: true, initialTab: 'geometry' })
@@ -1812,8 +1915,6 @@ export const App: React.FC = () => {
                   handleImportExcelResult(imported, 'append', errs)
                 }
                 onOpenBatchTab={() => handleSwitchWorkspaceTab('table')}
-                onSaveHistory={handleManualSaveHistory}
-                canSaveHistory={pdfModalEntries.length > 0 && !savingHistory}
               />
             </div>
           </>
@@ -1837,6 +1938,8 @@ export const App: React.FC = () => {
               onImportExcel={handleImportExcelResult}
               onOpenDxfBatch={() => openDxfPreview('batch', 0)}
               onOpenPdfBatch={() => openPdfPreview('punch', 0)}
+              onOpenTemplates={() => handleOpenTemplatesModal(true)}
+              onSaveItemAsTemplate={handleOpenSaveTemplateFromRow}
             />
           </div>
         )}
@@ -2054,6 +2157,49 @@ export const App: React.FC = () => {
         }}
         onClose={handleCloseSaveHistoryDialog}
       />
+
+      {/* === MODAL MẪU HAY DÙNG (THƯ VIỆN MẪU + BẢNG NHẬP NHANH CÁCH 1) === */}
+      <ErrorBoundary
+        compact
+        title="Lỗi cửa sổ Mẫu hay dùng"
+        description="Đã phát sinh lỗi khi mở cửa sổ Mẫu hay dùng. Dữ liệu bản vẽ hiện tại vẫn an toàn."
+        resetKey={`templates-${templatesModalOpen}`}
+        onDismiss={() => setTemplatesModalOpen(false)}
+      >
+        <TemplatesModal
+          open={templatesModalOpen}
+          defaultLsx={wizardLsx || batchLsxLabel}
+          nextAutoItemNo={getNextAutoItemNo()}
+          initialHintBatchMode={templatesHintBatch}
+          onApplySingle={handleApplyTemplateSingle}
+          onApplyBatch={handleApplyTemplateBatch}
+          onOpenFolderSettings={() => {
+            setTemplatesModalOpen(false);
+            setSettingsModal({ open: true, initialTab: 'historySheet' });
+          }}
+          onStorageStatusChanged={setHistoryStorageStatus}
+          onClose={() => setTemplatesModalOpen(false)}
+        />
+      </ErrorBoundary>
+
+      {/* === HỘP THOẠI LƯU LÀM MẪU === */}
+      <ErrorBoundary
+        compact
+        title="Lỗi hộp thoại Lưu làm mẫu"
+        description="Đã phát sinh lỗi khi mở hộp thoại Lưu làm mẫu. Dữ liệu bản vẽ hiện tại vẫn an toàn."
+        resetKey={`save-template-${Boolean(saveTemplateSourceItem)}`}
+        onDismiss={() => setSaveTemplateSourceItem(null)}
+      >
+        <SaveTemplateDialog
+          open={saveTemplateSourceItem !== null}
+          sourceItem={saveTemplateSourceItem}
+          onSaved={(record, locationLabel) => {
+            setSaveTemplateSourceItem(null);
+            notify(`Đã lưu mẫu "${record.name}" (${locationLabel}).`);
+          }}
+          onClose={() => setSaveTemplateSourceItem(null)}
+        />
+      </ErrorBoundary>
 
       {/* Toast thông báo */}
       {toastMsg && (

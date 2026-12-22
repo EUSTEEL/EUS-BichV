@@ -1,6 +1,7 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import {
   AlertTriangle,
+  BookmarkPlus,
   Check,
   ChevronDown,
   ChevronRight,
@@ -56,6 +57,8 @@ interface RightParamDrawerProps {
   onResetCurrent: () => void;
   onRandomize: () => void;
   onSaveOrUpdate: () => void;
+  onSaveAsTemplate?: () => void;
+  focusDimensionSignal?: number;
   onCancelEdit: () => void;
   onOpenSettingsGeometry: () => void;
   onOpenEdgeHoleEditor?: () => void;
@@ -152,10 +155,13 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
   onResetCurrent,
   onRandomize,
   onSaveOrUpdate,
+  onSaveAsTemplate,
+  focusDimensionSignal = 0,
   onCancelEdit,
   onOpenSettingsGeometry,
   onOpenEdgeHoleEditor,
 }) => {
+  const drawerRef = useRef<HTMLElement | null>(null);
   const readyToPreview = useMemo(() => isWizardReadyToPreview(state), [state]);
   const readyToSave = useMemo(() => isWizardReadyToSave(state), [state]);
   const fType = resolveFlangeTypeFromWizard(state);
@@ -381,6 +387,28 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
     return `Mộng ${formatCleanNumber(tabW)}×${formatCleanNumber(tabD)}mm · Khe ${formatCleanNumber(state.legoClearance)}mm`;
   }, [state.legoTabWidth, state.legoTabDepth, state.rimWidth, state.legoClearance]);
 
+  useEffect(() => {
+    if (!focusDimensionSignal || collapsed) return;
+    const targetLabel = isRect
+      ? 'Chiều dài L'
+      : fType === 'vanh-v-tron'
+        ? 'Đường kính trong'
+        : 'Số lượng';
+    const raf = window.requestAnimationFrame(() => {
+      const host = drawerRef.current;
+      if (!host) return;
+      const input =
+        host.querySelector<HTMLInputElement>(`input[aria-label="${targetLabel}"]`) ??
+        host.querySelector<HTMLInputElement>('input[aria-label="Số lượng"]');
+      if (input) {
+        input.scrollIntoView({ block: 'nearest' });
+        input.focus();
+        input.select();
+      }
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [focusDimensionSignal, collapsed, isRect, fType]);
+
   if (collapsed) {
     return (
       <button
@@ -396,7 +424,10 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
   }
 
   return (
-    <aside className="z-20 flex h-full w-[340px] shrink-0 flex-col border-r border-slate-700/80 bg-[#141920] text-slate-100 shadow-2xl select-none">
+    <aside
+      ref={drawerRef}
+      className="z-20 flex h-full w-[340px] shrink-0 flex-col border-r border-slate-700/80 bg-[#141920] text-slate-100 shadow-2xl select-none"
+    >
       {/* === PHẦN TRÊN CỐ ĐỊNH: Tiêu đề + Nút Vẽ lại + Ngẫu nhiên + Thu gọn + Hàng LSX | Số mục | Số lượng === */}
       <div className="shrink-0 space-y-2 border-b border-slate-800 bg-[#0F1318] p-2.5">
         <div className="flex items-center justify-between gap-1.5">
@@ -2947,21 +2978,40 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
           />
         </div>
 
-        <button
-          type="button"
-          disabled={!readyToSave}
-          onClick={onSaveOrUpdate}
-          className={`flex w-full items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold shadow-md transition-colors ${
-            readyToSave
-              ? isEditing
-                ? 'bg-sky-600 text-white hover:bg-sky-500'
-                : 'bg-emerald-600 text-white hover:bg-emerald-500'
-              : 'cursor-not-allowed border border-slate-700 bg-slate-800/80 text-slate-500'
-          }`}
-        >
-          <Save className="h-3.5 w-3.5" />
-          <span>{isEditing ? 'Cập nhật mục' : 'Lưu vẽ hàng loạt'}</span>
-        </button>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            disabled={!readyToSave}
+            onClick={onSaveOrUpdate}
+            className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold shadow-md transition-colors ${
+              readyToSave
+                ? isEditing
+                  ? 'bg-sky-600 text-white hover:bg-sky-500'
+                  : 'bg-emerald-600 text-white hover:bg-emerald-500'
+                : 'cursor-not-allowed border border-slate-700 bg-slate-800/80 text-slate-500'
+            }`}
+          >
+            <Save className="h-3.5 w-3.5" />
+            <span>{isEditing ? 'Cập nhật mục' : 'Lưu vẽ hàng loạt'}</span>
+          </button>
+
+          {onSaveAsTemplate && (
+            <button
+              type="button"
+              disabled={!readyToSave}
+              onClick={onSaveAsTemplate}
+              title="Lưu quy cách đang chọn làm Mẫu hay dùng (không lưu cứng L×W / ĐK trong / SL)"
+              className={`inline-flex shrink-0 items-center justify-center gap-1 rounded-lg border px-2.5 py-2 text-xs font-semibold transition-colors ${
+                readyToSave
+                  ? 'border-amber-500/60 bg-amber-950/60 text-amber-200 hover:bg-amber-900/70'
+                  : 'cursor-not-allowed border-slate-700 bg-slate-800/70 text-slate-500'
+              }`}
+            >
+              <BookmarkPlus className="h-3.5 w-3.5" />
+              <span>Lưu làm mẫu</span>
+            </button>
+          )}
+        </div>
 
         {!readyToSave && (
           <p className="text-center text-[10px] text-slate-500">

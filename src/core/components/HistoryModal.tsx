@@ -642,7 +642,7 @@ export const HistoryModal: React.FC<HistoryModalProps> = ({
                   : 'Không có File Vẽ nào khớp bộ lọc LSX / ngày.'}
               </div>
               <div className="text-xs text-slate-500">
-                Bấm <strong className="text-slate-300">Lưu lịch sử</strong> hoặc tải PDF để tự động lưu File Vẽ,
+                Bấm <strong className="text-slate-300">Lưu lịch sử</strong> trên thanh công cụ hoặc tải PDF để tự động lưu File Vẽ,
                 hoặc bấm <strong className="text-slate-300">Nhập File Vẽ</strong>.
               </div>
             </div>

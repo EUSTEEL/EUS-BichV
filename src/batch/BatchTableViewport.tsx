@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Bookmark,
+  BookmarkPlus,
   ChevronDown,
   Copy,
   Download,
@@ -62,6 +64,8 @@ export interface BatchTableViewportProps {
   onImportExcel: (imported: BatchFlangeItem[], mode: 'append' | 'replace', errors: string[]) => void;
   onOpenDxfBatch: () => void;
   onOpenPdfBatch: () => void;
+  onOpenTemplates?: () => void;
+  onSaveItemAsTemplate?: (item: BatchFlangeItem) => void;
 }
 
 const FLANGE_GROUP_PRESETS: Array<{ id: ProductAddPresetId; label: string }> = [
@@ -113,6 +117,8 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
   onImportExcel,
   onOpenDxfBatch,
   onOpenPdfBatch,
+  onOpenTemplates,
+  onSaveItemAsTemplate,
 }) => {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [confirmDelete, setConfirmDelete] = useState<null | { mode: 'selected' | 'all'; count: number }>(null);
@@ -274,6 +280,18 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
               </div>
             )}
           </div>
+
+          {onOpenTemplates && (
+            <button
+              type="button"
+              onClick={onOpenTemplates}
+              className="inline-flex items-center gap-1.5 rounded-md border border-amber-500/60 bg-amber-950/50 px-2.5 py-1.5 text-[11px] font-semibold text-amber-200 hover:bg-amber-900/70"
+              title="Mở Mẫu hay dùng để thêm nhanh nhiều mục cùng quy cách"
+            >
+              <Bookmark className="h-3.5 w-3.5 text-amber-300" />
+              <span>+ Từ mẫu</span>
+            </button>
+          )}
 
           {/* Nhập file Excel thật (.xlsx, .xls, .csv) */}
           <div className="inline-flex items-center overflow-hidden rounded-md border border-emerald-500/60 bg-emerald-950/50">
@@ -528,6 +546,16 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
                   <Plus className="h-3.5 w-3.5" />
                   Thêm nhanh V4
                 </button>
+                {onOpenTemplates && (
+                  <button
+                    type="button"
+                    onClick={onOpenTemplates}
+                    className="inline-flex items-center gap-1 rounded-md border border-amber-500/60 bg-amber-950/60 px-3 py-1.5 text-xs font-medium text-amber-200 hover:bg-amber-900"
+                  >
+                    <Bookmark className="h-3.5 w-3.5" />
+                    + Từ mẫu
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => excelInputRef.current?.click()}
@@ -572,7 +600,7 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
                 <th className="w-24 px-1.5 py-2">Chia đoạn</th>
                 <th className="w-24 px-1.5 py-2">Gia Công</th>
                 <th className="min-w-[140px] px-1.5 py-2">Ghi chú</th>
-                <th className="sticky right-0 z-30 w-24 border-l border-slate-800 bg-[#111720] px-2 py-2 text-center">
+                <th className="sticky right-0 z-30 w-28 border-l border-slate-800 bg-[#111720] px-2 py-2 text-center">
                   Thao tác
                 </th>
               </tr>
@@ -1400,6 +1428,16 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
                         >
                           <Pencil className="h-3.5 w-3.5" />
                         </button>
+                        {onSaveItemAsTemplate && (
+                          <button
+                            type="button"
+                            onClick={() => onSaveItemAsTemplate(item)}
+                            className="rounded p-1 text-amber-300 hover:bg-amber-500/20"
+                            title="Lưu quy cách dòng này làm Mẫu hay dùng"
+                          >
+                            <BookmarkPlus className="h-3.5 w-3.5" />
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => onDuplicate(item.id)}

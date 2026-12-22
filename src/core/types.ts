@@ -804,3 +804,72 @@ export type HistorySaveOutcome =
       status: 'error';
       error: string;
     };
+
+// ============================================================================
+// MẪU HAY DÙNG (Lưu quy cách kỹ thuật không kèm L×W / D_in / SL / Số mục / LSX)
+// ============================================================================
+
+export type TemplateRectSpec = Omit<BichVParams, 'L' | 'W'> | Omit<BichUParams, 'L' | 'W'>;
+export type TemplateCircularSpec = Omit<VanhVTronParams, 'dIn' | 'bcd'>;
+export type TemplateTaiSpec = TaiTreoVParams | TaiTreoUParams | TaiTreoTuyChonParams;
+
+export type TemplateSpecParams =
+  | TemplateRectSpec
+  | TemplateCircularSpec
+  | TemplateTaiSpec;
+
+export type TemplateSpecWarningCode = 'fixed-free-holes' | 'uneven-module-split';
+
+export interface DrawingTemplateRecord {
+  schemaVersion: 1;
+  templateKey: string;
+  fileName: string;
+  name: string;
+  category: string;
+  pinned: boolean;
+  note?: string;
+  flangeType: Phase1FlangeId;
+  vMaterial?: VMaterial;
+  spec: TemplateSpecParams;
+  usageCount: number;
+  createdAt: string;
+  updatedAt: string;
+  lastUsedAt?: string | null;
+}
+
+export type TemplateSaveOutcome =
+  | {
+      status: 'saved';
+      record: DrawingTemplateRecord;
+      backend: HistoryStorageBackend;
+      locationLabel: string;
+      fellBackFromPcFolder?: boolean;
+    }
+  | {
+      status: 'conflict';
+      fileName: string;
+      name: string;
+      backend: HistoryStorageBackend;
+      locationLabel: string;
+      existingTemplate: DrawingTemplateRecord | null;
+      suggestedRename: string;
+      fellBackFromPcFolder?: boolean;
+    }
+  | {
+      status: 'error';
+      error: string;
+    };
+
+export interface TemplateQuickBatchRow {
+  rowId: string;
+  itemNo: string;
+  L: number | null;
+  W: number | null;
+  dIn: number | null;
+  taiL1: number | null;
+  taiL2: number | null;
+  taiL3: number | null;
+  quantity: number;
+  note: string;
+}
+

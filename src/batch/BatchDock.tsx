@@ -3,7 +3,6 @@ import {
   FileSpreadsheet,
   ListChecks,
   Plus,
-  Save,
   Trash2,
 } from 'lucide-react';
 import { getProductDisplayLabel } from '../core/drawingWizard';
@@ -27,8 +26,6 @@ interface BatchDockProps {
   onRemoveItem: (id: string) => void;
   onImportExcel: (imported: BatchFlangeItem[], errors: string[]) => void;
   onOpenBatchTab: () => void;
-  onSaveHistory?: () => void;
-  canSaveHistory?: boolean;
 }
 
 function formatDockDims(item: BatchFlangeItem): string {
@@ -63,8 +60,6 @@ export const BatchDock: React.FC<BatchDockProps> = ({
   onRemoveItem,
   onImportExcel,
   onOpenBatchTab,
-  onSaveHistory,
-  canSaveHistory = items.length > 0,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [importing, setImporting] = useState(false);
@@ -164,19 +159,6 @@ export const BatchDock: React.FC<BatchDockProps> = ({
 
       {/* Cụm thao tác nhanh */}
       <div className="flex shrink-0 items-center gap-1.5">
-        {onSaveHistory && (
-          <button
-            type="button"
-            disabled={!canSaveHistory}
-            onClick={onSaveHistory}
-            className="inline-flex items-center gap-1 rounded-md border border-indigo-500/60 bg-indigo-950/60 px-2.5 py-1 text-[11px] font-medium text-indigo-200 hover:bg-indigo-900 disabled:opacity-40"
-            title="Lưu lịch sử vẽ hiện tại thành File Vẽ"
-          >
-            <Save className="h-3.5 w-3.5" />
-            <span>Lưu lịch sử</span>
-          </button>
-        )}
-
         <button
           type="button"
           onClick={onNewBlank}

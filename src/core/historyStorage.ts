@@ -62,6 +62,10 @@ export interface HistoryDirectoryHandleLike {
     name: string,
     options?: { create?: boolean },
   ) => Promise<HistoryFileHandleLike>;
+  getDirectoryHandle?: (
+    name: string,
+    options?: { create?: boolean },
+  ) => Promise<HistoryDirectoryHandleLike>;
   removeEntry: (name: string) => Promise<void>;
   values: () => AsyncIterable<HistoryFileHandleLike | { readonly kind: string; readonly name: string }>;
   queryPermission?: (descriptor?: { mode?: FsPermissionMode }) => Promise<FsPermissionState>;
@@ -633,6 +637,35 @@ export async function ensurePcDirectoryPermission(
     }
   }
   return current;
+}
+
+export type PcSubDirectoryResolution =
+  | { status: 'ok'; handle: HistoryDirectoryHandleLike }
+  | { status: 'not-found' }
+  | { status: 'unsupported-or-error' };
+
+/** Mở (hoặc tự tạo nếu create=true) thư mục con bên trong thư mục lưu trên máy tính */
+export async function resolvePcSubDirectoryHandle(
+  parentHandle: HistoryDirectoryHandleLike,
+  subDirName: string,
+  create: boolean,
+): Promise<PcSubDirectoryResolution> {
+  if (typeof parentHandle.getDirectoryHandle !== 'function') {
+    return { status: 'unsupported-or-error' };
+  }
+  try {
+    const subHandle = await parentHandle.getDirectoryHandle(subDirName, { create });
+    return { status: 'ok', handle: subHandle };
+  } catch (err) {
+    if (
+      !create &&
+      ((err instanceof DOMException && err.name === 'NotFoundError') ||
+        (err instanceof Error && /NotFound/i.test(err.name + ' ' + err.message)))
+    ) {
+      return { status: 'not-found' };
+    }
+    return { status: 'unsupported-or-error' };
+  }
 }
 
 /** Mở hộp thoại chọn thư mục lưu trên máy tính và lưu handle vào IndexedDB */
