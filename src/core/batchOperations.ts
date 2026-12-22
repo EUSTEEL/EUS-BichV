@@ -1,0 +1,484 @@
+/**
+ * Logic thuần (không phụ thuộc React/DOM) cho thao tác trên danh sách Vẽ Hàng Loạt:
+ * 1. Nhân bản thành nhánh (+ Nhánh): 5 -> 5.1 -> 5.2 -> 5.3 (giữ nguyên số gốc 5, chèn đúng thứ tự).
+ * 2. Sửa hàng loạt (applyBulkEditPatch): chỉ áp dụng các trường được tích chọn, giữ nguyên 100%
+ *    trường không chọn (Số mục, L×W, D_in, SL...) và bỏ qua an toàn trường không tương thích họ sản phẩm.
+ */
+
+import { isVMaterialFlangeType } from './drawingWizard';
+import { DEFAULT_BEND_NOTCH, isRectFlangeId } from './thicknessGeometry';
+import type {
+  BatchFlangeItem,
+  BichUParams,
+  BichVParams,
+  ConnectionMode,
+  DuctType,
+  FlangeOrientation,
+  HoleSpec,
+  OuterBarMode,
+  TaiTreoTuyChonParams,
+  TaiTreoUParams,
+  TaiTreoVParams,
+  VanhVTronParams,
+  VMaterial,
+} from './types';
+
+// ============================================================================
+// 1. + NHÁNH (CHO MỤC 2 ĐẦU / 3 ĐẦU / CHÂN RẼ)
+// ============================================================================
+
+/**
+ * Tách gốc số mục trước hậu tố nhánh `.k`:
+ * - '5'   -> '5'
+ * - '5.1' -> '5'
+ * - 'A12.2' -> 'A12'
+ * - ''    -> fallbackBase (mặc định '1')
+ */
+export function extractBranchRoot(itemNo: string, fallbackBase = '1'): string {
+  const trimmed = itemNo.trim();
+  if (!trimmed) {
+    return fallbackBase.trim() || '1';
+  }
+  const match = trimmed.match(/^(.+)\.\d+$/);
+  if (match && match[1].trim()) {
+    return match[1].trim();
+  }
+  return trimmed;
+}
+
+/**
+ * Tìm số nhánh kế tiếp chưa trùng dạng `<root>.<k>` (k >= 1):
+ * VD: ['5'] -> '5.1'; ['5', '5.1'] -> '5.2'; ['5', '5.1', '5.3'] -> '5.2'.
+ */
+export function computeNextBranchItemNo(
+  sourceItemNo: string,
+  existingItemNos: readonly string[],
+  fallbackBase = '1',
+): string {
+  const root = extractBranchRoot(sourceItemNo, fallbackBase);
+  const used = new Set(existingItemNos.map((no) => no.trim().toLowerCase()));
+  let k = 1;
+  while (used.has(`${root}.${k}`.toLowerCase())) {
+    k += 1;
+  }
+  return `${root}.${k}`;
+}
+
+/**
+ * Tìm vị trí chèn nhánh mới ngay dưới cụm nhánh liên tiếp của dòng gốc,
+ * để khi bấm `+ Nhánh` liên tiếp trên dòng `5`, danh sách giữ đúng thứ tự `5 -> 5.1 -> 5.2 -> 5.3`.
+ */
+export function findBranchInsertIndex(
+  itemNos: readonly string[],
+  sourceIndex: number,
+  fallbackBase = '1',
+  lsxList?: readonly string[],
+): number {
+  const root = extractBranchRoot(itemNos[sourceIndex] ?? '', fallbackBase);
+  const prefix = `${root}.`.toLowerCase();
+  const srcLsx = lsxList ? (lsxList[sourceIndex] ?? '').trim() : null;
+
+  let insertAt = sourceIndex + 1;
+  while (insertAt < itemNos.length) {
+    if (lsxList && (lsxList[insertAt] ?? '').trim() !== srcLsx) {
+      break;
+    }
+    const cand = (itemNos[insertAt] ?? '').trim().toLowerCase();
+    if (cand.startsWith(prefix) && /^\d+$/.test(cand.slice(prefix.length))) {
+      insertAt += 1;
+    } else {
+      break;
+    }
+  }
+  return insertAt;
+}
+
+/**
+ * Nhân bản nguyên quy cách & SL của 1 mục trong Vẽ Hàng Loạt thành nhánh kế tiếp
+ * ngay dưới dòng gốc, tuyệt đối không thay đổi số mục gốc.
+ */
+export function cloneItemAsBranch(
+  items: readonly BatchFlangeItem[],
+  sourceId: string,
+  makeNewId: () => string,
+): { nextItems: BatchFlangeItem[]; createdItem: BatchFlangeItem; insertIndex: number } | null {
+  const sourceIndex = items.findIndex((it) => it.id === sourceId);
+  if (sourceIndex < 0) return null;
+
+  const src = items[sourceIndex];
+  const srcLsx = (src.meta.lsx ?? '').trim();
+  const fallbackBase = String(sourceIndex + 1);
+  const sameLsxNos = items
+    .filter((it) => (it.meta.lsx ?? '').trim() === srcLsx)
+    .map((it) => it.meta.itemNo);
+
+  const nextItemNo = computeNextBranchItemNo(src.meta.itemNo, sameLsxNos, fallbackBase);
+  const insertIndex = findBranchInsertIndex(
+    items.map((it) => it.meta.itemNo),
+    sourceIndex,
+    fallbackBase,
+    items.map((it) => it.meta.lsx ?? ''),
+  );
+
+  const createdItem: BatchFlangeItem = {
+    id: makeNewId(),
+    flangeType: src.flangeType,
+    meta: {
+      ...src.meta,
+      lsx: srcLsx,
+      itemNo: nextItemNo,
+    },
+    params: structuredClone(src.params),
+  };
+
+  const nextItems = [
+    ...items.slice(0, insertIndex),
+    createdItem,
+    ...items.slice(insertIndex),
+  ];
+
+  return { nextItems, createdItem, insertIndex };
+}
+
+// ============================================================================
+// 2. SỬA HÀNG LOẠT (BULK EDIT) — CHỈ ÁP TRƯỜNG ĐÃ TÍCH, AN TOÀN ĐA HỌ SẢN PHẨM
+// ============================================================================
+
+export interface BulkEditPatch {
+  /** Gán Mã LSX (mọi họ) */
+  lsx?: string;
+  /** Gán Độ Dày mm (mọi họ) */
+  thickness?: number;
+  /** Gán Vật Liệu V (chỉ nhóm Bích V & Vành V tròn) */
+  vMaterial?: VMaterial;
+  /** Gán Chiều quay (chỉ Bích vuông: V3/V4/V5, V8, V tùy chọn, Bích U) */
+  orientation?: FlangeOrientation;
+  /** Gán Hệ bích (chỉ Bích V chuẩn & Bích V tùy chọn) */
+  ductType?: DuctType;
+  /** Gán quy cách V3/V4/V5 (chỉ Bích V chuẩn) */
+  standardWingPreset?: 'v3' | 'v4' | 'v5';
+  /** Gán thông số Bích U (chỉ Bích U: cánh A×B, gờ bẻ G, Hở/Kín 4 góc ngoài) */
+  uSpec?: {
+    wingA?: number;
+    wingB?: number;
+    lipG?: number;
+    closedCorners?: boolean;
+  };
+  /** Bật/tắt Đột Lỗ (mọi họ) */
+  holesEnabled?: boolean;
+  /** Gán loại lỗ đột thân (mọi họ; đồng bộ lỗ góc với Bích vuông nếu không bật lỗ góc riêng) */
+  holeSpec?: HoleSpec;
+  /** Gán kiểu chia lỗ (chỉ Bích vuông) */
+  rectHoleDistribution?: {
+    mode: 'standard' | 'custom' | 'center-out';
+    customStep: number | null;
+    edgeMin: number | null;
+    edgeMax: number | null;
+  };
+  /** Gán Lỗ tùy chọn (chỉ Bích vuông) */
+  rectSpecialHoles?: {
+    skipCornerHoles: boolean;
+    independentCornerHoles: boolean;
+    cornerHole?: HoleSpec;
+    centerOne: boolean;
+    cornerHolesOnly: boolean;
+  };
+  /** Gán Vị trí tim lỗ cách mép ngoài (mm) hoặc null = mặc định (chỉ Bích vuông) */
+  holeEdgeOffset?: number | null;
+  /** Gán Cạnh phủ (chỉ Bích vuông) */
+  outerBarMode?: OuterBarMode;
+  /** Gán Gia Công Hàn / Tán đinh (chỉ Bích vuông) */
+  rivet?: {
+    mode: ConnectionMode;
+    diameter?: number;
+  };
+  /** Bật/tắt Khấu Chấn (chỉ Bích vuông) */
+  bendNotchEnabled?: boolean;
+  /** Chia mảnh chiều L đều (chỉ Bích vuông) */
+  moduleSplitLCount?: number;
+  /** Chia mảnh Lego (chỉ Vành V tròn) */
+  circularSegments?: 1 | 2 | 3 | 4;
+  /** Ghi chú: thay thế hoặc nối thêm (mọi họ) */
+  note?: {
+    mode: 'replace' | 'append';
+    text: string;
+  };
+}
+
+export interface BulkEditApplyResult {
+  nextItems: BatchFlangeItem[];
+  updatedCount: number;
+  skippedIncompatibleCount: number;
+}
+
+const STANDARD_WING_MAP: Record<'v3' | 'v4' | 'v5', { a: number; b: number }> = {
+  v3: { a: 30, b: 30 },
+  v4: { a: 40, b: 40 },
+  v5: { a: 50, b: 50 },
+};
+
+/**
+ * Áp dụng `BulkEditPatch` lên tập `targetIds`:
+ * - Tuyệt đối không sửa `itemNo`, `L`, `W`, `dIn`, `quantity`.
+ * - Trường không tương thích họ sản phẩm được bỏ qua an toàn, không gây hỏng kiểu dữ liệu.
+ */
+export function applyBulkEditPatch(
+  items: readonly BatchFlangeItem[],
+  targetIds: readonly string[],
+  patch: BulkEditPatch,
+): BulkEditApplyResult {
+  const idSet = new Set(targetIds);
+  let updatedCount = 0;
+  let skippedIncompatibleCount = 0;
+
+  const nextItems = items.map((item) => {
+    if (!idSet.has(item.id)) return item;
+
+    let touched = false;
+    const nextMeta = { ...item.meta };
+    const nextParams = structuredClone(item.params);
+
+    const isRect = isRectFlangeId(item.flangeType);
+    const isCirc = item.flangeType === 'vanh-v-tron';
+    const isU = item.flangeType === 'bich-u-vuong';
+    const isStdV = item.flangeType === 'bich-v-vuong';
+    const supportsDuct = item.flangeType === 'bich-v-vuong' || item.flangeType === 'bich-v-tuy-chon';
+
+    // 1. Mã LSX (mọi họ)
+    if (patch.lsx !== undefined) {
+      nextMeta.lsx = patch.lsx.trim();
+      touched = true;
+    }
+
+    // 2. Độ Dày (mọi họ)
+    if (patch.thickness !== undefined && Number.isFinite(patch.thickness) && patch.thickness > 0) {
+      nextParams.thickness = patch.thickness;
+      touched = true;
+    }
+
+    // 3. Vật Liệu V (chỉ nhóm Bích V & Vành V tròn)
+    if (patch.vMaterial !== undefined && isVMaterialFlangeType(item.flangeType)) {
+      nextMeta.vMaterial = patch.vMaterial === 'default' ? undefined : patch.vMaterial;
+      touched = true;
+    }
+
+    // 4. Chiều quay (chỉ Bích vuông)
+    if (patch.orientation !== undefined && isRect) {
+      (nextParams as BichVParams).orientation = patch.orientation;
+      touched = true;
+    }
+
+    // 5. Hệ bích (chỉ Bích V chuẩn & Bích V tùy chọn)
+    if (patch.ductType !== undefined && supportsDuct) {
+      (nextParams as BichVParams).ductType = patch.ductType;
+      touched = true;
+    }
+
+    // 6. Quy cách cánh V3/V4/V5 (chỉ Bích V chuẩn)
+    if (patch.standardWingPreset !== undefined && isStdV) {
+      const dims = STANDARD_WING_MAP[patch.standardWingPreset];
+      const vp = nextParams as BichVParams;
+      vp.wingA = dims.a;
+      vp.wingB = dims.b;
+      touched = true;
+    }
+
+    // 7. Quy cách Bích U: Cánh A×B, Gờ bẻ G, Hở/Kín 4 góc ngoài (chỉ Bích U)
+    if (patch.uSpec !== undefined && isU) {
+      const up = nextParams as BichUParams;
+      let uTouched = false;
+      if (patch.uSpec.wingA !== undefined && Number.isFinite(patch.uSpec.wingA) && patch.uSpec.wingA >= 15) {
+        up.wingA = patch.uSpec.wingA;
+        uTouched = true;
+      }
+      if (patch.uSpec.wingB !== undefined && Number.isFinite(patch.uSpec.wingB) && patch.uSpec.wingB >= 15) {
+        up.wingB = patch.uSpec.wingB;
+        uTouched = true;
+      }
+      if (patch.uSpec.lipG !== undefined && Number.isFinite(patch.uSpec.lipG) && patch.uSpec.lipG >= 4) {
+        up.lipG = patch.uSpec.lipG;
+        uTouched = true;
+      }
+      if (patch.uSpec.closedCorners !== undefined) {
+        up.closedCorners = patch.uSpec.closedCorners;
+        uTouched = true;
+      }
+      if (uTouched) touched = true;
+    }
+
+    // 8. Đột Lỗ bật/tắt (mọi họ)
+    if (patch.holesEnabled !== undefined) {
+      if (isRect) {
+        (nextParams as BichVParams).holes.enabled = patch.holesEnabled;
+      } else if (isCirc) {
+        (nextParams as VanhVTronParams).holesEnabled = patch.holesEnabled;
+      } else {
+        (nextParams as TaiTreoVParams | TaiTreoUParams | TaiTreoTuyChonParams).holesEnabled =
+          patch.holesEnabled;
+      }
+      touched = true;
+    }
+
+    // 9. Loại lỗ đột thân (mọi họ)
+    if (patch.holeSpec !== undefined) {
+      const clonedSpec: HoleSpec = { ...patch.holeSpec };
+      if (isRect) {
+        const rp = nextParams as BichVParams;
+        if (patch.holesEnabled === undefined) {
+          rp.holes.enabled = true;
+        }
+        rp.holes.bodyHole = { ...rp.holes.bodyHole, ...clonedSpec };
+        if (!rp.holes.independentCornerHoles) {
+          rp.holes.cornerHole = { ...rp.holes.bodyHole };
+        }
+      } else if (isCirc) {
+        const cp = nextParams as VanhVTronParams;
+        if (patch.holesEnabled === undefined) {
+          cp.holesEnabled = true;
+        }
+        cp.holeSpec = { ...cp.holeSpec, ...clonedSpec };
+      } else {
+        const tp = nextParams as TaiTreoVParams | TaiTreoUParams | TaiTreoTuyChonParams;
+        if (patch.holesEnabled === undefined) {
+          tp.holesEnabled = true;
+        }
+        tp.holeSpec = { ...tp.holeSpec, ...clonedSpec };
+      }
+      touched = true;
+    }
+
+    // 10. Kiểu chia lỗ (chỉ Bích vuông)
+    if (patch.rectHoleDistribution !== undefined && isRect) {
+      const rp = nextParams as BichVParams;
+      if (patch.holesEnabled === undefined) {
+        rp.holes.enabled = true;
+      }
+      rp.holes.cornerHolesOnly = false;
+      rp.holes.mode = patch.rectHoleDistribution.mode;
+      rp.holes.customStep = patch.rectHoleDistribution.customStep;
+      rp.holes.edgeMin = patch.rectHoleDistribution.edgeMin;
+      rp.holes.edgeMax = patch.rectHoleDistribution.edgeMax;
+      touched = true;
+    }
+
+    // 11. Lỗ tùy chọn (chỉ Bích vuông)
+    if (patch.rectSpecialHoles !== undefined && isRect) {
+      const rp = nextParams as BichVParams;
+      const sp = patch.rectSpecialHoles;
+      if (patch.holesEnabled === undefined) {
+        rp.holes.enabled = true;
+      }
+      if (sp.cornerHolesOnly) {
+        rp.holes.cornerHolesOnly = true;
+        rp.holes.skipCornerHoles = false;
+        rp.holes.independentCornerHoles = false;
+        rp.holes.customEdgeHoles = undefined;
+        rp.holes.cornerHole = { ...rp.holes.bodyHole };
+        if (rp.holes.mode === 'center-one') {
+          rp.holes.mode = 'standard';
+        }
+      } else {
+        rp.holes.cornerHolesOnly = false;
+        rp.holes.skipCornerHoles = sp.skipCornerHoles;
+        rp.holes.independentCornerHoles = sp.independentCornerHoles;
+        if (sp.independentCornerHoles && sp.cornerHole) {
+          rp.holes.cornerHole = { ...rp.holes.cornerHole, ...sp.cornerHole };
+        } else if (!sp.independentCornerHoles) {
+          rp.holes.cornerHole = { ...rp.holes.bodyHole };
+        }
+        if (sp.centerOne) {
+          rp.holes.mode = 'center-one';
+        } else if (rp.holes.mode === 'center-one') {
+          rp.holes.mode = 'standard';
+        }
+      }
+      touched = true;
+    }
+
+    // 12. Vị trí tim lỗ (chỉ Bích vuông)
+    if (patch.holeEdgeOffset !== undefined && isRect) {
+      (nextParams as BichVParams).holeEdgeOffset = patch.holeEdgeOffset;
+      touched = true;
+    }
+
+    // 13. Cạnh phủ (chỉ Bích vuông)
+    if (patch.outerBarMode !== undefined && isRect) {
+      const rp = nextParams as BichVParams;
+      rp.outerBarMode = patch.outerBarMode;
+      rp.swapOuterBars = false;
+      touched = true;
+    }
+
+    // 14. Gia Công Hàn / Tán đinh (chỉ Bích vuông)
+    if (patch.rivet !== undefined && isRect) {
+      const rp = nextParams as BichVParams;
+      rp.rivet = {
+        ...rp.rivet,
+        mode: patch.rivet.mode,
+        ...(patch.rivet.diameter !== undefined && Number.isFinite(patch.rivet.diameter) && patch.rivet.diameter >= 2
+          ? { diameter: patch.rivet.diameter }
+          : {}),
+      };
+      touched = true;
+    }
+
+    // 15. Khấu Chấn (chỉ Bích vuông)
+    if (patch.bendNotchEnabled !== undefined && isRect) {
+      const rp = nextParams as BichVParams;
+      rp.bendNotch = {
+        ...(rp.bendNotch ?? DEFAULT_BEND_NOTCH),
+        enabled: patch.bendNotchEnabled,
+      };
+      touched = true;
+    }
+
+    // 16. Chia mảnh chiều L đều (chỉ Bích vuông)
+    if (patch.moduleSplitLCount !== undefined && isRect) {
+      const rp = nextParams as BichVParams;
+      const cnt = Math.max(1, Math.min(4, Math.round(patch.moduleSplitLCount)));
+      rp.moduleSplit = {
+        ...(rp.moduleSplit ?? {
+          count: 1,
+          customLengths: [],
+          countW: 1,
+          customLengthsW: [],
+        }),
+        count: cnt,
+        customLengths: [],
+      };
+      touched = true;
+    }
+
+    // 17. Chia mảnh Lego (chỉ Vành V tròn)
+    if (patch.circularSegments !== undefined && isCirc) {
+      (nextParams as VanhVTronParams).segments = patch.circularSegments;
+      touched = true;
+    }
+
+    // 18. Ghi chú (mọi họ)
+    if (patch.note !== undefined) {
+      const cleanText = patch.note.text.trim();
+      if (patch.note.mode === 'replace') {
+        nextMeta.note = cleanText;
+      } else if (cleanText) {
+        const cur = (nextMeta.note ?? '').trim();
+        nextMeta.note = cur ? `${cur} · ${cleanText}` : cleanText;
+      }
+      touched = true;
+    }
+
+    if (!touched) {
+      skippedIncompatibleCount += 1;
+      return item;
+    }
+
+    updatedCount += 1;
+    return {
+      ...item,
+      meta: nextMeta,
+      params: nextParams,
+    };
+  });
+
+  return { nextItems, updatedCount, skippedIncompatibleCount };
+}

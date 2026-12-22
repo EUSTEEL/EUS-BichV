@@ -21,6 +21,7 @@ import {
   duplicateDrawingTemplate,
   exportTemplatesBundleJson,
   formatTemplateLocationLabel,
+  formatTemplateSpecDetails,
   importTemplatesToStorage,
   incrementTemplateUsage,
   listDrawingTemplates,
@@ -622,5 +623,32 @@ describe('Mẫu hay dùng (templateStorage.ts)', () => {
     for (const msg of [bad1.error ?? '', bad2.error ?? '', loc]) {
       expect(msg).not.toMatch(/json|schemaversion|indexeddb/i);
     }
+  });
+
+  it('formatTemplateSpecDetails hiển thị đầy đủ P, Min, Max cho mẫu dùng "Từ tâm ra biên"', () => {
+    const rec = buildDrawingTemplateRecord({
+      name: 'V4 Từ tâm ra biên đủ Min Max',
+      sourceItem: makeRichBichVItem(), // mode: 'center-out', customStep: 140, edgeMin: 45, edgeMax: 120
+    });
+    const details = formatTemplateSpecDetails(rec);
+    const holeRow = details.find((d) => d.label === 'Đột lỗ');
+    expect(holeRow).toBeDefined();
+    expect(holeRow!.value).toContain('Từ tâm ra biên (P=140 · Min=45 · Max=120)');
+
+    // Trường hợp chỉ nhập Min hoặc chỉ nhập Max vẫn hiển thị gọn đúng thực tế
+    const onlyMinItem = makeRichBichVItem();
+    (onlyMinItem.params as BichVParams).holes = {
+      ...(onlyMinItem.params as BichVParams).holes,
+      mode: 'center-out',
+      customStep: 150,
+      edgeMin: 20,
+      edgeMax: null,
+    };
+    const recOnlyMin = buildDrawingTemplateRecord({
+      name: 'V4 Chỉ có Min',
+      sourceItem: onlyMinItem,
+    });
+    const onlyMinRow = formatTemplateSpecDetails(recOnlyMin).find((d) => d.label === 'Đột lỗ');
+    expect(onlyMinRow?.value).toContain('Từ tâm ra biên (P=150 · Min=20)');
   });
 });

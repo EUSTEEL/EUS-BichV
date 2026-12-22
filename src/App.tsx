@@ -37,6 +37,11 @@ import { SmartContextMenu } from './core/components/SmartContextMenu';
 import { SaveTemplateDialog, TemplatesModal } from './core/components/TemplatesModal';
 import { Viewport3DFrame } from './core/components/Viewport3DFrame';
 import {
+  applyBulkEditPatch,
+  cloneItemAsBranch,
+  type BulkEditPatch,
+} from './core/batchOperations';
+import {
   applyParamsPatchToWizard,
   buildItemFromWizardState,
   createBlankWizardState,
@@ -65,6 +70,8 @@ import {
   buildNestingArchiveFilename,
   buildNestingSheetDxfFilename,
   buildSingleExportFilename,
+  getNestingFlangeTypes,
+  getSheetFlangeTypes,
   triggerFileDownload,
 } from './core/fileNaming';
 import {
@@ -77,6 +84,7 @@ import {
 import {
   buildHistoryFileName,
   getHistoryStorageStatus,
+  resolveHistoryCategory,
   saveDrawingHistory,
 } from './core/historyStorage';
 import { computeNestingLayout, resolveNestingTagMap } from './core/nestingEngine';
@@ -184,6 +192,7 @@ export const App: React.FC = () => {
     createBlankWizardState(globalSettings),
   );
   const [drawerCollapsed, setDrawerCollapsed] = useState(false);
+  const [batchDockCollapsed, setBatchDockCollapsed] = useState(false);
 
   const [viewportTab, setViewportTab] = useState<ViewportTab>('cad');
   const [multiViewCount, setMultiViewCount] = useState<MultiViewCount>(1);
@@ -527,15 +536,27 @@ export const App: React.FC = () => {
     notify(`Đã sinh mẫu ngẫu nhiên: ${lbl}`);
   };
 
-  const handleSelectEditItem = (id: string) => {
+  const selectItemForWorkspace = (
+    id: string,
+    options?: { expandDrawer?: boolean; switchToCadIfAway?: boolean },
+  ) => {
     const target = items.find((it) => it.id === id);
     if (!target) return;
     setWizardState(createWizardStateFromItem(target, wizardState.lsx, globalSettings));
-    setDrawerCollapsed(false);
+    if (options?.expandDrawer !== false) {
+      setDrawerCollapsed(false);
+    }
     setSmartMenu(null);
-    if (viewportTab === 'table' || viewportTab === 'nesting') {
+    if (
+      options?.switchToCadIfAway !== false &&
+      (viewportTab === 'table' || viewportTab === 'nesting')
+    ) {
       setViewportTab('cad');
     }
+  };
+
+  const handleSelectEditItem = (id: string) => {
+    selectItemForWorkspace(id, { expandDrawer: true, switchToCadIfAway: true });
   };
 
   const handleAddPresetRow = (preset: ProductAddPresetId) => {
@@ -591,13 +612,37 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleBulkUpdateItems = (
-    ids: string[],
-    updater: (item: BatchFlangeItem) => BatchFlangeItem,
-  ) => {
-    const idSet = new Set(ids);
-    setItems((prev) => prev.map((it) => (idSet.has(it.id) ? updater(it) : it)));
-    notify(`Đã cập nhật hàng loạt ${ids.length} mục.`);
+  const handleBulkApplyPatch = (targetIds: string[], patch: BulkEditPatch) => {
+    const res = applyBulkEditPatch(items, targetIds, patch);
+    setItems(res.nextItems);
+    if (wizardState.editingItemId && targetIds.includes(wizardState.editingItemId)) {
+      const updatedCurrent = res.nextItems.find((it) => it.id === wizardState.editingItemId);
+      if (updatedCurrent) {
+        setWizardState((prev) => ({
+          ...applyParamsPatchToWizard(prev, updatedCurrent.params),
+          lsx: updatedCurrent.meta.lsx ?? prev.lsx,
+          itemNo: updatedCurrent.meta.itemNo,
+          quantity: updatedCurrent.meta.quantity,
+          note: updatedCurrent.meta.note ?? '',
+          vMaterial: isVMaterialFlangeType(updatedCurrent.flangeType)
+            ? (updatedCurrent.meta.vMaterial ?? 'default')
+            : null,
+        }));
+      }
+    }
+    const skipNote =
+      res.skippedIncompatibleCount > 0
+        ? ` (bỏ qua an toàn ${res.skippedIncompatibleCount} mục khác họ)`
+        : '';
+    notify(`Đã sửa hàng loạt ${res.updatedCount} mục${skipNote}.`);
+  };
+
+  const handleAddBranchItem = (sourceId: string): string | null => {
+    const res = cloneItemAsBranch(items, sourceId, makeUid);
+    if (!res) return null;
+    setItems(res.nextItems);
+    notify(`Đã tạo nhánh mới: Mục ${res.createdItem.meta.itemNo}`);
+    return res.createdItem.id;
   };
 
   const handleDuplicateItem = (id: string) => {
@@ -830,7 +875,7 @@ export const App: React.FC = () => {
     if (dxfPreviewState.mode === 'single') {
       if (!primaryExportEntry) return [];
       const e = primaryExportEntry;
-      const fn = buildSingleExportFilename(e.lsx, e.meta.itemNo, 'dxf');
+      const fn = buildSingleExportFilename(e.lsx, e.meta.itemNo, 'dxf', undefined, e.item.flangeType);
       const title = e.meta.itemNo.trim()
         ? `Số mục ${e.meta.itemNo.trim()} — ${getProductDisplayLabel(e.item.flangeType, e.item.params)}`
         : `${getProductDisplayLabel(e.item.flangeType, e.item.params)} — ${e.result.summary.title}`;
@@ -847,7 +892,7 @@ export const App: React.FC = () => {
     }
     if (dxfPreviewState.mode === 'batch') {
       return computedEntries.map((e, idx) => {
-        const fn = buildSingleExportFilename(e.lsx, e.meta.itemNo, 'dxf');
+        const fn = buildSingleExportFilename(e.lsx, e.meta.itemNo, 'dxf', undefined, e.item.flangeType);
         const label = e.meta.itemNo.trim() ? `Số mục ${e.meta.itemNo.trim()}` : `#${idx + 1}`;
         return buildLayoutDxfPreviewData(
           arrangeSingleItemParts(e.result),
@@ -899,7 +944,13 @@ export const App: React.FC = () => {
       [{ lsx: effectiveLsx, meta: effectiveMeta, result: target.result }],
       pdfOptions,
     );
-    const filename = buildSingleExportFilename(effectiveLsx, effectiveMeta.itemNo, 'pdf');
+    const filename = buildSingleExportFilename(
+      effectiveLsx,
+      effectiveMeta.itemNo,
+      'pdf',
+      undefined,
+      target.item.flangeType,
+    );
     triggerFileDownload(blob, filename, 'application/pdf');
     notify(`Đã xuất bản vẽ đột PDF: ${filename}`);
   };
@@ -919,7 +970,12 @@ export const App: React.FC = () => {
       }),
       pdfOptions,
     );
-    const filename = buildBatchExportFilename(effectiveHeaderLsx, 'pdf');
+    const filename = buildBatchExportFilename(
+      effectiveHeaderLsx,
+      'pdf',
+      undefined,
+      computedEntries.map((e) => e.item.flangeType),
+    );
     triggerFileDownload(blob, filename, 'application/pdf');
     notify(
       `Đã xuất PDF gộp (${items.length} mục, ${pdfOptions.itemsPerPage} mục/trang): ${filename}`,
@@ -930,7 +986,12 @@ export const App: React.FC = () => {
     if (nestingResult.sheets.length === 0) return;
     const effectiveLsx = (nestingLsxLabel || overrideLsx || '').trim();
     const blob = exportNestingPdfBlob(effectiveLsx, nestingResult);
-    const filename = buildNestingArchiveFilename(effectiveLsx, 'pdf');
+    const filename = buildNestingArchiveFilename(
+      effectiveLsx,
+      'pdf',
+      undefined,
+      getNestingFlangeTypes(nestingResult),
+    );
     triggerFileDownload(blob, filename, 'application/pdf');
     notify(`Đã xuất PDF Trải tấm (${nestingResult.sheets.length} tấm): ${filename}`);
   };
@@ -1002,6 +1063,7 @@ export const App: React.FC = () => {
           existingRecord: outcome.existingRecord,
           suggestedRenameLsx: outcome.suggestedRenameLsx,
           fromPdf: Boolean(ctx.afterSavePdfRunner),
+          category: resolveHistoryCategory(ctx.saveSource, outcome.fileName),
           busy: false,
         });
         return;
@@ -1034,6 +1096,7 @@ export const App: React.FC = () => {
         backend: outcome.backend,
         locationLabel: outcome.locationLabel,
         itemCount: outcome.record.summary.itemCount,
+        category: resolveHistoryCategory(outcome.record.saveSource, outcome.record.fileName),
         fellBackFromPcFolder: outcome.fellBackFromPcFolder,
       });
     } finally {
@@ -1052,6 +1115,7 @@ export const App: React.FC = () => {
       return;
     }
     const cleanLsx = params.candidateLsx.trim();
+    const category = resolveHistoryCategory(params.saveSource);
     pendingHistoryCtxRef.current = {
       items: structuredClone(params.targetItems),
       lsx: cleanLsx,
@@ -1059,12 +1123,13 @@ export const App: React.FC = () => {
       afterSavePdfRunner: params.afterSavePdfRunner,
     };
 
-    if (!buildHistoryFileName(cleanLsx)) {
+    if (!buildHistoryFileName(cleanLsx, category)) {
       setSaveHistoryDialog({
         kind: 'missing-lsx',
         initialLsx: cleanLsx,
         itemCount: params.targetItems.length,
         fromPdf: Boolean(params.afterSavePdfRunner),
+        category,
       });
       return;
     }
@@ -1261,7 +1326,13 @@ export const App: React.FC = () => {
       const target = primaryExportEntry;
       if (!target) return;
       const dxfContent = exportSingleItemToDxf(target.result, effectiveDxfOptions);
-      const filename = buildSingleExportFilename(target.lsx, target.meta.itemNo, 'dxf');
+      const filename = buildSingleExportFilename(
+        target.lsx,
+        target.meta.itemNo,
+        'dxf',
+        undefined,
+        target.item.flangeType,
+      );
       triggerFileDownload(dxfContent, filename, 'application/dxf');
       notify(`Đã xuất phôi CNC Bodor: ${filename}`);
       return;
@@ -1270,7 +1341,13 @@ export const App: React.FC = () => {
       const entry = computedEntries[sheetIndex] ?? computedEntries[0];
       if (!entry) return;
       const dxfContent = exportSingleItemToDxf(entry.result, effectiveDxfOptions);
-      const filename = buildSingleExportFilename(entry.lsx, entry.meta.itemNo, 'dxf');
+      const filename = buildSingleExportFilename(
+        entry.lsx,
+        entry.meta.itemNo,
+        'dxf',
+        undefined,
+        entry.item.flangeType,
+      );
       triggerFileDownload(dxfContent, filename, 'application/dxf');
       notify(`Đã xuất phôi CNC mục: ${filename}`);
       return;
@@ -1286,6 +1363,8 @@ export const App: React.FC = () => {
       nestingLsxLabel,
       sheet.thickness,
       sheet.sheetIndex,
+      undefined,
+      getSheetFlangeTypes(sheet),
     );
     triggerFileDownload(dxfText, filename, 'application/dxf');
     const coNote =
@@ -1302,7 +1381,12 @@ export const App: React.FC = () => {
         computedEntries.map((e) => ({ itemNo: e.meta.itemNo, result: e.result })),
         effectiveDxfOptions,
       );
-      const filename = buildBatchExportFilename(batchLsxLabel, 'dxf');
+      const filename = buildBatchExportFilename(
+        batchLsxLabel,
+        'dxf',
+        undefined,
+        computedEntries.map((e) => e.item.flangeType),
+      );
       triggerFileDownload(dxfContent, filename, 'application/dxf');
       notify(`Đã xuất DXF gộp (${items.length} mục): ${filename}`);
       return;
@@ -1314,7 +1398,12 @@ export const App: React.FC = () => {
       undefined,
       globalSettings.output.dxfColors,
     );
-    const filename = buildNestingArchiveFilename(nestingLsxLabel, 'zip');
+    const filename = buildNestingArchiveFilename(
+      nestingLsxLabel,
+      'zip',
+      undefined,
+      getNestingFlangeTypes(nestingResult),
+    );
     triggerFileDownload(zipBlob, filename, 'application/zip');
     notify(`Đã xuất gói ZIP Trải tấm (${fileNames.length} file DXF): ${filename}`);
   };
@@ -1430,6 +1519,98 @@ export const App: React.FC = () => {
 
   const showDrawingWorkspace =
     viewportTab === 'cad' || viewportTab === 'cnc2d' || viewportTab === '3d';
+
+  const anyModalOrPopupOpen =
+    settingsModal.open ||
+    pdfModalState.open ||
+    dxfPreviewState.open ||
+    edgeHoleEditorState.open ||
+    historyModalOpen ||
+    templatesModalOpen ||
+    saveTemplateSourceItem !== null ||
+    saveHistoryDialog !== null ||
+    smartMenu !== null;
+
+  // Duyệt từng mục bằng phím ↑/↓ hoặc ←/→ trong Bản Vẽ | Phôi 2D | 3D
+  // Dùng capture phase + stopPropagation để không xung đột với thao tác phím mũi tên của camera 3D
+  useEffect(() => {
+    if (!showDrawingWorkspace || items.length === 0 || anyModalOrPopupOpen) return;
+
+    const isEditableElement = (node: EventTarget | null): boolean => {
+      if (!(node instanceof HTMLElement)) return false;
+      const tag = node.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+      if (node.isContentEditable) return true;
+      if (node.closest('[role="dialog"]')) return true;
+      return false;
+    };
+
+    const onArrowKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
+      if (
+        e.key !== 'ArrowUp' &&
+        e.key !== 'ArrowDown' &&
+        e.key !== 'ArrowLeft' &&
+        e.key !== 'ArrowRight'
+      ) {
+        return;
+      }
+      if (isEditableElement(e.target) || isEditableElement(document.activeElement)) {
+        return;
+      }
+
+      e.preventDefault();
+      e.stopPropagation();
+
+      const curIdx = wizardState.editingItemId
+        ? items.findIndex((it) => it.id === wizardState.editingItemId)
+        : -1;
+      const goPrev = e.key === 'ArrowUp' || e.key === 'ArrowLeft';
+      let nextIdx: number;
+      if (curIdx < 0) {
+        nextIdx = goPrev ? items.length - 1 : 0;
+      } else {
+        nextIdx = goPrev
+          ? Math.max(0, curIdx - 1)
+          : Math.min(items.length - 1, curIdx + 1);
+      }
+      const nextItem = items[nextIdx];
+      if (!nextItem || nextItem.id === wizardState.editingItemId) return;
+
+      setWizardState(createWizardStateFromItem(nextItem, wizardState.lsx, globalSettings));
+      setSmartMenu(null);
+      if (multiViewCount > 1) {
+        setSelectedMultiTileId(nextItem.id);
+      }
+    };
+
+    window.addEventListener('keydown', onArrowKeyDown, true);
+    return () => window.removeEventListener('keydown', onArrowKeyDown, true);
+  }, [
+    showDrawingWorkspace,
+    items,
+    anyModalOrPopupOpen,
+    wizardState.editingItemId,
+    wizardState.lsx,
+    globalSettings,
+    multiViewCount,
+  ]);
+
+  const canSaveContextTemplate = Boolean(
+    contextEntry &&
+      (wizardItem && contextEntry.id === wizardItem.id
+        ? wizardReadyToSave
+        : items.some((it) => it.id === contextEntry.id)),
+  );
+
+  const handleSaveTemplateFromContextMenu = () => {
+    if (!contextEntry) return;
+    if (wizardItem && contextEntry.id === wizardItem.id) {
+      handleOpenSaveTemplateFromWizard();
+    } else {
+      handleOpenSaveTemplateFromRow(contextEntry.item);
+    }
+  };
 
   const multiViewControlSlot = (
     <div className="flex items-center gap-0.5 rounded-lg border border-slate-700/90 bg-slate-900/95 p-0.5 text-[10.5px] shadow-md backdrop-blur">
@@ -1899,28 +2080,32 @@ export const App: React.FC = () => {
                   </div>
                 )}
               </div>
-
-              {/* Dải dock Vẽ Hàng Loạt ở đáy vùng vẽ */}
-              <BatchDock
-                lsx={wizardLsx}
-                items={items}
-                editingItemId={wizardState.editingItemId}
-                onSelectEditItem={handleSelectEditItem}
-                onNewBlank={() => {
-                  setWizardState(createBlankWizardState(globalSettings));
-                  setDrawerCollapsed(false);
-                }}
-                onRemoveItem={handleRemoveItem}
-                onImportExcel={(imported, errs) =>
-                  handleImportExcelResult(imported, 'append', errs)
-                }
-                onOpenBatchTab={() => handleSwitchWorkspaceTab('table')}
-              />
             </div>
+
+            {/* CỘT DANH SÁCH VẼ HÀNG LOẠT BÊN PHẢI (~272px, có nút thu gọn/mở rộng) */}
+            <BatchDock
+              lsx={wizardLsx}
+              items={items}
+              editingItemId={wizardState.editingItemId}
+              collapsed={batchDockCollapsed}
+              onToggleCollapse={() => setBatchDockCollapsed((v) => !v)}
+              onSelectEditItem={(id) =>
+                selectItemForWorkspace(id, { expandDrawer: false, switchToCadIfAway: true })
+              }
+              onNewBlank={() => {
+                setWizardState(createBlankWizardState(globalSettings));
+                setDrawerCollapsed(false);
+              }}
+              onRemoveItem={handleRemoveItem}
+              onImportExcel={(imported, errs) =>
+                handleImportExcelResult(imported, 'append', errs)
+              }
+              onOpenBatchTab={() => handleSwitchWorkspaceTab('table')}
+            />
           </>
         )}
 
-        {/* CHẾ ĐỘ VẼ HÀNG LOẠT (BẢNG 17 CỘT TOÀN MÀN HÌNH) */}
+        {/* CHẾ ĐỘ VẼ HÀNG LOẠT (BẢNG TỐI ƯU TOÀN MÀN HÌNH) */}
         {viewportTab === 'table' && (
           <div className="flex-1 min-w-0 overflow-hidden">
             <BatchTableViewport
@@ -1930,8 +2115,9 @@ export const App: React.FC = () => {
               globalSettings={globalSettings}
               onEditItem={handleSelectEditItem}
               onUpdateItem={handleUpdateSavedItem}
-              onBulkUpdate={handleBulkUpdateItems}
+              onBulkApplyPatch={handleBulkApplyPatch}
               onAddPreset={handleAddPresetRow}
+              onAddBranch={handleAddBranchItem}
               onDuplicate={handleDuplicateItem}
               onRemove={handleRemoveItem}
               onRemoveMany={handleRemoveManyItems}
@@ -1940,6 +2126,7 @@ export const App: React.FC = () => {
               onOpenPdfBatch={() => openPdfPreview('punch', 0)}
               onOpenTemplates={() => handleOpenTemplatesModal(true)}
               onSaveItemAsTemplate={handleOpenSaveTemplateFromRow}
+              onOpenEdgeHoleEditor={(id) => openEdgeHoleEditor(id)}
             />
           </div>
         )}
@@ -1994,6 +2181,8 @@ export const App: React.FC = () => {
             onOpenEdgeHoleEditor={(edge) => openEdgeHoleEditor(contextEntry.id, edge)}
             onOpenPdfPreview={() => openPdfPreview('punch', 0)}
             onExportSingleDxf={() => openDxfPreview('single', 0)}
+            canSaveTemplate={canSaveContextTemplate}
+            onSaveAsTemplate={handleSaveTemplateFromContextMenu}
             onOpenSettings={() =>
               setSettingsModal({ open: true, initialTab: 'geometry' })
             }
@@ -2203,7 +2392,7 @@ export const App: React.FC = () => {
 
       {/* Toast thông báo */}
       {toastMsg && (
-        <div className="fixed bottom-12 right-4 z-50 rounded-lg border border-sky-500/60 bg-slate-900 px-4 py-2 text-xs font-semibold text-white shadow-2xl">
+        <div className="fixed bottom-4 left-1/2 z-50 -translate-x-1/2 rounded-lg border border-sky-500/60 bg-slate-900/95 px-4 py-2 text-xs font-semibold text-white shadow-2xl">
           {toastMsg}
         </div>
       )}

@@ -1,7 +1,7 @@
 import { jsPDF } from 'jspdf';
 import { EUS_LOGO_ASPECT_RATIO, EUS_LOGO_BW_DATA_URL } from '../assets/eusLogoData';
 import { ROBOTO_BOLD_BASE64, ROBOTO_REGULAR_BASE64 } from '../assets/fonts/robotoFontData';
-import { buildNestingSheetDxfFilename } from './fileNaming';
+import { buildNestingSheetDxfFilename, getSheetFlangeTypes } from './fileNaming';
 import { createOvalHolePolyline, samplePolylinePoints } from './geometry2d';
 import { formatDimValue } from './globalSettings';
 import { formatCleanNumber } from './holeDistribution';
@@ -1381,7 +1381,13 @@ function drawNestingSheetPage(
           ? `LSX ${lsx.trim()} — `
           : '';
 
-  const dxfFilename = buildNestingSheetDxfFilename(lsx, sheet.thickness, sheet.sheetIndex);
+  const dxfFilename = buildNestingSheetDxfFilename(
+    lsx,
+    sheet.thickness,
+    sheet.sheetIndex,
+    undefined,
+    getSheetFlangeTypes(sheet),
+  );
 
   // 1. Tiêu đề gọn sạch kèm Logo EUS B&W — 100% Đen Trắng
   // Phân cấp nổi bật 3 thông số vận hành máy cắt: ĐỘ DÀY · KHỔ TÔN · TÊN FILE DXF

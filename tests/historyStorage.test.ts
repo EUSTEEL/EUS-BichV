@@ -4,15 +4,19 @@ import {
   buildHistoryFileName,
   createMemoryHistoryAdapter,
   createPcDirectoryAdapter,
+  deleteDrawingHistory,
   exportHistoryBundleJson,
   formatLocalDateYYYYMMDD,
   formatSavedLocationLabel,
+  HISTORY_DRAWING_SUBDIR,
+  HISTORY_NESTING_SUBDIR,
   type FsPermissionState,
   type HistoryDirectoryHandleLike,
   type HistoryFileHandleLike,
   listDrawingHistory,
   parseHistoryImportPayload,
   parseHistoryRecordJson,
+  resolveHistoryCategory,
   sanitizeLsxFileBase,
   saveDrawingHistory,
   serializeHistoryRecordJson,
@@ -29,7 +33,12 @@ import { createDefaultBichUParams } from '../src/flanges/bich-u-vuong/calculator
 import { createDefaultBichVParams } from '../src/flanges/bich-v-vuong/calculator';
 import { createDefaultVanhVTronParams } from '../src/flanges/vanh-v-tron/calculator';
 
-/** Tạo mock FileSystemDirectoryHandle in-memory để test đầy đủ Kiểu B trên Node/Vitest */
+interface MockPcDirHandle extends HistoryDirectoryHandleLike {
+  files: Map<string, string>;
+  subdirs: Map<string, MockPcDirHandle>;
+}
+
+/** Tạo mock FileSystemDirectoryHandle in-memory hỗ trợ cả thư mục con (BanVe\, TraiTam\) */
 function createMockPcDirectoryHandle(
   name: string,
   options?: {
@@ -37,8 +46,9 @@ function createMockPcDirectoryHandle(
     queryPerm?: FsPermissionState;
     requestPerm?: FsPermissionState;
   },
-): HistoryDirectoryHandleLike & { files: Map<string, string> } {
+): MockPcDirHandle {
   const files = new Map<string, string>(Object.entries(options?.initialFiles ?? {}));
+  const subdirs = new Map<string, MockPcDirHandle>();
   let currentPerm: FsPermissionState = options?.queryPerm ?? 'granted';
 
   const makeFileHandle = (fileName: string): HistoryFileHandleLike => ({
@@ -68,10 +78,11 @@ function createMockPcDirectoryHandle(
     },
   });
 
-  return {
+  const node: MockPcDirHandle = {
     kind: 'directory',
     name,
     files,
+    subdirs,
     async queryPermission() {
       return currentPerm;
     },
@@ -88,6 +99,20 @@ function createMockPcDirectoryHandle(
       }
       return makeFileHandle(fileName);
     },
+    async getDirectoryHandle(subName: string, opts?: { create?: boolean }) {
+      let existing = subdirs.get(subName);
+      if (!existing) {
+        if (!opts?.create) {
+          throw new Error(`NotFoundError: ${subName}`);
+        }
+        existing = createMockPcDirectoryHandle(subName, {
+          queryPerm: currentPerm,
+          requestPerm: options?.requestPerm,
+        });
+        subdirs.set(subName, existing);
+      }
+      return existing;
+    },
     async removeEntry(fileName: string) {
       files.delete(fileName);
     },
@@ -95,8 +120,12 @@ function createMockPcDirectoryHandle(
       for (const fileName of files.keys()) {
         yield makeFileHandle(fileName);
       }
+      for (const sub of subdirs.values()) {
+        yield sub;
+      }
     },
   };
+  return node;
 }
 
 function buildRichSampleItems(): BatchFlangeItem[] {
@@ -372,7 +401,7 @@ describe('historyStorage — Lịch sử vẽ Offline (.json Kiểu B + fallback
     const t1 = new Date(2026, 11, 21, 9, 0, 0);
     const t2 = new Date(2026, 11, 21, 10, 15, 0);
 
-    // Lần 1: lưu mới thành công vào thư mục PC
+    // Lần 1: lưu mới thành công vào thư mục con BanVe\ trên PC
     const res1 = await saveDrawingHistory(
       { lsx: '10016', items: [items[0]], saveSource: 'pdf-single' },
       { pcHandleOverride: mockDir, now: t1 },
@@ -380,8 +409,8 @@ describe('historyStorage — Lịch sử vẽ Offline (.json Kiểu B + fallback
     expect(res1.status).toBe('saved');
     if (res1.status === 'saved') {
       expect(res1.backend).toBe('pc-folder');
-      expect(res1.locationLabel).toBe('LichSuVe_EUS\\10016.json');
-      expect(mockDir.files.has('10016.json')).toBe(true);
+      expect(res1.locationLabel).toBe(`LichSuVe_EUS\\${HISTORY_DRAWING_SUBDIR}\\10016`);
+      expect(mockDir.subdirs.get(HISTORY_DRAWING_SUBDIR)?.files.has('10016.json')).toBe(true);
     }
 
     // Lần 2: lưu trùng không overwrite -> conflict
@@ -415,23 +444,114 @@ describe('historyStorage — Lịch sử vẽ Offline (.json Kiểu B + fallback
     expect(listed[0].lsx).toBe('10016');
   });
 
-  it('Fallback tự động sang IndexedDB khi chưa chọn thư mục PC hoặc bị từ chối quyền readwrite', async () => {
+  it('Tách 2 thư mục BanVe\\ vs TraiTam\\<LSX>-Nesting.json không xung đột & đọc tương thích ngược file cũ ở gốc', async () => {
+    const items = buildRichSampleItems();
+    const legacyRecord = buildDrawingHistoryRecord({
+      lsx: '99999',
+      items: [items[0]],
+      saveSource: 'pdf-batch',
+      now: new Date(2026, 10, 10, 8, 0, 0),
+    });
+
+    const mockDir = createMockPcDirectoryHandle('LichSuVe_EUS', {
+      initialFiles: {
+        // File lịch sử cũ nằm trực tiếp ở thư mục gốc
+        '99999.json': serializeHistoryRecordJson(legacyRecord),
+      },
+    });
+
+    // Lưu Bản vẽ LSX 10016 -> BanVe\10016.json
+    const saveDraw = await saveDrawingHistory(
+      { lsx: '10016', items: [items[0], items[1]], saveSource: 'pdf-batch' },
+      { pcHandleOverride: mockDir, now: new Date(2026, 11, 21, 9, 0, 0) },
+    );
+    expect(saveDraw.status).toBe('saved');
+    if (saveDraw.status === 'saved') {
+      expect(saveDraw.record.fileName).toBe('10016.json');
+      expect(saveDraw.locationLabel).toBe('LichSuVe_EUS\\BanVe\\10016');
+      expect(mockDir.subdirs.get(HISTORY_DRAWING_SUBDIR)?.files.has('10016.json')).toBe(true);
+    }
+
+    // Lưu Trải tấm cùng LSX 10016 -> TraiTam\10016-Nesting.json (KHÔNG conflict, KHÔNG ghi đè Bản vẽ)
+    const saveNest = await saveDrawingHistory(
+      { lsx: '10016', items, saveSource: 'pdf-nesting' },
+      { pcHandleOverride: mockDir, now: new Date(2026, 11, 21, 9, 30, 0) },
+    );
+    expect(saveNest.status).toBe('saved');
+    if (saveNest.status === 'saved') {
+      expect(saveNest.record.fileName).toBe('10016-Nesting.json');
+      expect(saveNest.locationLabel).toBe('LichSuVe_EUS\\TraiTam\\10016-Nesting');
+      expect(mockDir.subdirs.get(HISTORY_NESTING_SUBDIR)?.files.has('10016-Nesting.json')).toBe(true);
+      // Bản vẽ cũ trong BanVe\ vẫn nguyên vẹn
+      expect(mockDir.subdirs.get(HISTORY_DRAWING_SUBDIR)?.files.has('10016.json')).toBe(true);
+    }
+
+    // Nếu lưu trùng Trải tấm 10016 -> báo conflict & gợi ý 10016-v2 (không bị lặp -Nesting)
+    const dupNest = await saveDrawingHistory(
+      { lsx: '10016', items, saveSource: 'pdf-nesting' },
+      { pcHandleOverride: mockDir, overwrite: false },
+    );
+    expect(dupNest.status).toBe('conflict');
+    if (dupNest.status === 'conflict') {
+      expect(dupNest.fileName).toBe('10016-Nesting.json');
+      expect(dupNest.suggestedRenameLsx).toBe('10016-v2');
+      expect(dupNest.locationLabel).toBe('LichSuVe_EUS\\TraiTam\\10016-Nesting');
+    }
+
+    // listDrawingHistory đọc gộp đủ cả BanVe\, TraiTam\ và file cũ ở gốc
+    const listed = await listDrawingHistory({ pcHandleOverride: mockDir });
+    expect(listed.records).toHaveLength(3);
+    const summarySet = listed.records.map(
+      (r) => `${resolveHistoryCategory(r.saveSource, r.fileName)}:${r.lsx}`,
+    );
+    expect(summarySet.sort()).toEqual(['drawing:10016', 'drawing:99999', 'nesting:10016']);
+
+    // Xóa riêng bản Trải tấm 10016 không làm mất Bản vẽ 10016
+    const delNest = await deleteDrawingHistory('10016-Nesting.json', {
+      pcHandleOverride: mockDir,
+      category: 'nesting',
+    });
+    expect(delNest.ok).toBe(true);
+    expect(mockDir.subdirs.get(HISTORY_NESTING_SUBDIR)?.files.has('10016-Nesting.json')).toBe(false);
+    expect(mockDir.subdirs.get(HISTORY_DRAWING_SUBDIR)?.files.has('10016.json')).toBe(true);
+
+    // Xóa được cả file cũ nằm ở thư mục gốc
+    const delLegacy = await deleteDrawingHistory('99999.json', {
+      pcHandleOverride: mockDir,
+      category: 'drawing',
+    });
+    expect(delLegacy.ok).toBe(true);
+    expect(mockDir.files.has('99999.json')).toBe(false);
+  });
+
+  it('Fallback tự động sang Bộ nhớ trình duyệt tách khóa Bản vẽ & Trải tấm, không lộ thuật ngữ kỹ thuật', async () => {
     const items = buildRichSampleItems();
     const fallbackMem = createMemoryHistoryAdapter([], { backend: 'indexeddb' });
 
-    // Trường hợp 1: chưa cấu hình thư mục PC (pcHandleOverride = null)
-    const noFolderRes = await saveDrawingHistory(
+    // Trường hợp 1: chưa cấu hình thư mục PC (pcHandleOverride = null) — lưu cả Bản vẽ và Trải tấm cùng LSX 20001
+    const noFolderDraw = await saveDrawingHistory(
       { lsx: '20001', items: [items[0]], saveSource: 'manual' },
       { pcHandleOverride: null, fallbackAdapter: fallbackMem },
     );
-    expect(noFolderRes.status).toBe('saved');
-    if (noFolderRes.status === 'saved') {
-      expect(noFolderRes.backend).toBe('indexeddb');
-      expect(noFolderRes.locationLabel).toBe('Bộ nhớ trình duyệt — 20001.json');
-      expect(noFolderRes.fellBackFromPcFolder).toBe(false);
+    expect(noFolderDraw.status).toBe('saved');
+    if (noFolderDraw.status === 'saved') {
+      expect(noFolderDraw.backend).toBe('indexeddb');
+      expect(noFolderDraw.locationLabel).toBe('Bộ nhớ trình duyệt (Bản vẽ) — 20001');
+      expect(noFolderDraw.fellBackFromPcFolder).toBe(false);
     }
 
-    // Trường hợp 2: có handle PC nhưng quyền readwrite bị denied -> tự fallback sang bộ nhớ trình duyệt
+    const noFolderNest = await saveDrawingHistory(
+      { lsx: '20001', items, saveSource: 'pdf-nesting' },
+      { pcHandleOverride: null, fallbackAdapter: fallbackMem },
+    );
+    expect(noFolderNest.status).toBe('saved');
+    if (noFolderNest.status === 'saved') {
+      expect(noFolderNest.backend).toBe('indexeddb');
+      expect(noFolderNest.record.fileName).toBe('20001-Nesting.json');
+      expect(noFolderNest.locationLabel).toBe('Bộ nhớ trình duyệt (Trải tấm) — 20001-Nesting');
+    }
+
+    // Trường hợp 2: có handle PC nhưng quyền readwrite bị denied -> tự fallback sang Bộ nhớ trình duyệt
     const deniedDir = createMockPcDirectoryHandle('LockedFolder', {
       queryPerm: 'prompt',
       requestPerm: 'denied',
@@ -443,11 +563,11 @@ describe('historyStorage — Lịch sử vẽ Offline (.json Kiểu B + fallback
     expect(deniedRes.status).toBe('saved');
     if (deniedRes.status === 'saved') {
       expect(deniedRes.backend).toBe('indexeddb');
-      expect(deniedRes.locationLabel).toBe('Bộ nhớ trình duyệt — 20002.json');
+      expect(deniedRes.locationLabel).toBe('Bộ nhớ trình duyệt (Bản vẽ) — 20002');
       expect(deniedRes.fellBackFromPcFolder).toBe(true);
     }
 
-    // List trên fallback adapter đọc đủ cả 2 bản ghi
+    // List trên fallback adapter đọc đủ cả 3 bản ghi (20001 Bản vẽ, 20001 Trải tấm, 20002 Bản vẽ)
     const listed = await listDrawingHistory({
       pcHandleOverride: deniedDir,
       fallbackAdapter: fallbackMem,
@@ -455,13 +575,23 @@ describe('historyStorage — Lịch sử vẽ Offline (.json Kiểu B + fallback
     });
     expect(listed.backend).toBe('indexeddb');
     expect(listed.fellBackFromPcFolder).toBe(true);
-    expect(listed.records.map((r) => r.lsx).sort()).toEqual(['20001', '20002']);
+    expect(listed.records).toHaveLength(3);
 
-    expect(formatSavedLocationLabel('pc-folder', 'EUS_History', '10016.json')).toBe(
-      'EUS_History\\10016.json',
-    );
-    expect(formatSavedLocationLabel('indexeddb', 'IndexedDB', '10016.json')).toBe(
-      'Bộ nhớ trình duyệt — 10016.json',
-    );
+    // Kiểm tra formatSavedLocationLabel 100% tiếng Việt phổ thông, không lộ .json / JSON / IndexedDB / schemaVersion
+    const labels = [
+      formatSavedLocationLabel('pc-folder', 'EUS_History', '10016.json', 'drawing'),
+      formatSavedLocationLabel('pc-folder', 'EUS_History', '10016-Nesting.json', 'nesting'),
+      formatSavedLocationLabel('indexeddb', 'IndexedDB', '10016.json', 'drawing'),
+      formatSavedLocationLabel('indexeddb', 'IndexedDB', '10016-Nesting.json', 'nesting'),
+    ];
+    expect(labels).toEqual([
+      'EUS_History\\BanVe\\10016',
+      'EUS_History\\TraiTam\\10016-Nesting',
+      'Bộ nhớ trình duyệt (Bản vẽ) — 10016',
+      'Bộ nhớ trình duyệt (Trải tấm) — 10016-Nesting',
+    ]);
+    for (const lbl of labels) {
+      expect(lbl).not.toMatch(/json|indexeddb|schemaversion/i);
+    }
   });
 });

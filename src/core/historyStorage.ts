@@ -23,6 +23,10 @@ const PC_DIR_HANDLE_KEY = 'pc-history-dir';
 
 export const INDEXEDDB_LOCATION_PREFIX = 'Bộ nhớ trình duyệt';
 
+export type HistoryCategory = 'drawing' | 'nesting';
+export const HISTORY_DRAWING_SUBDIR = 'BanVe';
+export const HISTORY_NESTING_SUBDIR = 'TraiTam';
+
 const VALID_FLANGE_IDS = new Set<Phase1FlangeId>([
   'bich-v-vuong',
   'bich-v8',
@@ -82,11 +86,11 @@ interface StoredPcDirEntry {
 export interface HistoryStorageAdapter {
   readonly backend: HistoryStorageBackend;
   readonly locationName: string;
-  exists: (fileName: string) => Promise<boolean>;
-  read: (fileName: string) => Promise<DrawingHistoryRecord | null>;
+  exists: (fileName: string, category?: HistoryCategory) => Promise<boolean>;
+  read: (fileName: string, category?: HistoryCategory) => Promise<DrawingHistoryRecord | null>;
   save: (record: DrawingHistoryRecord) => Promise<void>;
   list: () => Promise<DrawingHistoryRecord[]>;
-  remove: (fileName: string) => Promise<void>;
+  remove: (fileName: string, category?: HistoryCategory) => Promise<void>;
 }
 
 export interface BuildHistoryRecordInput {
@@ -117,6 +121,7 @@ export interface ListHistoryOptions {
   adapter?: HistoryStorageAdapter;
   pcHandleOverride?: HistoryDirectoryHandleLike | null;
   fallbackAdapter?: HistoryStorageAdapter;
+  category?: HistoryCategory;
 }
 
 export interface HistoryBundlePayload {
@@ -127,8 +132,31 @@ export interface HistoryBundlePayload {
 }
 
 // ============================================================================
-// 1. HÀM THUẦN: Chuẩn hóa tên file LSX, Serialize / Parse JSON v1
+// 1. HÀM THUẦN: Phân loại BanVe/TraiTam, chuẩn hóa tên file LSX, Serialize/Parse
 // ============================================================================
+
+/** Xác định bản ghi thuộc nhóm Bản vẽ (`BanVe\`) hay Trải tấm (`TraiTam\`) */
+export function resolveHistoryCategory(
+  saveSource?: HistorySaveSource,
+  fileName?: string,
+): HistoryCategory {
+  if (saveSource === 'pdf-nesting') return 'nesting';
+  if (fileName) {
+    const base = sanitizeLsxFileBase(fileName);
+    if (/-nesting$/i.test(base)) return 'nesting';
+  }
+  return 'drawing';
+}
+
+/** Tên thư mục con tương ứng trên PC (`BanVe` hoặc `TraiTam`) */
+export function getHistorySubDirName(category: HistoryCategory): string {
+  return category === 'nesting' ? HISTORY_NESTING_SUBDIR : HISTORY_DRAWING_SUBDIR;
+}
+
+/** Nhãn tiếng Việt phổ thông cho từng nhóm lịch sử */
+export function getHistoryCategoryLabel(category: HistoryCategory): string {
+  return category === 'nesting' ? 'Trải tấm' : 'Bản vẽ';
+}
 
 /** Chuẩn hóa mã LSX thành tên file gốc an toàn trên Windows/macOS/Linux (không kèm .json) */
 export function sanitizeLsxFileBase(rawLsx: string): string {
@@ -145,20 +173,50 @@ export function sanitizeLsxFileBase(rawLsx: string): string {
   return safeBase.slice(0, 80).replace(/[-.]+$/g, '');
 }
 
-/** Tạo tên file chuẩn hóa `<LSX>.json` (trả về `''` nếu mã LSX không có ký tự hợp lệ) */
-export function buildHistoryFileName(rawLsx: string): string {
+/**
+ * Tạo tên file chuẩn hóa:
+ * - Bản vẽ (`drawing`): `<LSX>.json`
+ * - Trải tấm (`nesting`): `<LSX>-Nesting.json`
+ * Trả về `''` nếu mã LSX không có ký tự hợp lệ.
+ */
+export function buildHistoryFileName(
+  rawLsx: string,
+  category: HistoryCategory = 'drawing',
+): string {
   const base = sanitizeLsxFileBase(rawLsx);
-  return base ? `${base}.json` : '';
+  if (!base) return '';
+  if (category === 'nesting') {
+    if (/-nesting$/i.test(base)) return `${base}.json`;
+    const trimmedBase = base.slice(0, 72).replace(/[-.]+$/g, '') || base;
+    return `${trimmedBase}-Nesting.json`;
+  }
+  return `${base}.json`;
 }
 
-/** Chuẩn hóa khóa định danh bản ghi (không phân biệt hoa/thường để khớp Windows & IndexedDB) */
+/** Chuẩn hóa khóa định danh bản ghi cơ sở (không phân biệt hoa/thường để khớp Windows & trình duyệt) */
 export function normalizeHistoryRecordKey(rawNameOrLsx: string): string {
   return sanitizeLsxFileBase(rawNameOrLsx).toLowerCase();
 }
 
+/** Khóa lưu trữ tách biệt hoàn toàn giữa Bản vẽ (`drawing::...`) và Trải tấm (`nesting::...`) */
+export function buildHistoryStorageKey(
+  rawNameOrLsx: string,
+  category: HistoryCategory = 'drawing',
+): string {
+  const base = normalizeHistoryRecordKey(rawNameOrLsx);
+  if (!base) return '';
+  return `${category}::${base}`;
+}
+
 /** Gợi ý mã LSX/tên file kế tiếp khi bị trùng (VD `10016` -> `10016-v2` -> `10016-v3`) */
-export function suggestNextRenameLsx(rawLsx: string, existingFileNames: string[]): string {
-  const base = sanitizeLsxFileBase(rawLsx) || 'LSX';
+export function suggestNextRenameLsx(
+  rawLsx: string,
+  existingFileNames: string[],
+  category: HistoryCategory = 'drawing',
+): string {
+  const rawBase = sanitizeLsxFileBase(rawLsx) || 'LSX';
+  const base =
+    category === 'nesting' ? rawBase.replace(/-nesting$/i, '') || rawBase : rawBase;
   const existingKeys = new Set(
     existingFileNames
       .map((n) => normalizeHistoryRecordKey(n))
@@ -171,7 +229,8 @@ export function suggestNextRenameLsx(rawLsx: string, existingFileNames: string[]
 
   while (version < 9999) {
     const candidate = `${root}-v${version}`;
-    if (!existingKeys.has(normalizeHistoryRecordKey(candidate))) {
+    const candidateFileName = buildHistoryFileName(candidate, category);
+    if (!existingKeys.has(normalizeHistoryRecordKey(candidateFileName))) {
       return candidate;
     }
     version += 1;
@@ -187,17 +246,21 @@ export function formatLocalDateYYYYMMDD(date: Date = new Date()): string {
   return `${yyyy}-${mm}-${dd}`;
 }
 
-/** Định dạng chuỗi hiển thị rõ vị trí đã lưu cho popup xác nhận */
+/** Định dạng chuỗi hiển thị rõ vị trí đã lưu (100% tiếng Việt phổ thông, không lộ đuôi kỹ thuật) */
 export function formatSavedLocationLabel(
   backend: HistoryStorageBackend,
   locationName: string,
   fileName: string,
+  category?: HistoryCategory,
 ): string {
+  const resolvedCategory = category ?? resolveHistoryCategory(undefined, fileName);
+  const displayName = fileName.replace(/\.json$/i, '');
   if (backend === 'pc-folder') {
-    const cleanDir = locationName.trim() || 'Thư mục PC';
-    return `${cleanDir}\\${fileName}`;
+    const cleanDir = locationName.trim() || 'Thư mục máy tính';
+    const subDir = getHistorySubDirName(resolvedCategory);
+    return `${cleanDir}\\${subDir}\\${displayName}`;
   }
-  return `${INDEXEDDB_LOCATION_PREFIX} — ${fileName}`;
+  return `${INDEXEDDB_LOCATION_PREFIX} (${getHistoryCategoryLabel(resolvedCategory)}) — ${displayName}`;
 }
 
 /** Tổng hợp thông tin tóm tắt danh sách mục cho bảng lịch sử & Google Sheet */
@@ -228,10 +291,11 @@ export function buildHistorySummary(
   };
 }
 
-/** Dựng đối tượng `DrawingHistoryRecord` chuẩn `schemaVersion: 1`, clone sâu 100% thông số từng mục */
+/** Dựng đối tượng `DrawingHistoryRecord` chuẩn, clone sâu 100% thông số từng mục */
 export function buildDrawingHistoryRecord(input: BuildHistoryRecordInput): DrawingHistoryRecord {
   const trimmedLsx = input.lsx.trim();
-  const fileName = buildHistoryFileName(trimmedLsx);
+  const category = resolveHistoryCategory(input.saveSource);
+  const fileName = buildHistoryFileName(trimmedLsx, category);
   if (!fileName) {
     throw new Error('Mã LSX không hợp lệ để đặt tên file lịch sử.');
   }
@@ -253,7 +317,7 @@ export function buildDrawingHistoryRecord(input: BuildHistoryRecordInput): Drawi
 
   return {
     schemaVersion: HISTORY_SCHEMA_VERSION,
-    recordKey: normalizeHistoryRecordKey(fileName),
+    recordKey: buildHistoryStorageKey(fileName, category),
     fileName,
     lsx: trimmedLsx,
     createdAt: input.existingRecord?.createdAt ?? isoNow,
@@ -346,23 +410,33 @@ function normalizeParsedRecordObject(
     validItems.push(cloned);
   }
 
+  const saveSource: HistorySaveSource =
+    typeof obj.saveSource === 'string' && VALID_SAVE_SOURCES.has(obj.saveSource as HistorySaveSource)
+      ? (obj.saveSource as HistorySaveSource)
+      : 'import';
+
+  const rawFileNameHint =
+    typeof obj.fileName === 'string' && obj.fileName.trim() ? obj.fileName : fallbackFileName;
+  const category = resolveHistoryCategory(saveSource, rawFileNameHint);
+
   const rawLsx =
     typeof obj.lsx === 'string' && obj.lsx.trim()
       ? obj.lsx.trim()
       : fallbackFileName
-        ? sanitizeLsxFileBase(fallbackFileName)
+        ? sanitizeLsxFileBase(fallbackFileName).replace(/-nesting$/i, '') ||
+          sanitizeLsxFileBase(fallbackFileName)
         : (validItems[0].meta.lsx ?? '').trim();
 
   const fileName =
-    typeof obj.fileName === 'string' && buildHistoryFileName(obj.fileName)
-      ? buildHistoryFileName(obj.fileName)
-      : buildHistoryFileName(rawLsx || fallbackFileName || 'LSX');
+    typeof obj.fileName === 'string' && buildHistoryFileName(obj.fileName, category)
+      ? buildHistoryFileName(obj.fileName, category)
+      : buildHistoryFileName(rawLsx || fallbackFileName || 'LSX', category);
 
   if (!fileName) {
     return { record: null, error: 'Không xác định được tên File Vẽ hoặc mã LSX hợp lệ.' };
   }
 
-  const lsx = rawLsx || sanitizeLsxFileBase(fileName);
+  const lsx = rawLsx || sanitizeLsxFileBase(fileName).replace(/-nesting$/i, '') || sanitizeLsxFileBase(fileName);
   const nowIso = new Date().toISOString();
   const createdAt =
     typeof obj.createdAt === 'string' && obj.createdAt.trim() ? obj.createdAt : nowIso;
@@ -376,16 +450,11 @@ function normalizeParsedRecordObject(
         ? formatLocalDateYYYYMMDD()
         : formatLocalDateYYYYMMDD(parsedDate);
 
-  const saveSource: HistorySaveSource =
-    typeof obj.saveSource === 'string' && VALID_SAVE_SOURCES.has(obj.saveSource as HistorySaveSource)
-      ? (obj.saveSource as HistorySaveSource)
-      : 'import';
-
   const summary = buildHistorySummary(validItems, lsx);
 
   const record: DrawingHistoryRecord = {
     schemaVersion: HISTORY_SCHEMA_VERSION,
-    recordKey: normalizeHistoryRecordKey(fileName),
+    recordKey: buildHistoryStorageKey(fileName, category),
     fileName,
     lsx,
     createdAt,
@@ -760,62 +829,149 @@ async function findActualFileNameInDir(
   }
 }
 
+async function readHistoryRecordsFromDir(
+  targetDir: HistoryDirectoryHandleLike,
+): Promise<DrawingHistoryRecord[]> {
+  const records: DrawingHistoryRecord[] = [];
+  for await (const entry of targetDir.values()) {
+    if (entry.kind !== 'file' || !entry.name.toLowerCase().endsWith('.json')) {
+      continue;
+    }
+    try {
+      const fh = entry as HistoryFileHandleLike;
+      const file = await fh.getFile();
+      const text = await file.text();
+      const parsed = parseHistoryRecordJson(text, entry.name);
+      if (parsed.record) {
+        records.push(parsed.record);
+      }
+    } catch {
+      // Bỏ qua file lạ hoặc file hỏng trong thư mục PC
+    }
+  }
+  return records;
+}
+
 export function createPcDirectoryAdapter(
   dirHandle: HistoryDirectoryHandleLike,
 ): HistoryStorageAdapter {
-  const locationName = dirHandle.name || 'Thư mục PC';
+  const locationName = dirHandle.name || 'Thư mục máy tính';
+
+  const resolveCategoryDir = async (
+    category: HistoryCategory,
+    create: boolean,
+  ): Promise<HistoryDirectoryHandleLike | null> => {
+    if (typeof dirHandle.getDirectoryHandle !== 'function') {
+      return dirHandle;
+    }
+    const subDirName = getHistorySubDirName(category);
+    const res = await resolvePcSubDirectoryHandle(dirHandle, subDirName, create);
+    if (res.status === 'ok') return res.handle;
+    if (res.status === 'not-found') return null;
+    if (create) {
+      throw new Error(`Không thể mở hoặc tạo thư mục con "${subDirName}" trên máy tính.`);
+    }
+    return null;
+  };
+
   return {
     backend: 'pc-folder',
     locationName,
-    async exists(fileName: string): Promise<boolean> {
-      const actual = await findActualFileNameInDir(dirHandle, fileName);
+    async exists(fileName: string, category?: HistoryCategory): Promise<boolean> {
+      const cat = category ?? resolveHistoryCategory(undefined, fileName);
+      const subDir = await resolveCategoryDir(cat, false);
+      if (!subDir) return false;
+      const actual = await findActualFileNameInDir(subDir, fileName);
       return actual !== null;
     },
-    async read(fileName: string): Promise<DrawingHistoryRecord | null> {
-      const actual = await findActualFileNameInDir(dirHandle, fileName);
-      if (!actual) return null;
-      try {
-        const fh = await dirHandle.getFileHandle(actual, { create: false });
-        const file = await fh.getFile();
-        const text = await file.text();
-        const parsed = parseHistoryRecordJson(text, actual);
-        return parsed.record;
-      } catch {
-        return null;
+    async read(fileName: string, category?: HistoryCategory): Promise<DrawingHistoryRecord | null> {
+      const cat = category ?? resolveHistoryCategory(undefined, fileName);
+      const subDir = await resolveCategoryDir(cat, false);
+      const tryReadFrom = async (
+        targetDir: HistoryDirectoryHandleLike,
+      ): Promise<DrawingHistoryRecord | null> => {
+        const actual = await findActualFileNameInDir(targetDir, fileName);
+        if (!actual) return null;
+        try {
+          const fh = await targetDir.getFileHandle(actual, { create: false });
+          const file = await fh.getFile();
+          const text = await file.text();
+          const parsed = parseHistoryRecordJson(text, actual);
+          return parsed.record;
+        } catch {
+          return null;
+        }
+      };
+
+      if (subDir) {
+        const found = await tryReadFrom(subDir);
+        if (found) return found;
       }
+      // Tương thích ngược: đọc file cũ nằm ở thư mục gốc nếu chưa có trong thư mục con
+      if (subDir !== dirHandle) {
+        return tryReadFrom(dirHandle);
+      }
+      return null;
     },
     async save(record: DrawingHistoryRecord): Promise<void> {
-      const existingActual = await findActualFileNameInDir(dirHandle, record.fileName);
+      const cat = resolveHistoryCategory(record.saveSource, record.fileName);
+      const subDir = await resolveCategoryDir(cat, true);
+      if (!subDir) {
+        throw new Error(`Không thể truy cập thư mục lưu "${getHistorySubDirName(cat)}".`);
+      }
+      const existingActual = await findActualFileNameInDir(subDir, record.fileName);
       const targetName = existingActual ?? record.fileName;
-      const fh = await dirHandle.getFileHandle(targetName, { create: true });
+      const fh = await subDir.getFileHandle(targetName, { create: true });
       const writable = await fh.createWritable();
       await writable.write(serializeHistoryRecordJson(record));
       await writable.close();
     },
     async list(): Promise<DrawingHistoryRecord[]> {
-      const records: DrawingHistoryRecord[] = [];
-      for await (const entry of dirHandle.values()) {
-        if (entry.kind !== 'file' || !entry.name.toLowerCase().endsWith('.json')) {
-          continue;
-        }
-        try {
-          const fh = entry as HistoryFileHandleLike;
-          const file = await fh.getFile();
-          const text = await file.text();
-          const parsed = parseHistoryRecordJson(text, entry.name);
-          if (parsed.record) {
-            records.push(parsed.record);
+      const byKey = new Map<string, DrawingHistoryRecord>();
+
+      // 1. Đọc 2 thư mục con chuẩn BanVe\ và TraiTam\ trước (ưu tiên nếu trùng với file cũ ở gốc)
+      if (typeof dirHandle.getDirectoryHandle === 'function') {
+        for (const cat of ['drawing', 'nesting'] as const) {
+          const subDir = await resolveCategoryDir(cat, false);
+          if (!subDir) continue;
+          const subRecords = await readHistoryRecordsFromDir(subDir);
+          for (const rec of subRecords) {
+            const recCat = resolveHistoryCategory(rec.saveSource, rec.fileName);
+            const key = buildHistoryStorageKey(rec.fileName, recCat);
+            if (!byKey.has(key)) {
+              byKey.set(key, { ...rec, recordKey: key });
+            }
           }
-        } catch {
-          // Bỏ qua file lạ hoặc file JSON hỏng trong thư mục PC
         }
       }
-      return sortHistoryRecordsDesc(records);
+
+      // 2. Tương thích ngược: đọc thêm các file lịch sử cũ nằm ở thư mục gốc
+      const rootRecords = await readHistoryRecordsFromDir(dirHandle);
+      for (const rec of rootRecords) {
+        const recCat = resolveHistoryCategory(rec.saveSource, rec.fileName);
+        const key = buildHistoryStorageKey(rec.fileName, recCat);
+        if (!byKey.has(key)) {
+          byKey.set(key, { ...rec, recordKey: key });
+        }
+      }
+
+      return sortHistoryRecordsDesc(Array.from(byKey.values()));
     },
-    async remove(fileName: string): Promise<void> {
-      const actual = await findActualFileNameInDir(dirHandle, fileName);
-      if (!actual) return;
-      await dirHandle.removeEntry(actual);
+    async remove(fileName: string, category?: HistoryCategory): Promise<void> {
+      const cat = category ?? resolveHistoryCategory(undefined, fileName);
+      const subDir = await resolveCategoryDir(cat, false);
+      if (subDir) {
+        const actualInSub = await findActualFileNameInDir(subDir, fileName);
+        if (actualInSub) {
+          await subDir.removeEntry(actualInSub);
+          return;
+        }
+      }
+      // Tương thích ngược: xóa file cũ ở thư mục gốc nếu không có trong thư mục con
+      const actualInRoot = await findActualFileNameInDir(dirHandle, fileName);
+      if (actualInRoot) {
+        await dirHandle.removeEntry(actualInRoot);
+      }
     },
   };
 }
@@ -824,45 +980,84 @@ export function createIndexedDbHistoryAdapter(): HistoryStorageAdapter {
   return {
     backend: 'indexeddb',
     locationName: INDEXEDDB_LOCATION_PREFIX,
-    async exists(fileName: string): Promise<boolean> {
-      const key = normalizeHistoryRecordKey(fileName);
+    async exists(fileName: string, category?: HistoryCategory): Promise<boolean> {
+      const cat = category ?? resolveHistoryCategory(undefined, fileName);
+      const key = buildHistoryStorageKey(fileName, cat);
       if (!key) return false;
       const found = await idbGet<DrawingHistoryRecord>(RECORDS_STORE, key);
-      return Boolean(found);
+      if (found) return true;
+      if (cat === 'drawing') {
+        const legacyKey = normalizeHistoryRecordKey(fileName);
+        if (legacyKey) {
+          const legacyFound = await idbGet<DrawingHistoryRecord>(RECORDS_STORE, legacyKey);
+          return Boolean(legacyFound);
+        }
+      }
+      return false;
     },
-    async read(fileName: string): Promise<DrawingHistoryRecord | null> {
-      const key = normalizeHistoryRecordKey(fileName);
+    async read(fileName: string, category?: HistoryCategory): Promise<DrawingHistoryRecord | null> {
+      const cat = category ?? resolveHistoryCategory(undefined, fileName);
+      const key = buildHistoryStorageKey(fileName, cat);
       if (!key) return null;
-      const found = await idbGet<DrawingHistoryRecord>(RECORDS_STORE, key);
+      let found = await idbGet<DrawingHistoryRecord>(RECORDS_STORE, key);
+      if (!found && cat === 'drawing') {
+        const legacyKey = normalizeHistoryRecordKey(fileName);
+        if (legacyKey) {
+          found = await idbGet<DrawingHistoryRecord>(RECORDS_STORE, legacyKey);
+        }
+      }
       if (!found) return null;
       const normalized = normalizeParsedRecordObject(found, found.fileName);
       return normalized.record;
     },
     async save(record: DrawingHistoryRecord): Promise<void> {
+      const cat = resolveHistoryCategory(record.saveSource, record.fileName);
+      const key = buildHistoryStorageKey(record.fileName, cat);
       const clean: DrawingHistoryRecord = {
         ...structuredClone(record),
-        recordKey: normalizeHistoryRecordKey(record.fileName),
+        recordKey: key,
       };
       await idbPut(RECORDS_STORE, clean);
+      // Dọn khóa cũ (không có tiền tố nhóm) nếu ghi đè lại bản ghi Bản vẽ cũ
+      if (cat === 'drawing') {
+        const legacyKey = normalizeHistoryRecordKey(record.fileName);
+        if (legacyKey && legacyKey !== key) {
+          try {
+            await idbDelete(RECORDS_STORE, legacyKey);
+          } catch {
+            // Bỏ qua nếu không tồn tại khóa cũ
+          }
+        }
+      }
     },
     async list(): Promise<DrawingHistoryRecord[]> {
       const rawList = await idbGetAll<DrawingHistoryRecord>(RECORDS_STORE);
-      const records: DrawingHistoryRecord[] = [];
+      const byKey = new Map<string, DrawingHistoryRecord>();
       for (const item of rawList) {
         const parsed = normalizeParsedRecordObject(item, item?.fileName);
-        if (parsed.record) records.push(parsed.record);
+        if (parsed.record) {
+          byKey.set(parsed.record.recordKey, parsed.record);
+        }
       }
-      return sortHistoryRecordsDesc(records);
+      return sortHistoryRecordsDesc(Array.from(byKey.values()));
     },
-    async remove(fileName: string): Promise<void> {
-      const key = normalizeHistoryRecordKey(fileName);
-      if (!key) return;
-      await idbDelete(RECORDS_STORE, key);
+    async remove(fileName: string, category?: HistoryCategory): Promise<void> {
+      const cat = category ?? resolveHistoryCategory(undefined, fileName);
+      const key = buildHistoryStorageKey(fileName, cat);
+      if (key) {
+        await idbDelete(RECORDS_STORE, key);
+      }
+      if (cat === 'drawing') {
+        const legacyKey = normalizeHistoryRecordKey(fileName);
+        if (legacyKey && legacyKey !== key) {
+          await idbDelete(RECORDS_STORE, legacyKey);
+        }
+      }
     },
   };
 }
 
-/** Adapter bộ nhớ tạm phục vụ unit test độc lập và fallback cuối cùng nếu môi trường khóa IDB */
+/** Adapter bộ nhớ tạm phục vụ unit test độc lập và fallback cuối cùng nếu môi trường khóa bộ nhớ trình duyệt */
 export function createMemoryHistoryAdapter(
   initialRecords: DrawingHistoryRecord[] = [],
   options?: { backend?: HistoryStorageBackend; locationName?: string },
@@ -873,27 +1068,46 @@ export function createMemoryHistoryAdapter(
     (backend === 'pc-folder' ? 'MockFolder' : INDEXEDDB_LOCATION_PREFIX);
   const store = new Map<string, DrawingHistoryRecord>();
   for (const r of initialRecords) {
-    store.set(normalizeHistoryRecordKey(r.fileName), structuredClone(r));
+    const cat = resolveHistoryCategory(r.saveSource, r.fileName);
+    const key = buildHistoryStorageKey(r.fileName, cat);
+    store.set(key, { ...structuredClone(r), recordKey: key });
   }
 
   return {
     backend,
     locationName,
-    async exists(fileName: string): Promise<boolean> {
-      return store.has(normalizeHistoryRecordKey(fileName));
+    async exists(fileName: string, category?: HistoryCategory): Promise<boolean> {
+      const cat = category ?? resolveHistoryCategory(undefined, fileName);
+      const key = buildHistoryStorageKey(fileName, cat);
+      if (store.has(key)) return true;
+      if (cat === 'drawing') {
+        return store.has(normalizeHistoryRecordKey(fileName));
+      }
+      return false;
     },
-    async read(fileName: string): Promise<DrawingHistoryRecord | null> {
-      const found = store.get(normalizeHistoryRecordKey(fileName));
+    async read(fileName: string, category?: HistoryCategory): Promise<DrawingHistoryRecord | null> {
+      const cat = category ?? resolveHistoryCategory(undefined, fileName);
+      const key = buildHistoryStorageKey(fileName, cat);
+      const found =
+        store.get(key) ??
+        (cat === 'drawing' ? store.get(normalizeHistoryRecordKey(fileName)) : undefined);
       return found ? structuredClone(found) : null;
     },
     async save(record: DrawingHistoryRecord): Promise<void> {
-      store.set(normalizeHistoryRecordKey(record.fileName), structuredClone(record));
+      const cat = resolveHistoryCategory(record.saveSource, record.fileName);
+      const key = buildHistoryStorageKey(record.fileName, cat);
+      store.set(key, { ...structuredClone(record), recordKey: key });
     },
     async list(): Promise<DrawingHistoryRecord[]> {
       return sortHistoryRecordsDesc(Array.from(store.values()).map((r) => structuredClone(r)));
     },
-    async remove(fileName: string): Promise<void> {
-      store.delete(normalizeHistoryRecordKey(fileName));
+    async remove(fileName: string, category?: HistoryCategory): Promise<void> {
+      const cat = category ?? resolveHistoryCategory(undefined, fileName);
+      const key = buildHistoryStorageKey(fileName, cat);
+      store.delete(key);
+      if (cat === 'drawing') {
+        store.delete(normalizeHistoryRecordKey(fileName));
+      }
     },
   };
 }
@@ -967,7 +1181,8 @@ export async function saveHistoryRecordWithAdapter(
     now?: Date;
   },
 ): Promise<HistorySaveOutcome> {
-  const fileName = buildHistoryFileName(input.lsx);
+  const category = resolveHistoryCategory(input.saveSource);
+  const fileName = buildHistoryFileName(input.lsx, category);
   if (!fileName) {
     return {
       status: 'error',
@@ -982,15 +1197,21 @@ export async function saveHistoryRecordWithAdapter(
   }
 
   try {
-    const locationLabel = formatSavedLocationLabel(adapter.backend, adapter.locationName, fileName);
-    const alreadyExists = await adapter.exists(fileName);
-    const existingRecord = alreadyExists ? await adapter.read(fileName) : null;
+    const locationLabel = formatSavedLocationLabel(
+      adapter.backend,
+      adapter.locationName,
+      fileName,
+      category,
+    );
+    const alreadyExists = await adapter.exists(fileName, category);
+    const existingRecord = alreadyExists ? await adapter.read(fileName, category) : null;
 
     if (alreadyExists && !options?.overwrite) {
       const allRecords = await adapter.list();
-      const existingNames = Array.from(
-        new Set([fileName, ...allRecords.map((r) => r.fileName)]),
-      );
+      const sameCategoryNames = allRecords
+        .filter((r) => resolveHistoryCategory(r.saveSource, r.fileName) === category)
+        .map((r) => r.fileName);
+      const existingNames = Array.from(new Set([fileName, ...sameCategoryNames]));
       return {
         status: 'conflict',
         fileName,
@@ -998,7 +1219,7 @@ export async function saveHistoryRecordWithAdapter(
         backend: adapter.backend,
         locationLabel,
         existingRecord,
-        suggestedRenameLsx: suggestNextRenameLsx(input.lsx, existingNames),
+        suggestedRenameLsx: suggestNextRenameLsx(input.lsx, existingNames, category),
         fellBackFromPcFolder: options?.fellBackFromPcFolder,
       };
     }
@@ -1045,7 +1266,7 @@ export async function saveDrawingHistory(
     now: options?.now,
   });
 
-  // Nếu ghi vào thư mục PC gặp lỗi hệ thống bất ngờ, tự fallback an toàn sang IndexedDB để không mất dữ liệu
+  // Nếu ghi vào thư mục PC gặp lỗi hệ thống bất ngờ, tự fallback an toàn sang Bộ nhớ trình duyệt để không mất dữ liệu
   if (
     outcome.status === 'error' &&
     resolved.adapter.backend === 'pc-folder' &&
@@ -1119,7 +1340,7 @@ export async function deleteDrawingHistory(
   });
 
   try {
-    await resolved.adapter.remove(fileName);
+    await resolved.adapter.remove(fileName, options?.category);
     return { ok: true };
   } catch (err) {
     return {
@@ -1157,22 +1378,28 @@ export async function importHistoryRecordsToStorage(
   let renamedCount = 0;
 
   for (const rawRec of records) {
-    const exists = await resolved.adapter.exists(rawRec.fileName);
+    const category = resolveHistoryCategory(rawRec.saveSource, rawRec.fileName);
+    const exists = await resolved.adapter.exists(rawRec.fileName, category);
     let targetRecord = structuredClone(rawRec);
     if (exists && !options?.overwrite) {
       const current = await resolved.adapter.list();
-      const nextLsx = suggestNextRenameLsx(
-        rawRec.lsx,
-        current.map((r) => r.fileName),
-      );
-      const nextFileName = buildHistoryFileName(nextLsx);
+      const sameCategoryNames = current
+        .filter((r) => resolveHistoryCategory(r.saveSource, r.fileName) === category)
+        .map((r) => r.fileName);
+      const nextLsx = suggestNextRenameLsx(rawRec.lsx, sameCategoryNames, category);
+      const nextFileName = buildHistoryFileName(nextLsx, category);
       targetRecord = {
         ...targetRecord,
         lsx: nextLsx,
         fileName: nextFileName,
-        recordKey: normalizeHistoryRecordKey(nextFileName),
+        recordKey: buildHistoryStorageKey(nextFileName, category),
       };
       renamedCount += 1;
+    } else {
+      targetRecord = {
+        ...targetRecord,
+        recordKey: buildHistoryStorageKey(targetRecord.fileName, category),
+      };
     }
     await resolved.adapter.save(targetRecord);
     importedCount += 1;

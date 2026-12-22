@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { type OvalPreset, formatCleanNumber } from '../holeDistribution';
 import type { HoleSpec } from '../types';
 import { NumericDraftInput } from './NumericDraftInput';
@@ -41,6 +41,12 @@ export const HoleSpecEditor: React.FC<HoleSpecEditorProps> = ({
   const effectiveShape = selectedShape !== undefined ? selectedShape : value.shape;
   const effectiveSizeSelected = sizeSelected ?? true;
   const dark = theme === 'dark';
+
+  useEffect(() => {
+    if (effectiveShape !== 'oval') {
+      setCustomOvalMode(false);
+    }
+  }, [effectiveShape]);
 
   const matchesEusDims =
     effectiveSizeSelected &&

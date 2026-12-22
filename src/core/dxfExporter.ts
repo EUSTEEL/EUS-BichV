@@ -8,7 +8,7 @@ import {
   point3d,
 } from '@tarikjabiri/dxf';
 import type { LWPolylineVertex } from '@tarikjabiri/dxf';
-import { buildNestingSheetDxfFilename } from './fileNaming';
+import { buildNestingSheetDxfFilename, getSheetFlangeTypes } from './fileNaming';
 import { formatDimValue } from './globalSettings';
 import {
   cleanCoord,
@@ -612,7 +612,13 @@ export function buildNestingSheetDxfPreviewData(
       markPolylines.push(...pl.marks);
     }
   }
-  const filename = buildNestingSheetDxfFilename(lsx, sheet.thickness, sheet.sheetIndex, date);
+  const filename = buildNestingSheetDxfFilename(
+    lsx,
+    sheet.thickness,
+    sheet.sheetIndex,
+    date,
+    getSheetFlangeTypes(sheet),
+  );
 
   return {
     id: `nesting-sheet-${sheet.sheetIndex}`,
@@ -736,7 +742,13 @@ export async function exportNestingToZip(
   const fileNames: string[] = [];
 
   for (const sheet of nesting.sheets) {
-    const filename = buildNestingSheetDxfFilename(lsx, sheet.thickness, sheet.sheetIndex, date);
+    const filename = buildNestingSheetDxfFilename(
+      lsx,
+      sheet.thickness,
+      sheet.sheetIndex,
+      date,
+      getSheetFlangeTypes(sheet),
+    );
     const { dxfText } = exportNestingSheetToDxf(sheet, nesting.config.coEdge, colors);
     zip.file(filename, dxfText);
     fileNames.push(filename);

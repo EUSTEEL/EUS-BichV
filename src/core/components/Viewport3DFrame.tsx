@@ -89,6 +89,12 @@ export const Viewport3DFrame: React.FC<Viewport3DFrameProps> = ({
     }
   }, [resetCameraSignal]);
 
+  // Bảo đảm OrbitControls không bắt phím mũi tên ↑/↓/←/→ (dành riêng cho duyệt mục ở tab 3D)
+  useEffect(() => {
+    const ctrl = controlsRef.current as (OrbitControlsImpl & { stopListenToKeyEvents?: () => void }) | null;
+    ctrl?.stopListenToKeyEvents?.();
+  }, []);
+
   return (
     <div className="relative flex h-full w-full flex-col bg-[#0f172a]">
       {/* Thanh công cụ 3D */}

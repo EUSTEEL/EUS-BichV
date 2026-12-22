@@ -2,6 +2,7 @@ import React, { useEffect } from 'react';
 import {
   Archive,
   ArrowLeftRight,
+  BookmarkPlus,
   Box,
   Circle,
   Download,
@@ -63,6 +64,8 @@ interface SmartContextMenuProps {
   onOpenEdgeHoleEditor?: (edge?: RectEdgeKey) => void;
   onOpenPdfPreview: () => void;
   onExportSingleDxf: () => void;
+  canSaveTemplate?: boolean;
+  onSaveAsTemplate?: () => void;
   onOpenSettings: () => void;
   onClose: () => void;
 }
@@ -92,6 +95,8 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
   onOpenEdgeHoleEditor,
   onOpenPdfPreview,
   onExportSingleDxf,
+  canSaveTemplate = false,
+  onSaveAsTemplate,
   onOpenSettings,
   onClose,
 }) => {
@@ -703,6 +708,20 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
                 </button>
               </div>
             )}
+
+            {canSaveTemplate && onSaveAsTemplate && (
+              <button
+                type="button"
+                onClick={() => {
+                  onSaveAsTemplate();
+                  onClose();
+                }}
+                className="flex w-full items-center gap-2 rounded-md border-t border-slate-800 px-2.5 py-1.5 text-left font-semibold text-amber-300 hover:bg-slate-800"
+              >
+                <BookmarkPlus className="h-3.5 w-3.5 text-amber-400" />
+                <span>Lưu làm mẫu</span>
+              </button>
+            )}
           </>
         )}
 
@@ -806,6 +825,20 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
               <Download className="h-3.5 w-3.5 text-emerald-400" />
               Xem trước & Xuất DXF
             </button>
+
+            {canSaveTemplate && onSaveAsTemplate && (
+              <button
+                type="button"
+                onClick={() => {
+                  onSaveAsTemplate();
+                  onClose();
+                }}
+                className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left font-semibold text-amber-200 hover:bg-slate-800"
+              >
+                <BookmarkPlus className="h-3.5 w-3.5 text-amber-400" />
+                Lưu làm mẫu
+              </button>
+            )}
 
             <button
               type="button"

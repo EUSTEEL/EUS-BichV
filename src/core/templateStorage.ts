@@ -506,11 +506,23 @@ export function formatTemplateSpecDetails(
     if (sp.holes.cornerHolesOnly) {
       holeVal = `Chỉ 4 lỗ góc (${bodyTxt})`;
     } else {
+      const buildStepDetail = (label: string): string => {
+        const parts: string[] = [
+          `P=${sp.holes.customStep !== null && sp.holes.customStep !== undefined ? formatCleanNumber(sp.holes.customStep) : '?'}`,
+        ];
+        if (sp.holes.edgeMin !== null && sp.holes.edgeMin !== undefined) {
+          parts.push(`Min=${formatCleanNumber(sp.holes.edgeMin)}`);
+        }
+        if (sp.holes.edgeMax !== null && sp.holes.edgeMax !== undefined) {
+          parts.push(`Max=${formatCleanNumber(sp.holes.edgeMax)}`);
+        }
+        return `${label} (${parts.join(' · ')})`;
+      };
       const modeLbl =
         sp.holes.mode === 'center-out'
-          ? `Từ tâm ra biên (P=${sp.holes.customStep ?? '?'})`
+          ? buildStepDetail('Từ tâm ra biên')
           : sp.holes.mode === 'custom'
-            ? `Theo yêu cầu (P=${sp.holes.customStep ?? '?'})`
+            ? buildStepDetail('Theo yêu cầu')
             : sp.holes.mode === 'center-one'
               ? '1 lỗ giữa'
               : 'Tiêu chuẩn';

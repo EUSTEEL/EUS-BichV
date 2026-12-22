@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
 import { EUS_LOGO_BW_DATA_URL } from '../../assets/eusLogoData';
-import { buildNestingSheetDxfFilename } from '../fileNaming';
+import { buildNestingSheetDxfFilename, getSheetFlangeTypes } from '../fileNaming';
 import { createOvalHolePolyline, polylineToSvgPath } from '../geometry2d';
 import { formatCleanNumber, formatPdfStepDim } from '../holeDistribution';
 import { resolveNestingRotationMode } from '../nestingEngine';
@@ -1036,7 +1036,13 @@ export const NestingSheetBwSvg: React.FC<{
   const mapX = (x: number) => ox + x * scale;
   const mapY = (y: number) => oy + sh - y * scale;
 
-  const dxfFilename = buildNestingSheetDxfFilename(lsx, sheet.thickness, sheet.sheetIndex);
+  const dxfFilename = buildNestingSheetDxfFilename(
+    lsx,
+    sheet.thickness,
+    sheet.sheetIndex,
+    undefined,
+    getSheetFlangeTypes(sheet),
+  );
 
   const grpLine = nesting.groupSummaries
     .map((g) => `Độ Dày ${formatCleanNumber(g.thickness)}mm: ${g.sheetCount} tấm (${g.avgUtilizationPct}%)`)

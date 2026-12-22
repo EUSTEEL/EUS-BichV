@@ -8,7 +8,12 @@ import {
   Save,
   X,
 } from 'lucide-react';
-import { buildHistoryFileName } from '../historyStorage';
+import {
+  buildHistoryFileName,
+  getHistoryCategoryLabel,
+  getHistorySubDirName,
+  type HistoryCategory,
+} from '../historyStorage';
 import type { DrawingHistoryRecord, HistoryStorageBackend } from '../types';
 
 export type SaveHistoryDialogState =
@@ -17,6 +22,7 @@ export type SaveHistoryDialogState =
       initialLsx: string;
       itemCount: number;
       fromPdf: boolean;
+      category?: HistoryCategory;
       busy?: boolean;
     }
   | {
@@ -28,6 +34,7 @@ export type SaveHistoryDialogState =
       existingRecord: DrawingHistoryRecord | null;
       suggestedRenameLsx: string;
       fromPdf: boolean;
+      category?: HistoryCategory;
       busy?: boolean;
     }
   | {
@@ -37,6 +44,7 @@ export type SaveHistoryDialogState =
       backend: HistoryStorageBackend;
       locationLabel: string;
       itemCount: number;
+      category?: HistoryCategory;
       fellBackFromPcFolder?: boolean;
     };
 
@@ -112,12 +120,27 @@ export const SaveHistoryDialog: React.FC<SaveHistoryDialogProps> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, [open, onClose]);
 
-  const missingPreviewFileName = useMemo(() => buildHistoryFileName(lsxDraft), [lsxDraft]);
-  const renamePreviewFileName = useMemo(() => buildHistoryFileName(renameDraft), [renameDraft]);
+  const activeCategory: HistoryCategory = state?.category ?? 'drawing';
+  const missingPreviewFileName = useMemo(
+    () => buildHistoryFileName(lsxDraft, activeCategory),
+    [lsxDraft, activeCategory],
+  );
+  const renamePreviewFileName = useMemo(
+    () => buildHistoryFileName(renameDraft, activeCategory),
+    [renameDraft, activeCategory],
+  );
 
   if (!open || !state) return null;
 
   const isBusy = state.kind !== 'saved' && Boolean(state.busy);
+  const categoryLabel = getHistoryCategoryLabel(activeCategory);
+  const subDirName = getHistorySubDirName(activeCategory);
+  const missingPreviewDisplay = missingPreviewFileName
+    ? `${subDirName}\\${missingPreviewFileName.replace(/\.json$/i, '')}`
+    : '—';
+  const renamePreviewDisplay = renamePreviewFileName
+    ? `${subDirName}\\${renamePreviewFileName.replace(/\.json$/i, '')}`
+    : '—';
 
   const handleSubmitMissing = (e: React.FormEvent) => {
     e.preventDefault();
@@ -156,7 +179,7 @@ export const SaveHistoryDialog: React.FC<SaveHistoryDialogProps> = ({
               <div className="flex items-center gap-2">
                 <FileJson className="h-4 w-4 text-sky-400" />
                 <h3 className="text-sm font-semibold text-white">
-                  Nhập mã LSX để lưu lịch sử vẽ
+                  Nhập mã LSX để lưu lịch sử {categoryLabel}
                 </h3>
               </div>
               <button
@@ -172,12 +195,13 @@ export const SaveHistoryDialog: React.FC<SaveHistoryDialogProps> = ({
 
             <div className="space-y-3 p-4 text-xs">
               <p className="leading-relaxed text-slate-300">
-                Hiện chưa có <strong className="text-white">mã LSX</strong> để đặt tên File Vẽ
-                cho <strong className="text-sky-300">{state.itemCount} mục</strong> đang thao tác.
+                Hiện chưa có <strong className="text-white">mã LSX</strong> để lưu{' '}
+                <strong className="text-sky-300">{categoryLabel}</strong> cho{' '}
+                <strong className="text-sky-300">{state.itemCount} mục</strong> đang thao tác.
                 {state.fromPdf && (
                   <>
                     {' '}
-                    Mã LSX bạn nhập sẽ được áp đồng bộ cho cả File Vẽ và bản PDF tải xuống.
+                    Mã LSX bạn nhập sẽ được áp đồng bộ cho cả tệp lịch sử và bản PDF tải xuống.
                   </>
                 )}
               </p>
@@ -197,10 +221,10 @@ export const SaveHistoryDialog: React.FC<SaveHistoryDialogProps> = ({
                   placeholder="VD: 10016 hoặc LSX-10016"
                   className="w-full rounded-md border border-slate-600 bg-slate-800 px-3 py-2 text-xs font-semibold text-white outline-none focus:border-sky-400 focus:ring-1 focus:ring-sky-400"
                 />
-                <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-400">
-                  <span>Tên File Vẽ dự kiến:</span>
-                  <span className="rounded bg-slate-800 px-1.5 py-0.5 font-medium text-sky-300">
-                    {missingPreviewFileName ? missingPreviewFileName.replace(/\.json$/i, '') : '—'}
+                <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-slate-400">
+                  <span className="shrink-0">Vị trí lưu dự kiến:</span>
+                  <span className="truncate rounded bg-slate-800 px-1.5 py-0.5 font-medium text-sky-300">
+                    {missingPreviewDisplay}
                   </span>
                 </div>
               </div>
@@ -240,7 +264,7 @@ export const SaveHistoryDialog: React.FC<SaveHistoryDialogProps> = ({
               <div className="flex items-center gap-2">
                 <AlertTriangle className="h-4 w-4 text-amber-400" />
                 <h3 className="text-sm font-semibold text-amber-200">
-                  File Vẽ đã tồn tại
+                  Tệp {categoryLabel} đã tồn tại
                 </h3>
               </div>
               <button
@@ -256,7 +280,8 @@ export const SaveHistoryDialog: React.FC<SaveHistoryDialogProps> = ({
 
             <div className="space-y-3 p-4 text-xs">
               <p className="leading-relaxed text-slate-300">
-                File Vẽ <strong className="text-amber-300">LSX {state.lsx}</strong> đã tồn tại tại:
+                Lịch sử <strong className="text-white">{categoryLabel}</strong> cho{' '}
+                <strong className="text-amber-300">LSX {state.lsx}</strong> đã tồn tại tại:
               </p>
               <div className="rounded-lg border border-amber-500/40 bg-amber-950/25 px-3 py-2 text-[11.5px] font-medium text-amber-200 break-all">
                 {state.locationLabel.replace(/\.json$/i, '')}
@@ -275,7 +300,7 @@ export const SaveHistoryDialog: React.FC<SaveHistoryDialogProps> = ({
               {renameMode && (
                 <form onSubmit={handleSubmitRename} className="space-y-2 rounded-lg border border-sky-500/40 bg-sky-950/20 p-3">
                   <label className="block text-[11px] font-semibold text-sky-200">
-                    Nhập mã LSX / tên File Vẽ mới
+                    Nhập mã LSX mới
                   </label>
                   <input
                     ref={inputRef}
@@ -287,10 +312,10 @@ export const SaveHistoryDialog: React.FC<SaveHistoryDialogProps> = ({
                     }}
                     className="w-full rounded-md border border-slate-600 bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-white outline-none focus:border-sky-400"
                   />
-                  <div className="flex items-center justify-between text-[11px] text-slate-400">
-                    <span>Tên File Vẽ mới:</span>
-                    <span className="rounded bg-slate-800 px-1.5 py-0.5 font-medium text-sky-300">
-                      {renamePreviewFileName ? renamePreviewFileName.replace(/\.json$/i, '') : '—'}
+                  <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400">
+                    <span className="shrink-0">Vị trí lưu mới:</span>
+                    <span className="truncate rounded bg-slate-800 px-1.5 py-0.5 font-medium text-sky-300">
+                      {renamePreviewDisplay}
                     </span>
                   </div>
                   {validationError && (
@@ -358,7 +383,7 @@ export const SaveHistoryDialog: React.FC<SaveHistoryDialogProps> = ({
               <div className="flex items-center gap-2">
                 <CheckCircle2 className="h-4 w-4 text-emerald-400" />
                 <h3 className="text-sm font-semibold text-emerald-200">
-                  Đã lưu lịch sử vẽ thành công
+                  Đã lưu lịch sử {categoryLabel} thành công
                 </h3>
               </div>
               <button
@@ -372,9 +397,21 @@ export const SaveHistoryDialog: React.FC<SaveHistoryDialogProps> = ({
             </div>
 
             <div className="space-y-3 p-4 text-xs">
-              <div className="text-slate-300">
-                Đã lưu <strong className="text-white">{state.itemCount} mục</strong> (LSX{' '}
-                <strong className="text-sky-300">{state.lsx}</strong>) tại vị trí:
+              <div className="flex flex-wrap items-center gap-1.5 text-slate-300">
+                <span>Đã lưu</span>
+                <span
+                  className={`rounded border px-1.5 py-0.5 text-[10.5px] font-semibold ${
+                    activeCategory === 'nesting'
+                      ? 'border-violet-500/50 bg-violet-950/60 text-violet-200'
+                      : 'border-sky-500/50 bg-sky-950/60 text-sky-200'
+                  }`}
+                >
+                  {categoryLabel}
+                </span>
+                <strong className="text-white">{state.itemCount} mục</strong>
+                <span>
+                  (LSX <strong className="text-sky-300">{state.lsx}</strong>) tại vị trí:
+                </span>
               </div>
               <div className="flex items-start gap-2 rounded-lg border border-emerald-500/45 bg-emerald-950/30 px-3 py-2.5 text-[11.5px] font-semibold text-emerald-200 break-all">
                 <FolderOpen className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />

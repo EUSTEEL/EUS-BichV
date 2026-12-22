@@ -1,6 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Calendar,
+  ChevronDown,
+  ChevronRight,
+  ChevronsDownUp,
+  ChevronsUpDown,
   Download,
   FolderKey,
   FolderOpen,
@@ -19,12 +23,15 @@ import {
   deleteDrawingHistory,
   exportHistoryBundleJson,
   formatLocalDateYYYYMMDD,
+  getHistoryCategoryLabel,
   getHistoryStorageStatus,
   importHistoryRecordsToStorage,
   listDrawingHistory,
   parseHistoryImportPayload,
   reconnectPcHistoryDirectoryPermission,
+  resolveHistoryCategory,
   serializeHistoryRecordJson,
+  type HistoryCategory,
 } from '../historyStorage';
 import { formatCleanNumber, formatHoleSpecShort } from '../holeDistribution';
 import type {
@@ -51,6 +58,7 @@ interface HistoryModalProps {
 }
 
 type DateFilterPreset = 'all' | 'today' | '7days' | 'custom';
+type HistoryCategoryFilter = 'all' | HistoryCategory;
 
 function formatTimestamp(iso: string): string {
   const d = new Date(iso);
@@ -242,10 +250,12 @@ export const HistoryModal: React.FC<HistoryModalProps> = ({
   const [activeBackend, setActiveBackend] = useState<HistoryStorageBackend>('indexeddb');
   const [activeLocationName, setActiveLocationName] = useState<string>('');
   const [searchQuery, setSearchQuery] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState<HistoryCategoryFilter>('all');
   const [datePreset, setDatePreset] = useState<DateFilterPreset>('all');
   const [customDate, setCustomDate] = useState('');
   const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
   const [restoreChoiceRecord, setRestoreChoiceRecord] = useState<DrawingHistoryRecord | null>(null);
+  const [expandedKeys, setExpandedKeys] = useState<Set<string>>(() => new Set());
   const [statusMessage, setStatusMessage] = useState<{
     kind: 'info' | 'error';
     text: string;
@@ -282,6 +292,7 @@ export const HistoryModal: React.FC<HistoryModalProps> = ({
     if (!open) return;
     setConfirmDeleteKey(null);
     setRestoreChoiceRecord(null);
+    setExpandedKeys(new Set());
     void loadHistory(false);
   }, [open, loadHistory]);
 
@@ -300,6 +311,19 @@ export const HistoryModal: React.FC<HistoryModalProps> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, [open, restoreChoiceRecord, onClose]);
 
+  const categoryCounts = useMemo(() => {
+    let drawing = 0;
+    let nesting = 0;
+    for (const rec of records) {
+      if (resolveHistoryCategory(rec.saveSource, rec.fileName) === 'nesting') {
+        nesting += 1;
+      } else {
+        drawing += 1;
+      }
+    }
+    return { all: records.length, drawing, nesting };
+  }, [records]);
+
   const filteredRecords = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const todayStr = formatLocalDateYYYYMMDD(new Date());
@@ -308,6 +332,10 @@ export const HistoryModal: React.FC<HistoryModalProps> = ({
     const sevenDaysStr = formatLocalDateYYYYMMDD(sevenDaysAgo);
 
     return records.filter((rec) => {
+      if (categoryFilter !== 'all') {
+        const recCat = resolveHistoryCategory(rec.saveSource, rec.fileName);
+        if (recCat !== categoryFilter) return false;
+      }
       if (datePreset === 'today' && rec.savedDate !== todayStr) return false;
       if (datePreset === '7days' && rec.savedDate < sevenDaysStr) return false;
       if (datePreset === 'custom' && customDate && rec.savedDate !== customDate) return false;
@@ -329,7 +357,14 @@ export const HistoryModal: React.FC<HistoryModalProps> = ({
       }
       return false;
     });
-  }, [records, searchQuery, datePreset, customDate]);
+  }, [records, searchQuery, categoryFilter, datePreset, customDate]);
+
+  const allExpanded = useMemo(
+    () =>
+      filteredRecords.length > 0 &&
+      filteredRecords.every((rec) => expandedKeys.has(rec.recordKey)),
+    [filteredRecords, expandedKeys],
+  );
 
   if (!open) return null;
 
@@ -367,7 +402,11 @@ export const HistoryModal: React.FC<HistoryModalProps> = ({
   };
 
   const handleDeleteRecord = async (record: DrawingHistoryRecord) => {
-    const res = await deleteDrawingHistory(record.fileName, { interactivePermission: true });
+    const recCat = resolveHistoryCategory(record.saveSource, record.fileName);
+    const res = await deleteDrawingHistory(record.fileName, {
+      interactivePermission: true,
+      category: recCat,
+    });
     setConfirmDeleteKey(null);
     if (!res.ok) {
       setStatusMessage({
@@ -376,7 +415,10 @@ export const HistoryModal: React.FC<HistoryModalProps> = ({
       });
       return;
     }
-    setStatusMessage({ kind: 'info', text: `Đã xóa File Vẽ LSX ${record.lsx}.` });
+    setStatusMessage({
+      kind: 'info',
+      text: `Đã xóa ${getHistoryCategoryLabel(recCat)} LSX ${record.lsx}.`,
+    });
     await loadHistory(false);
   };
 
@@ -575,7 +617,32 @@ export const HistoryModal: React.FC<HistoryModalProps> = ({
             <div className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-900 p-0.5 text-xs">
               {(
                 [
-                  { id: 'all', lbl: 'Tất cả' },
+                  { id: 'all', lbl: `Tất cả (${categoryCounts.all})` },
+                  { id: 'drawing', lbl: `Bản vẽ (${categoryCounts.drawing})` },
+                  { id: 'nesting', lbl: `Trải tấm (${categoryCounts.nesting})` },
+                ] as Array<{ id: HistoryCategoryFilter; lbl: string }>
+              ).map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => setCategoryFilter(c.id)}
+                  className={`rounded px-2.5 py-1.5 font-medium transition-colors ${
+                    categoryFilter === c.id
+                      ? c.id === 'nesting'
+                        ? 'bg-violet-600 text-white'
+                        : 'bg-sky-600 text-white'
+                      : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                  }`}
+                >
+                  {c.lbl}
+                </button>
+              ))}
+            </div>
+
+            <div className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-900 p-0.5 text-xs">
+              {(
+                [
+                  { id: 'all', lbl: 'Mọi ngày' },
                   { id: 'today', lbl: 'Hôm nay' },
                   { id: '7days', lbl: '7 ngày' },
                 ] as Array<{ id: DateFilterPreset; lbl: string }>
@@ -612,6 +679,36 @@ export const HistoryModal: React.FC<HistoryModalProps> = ({
                 title="Lọc chính xác theo ngày lưu"
               />
             </div>
+
+            <button
+              type="button"
+              disabled={filteredRecords.length === 0}
+              onClick={() => {
+                if (allExpanded) {
+                  setExpandedKeys(new Set());
+                } else {
+                  setExpandedKeys(new Set(filteredRecords.map((r) => r.recordKey)));
+                }
+              }}
+              className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-sky-500 hover:text-sky-300 disabled:cursor-not-allowed disabled:opacity-40"
+              title={
+                allExpanded
+                  ? 'Thu gọn toàn bộ bảng chi tiết về dạng tóm tắt 1 dòng'
+                  : 'Mở rộng bảng chi tiết của tất cả File Vẽ đang hiển thị'
+              }
+            >
+              {allExpanded ? (
+                <>
+                  <ChevronsDownUp className="h-3.5 w-3.5 text-sky-400" />
+                  <span>Thu gọn tất cả</span>
+                </>
+              ) : (
+                <>
+                  <ChevronsUpDown className="h-3.5 w-3.5 text-sky-400" />
+                  <span>Mở rộng tất cả</span>
+                </>
+              )}
+            </button>
           </div>
 
           {statusMessage && (
@@ -627,7 +724,7 @@ export const HistoryModal: React.FC<HistoryModalProps> = ({
           )}
         </div>
 
-        {/* Danh sách chi tiết từng File Vẽ đã lưu */}
+        {/* Danh sách từng File Vẽ đã lưu (mặc định thu gọn 1 dòng tóm tắt) */}
         <div className="min-h-0 flex-1 overflow-y-auto p-5">
           {loading ? (
             <div className="flex h-56 items-center justify-center text-sm text-slate-400">
@@ -639,7 +736,7 @@ export const HistoryModal: React.FC<HistoryModalProps> = ({
               <div className="text-sm font-medium text-slate-300">
                 {records.length === 0
                   ? 'Chưa có File Vẽ nào trong lịch sử.'
-                  : 'Không có File Vẽ nào khớp bộ lọc LSX / ngày.'}
+                  : 'Không có File Vẽ nào khớp bộ lọc nhóm / LSX / ngày.'}
               </div>
               <div className="text-xs text-slate-500">
                 Bấm <strong className="text-slate-300">Lưu lịch sử</strong> trên thanh công cụ hoặc tải PDF để tự động lưu File Vẽ,
@@ -647,29 +744,92 @@ export const HistoryModal: React.FC<HistoryModalProps> = ({
               </div>
             </div>
           ) : (
-            <div className="space-y-4">
+            <div className="space-y-2.5">
               {filteredRecords.map((rec) => {
                 const isConfirmingDelete = confirmDeleteKey === rec.recordKey;
-                const detailRows = rec.items.map((it, i) => formatHistoryItemDetail(it, i));
+                const isExpanded = expandedKeys.has(rec.recordKey);
+                const recCategory = resolveHistoryCategory(rec.saveSource, rec.fileName);
+                const detailRows = isExpanded
+                  ? rec.items.map((it, i) => formatHistoryItemDetail(it, i))
+                  : [];
+                const toggleRecordExpanded = () => {
+                  setExpandedKeys((prev) => {
+                    const next = new Set(prev);
+                    if (next.has(rec.recordKey)) next.delete(rec.recordKey);
+                    else next.add(rec.recordKey);
+                    return next;
+                  });
+                };
+
                 return (
                   <div
                     key={rec.recordKey}
                     className="overflow-hidden rounded-xl border border-slate-700/80 bg-slate-950/75 shadow-sm"
                   >
-                    {/* Thanh tiêu đề từng File Vẽ */}
-                    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 bg-slate-900/90 px-4 py-2.5">
-                      <div className="flex flex-wrap items-center gap-2.5">
+                    {/* Thanh tóm tắt 1 dòng của từng File Vẽ */}
+                    <div
+                      className={`flex flex-wrap items-center justify-between gap-3 bg-slate-900/90 px-4 py-2.5 ${
+                        isExpanded ? 'border-b border-slate-800' : ''
+                      }`}
+                    >
+                      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={toggleRecordExpanded}
+                          className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800/90 px-2 py-1 text-xs font-medium text-slate-200 hover:border-sky-500 hover:text-sky-300"
+                          title={
+                            isExpanded
+                              ? 'Thu gọn bảng chi tiết File Vẽ này'
+                              : `Xem chi tiết ${rec.summary.itemCount} mục trong File Vẽ này`
+                          }
+                        >
+                          {isExpanded ? (
+                            <>
+                              <ChevronDown className="h-3.5 w-3.5 text-sky-400" />
+                              <span>Thu gọn</span>
+                            </>
+                          ) : (
+                            <>
+                              <ChevronRight className="h-3.5 w-3.5 text-sky-400" />
+                              <span>Xem chi tiết ({rec.summary.itemCount} mục)</span>
+                            </>
+                          )}
+                        </button>
+
+                        <span
+                          className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold ${
+                            recCategory === 'nesting'
+                              ? 'border-violet-500/50 bg-violet-950/60 text-violet-200'
+                              : 'border-sky-500/40 bg-sky-950/50 text-sky-200'
+                          }`}
+                          title={
+                            recCategory === 'nesting'
+                              ? 'Lưu trong nhóm Trải tấm (TraiTam)'
+                              : 'Lưu trong nhóm Bản vẽ (BanVe)'
+                          }
+                        >
+                          {getHistoryCategoryLabel(recCategory)}
+                        </span>
+
                         <span className="rounded-md border border-sky-500/45 bg-sky-600/25 px-2.5 py-1 text-xs font-bold text-sky-200">
                           LSX {rec.lsx}
                         </span>
                         <span className="rounded bg-slate-800 px-2 py-0.5 text-xs font-medium tabular-nums text-emerald-300">
                           {rec.summary.itemCount} mục · Tổng SL {rec.summary.totalQuantity}
                         </span>
+                        {rec.summary.productLabels.length > 0 && (
+                          <span
+                            className="max-w-[300px] truncate rounded border border-slate-800 bg-slate-950/70 px-2 py-0.5 text-[11px] text-slate-300"
+                            title={rec.summary.productLabels.join(', ')}
+                          >
+                            {rec.summary.productLabels.join(' · ')}
+                          </span>
+                        )}
                         <span className="text-xs tabular-nums text-slate-400">
                           Lưu lúc {formatTimestamp(rec.updatedAt)}
                         </span>
                         {rec.note && rec.note.trim() && (
-                          <span className="rounded border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 text-xs text-amber-200">
+                          <span className="max-w-[260px] truncate rounded border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 text-xs text-amber-200" title={rec.note.trim()}>
                             Ghi chú: {rec.note.trim()}
                           </span>
                         )}
@@ -727,64 +887,66 @@ export const HistoryModal: React.FC<HistoryModalProps> = ({
                       </div>
                     </div>
 
-                    {/* Bảng chi tiết từng mục bên trong File Vẽ */}
-                    <div className="overflow-x-auto">
-                      <table className="w-full min-w-[980px] border-collapse text-left text-xs">
-                        <thead>
-                          <tr className="border-b border-slate-800 bg-slate-950/90 text-[11px] font-semibold text-slate-400">
-                            <th className="px-3 py-2">Mục</th>
-                            <th className="px-3 py-2">Loại sản phẩm</th>
-                            <th className="px-3 py-2">Kích thước</th>
-                            <th className="px-3 py-2">Độ dày</th>
-                            <th className="px-3 py-2">Vật liệu V</th>
-                            <th className="px-3 py-2">Chiều quay</th>
-                            <th className="px-3 py-2">Hệ bích</th>
-                            <th className="px-3 py-2">Gia công / Chia module</th>
-                            <th className="px-3 py-2">Đột lỗ</th>
-                            <th className="px-3 py-2 text-right">SL</th>
-                            <th className="px-3 py-2">Ghi chú</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-800/70">
-                          {detailRows.map((row, idx) => (
-                            <tr
-                              key={`${rec.recordKey}-${idx}`}
-                              className="hover:bg-slate-900/60"
-                            >
-                              <td className="whitespace-nowrap px-3 py-2 font-mono font-semibold text-amber-300">
-                                {row.itemNo}
-                              </td>
-                              <td className="whitespace-nowrap px-3 py-2 font-semibold text-white">
-                                {row.product}
-                              </td>
-                              <td className="whitespace-nowrap px-3 py-2 tabular-nums text-sky-200">
-                                {row.dimensions}
-                              </td>
-                              <td className="whitespace-nowrap px-3 py-2 tabular-nums text-slate-200">
-                                {row.thickness}
-                              </td>
-                              <td className="whitespace-nowrap px-3 py-2 text-slate-300">
-                                {row.vMaterial}
-                              </td>
-                              <td className="whitespace-nowrap px-3 py-2 text-slate-300">
-                                {row.orientation}
-                              </td>
-                              <td className="whitespace-nowrap px-3 py-2 text-slate-300">
-                                {row.ductSystem}
-                              </td>
-                              <td className="px-3 py-2 text-slate-300">{row.fabrication}</td>
-                              <td className="px-3 py-2 text-slate-300">{row.holes}</td>
-                              <td className="whitespace-nowrap px-3 py-2 text-right font-semibold tabular-nums text-emerald-300">
-                                {row.quantity}
-                              </td>
-                              <td className="max-w-[200px] truncate px-3 py-2 text-slate-400" title={row.note}>
-                                {row.note}
-                              </td>
+                    {/* Bảng chi tiết từng mục bên trong File Vẽ (chỉ mở khi người dùng bấm Xem chi tiết) */}
+                    {isExpanded && (
+                      <div className="overflow-x-auto">
+                        <table className="w-full min-w-[980px] border-collapse text-left text-xs">
+                          <thead>
+                            <tr className="border-b border-slate-800 bg-slate-950/90 text-[11px] font-semibold text-slate-400">
+                              <th className="px-3 py-2">Mục</th>
+                              <th className="px-3 py-2">Loại sản phẩm</th>
+                              <th className="px-3 py-2">Kích thước</th>
+                              <th className="px-3 py-2">Độ dày</th>
+                              <th className="px-3 py-2">Vật liệu V</th>
+                              <th className="px-3 py-2">Chiều quay</th>
+                              <th className="px-3 py-2">Hệ bích</th>
+                              <th className="px-3 py-2">Gia công / Chia module</th>
+                              <th className="px-3 py-2">Đột lỗ</th>
+                              <th className="px-3 py-2 text-right">SL</th>
+                              <th className="px-3 py-2">Ghi chú</th>
                             </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
+                          </thead>
+                          <tbody className="divide-y divide-slate-800/70">
+                            {detailRows.map((row, idx) => (
+                              <tr
+                                key={`${rec.recordKey}-${idx}`}
+                                className="hover:bg-slate-900/60"
+                              >
+                                <td className="whitespace-nowrap px-3 py-2 font-mono font-semibold text-amber-300">
+                                  {row.itemNo}
+                                </td>
+                                <td className="whitespace-nowrap px-3 py-2 font-semibold text-white">
+                                  {row.product}
+                                </td>
+                                <td className="whitespace-nowrap px-3 py-2 tabular-nums text-sky-200">
+                                  {row.dimensions}
+                                </td>
+                                <td className="whitespace-nowrap px-3 py-2 tabular-nums text-slate-200">
+                                  {row.thickness}
+                                </td>
+                                <td className="whitespace-nowrap px-3 py-2 text-slate-300">
+                                  {row.vMaterial}
+                                </td>
+                                <td className="whitespace-nowrap px-3 py-2 text-slate-300">
+                                  {row.orientation}
+                                </td>
+                                <td className="whitespace-nowrap px-3 py-2 text-slate-300">
+                                  {row.ductSystem}
+                                </td>
+                                <td className="px-3 py-2 text-slate-300">{row.fabrication}</td>
+                                <td className="px-3 py-2 text-slate-300">{row.holes}</td>
+                                <td className="whitespace-nowrap px-3 py-2 text-right font-semibold tabular-nums text-emerald-300">
+                                  {row.quantity}
+                                </td>
+                                <td className="max-w-[200px] truncate px-3 py-2 text-slate-400" title={row.note}>
+                                  {row.note}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
                   </div>
                 );
               })}

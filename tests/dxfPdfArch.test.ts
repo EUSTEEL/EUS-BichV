@@ -136,8 +136,9 @@ describe('DXF AC1021, PDF A4 Unicode, Tên file trống LSX/Mục, Excel Paste &
     expect(cutEntities.length).toBeGreaterThan(40);
   });
 
-  it('Đặt tên file sạch cả khi đủ LSX/Mục lẫn khi để trống (không dính dấu "-" thừa)', () => {
+  it('Đặt tên file sạch theo 4 mã họ sản phẩm (V, U, TT, V_tron), ghép đa họ cố định và xử lý trống LSX/Mục', () => {
     const dec5 = new Date(2026, 11, 5);
+    // Tương thích ngược (mặc định V)
     expect(buildSingleExportFilename('10016', '33', 'pdf', dec5)).toBe('V10016-33-0512.pdf');
     expect(buildSingleExportFilename('10016', '33', 'dxf', dec5)).toBe('V10016-33-0512.dxf');
     expect(buildBatchExportFilename('10016', 'pdf', dec5)).toBe('V10016-0512.pdf');
@@ -147,6 +148,27 @@ describe('DXF AC1021, PDF A4 Unicode, Tên file trống LSX/Mục, Excel Paste &
     expect(buildSingleExportFilename('10016', '', 'pdf', dec5)).toBe('V10016-0512.pdf');
     expect(buildSingleExportFilename('', '', 'dxf', dec5)).toBe('V-0512.dxf');
     expect(buildBatchExportFilename('', 'pdf', dec5)).toBe('V-0512.pdf');
+
+    // Đủ 4 mã đơn theo từng họ sản phẩm
+    expect(buildSingleExportFilename('10016', '33', 'pdf', dec5, 'bich-v8')).toBe('V10016-33-0512.pdf');
+    expect(buildSingleExportFilename('10016', '33', 'dxf', dec5, 'bich-v-tuy-chon')).toBe('V10016-33-0512.dxf');
+    expect(buildSingleExportFilename('10016', '33', 'pdf', dec5, 'bich-u-vuong')).toBe('U10016-33-0512.pdf');
+    expect(buildSingleExportFilename('10016', '33', 'dxf', dec5, 'tai-treo-v')).toBe('TT10016-33-0512.dxf');
+    expect(buildSingleExportFilename('10016', '33', 'pdf', dec5, 'tai-treo-tuy-chon')).toBe('TT10016-33-0512.pdf');
+    expect(buildSingleExportFilename('10016', '33', 'pdf', dec5, 'vanh-v-tron')).toBe('V_tron-10016-33-0512.pdf');
+    expect(buildSingleExportFilename('', '33', 'pdf', dec5, 'vanh-v-tron')).toBe('V_tron-33-0512.pdf');
+    expect(buildSingleExportFilename('', '', 'dxf', dec5, 'vanh-v-tron')).toBe('V_tron-0512.dxf');
+
+    // Ghép đa họ theo thứ tự cố định V -> U -> TT -> V_tron
+    expect(
+      buildBatchExportFilename('10016', 'pdf', dec5, ['bich-u-vuong', 'bich-v-vuong']),
+    ).toBe('V-U-10016-0512.pdf');
+    expect(
+      buildBatchExportFilename('10016', 'dxf', dec5, ['tai-treo-u', 'bich-u-vuong']),
+    ).toBe('U-TT-10016-0512.dxf');
+    expect(
+      buildBatchExportFilename('', 'pdf', dec5, ['vanh-v-tron', 'tai-treo-v', 'bich-u-vuong', 'bich-v8']),
+    ).toBe('V-U-TT-V_tron-0512.pdf');
   });
 
   it('Xuất PDF A4 ngang (1 mục/trang & 2 mục/trang) tạo PDF hợp lệ kể cả khi trống LSX', () => {

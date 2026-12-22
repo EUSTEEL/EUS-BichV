@@ -8,6 +8,7 @@ import {
   Download,
   FolderKey,
   FolderOpen,
+  GitBranchPlus,
   HardDrive,
   Layers,
   Lock,
@@ -23,6 +24,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import { computeNextBranchItemNo, findBranchInsertIndex } from '../batchOperations';
 import { triggerFileDownload } from '../fileNaming';
 import {
   formatLocalDateYYYYMMDD,
@@ -602,6 +604,28 @@ export const TemplatesModal: React.FC<TemplatesModalProps> = ({
       }
       return prev.filter((r) => r.rowId !== rowId);
     });
+  };
+
+  const addBranchBatchRow = (sourceRowId: string) => {
+    const srcIdx = batchRows.findIndex((r) => r.rowId === sourceRowId);
+    if (srcIdx < 0) return;
+    const src = batchRows[srcIdx];
+    const fallbackBase = String(nextAutoItemNo + srcIdx);
+    const existingNos = batchRows.map((r) => r.itemNo);
+    const nextBranchNo = computeNextBranchItemNo(src.itemNo, existingNos, fallbackBase);
+    const insertIdx = findBranchInsertIndex(existingNos, srcIdx, fallbackBase);
+    const newRowId = makeRowId();
+    const clonedRow: QuickBatchDraftRow = {
+      ...src,
+      rowId: newRowId,
+      itemNo: nextBranchNo,
+    };
+    setBatchRows((prev) => [
+      ...prev.slice(0, insertIdx),
+      clonedRow,
+      ...prev.slice(insertIdx),
+    ]);
+    setPendingFocusRowId(newRowId);
   };
 
   const handleBatchCellKeyDown = (
@@ -1193,7 +1217,7 @@ export const TemplatesModal: React.FC<TemplatesModalProps> = ({
                   <thead className="sticky top-0 z-10 border-b border-slate-800 bg-slate-900 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
                     <tr>
                       <th className="w-12 px-3 py-2.5 text-center">#</th>
-                      <th className="w-28 px-2 py-2.5">Số mục</th>
+                      <th className="w-40 px-2 py-2.5">Số mục</th>
                       {batchIsRect && (
                         <>
                           <th className="w-36 px-2 py-2.5">Dài L (mm)</th>
@@ -1216,7 +1240,7 @@ export const TemplatesModal: React.FC<TemplatesModalProps> = ({
                       )}
                       <th className="w-24 px-2 py-2.5">SL</th>
                       <th className="min-w-[200px] px-2 py-2.5">Ghi chú</th>
-                      <th className="w-16 px-2 py-2.5 text-center">Xóa</th>
+                      <th className="w-14 px-2 py-2.5 text-center">Xóa</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800/80">
@@ -1224,25 +1248,43 @@ export const TemplatesModal: React.FC<TemplatesModalProps> = ({
                       const valRes = batchValidation.results[idx];
                       const touched = isRowTouched(batchTemplate, row);
                       const showInvalid = touched && valRes && !valRes.valid;
+                      const isBranchRow = /^\d+\.\d+$/.test(row.itemNo.trim());
 
                       return (
                         <tr
                           key={row.rowId}
-                          className={showInvalid ? 'bg-red-950/20' : 'hover:bg-slate-900/50'}
+                          className={
+                            showInvalid
+                              ? 'bg-red-950/20'
+                              : isBranchRow
+                                ? 'border-l-2 border-l-emerald-400 bg-emerald-950/20 hover:bg-emerald-950/35'
+                                : 'hover:bg-slate-900/50'
+                          }
                         >
                           <td className="px-3 py-2 text-center font-mono text-slate-400">
                             {idx + 1}
                           </td>
                           <td className="px-2 py-2">
-                            <input
-                              type="text"
-                              value={row.itemNo}
-                              onChange={(e) => updateBatchRowField(row.rowId, 'itemNo', e.target.value)}
-                              onKeyDown={(e) => handleBatchCellKeyDown(e, idx, false)}
-                              placeholder={String(nextAutoItemNo + idx)}
-                              aria-label={`Số mục dòng ${idx + 1}`}
-                              className={cellInputCls}
-                            />
+                            <div className="flex items-center gap-1">
+                              <input
+                                type="text"
+                                value={row.itemNo}
+                                onChange={(e) => updateBatchRowField(row.rowId, 'itemNo', e.target.value)}
+                                onKeyDown={(e) => handleBatchCellKeyDown(e, idx, false)}
+                                placeholder={String(nextAutoItemNo + idx)}
+                                aria-label={`Số mục dòng ${idx + 1}`}
+                                className={`${cellInputCls} min-w-[54px]`}
+                              />
+                              <button
+                                type="button"
+                                onClick={() => addBranchBatchRow(row.rowId)}
+                                className="inline-flex shrink-0 items-center gap-0.5 rounded border border-emerald-500/50 bg-emerald-950/60 px-1.5 py-1 text-[10px] font-semibold text-emerald-200 hover:bg-emerald-900/80"
+                                title="Tạo nhánh kế tiếp (5 → 5.1 → 5.2...) ngay bên dưới, giữ nguyên SL & tự focus ô kích thước"
+                              >
+                                <GitBranchPlus className="h-3 w-3" />
+                                <span>+ Nhánh</span>
+                              </button>
+                            </div>
                           </td>
 
                           {batchIsRect && (
@@ -1313,6 +1355,10 @@ export const TemplatesModal: React.FC<TemplatesModalProps> = ({
                             <>
                               <td className="px-2 py-2">
                                 <input
+                                  ref={(el) => {
+                                    if (el) primaryInputRefs.current.set(row.rowId, el);
+                                    else primaryInputRefs.current.delete(row.rowId);
+                                  }}
                                   type="text"
                                   inputMode="decimal"
                                   value={row.taiL1}
@@ -1352,7 +1398,7 @@ export const TemplatesModal: React.FC<TemplatesModalProps> = ({
                           <td className="px-2 py-2">
                             <input
                               ref={(el) => {
-                                if (!batchIsRect && !batchIsCirc) {
+                                if (!batchIsRect && !batchIsCirc && !batchIsTaiCustom) {
                                   if (el) primaryInputRefs.current.set(row.rowId, el);
                                   else primaryInputRefs.current.delete(row.rowId);
                                 }
