@@ -1,14 +1,18 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Download,
+  FolderKey,
+  FolderOpen,
+  HardDrive,
+  History,
   Layers,
   RotateCcw,
   Ruler,
   Save,
   Settings,
-  Table2,
   Terminal,
   Trash2,
+  Unlink,
   Upload,
   Wrench,
   X,
@@ -22,9 +26,21 @@ import {
   parseGlobalSettingsJson,
   saveGlobalSettings,
 } from '../globalSettings';
+import {
+  disconnectPcHistoryDirectory,
+  exportHistoryBundleJson,
+  formatLocalDateYYYYMMDD,
+  getHistoryStorageStatus,
+  importHistoryRecordsToStorage,
+  listDrawingHistory,
+  parseHistoryImportPayload,
+  pickPcHistoryDirectory,
+  reconnectPcHistoryDirectoryPermission,
+} from '../historyStorage';
 import type {
   DxfLayerColors,
   GlobalSettings,
+  HistoryStorageStatus,
   NestingPackDirection,
   NestingRotationMode,
 } from '../types';
@@ -37,6 +53,8 @@ interface GlobalSettingsModalProps {
   initialTab?: SettingsTab;
   settings: GlobalSettings;
   onSave: (next: GlobalSettings) => void;
+  onOpenHistoryModal?: () => void;
+  onHistoryStorageChanged?: (status: HistoryStorageStatus) => void;
   onClose: () => void;
 }
 
@@ -49,6 +67,8 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
   initialTab = 'geometry',
   settings,
   onSave,
+  onOpenHistoryModal,
+  onHistoryStorageChanged,
   onClose,
 }) => {
   const [draft, setDraft] = useState<GlobalSettings>(() => normalizeGlobalSettings(settings));
@@ -57,7 +77,10 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
   const [statusNote, setStatusNote] = useState<string | null>(null);
   const [newSheetW, setNewSheetW] = useState<number>(1250);
   const [newSheetL, setNewSheetL] = useState<number>(3200);
+  const [historyStatus, setHistoryStatus] = useState<HistoryStorageStatus | null>(null);
+  const [historyBusy, setHistoryBusy] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const historyImportInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (open) {
@@ -67,6 +90,25 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
       setStatusNote(null);
     }
   }, [open, settings, initialTab]);
+
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    void getHistoryStorageStatus().then((st) => {
+      if (cancelled) return;
+      setHistoryStatus(st);
+      setDraft((prev) => ({
+        ...prev,
+        history: {
+          ...prev.history,
+          pcFolderName: st.folderName,
+        },
+      }));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -88,6 +130,132 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
   const updateOutput = (patch: Partial<GlobalSettings['output']>) =>
     setDraft((prev) => ({ ...prev, output: { ...prev.output, ...patch } }));
 
+  const updateHistory = (patch: Partial<GlobalSettings['history']>) =>
+    setDraft((prev) => ({ ...prev, history: { ...prev.history, ...patch } }));
+
+  const handlePickPcFolder = async () => {
+    setHistoryBusy(true);
+    setImportError(null);
+    try {
+      const picked = await pickPcHistoryDirectory();
+      if (!picked) {
+        setHistoryBusy(false);
+        return;
+      }
+      setHistoryStatus(picked.status);
+      onHistoryStorageChanged?.(picked.status);
+      updateHistory({ pcFolderName: picked.folderName });
+      setStatusNote(`Đã chọn thư mục lưu trên máy tính: "${picked.folderName}".`);
+    } catch (err) {
+      setImportError(
+        err instanceof Error ? err.message : 'Không thể chọn thư mục lưu trên máy tính.',
+      );
+    } finally {
+      setHistoryBusy(false);
+    }
+  };
+
+  const handleReconnectPcFolder = async () => {
+    setHistoryBusy(true);
+    setImportError(null);
+    try {
+      const next = await reconnectPcHistoryDirectoryPermission();
+      setHistoryStatus(next);
+      onHistoryStorageChanged?.(next);
+      if (next.permission === 'granted') {
+        setStatusNote(`Đã cấp lại quyền đọc/ghi cho thư mục "${next.folderName}".`);
+      } else {
+        setImportError(
+          'Chưa được cấp quyền đọc/ghi thư mục trên máy tính. Hệ thống sẽ tạm lưu vào Bộ nhớ trình duyệt.',
+        );
+      }
+    } catch (err) {
+      setImportError(
+        err instanceof Error ? err.message : 'Không thể xin lại quyền thư mục trên máy tính.',
+      );
+    } finally {
+      setHistoryBusy(false);
+    }
+  };
+
+  const handleDisconnectPcFolder = async () => {
+    setHistoryBusy(true);
+    setImportError(null);
+    try {
+      const next = await disconnectPcHistoryDirectory();
+      setHistoryStatus(next);
+      onHistoryStorageChanged?.(next);
+      updateHistory({ pcFolderName: null });
+      setStatusNote(
+        'Đã ngắt kết nối thư mục trên máy tính. Hệ thống chuyển sang lưu vào Bộ nhớ trình duyệt.',
+      );
+    } catch (err) {
+      setImportError(
+        err instanceof Error ? err.message : 'Không thể ngắt kết nối thư mục trên máy tính.',
+      );
+    } finally {
+      setHistoryBusy(false);
+    }
+  };
+
+  const handleExportAllHistoryJson = async () => {
+    setHistoryBusy(true);
+    setImportError(null);
+    try {
+      const listed = await listDrawingHistory({ interactivePermission: true });
+      if (listed.records.length === 0) {
+        setStatusNote('Chưa có File Vẽ nào trong lịch sử để sao lưu.');
+        return;
+      }
+      const json = exportHistoryBundleJson(listed.records);
+      const fn = `EUS-BichV-LichSu-${formatLocalDateYYYYMMDD()}.json`;
+      triggerFileDownload(json, fn, 'application/json');
+      setStatusNote(`Đã sao lưu ${listed.records.length} File Vẽ thành công.`);
+    } catch (err) {
+      setImportError(err instanceof Error ? err.message : 'Không thể sao lưu lịch sử vẽ.');
+    } finally {
+      setHistoryBusy(false);
+    }
+  };
+
+  const handleImportHistoryFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = '';
+    if (files.length === 0) return;
+    setHistoryBusy(true);
+    setImportError(null);
+    try {
+      const collected = [];
+      const errors: string[] = [];
+      for (const f of files) {
+        const text = await f.text();
+        const parsed = parseHistoryImportPayload(text, f.name);
+        if (parsed.error) errors.push(`${f.name}: ${parsed.error}`);
+        else collected.push(...parsed.records);
+      }
+      if (collected.length === 0) {
+        setImportError(errors[0] ?? 'Không tìm thấy File Vẽ hợp lệ trong tệp đã chọn.');
+        return;
+      }
+      const res = await importHistoryRecordsToStorage(collected, {
+        overwrite: false,
+        interactivePermission: true,
+      });
+      const st = await getHistoryStorageStatus();
+      setHistoryStatus(st);
+      onHistoryStorageChanged?.(st);
+      setStatusNote(
+        `Đã nhập ${res.importedCount} File Vẽ vào ${
+          res.backend === 'pc-folder' ? `thư mục "${res.locationName}"` : 'Bộ nhớ trình duyệt'
+        }.`,
+      );
+    } catch (err) {
+      setImportError(err instanceof Error ? err.message : 'Không thể nhập File Vẽ.');
+    } finally {
+      setHistoryBusy(false);
+    }
+  };
+
   const handleResetDefaults = () => {
     setDraft(createDefaultGlobalSettings());
     setImportError(null);
@@ -97,7 +265,7 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
   const handleExportJson = () => {
     const json = exportGlobalSettingsJson(draft);
     triggerFileDownload(json, 'EUS-BichV-Settings.json', 'application/json');
-    setStatusNote('Đã xuất file EUS-BichV-Settings.json');
+    setStatusNote('Đã xuất File cài đặt thành công.');
   };
 
   const handleImportFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -109,12 +277,12 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
       const text = typeof reader.result === 'string' ? reader.result : '';
       const res = parseGlobalSettingsJson(text);
       if (res.error || !res.settings) {
-        setImportError(res.error ?? 'Không thể đọc cấu hình JSON.');
+        setImportError('Không thể đọc File cài đặt. Vui lòng kiểm tra lại tệp đã chọn.');
         setStatusNote(null);
       } else {
         setDraft(res.settings);
         setImportError(null);
-        setStatusNote(`Đã nạp cấu hình từ "${file.name}". Bấm Lưu cài đặt để áp dụng.`);
+        setStatusNote(`Đã nạp File cài đặt từ "${file.name}". Bấm Lưu cài đặt để áp dụng.`);
       }
     };
     reader.readAsText(file, 'utf-8');
@@ -147,7 +315,7 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
     { id: 'holes', label: '2. Quy chuẩn Lỗ đột', icon: <Wrench className="h-3.5 w-3.5" /> },
     { id: 'output', label: '3. Trải tấm, Khắc Số Mục & PDF', icon: <Layers className="h-3.5 w-3.5" /> },
     { id: 'quickText', label: '4. Từ khóa Vẽ nhanh', icon: <Terminal className="h-3.5 w-3.5" />, soon: true },
-    { id: 'historySheet', label: '5. Lịch sử vẽ (Google Sheet)', icon: <Table2 className="h-3.5 w-3.5" />, soon: true },
+    { id: 'historySheet', label: '5. Lịch sử vẽ', icon: <History className="h-3.5 w-3.5" /> },
   ];
 
   return (
@@ -165,7 +333,7 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
             <div>
               <h2 className="text-sm font-semibold text-white">Cài đặt hệ thống — EUS-BichV</h2>
               <p className="text-[11px] text-slate-400">
-                Lưu tự động trên trình duyệt (localStorage) · Hỗ trợ xuất/nhập file JSON đồng bộ giữa các máy xưởng
+                Tự động lưu trên trình duyệt · Hỗ trợ xuất/nhập File cài đặt đồng bộ giữa các máy xưởng
               </p>
             </div>
           </div>
@@ -1071,26 +1239,170 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
             </div>
           )}
 
-          {/* TAB 5: LỊCH SỬ VẼ GOOGLE SHEET (PLACEHOLDER) */}
+          {/* TAB 5: LỊCH SỬ VẼ */}
           {activeTab === 'historySheet' && (
             <div className="space-y-4">
-              <div className="rounded-xl border border-emerald-500/40 bg-emerald-950/20 p-5">
-                <div className="mb-2 flex items-center gap-2">
-                  <Table2 className="h-4 w-4 text-emerald-300" />
-                  <h3 className="text-sm font-semibold text-emerald-200">
-                    Đồng bộ Lịch sử vẽ với Google Sheet xưởng
-                  </h3>
-                  <span className="rounded bg-emerald-500/20 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
-                    Sắp ra mắt
-                  </span>
+              {/* Khối 1: Thư mục lưu trên máy tính */}
+              <div className="rounded-xl border border-sky-500/40 bg-sky-950/20 p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <FolderOpen className="h-4 w-4 text-sky-400" />
+                    <h3 className="text-sm font-semibold text-sky-200">
+                      Thư mục lưu trên máy tính
+                    </h3>
+                  </div>
+                  {historyStatus?.activeBackend === 'pc-folder' ? (
+                    <span className="rounded bg-emerald-500/20 px-2 py-0.5 text-[10.5px] font-semibold text-emerald-300 border border-emerald-500/40">
+                      Đang lưu trên máy tính
+                    </span>
+                  ) : (
+                    <span className="rounded bg-slate-700/70 px-2 py-0.5 text-[10.5px] font-semibold text-slate-200 border border-slate-600">
+                      Đang dùng Bộ nhớ trình duyệt
+                    </span>
+                  )}
                 </div>
+
                 <p className="text-xs leading-relaxed text-slate-300">
-                  Khu vực này được chừa sẵn để kết nối trực tiếp tới bảng tính Google Sheet lưu nhật ký LSX, lịch sử xuất phôi DXF và tra cứu nhanh các đơn hàng đã cắt tại xưởng EUSTEEL.
+                  Mỗi đơn hàng được lưu thành 1 <strong className="text-white">File Vẽ</strong> theo mã LSX,
+                  giữ đủ toàn bộ thông số từng mục để mở lại bất cứ lúc nào. Nếu chưa chọn thư mục trên máy tính,
+                  hệ thống sẽ tự động lưu vào <strong className="text-white">Bộ nhớ trình duyệt</strong>.
                 </p>
-                <div className="mt-4 rounded-lg border border-slate-800 bg-slate-900/70 p-3 text-[11px] text-slate-400 space-y-1.5">
-                  <div className="font-medium text-slate-200">Chức năng dự kiến:</div>
-                  <div>• Tự động ghi log ngày xuất, mã LSX, Số mục, quy cách và số tấm tôn đã trải.</div>
-                  <div>• Tìm kiếm &amp; nạp lại danh sách mục cũ từ Google Sheet vào Vẽ Hàng Loạt chỉ bằng 1 bấm.</div>
+
+                <div className="rounded-lg border border-slate-800 bg-slate-950/75 p-3 text-xs space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-slate-400">Vị trí lưu hiện tại:</span>
+                    <span className="inline-flex items-center gap-1.5 font-semibold text-white">
+                      {historyStatus?.hasConfiguredFolder ? (
+                        <>
+                          <FolderOpen className="h-3.5 w-3.5 text-emerald-400" />
+                          <span>{historyStatus.folderName}</span>
+                        </>
+                      ) : (
+                        <>
+                          <HardDrive className="h-3.5 w-3.5 text-sky-400" />
+                          <span>Bộ nhớ trình duyệt</span>
+                        </>
+                      )}
+                    </span>
+                  </div>
+                  {historyStatus && !historyStatus.fsApiSupported && (
+                    <div className="rounded border border-amber-500/40 bg-amber-950/30 px-2.5 py-1.5 text-[11px] text-amber-200">
+                      Trình duyệt hiện tại không hỗ trợ chọn thư mục trực tiếp trên máy tính (khuyên dùng Chrome hoặc Edge).
+                      Bạn vẫn có thể lưu vào <strong>Bộ nhớ trình duyệt</strong> và dùng nút <strong>Sao lưu lịch sử</strong> / <strong>Nhập File Vẽ</strong>.
+                    </div>
+                  )}
+                  {historyStatus?.hasConfiguredFolder &&
+                    (historyStatus.permission === 'prompt' || historyStatus.permission === 'denied') && (
+                      <div className="rounded border border-amber-500/40 bg-amber-950/30 px-2.5 py-1.5 text-[11px] text-amber-200">
+                        Trình duyệt cần bạn xác nhận lại quyền truy cập cho thư mục{' '}
+                        <strong>{historyStatus.folderName}</strong> sau khi mở lại trang.
+                      </div>
+                    )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={historyBusy || (historyStatus !== null && !historyStatus.fsApiSupported)}
+                    onClick={() => void handlePickPcFolder()}
+                    className="inline-flex items-center gap-1.5 rounded-md bg-sky-600 px-3 py-1.5 text-xs font-medium text-white shadow hover:bg-sky-500 disabled:opacity-40"
+                  >
+                    <FolderOpen className="h-3.5 w-3.5" />
+                    <span>
+                      {historyStatus?.hasConfiguredFolder ? 'Đổi thư mục...' : 'Chọn thư mục...'}
+                    </span>
+                  </button>
+
+                  {historyStatus?.hasConfiguredFolder &&
+                    (historyStatus.permission === 'prompt' || historyStatus.permission === 'denied') && (
+                      <button
+                        type="button"
+                        disabled={historyBusy}
+                        onClick={() => void handleReconnectPcFolder()}
+                        className="inline-flex items-center gap-1.5 rounded-md border border-amber-500/60 bg-amber-600/20 px-3 py-1.5 text-xs font-medium text-amber-200 hover:bg-amber-600/35 disabled:opacity-40"
+                      >
+                        <FolderKey className="h-3.5 w-3.5" />
+                        <span>Cấp lại quyền truy cập</span>
+                      </button>
+                    )}
+
+                  {historyStatus?.hasConfiguredFolder && (
+                    <button
+                      type="button"
+                      disabled={historyBusy}
+                      onClick={() => void handleDisconnectPcFolder()}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-red-500/50 bg-red-950/40 px-3 py-1.5 text-xs font-medium text-red-200 hover:bg-red-900/50 disabled:opacity-40"
+                    >
+                      <Unlink className="h-3.5 w-3.5" />
+                      <span>Ngắt kết nối thư mục</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Khối 2: Tùy chọn tự động lưu & Sao lưu */}
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div className="rounded-lg border border-slate-700 bg-slate-950/60 p-3.5 space-y-2.5">
+                  <div className="text-xs font-semibold text-sky-300">Tự động lưu lịch sử</div>
+                  <label className="inline-flex cursor-pointer items-start gap-2 text-xs text-slate-200">
+                    <input
+                      type="checkbox"
+                      checked={draft.history.autoSaveOnPdf}
+                      onChange={(e) => updateHistory({ autoSaveOnPdf: e.target.checked })}
+                      className="mt-0.5 accent-sky-500"
+                    />
+                    <span>
+                      Tự động lưu File Vẽ khi bấm Tải/In PDF trong cửa sổ xem trước PDF
+                    </span>
+                  </label>
+                  <p className="text-[11px] text-slate-400">
+                    Nếu chưa nhập mã LSX, hệ thống sẽ hỏi nhập mã LSX trước khi lưu (hoặc cho phép Bỏ qua không lưu).
+                  </p>
+                </div>
+
+                <div className="rounded-lg border border-slate-700 bg-slate-950/60 p-3.5 space-y-2.5">
+                  <div className="text-xs font-semibold text-emerald-300">Quản lý &amp; Sao lưu File Vẽ</div>
+                  <div className="flex flex-wrap gap-2">
+                    {onOpenHistoryModal && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          onOpenHistoryModal();
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-md border border-sky-500/60 bg-sky-950/60 px-3 py-1.5 text-xs font-medium text-sky-200 hover:bg-sky-900"
+                      >
+                        <History className="h-3.5 w-3.5" />
+                        <span>Mở Lịch sử vẽ</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={historyBusy}
+                      onClick={() => void handleExportAllHistoryJson()}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-slate-600 bg-slate-800 px-3 py-1.5 text-xs font-medium text-sky-300 hover:bg-slate-700 disabled:opacity-40"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      <span>Sao lưu lịch sử</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={historyBusy}
+                      onClick={() => historyImportInputRef.current?.click()}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-slate-600 bg-slate-800 px-3 py-1.5 text-xs font-medium text-emerald-300 hover:bg-slate-700 disabled:opacity-40"
+                    >
+                      <Upload className="h-3.5 w-3.5" />
+                      <span>Nhập File Vẽ</span>
+                    </button>
+                    <input
+                      ref={historyImportInputRef}
+                      type="file"
+                      accept=".json,application/json"
+                      multiple
+                      onChange={(e) => void handleImportHistoryFileChange(e)}
+                      className="hidden"
+                    />
+                  </div>
                 </div>
               </div>
             </div>
@@ -1114,7 +1426,7 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
               className="inline-flex items-center gap-1.5 rounded-md border border-slate-600 bg-slate-800 px-3 py-1.5 font-semibold text-sky-300 hover:bg-slate-700"
             >
               <Download className="h-3.5 w-3.5" />
-              Xuất JSON
+              Xuất cài đặt
             </button>
             <button
               type="button"
@@ -1122,7 +1434,7 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
               className="inline-flex items-center gap-1.5 rounded-md border border-slate-600 bg-slate-800 px-3 py-1.5 font-semibold text-emerald-300 hover:bg-slate-700"
             >
               <Upload className="h-3.5 w-3.5" />
-              Nhập JSON
+              Nhập cài đặt
             </button>
             <input
               ref={fileInputRef}

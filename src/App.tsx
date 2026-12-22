@@ -5,6 +5,7 @@ import {
   Dices,
   Download,
   FileText,
+  History,
   Layers,
   ListChecks,
   PencilRuler,
@@ -22,9 +23,14 @@ import {
   GlobalSettingsModal,
   type SettingsTab,
 } from './core/components/GlobalSettingsModal';
+import { HistoryModal } from './core/components/HistoryModal';
 import { NestingViewport } from './core/components/NestingViewport';
 import { PdfPreviewModal } from './core/components/PdfPreviewModal';
 import { RightParamDrawer } from './core/components/RightParamDrawer';
+import {
+  SaveHistoryDialog,
+  type SaveHistoryDialogState,
+} from './core/components/SaveHistoryDialog';
 import { SmartContextMenu } from './core/components/SmartContextMenu';
 import { Viewport3DFrame } from './core/components/Viewport3DFrame';
 import {
@@ -65,6 +71,11 @@ import {
   saveGlobalSettings,
   withRoundDim,
 } from './core/globalSettings';
+import {
+  buildHistoryFileName,
+  getHistoryStorageStatus,
+  saveDrawingHistory,
+} from './core/historyStorage';
 import { computeNestingLayout, resolveNestingTagMap } from './core/nestingEngine';
 import { exportNestingPdfBlob, exportPdfToBlob } from './core/pdfExporter';
 import {
@@ -79,9 +90,12 @@ import type {
   BichVParams,
   ComputedFlangeResult,
   ContextTargetKind,
+  DrawingHistoryRecord,
   DxfExportOptions,
   FlangeItemMeta,
   GlobalSettings,
+  HistorySaveSource,
+  HistoryStorageStatus,
   MultiViewCount,
   NestedSheet,
   NestingSheetConfig,
@@ -224,6 +238,29 @@ export const App: React.FC = () => {
     targetItemId: string | null;
     initialEdge?: RectEdgeKey;
   }>({ open: false, targetItemId: null });
+
+  const [historyModalOpen, setHistoryModalOpen] = useState(false);
+  const [historyStorageStatus, setHistoryStorageStatus] = useState<HistoryStorageStatus | null>(
+    null,
+  );
+  const [saveHistoryDialog, setSaveHistoryDialog] = useState<SaveHistoryDialogState | null>(null);
+  const [savingHistory, setSavingHistory] = useState(false);
+  const pendingHistoryCtxRef = useRef<{
+    items: BatchFlangeItem[];
+    lsx: string;
+    saveSource: HistorySaveSource;
+    afterSavePdfRunner?: (effectiveLsx?: string) => void;
+  } | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void getHistoryStorageStatus().then((st) => {
+      if (!cancelled) setHistoryStorageStatus(st);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const viewportStageRef = useRef<HTMLDivElement | null>(null);
@@ -834,39 +871,316 @@ export const App: React.FC = () => {
     return exportableWizardEntry ? [exportableWizardEntry] : [];
   }, [computedEntries, exportableWizardEntry, wizardState.editingItemId]);
 
-  const executeDownloadSinglePdf = () => {
+  const executeDownloadSinglePdf = (overrideLsx?: string) => {
     const target = primaryExportEntry ?? pdfModalEntries[0];
     if (!target) return;
+    const effectiveLsx = (target.lsx || overrideLsx || '').trim();
+    const effectiveMeta: FlangeItemMeta = {
+      ...target.meta,
+      lsx: (target.meta.lsx ?? '').trim() || effectiveLsx,
+    };
     const blob = exportPdfToBlob(
-      target.lsx,
-      [{ lsx: target.lsx, meta: target.meta, result: target.result }],
+      effectiveLsx,
+      [{ lsx: effectiveLsx, meta: effectiveMeta, result: target.result }],
       pdfOptions,
     );
-    const filename = buildSingleExportFilename(target.lsx, target.meta.itemNo, 'pdf');
+    const filename = buildSingleExportFilename(effectiveLsx, effectiveMeta.itemNo, 'pdf');
     triggerFileDownload(blob, filename, 'application/pdf');
     notify(`Đã xuất bản vẽ đột PDF: ${filename}`);
   };
 
-  const executeDownloadBatchPdf = () => {
+  const executeDownloadBatchPdf = (overrideLsx?: string) => {
     if (computedEntries.length === 0) return;
+    const effectiveHeaderLsx = (batchLsxLabel || overrideLsx || '').trim();
     const blob = exportPdfToBlob(
-      batchLsxLabel,
-      computedEntries.map((e) => ({ lsx: e.lsx, meta: e.meta, result: e.result })),
+      effectiveHeaderLsx,
+      computedEntries.map((e) => {
+        const entryLsx = (e.lsx || overrideLsx || '').trim();
+        return {
+          lsx: entryLsx,
+          meta: { ...e.meta, lsx: (e.meta.lsx ?? '').trim() || entryLsx },
+          result: e.result,
+        };
+      }),
       pdfOptions,
     );
-    const filename = buildBatchExportFilename(batchLsxLabel, 'pdf');
+    const filename = buildBatchExportFilename(effectiveHeaderLsx, 'pdf');
     triggerFileDownload(blob, filename, 'application/pdf');
     notify(
       `Đã xuất PDF gộp (${items.length} mục, ${pdfOptions.itemsPerPage} mục/trang): ${filename}`,
     );
   };
 
-  const executeDownloadNestingPdf = () => {
+  const executeDownloadNestingPdf = (overrideLsx?: string) => {
     if (nestingResult.sheets.length === 0) return;
-    const blob = exportNestingPdfBlob(nestingLsxLabel, nestingResult);
-    const filename = buildNestingArchiveFilename(nestingLsxLabel, 'pdf');
+    const effectiveLsx = (nestingLsxLabel || overrideLsx || '').trim();
+    const blob = exportNestingPdfBlob(effectiveLsx, nestingResult);
+    const filename = buildNestingArchiveFilename(effectiveLsx, 'pdf');
     triggerFileDownload(blob, filename, 'application/pdf');
     notify(`Đã xuất PDF Trải tấm (${nestingResult.sheets.length} tấm): ${filename}`);
+  };
+
+  // === LƯU & MỞ LẠI LỊCH SỬ VẼ OFFLINE (.json — KIỂU B + FALLBACK INDEXEDDB) ===
+  const applyEnteredLsxToEmptyTargets = (newLsx: string, snapshotItems: BatchFlangeItem[]) => {
+    const clean = newLsx.trim();
+    if (!clean) return;
+    if (!wizardState.lsx.trim()) {
+      setWizardState((prev) => (prev.lsx.trim() ? prev : { ...prev, lsx: clean }));
+    }
+    const targetIds = new Set(snapshotItems.map((it) => it.id));
+    setItems((prev) =>
+      prev.map((it) =>
+        targetIds.has(it.id) && !(it.meta.lsx ?? '').trim()
+          ? { ...it, meta: { ...it.meta, lsx: clean } }
+          : it,
+      ),
+    );
+  };
+
+  const executeHistorySaveAttempt = async (
+    lsxInput: string,
+    overwrite: boolean,
+    syncEmptyLsxToState: boolean,
+  ) => {
+    const ctx = pendingHistoryCtxRef.current;
+    if (!ctx || ctx.items.length === 0) return;
+
+    const cleanLsx = lsxInput.trim();
+    const itemsWithLsx: BatchFlangeItem[] = structuredClone(ctx.items).map((it) => ({
+      ...it,
+      meta: {
+        ...it.meta,
+        lsx: (it.meta.lsx ?? '').trim() || cleanLsx,
+      },
+    }));
+
+    setSavingHistory(true);
+    setSaveHistoryDialog((prev) =>
+      prev && prev.kind !== 'saved' ? { ...prev, busy: true } : prev,
+    );
+
+    try {
+      const outcome = await saveDrawingHistory(
+        {
+          lsx: cleanLsx,
+          items: itemsWithLsx,
+          saveSource: ctx.saveSource,
+          exportSnapshot: {
+            pdfOptions,
+            nestingConfig,
+          },
+        },
+        { overwrite, interactivePermission: true },
+      );
+
+      const latestStatus = await getHistoryStorageStatus();
+      setHistoryStorageStatus(latestStatus);
+
+      if (outcome.status === 'conflict') {
+        pendingHistoryCtxRef.current = { ...ctx, lsx: cleanLsx };
+        setSaveHistoryDialog({
+          kind: 'conflict',
+          lsx: outcome.lsx,
+          fileName: outcome.fileName,
+          backend: outcome.backend,
+          locationLabel: outcome.locationLabel,
+          existingRecord: outcome.existingRecord,
+          suggestedRenameLsx: outcome.suggestedRenameLsx,
+          fromPdf: Boolean(ctx.afterSavePdfRunner),
+          busy: false,
+        });
+        return;
+      }
+
+      if (outcome.status === 'error') {
+        setSaveHistoryDialog(null);
+        notify(`Lỗi lưu lịch sử: ${outcome.error}`);
+        if (ctx.afterSavePdfRunner) {
+          ctx.afterSavePdfRunner(syncEmptyLsxToState ? cleanLsx : undefined);
+        }
+        pendingHistoryCtxRef.current = null;
+        return;
+      }
+
+      if (syncEmptyLsxToState) {
+        applyEnteredLsxToEmptyTargets(cleanLsx, ctx.items);
+      }
+
+      const runner = ctx.afterSavePdfRunner;
+      pendingHistoryCtxRef.current = null;
+      if (runner) {
+        runner(syncEmptyLsxToState ? cleanLsx : undefined);
+      }
+
+      setSaveHistoryDialog({
+        kind: 'saved',
+        lsx: outcome.record.lsx,
+        fileName: outcome.record.fileName,
+        backend: outcome.backend,
+        locationLabel: outcome.locationLabel,
+        itemCount: outcome.record.summary.itemCount,
+        fellBackFromPcFolder: outcome.fellBackFromPcFolder,
+      });
+    } finally {
+      setSavingHistory(false);
+    }
+  };
+
+  const startSaveHistoryFlow = (params: {
+    targetItems: BatchFlangeItem[];
+    candidateLsx: string;
+    saveSource: HistorySaveSource;
+    afterSavePdfRunner?: (effectiveLsx?: string) => void;
+  }) => {
+    if (params.targetItems.length === 0) {
+      notify('Chưa có mục hoàn chỉnh nào để lưu lịch sử vẽ.');
+      return;
+    }
+    const cleanLsx = params.candidateLsx.trim();
+    pendingHistoryCtxRef.current = {
+      items: structuredClone(params.targetItems),
+      lsx: cleanLsx,
+      saveSource: params.saveSource,
+      afterSavePdfRunner: params.afterSavePdfRunner,
+    };
+
+    if (!buildHistoryFileName(cleanLsx)) {
+      setSaveHistoryDialog({
+        kind: 'missing-lsx',
+        initialLsx: cleanLsx,
+        itemCount: params.targetItems.length,
+        fromPdf: Boolean(params.afterSavePdfRunner),
+      });
+      return;
+    }
+
+    void executeHistorySaveAttempt(cleanLsx, false, false);
+  };
+
+  const handlePdfModalDownloadSingle = () => {
+    const target = primaryExportEntry ?? pdfModalEntries[0];
+    if (!target) return;
+    if (!globalSettings.history.autoSaveOnPdf) {
+      executeDownloadSinglePdf();
+      return;
+    }
+    startSaveHistoryFlow({
+      targetItems: [target.item],
+      candidateLsx: target.lsx || wizardLsx,
+      saveSource: 'pdf-single',
+      afterSavePdfRunner: (enteredLsx) => executeDownloadSinglePdf(enteredLsx),
+    });
+  };
+
+  const handlePdfModalDownloadBatch = () => {
+    if (computedEntries.length === 0) return;
+    if (!globalSettings.history.autoSaveOnPdf) {
+      executeDownloadBatchPdf();
+      return;
+    }
+    startSaveHistoryFlow({
+      targetItems: computedEntries.map((e) => e.item),
+      candidateLsx: batchLsxLabel,
+      saveSource: 'pdf-batch',
+      afterSavePdfRunner: (enteredLsx) => executeDownloadBatchPdf(enteredLsx),
+    });
+  };
+
+  const handlePdfModalDownloadNesting = () => {
+    if (nestingResult.sheets.length === 0) return;
+    if (!globalSettings.history.autoSaveOnPdf) {
+      executeDownloadNestingPdf();
+      return;
+    }
+    const targetItems =
+      nestingSourceItems.length > 0 ? nestingSourceItems : pdfModalEntries.map((e) => e.item);
+    startSaveHistoryFlow({
+      targetItems,
+      candidateLsx: nestingLsxLabel || batchLsxLabel,
+      saveSource: 'pdf-nesting',
+      afterSavePdfRunner: (enteredLsx) => executeDownloadNestingPdf(enteredLsx),
+    });
+  };
+
+  const handleManualSaveHistory = () => {
+    const targetItems = pdfModalEntries.map((e) => e.item);
+    if (targetItems.length === 0) {
+      notify(
+        wizardEntry && !wizardReadyToSave
+          ? 'Vui lòng chọn xong Đột Lỗ (và Loại lỗ đột nếu đột) trước khi lưu lịch sử.'
+          : 'Chưa có mục nào để lưu lịch sử vẽ.',
+      );
+      return;
+    }
+    startSaveHistoryFlow({
+      targetItems,
+      candidateLsx: batchLsxLabel || wizardLsx,
+      saveSource: 'manual',
+    });
+  };
+
+  const handleConfirmMissingLsx = (enteredLsx: string) => {
+    void executeHistorySaveAttempt(enteredLsx, false, true);
+  };
+
+  const handleSkipHistorySave = () => {
+    const ctx = pendingHistoryCtxRef.current;
+    pendingHistoryCtxRef.current = null;
+    setSaveHistoryDialog(null);
+    if (ctx?.afterSavePdfRunner) {
+      ctx.afterSavePdfRunner(undefined);
+    }
+  };
+
+  const handleConfirmHistoryOverwrite = () => {
+    const ctx = pendingHistoryCtxRef.current;
+    if (!ctx) return;
+    const shouldSyncLsx = !batchLsxLabel && Boolean(ctx.lsx);
+    void executeHistorySaveAttempt(ctx.lsx, true, shouldSyncLsx);
+  };
+
+  const handleConfirmHistoryRename = (nextLsx: string) => {
+    void executeHistorySaveAttempt(nextLsx, false, false);
+  };
+
+  const handleCloseSaveHistoryDialog = () => {
+    pendingHistoryCtxRef.current = null;
+    setSaveHistoryDialog(null);
+  };
+
+  const handleRestoreHistoryRecord = (
+    record: DrawingHistoryRecord,
+    mode: 'replace' | 'append',
+  ) => {
+    const restored: BatchFlangeItem[] = structuredClone(record.items).map((it) => ({
+      ...it,
+      id: makeUid(),
+      meta: {
+        ...it.meta,
+        lsx: (it.meta.lsx ?? '').trim() || record.lsx,
+      },
+    }));
+
+    setSmartMenu(null);
+    setHistoryModalOpen(false);
+
+    if (mode === 'replace') {
+      setItems(restored);
+      if (restored.length === 1) {
+        setWizardState(createWizardStateFromItem(restored[0], record.lsx, globalSettings));
+        setDrawerCollapsed(false);
+        setViewportTab('cad');
+      } else {
+        // Giữ nguyên triết lý "Vẽ là phải chọn": mọi thông số sản phẩm bên cột trái đặt về null, chỉ điền sẵn LSX
+        setWizardState(createBlankWizardState(globalSettings, record.lsx));
+        setViewportTab('table');
+      }
+      notify(`Đã mở lại ${restored.length} mục từ lịch sử LSX ${record.lsx}.`);
+    } else {
+      setItems((prev) => [...prev, ...restored]);
+      setViewportTab('table');
+      notify(`Đã gộp thêm ${restored.length} mục từ lịch sử LSX ${record.lsx} vào Vẽ Hàng Loạt.`);
+    }
   };
 
   const executeDownloadDxfAt = (sheetIndex: number) => {
@@ -1172,29 +1486,29 @@ export const App: React.FC = () => {
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#0B0E14] text-slate-100">
       {/* === HEADER 1 DÒNG DUY NHẤT === */}
-      <header className="z-30 flex h-11 shrink-0 items-center justify-between gap-2 border-b border-slate-800 bg-[#111720] px-3 text-xs">
+      <header className="z-30 flex h-14 shrink-0 items-center justify-between gap-2.5 overflow-x-auto border-b border-slate-800 bg-[#111720] px-3.5 text-sm">
         {/* TRÁI: Thương hiệu */}
-        <div className="flex items-center gap-2">
-          <div className="flex h-7 items-center justify-center rounded-md border border-slate-700/70 bg-white/95 px-1.5 py-0.5 shadow-sm">
+        <div className="flex shrink-0 items-center gap-2.5">
+          <div className="flex h-8 shrink-0 items-center justify-center rounded-md border border-slate-700/70 bg-white/95 px-2 py-0.5 shadow-sm">
             <img
               src={eusLogo}
               alt="EUS"
-              className="h-5 w-auto object-contain"
+              className="h-6 w-auto object-contain"
             />
           </div>
-          <span className="whitespace-nowrap text-[13px] font-semibold tracking-tight text-slate-100">
+          <span className="whitespace-nowrap text-sm font-semibold tracking-tight text-slate-100">
             Auto Bích V by VietEUSHP
           </span>
         </div>
 
-        {/* GIỮA: Bản Vẽ | Phôi 2D | 3D · Vẽ Hàng Loạt (N) · Trải tấm */}
-        <div className="flex items-center gap-2">
-          <div className="inline-flex items-center rounded-lg border border-sky-500/35 bg-slate-900/95 p-0.5 shadow-sm">
+        {/* GIỮA: Bản Vẽ | Phôi 2D | 3D · Vẽ Hàng Loạt (N) | Trải tấm | Lịch sử vẽ */}
+        <div className="flex shrink-0 items-center gap-2.5">
+          <div className="inline-flex shrink-0 items-center rounded-lg border border-sky-500/35 bg-slate-900/95 p-1 shadow-sm">
             {(
               [
-                { id: 'cad', label: 'Bản Vẽ', icon: <PencilRuler className="h-3.5 w-3.5" /> },
-                { id: 'cnc2d', label: 'Phôi 2D', icon: <Compass className="h-3.5 w-3.5" /> },
-                { id: '3d', label: '3D', icon: <Box className="h-3.5 w-3.5" /> },
+                { id: 'cad', label: 'Bản Vẽ', icon: <PencilRuler className="h-4 w-4" /> },
+                { id: 'cnc2d', label: 'Phôi 2D', icon: <Compass className="h-4 w-4" /> },
+                { id: '3d', label: '3D', icon: <Box className="h-4 w-4" /> },
               ] as Array<{ id: ViewportTab; label: string; icon: React.ReactNode }>
             ).map((tab) => {
               const active = viewportTab === tab.id;
@@ -1203,7 +1517,7 @@ export const App: React.FC = () => {
                   key={tab.id}
                   type="button"
                   onClick={() => handleSwitchWorkspaceTab(tab.id)}
-                  className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-[11.5px] font-medium transition-colors ${
+                  className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1.5 text-[13px] font-medium transition-colors ${
                     active
                       ? 'bg-sky-600 text-white shadow-xs'
                       : 'text-slate-300 hover:bg-slate-800 hover:text-white'
@@ -1216,65 +1530,82 @@ export const App: React.FC = () => {
             })}
           </div>
 
-          <div className="h-5 w-px bg-slate-800" />
+          <div className="h-6 w-px shrink-0 bg-slate-800" />
 
-          <div className="inline-flex items-center gap-1 rounded-lg border border-slate-700/80 bg-slate-900/80 p-0.5">
+          <div className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-700/80 bg-slate-900/80 p-1">
             <button
               type="button"
               onClick={() => handleSwitchWorkspaceTab('table')}
-              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
+              className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1.5 text-[13px] font-medium transition-colors ${
                 viewportTab === 'table'
                   ? 'bg-indigo-600 text-white shadow-xs'
                   : 'text-slate-300 hover:bg-slate-800 hover:text-white'
               }`}
             >
-              <ListChecks className="h-3.5 w-3.5" />
+              <ListChecks className="h-4 w-4" />
               <span>Vẽ Hàng Loạt ({items.length})</span>
             </button>
             <button
               type="button"
               onClick={() => handleSwitchWorkspaceTab('nesting')}
-              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
+              className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1.5 text-[13px] font-medium transition-colors ${
                 viewportTab === 'nesting'
                   ? 'bg-emerald-600 text-white shadow-xs'
                   : 'text-slate-300 hover:bg-slate-800 hover:text-white'
               }`}
             >
-              <Layers className="h-3.5 w-3.5" />
+              <Layers className="h-4 w-4" />
               <span>Trải tấm</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setHistoryModalOpen(true)}
+              className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1.5 text-[13px] font-medium transition-colors ${
+                historyModalOpen
+                  ? 'bg-sky-600 text-white shadow-xs'
+                  : 'text-slate-200 hover:bg-slate-800 hover:text-white'
+              }`}
+              title={
+                historyStorageStatus?.activeBackend === 'pc-folder' && historyStorageStatus.folderName
+                  ? `Lịch sử vẽ — Thư mục lưu trên máy tính: ${historyStorageStatus.folderName}`
+                  : 'Mở danh sách Lịch sử vẽ đã lưu'
+              }
+            >
+              <History className="h-4 w-4 text-sky-300" />
+              <span>Lịch sử vẽ</span>
             </button>
           </div>
         </div>
 
         {/* PHẢI: PDF · DXF · Cài đặt */}
-        <div className="flex items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-2">
           <button
             type="button"
             onClick={handleHeaderPdfClick}
-            className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800/90 px-2.5 py-1 text-[11.5px] font-medium text-amber-200 hover:border-amber-500/60 hover:bg-slate-800"
+            className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-slate-700 bg-slate-800/90 px-3 py-1.5 text-[13px] font-medium text-amber-200 hover:border-amber-500/60 hover:bg-slate-800"
             title="Mở cửa sổ xem trước & xuất PDF A4 Đen-Trắng"
           >
-            <FileText className="h-3.5 w-3.5 text-amber-300" />
+            <FileText className="h-4 w-4 text-amber-300" />
             <span>PDF</span>
           </button>
 
           <button
             type="button"
             onClick={handleHeaderDxfClick}
-            className="inline-flex items-center gap-1.5 rounded-md border border-yellow-500/60 bg-yellow-500/15 px-2.5 py-1 text-[11.5px] font-medium text-yellow-200 hover:bg-yellow-500/25"
+            className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-yellow-500/60 bg-yellow-500/15 px-3 py-1.5 text-[13px] font-medium text-yellow-200 hover:bg-yellow-500/25"
             title="Mở cửa sổ xem trước & tải file DXF AC1021 chuẩn Bodor"
           >
-            <Download className="h-3.5 w-3.5 text-yellow-300" />
+            <Download className="h-4 w-4 text-yellow-300" />
             <span>DXF</span>
           </button>
 
           <button
             type="button"
             onClick={() => setSettingsModal({ open: true, initialTab: 'geometry' })}
-            className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800/90 px-2.5 py-1 text-[11.5px] font-medium text-slate-200 hover:border-slate-500 hover:bg-slate-800"
-            title="Cài đặt hệ thống (Bù trừ lắp ghép, Lỗ đột, Trải tấm, PDF)"
+            className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-slate-700 bg-slate-800/90 px-3 py-1.5 text-[13px] font-medium text-slate-200 hover:border-slate-500 hover:bg-slate-800"
+            title="Cài đặt hệ thống (Bù trừ lắp ghép, Lỗ đột, Trải tấm, PDF, Lịch sử vẽ)"
           >
-            <Settings className="h-3.5 w-3.5 text-sky-400" />
+            <Settings className="h-4 w-4 text-sky-400" />
             <span>Cài đặt</span>
           </button>
         </div>
@@ -1481,6 +1812,8 @@ export const App: React.FC = () => {
                   handleImportExcelResult(imported, 'append', errs)
                 }
                 onOpenBatchTab={() => handleSwitchWorkspaceTab('table')}
+                onSaveHistory={handleManualSaveHistory}
+                canSaveHistory={pdfModalEntries.length > 0 && !savingHistory}
               />
             </div>
           </>
@@ -1627,9 +1960,11 @@ export const App: React.FC = () => {
           }}
           nesting={nestingResult}
           initialSheetIndex={pdfModalState.initialSheetIndex}
-          onDownloadSinglePdf={executeDownloadSinglePdf}
-          onDownloadBatchPdf={executeDownloadBatchPdf}
-          onDownloadNestingPdf={executeDownloadNestingPdf}
+          onDownloadSinglePdf={handlePdfModalDownloadSingle}
+          onDownloadBatchPdf={handlePdfModalDownloadBatch}
+          onDownloadNestingPdf={handlePdfModalDownloadNesting}
+          onSaveHistory={handleManualSaveHistory}
+          savingHistory={savingHistory}
           onClose={() => setPdfModalState((prev) => ({ ...prev, open: false }))}
         />
       </ErrorBoundary>
@@ -1680,7 +2015,44 @@ export const App: React.FC = () => {
         initialTab={settingsModal.initialTab}
         settings={globalSettings}
         onSave={handleSaveGlobalSettings}
+        onOpenHistoryModal={() => setHistoryModalOpen(true)}
+        onHistoryStorageChanged={setHistoryStorageStatus}
         onClose={() => setSettingsModal((prev) => ({ ...prev, open: false }))}
+      />
+
+      {/* === MODAL LỊCH SỬ VẼ === */}
+      <ErrorBoundary
+        compact
+        title="Lỗi cửa sổ Lịch sử vẽ"
+        description="Đã phát sinh lỗi khi mở cửa sổ Lịch sử vẽ. Dữ liệu bản vẽ hiện tại vẫn an toàn."
+        resetKey={`history-${historyModalOpen}`}
+        onDismiss={() => setHistoryModalOpen(false)}
+      >
+        <HistoryModal
+          open={historyModalOpen}
+          currentBatchCount={items.length}
+          onRestoreRecord={handleRestoreHistoryRecord}
+          onOpenFolderSettings={() => {
+            setHistoryModalOpen(false);
+            setSettingsModal({ open: true, initialTab: 'historySheet' });
+          }}
+          onStorageStatusChanged={setHistoryStorageStatus}
+          onClose={() => setHistoryModalOpen(false)}
+        />
+      </ErrorBoundary>
+
+      {/* === POPUP LƯU LỊCH SỬ (NHẬP LSX / TRÙNG FILE / BÁO VỊ TRÍ ĐÃ LƯU) === */}
+      <SaveHistoryDialog
+        state={saveHistoryDialog}
+        onConfirmMissingLsx={handleConfirmMissingLsx}
+        onSkipSave={handleSkipHistorySave}
+        onConfirmOverwrite={handleConfirmHistoryOverwrite}
+        onConfirmRename={handleConfirmHistoryRename}
+        onOpenHistory={() => {
+          setSaveHistoryDialog(null);
+          setHistoryModalOpen(true);
+        }}
+        onClose={handleCloseSaveHistoryDialog}
       />
 
       {/* Toast thông báo */}

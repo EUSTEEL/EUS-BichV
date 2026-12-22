@@ -67,6 +67,13 @@ export interface DxfLayerColors {
 
 export type BoltSizeCode = 'D8' | 'D10' | 'D12';
 
+export interface HistorySettings {
+  /** Tự động lưu lịch sử (<LSX>.json) khi bấm Tải/In PDF */
+  autoSaveOnPdf: boolean;
+  /** Tên thư mục PC đã kết nối gần nhất để hiển thị nhanh (handle thật lưu trong IndexedDB) */
+  pcFolderName: string | null;
+}
+
 export interface GlobalSettings {
   defaults: {
     productType: Phase1FlangeId;
@@ -120,6 +127,7 @@ export interface GlobalSettings {
     pdfBreakOnLsxChange: boolean;
     pdfRoundSymmetricInteger: boolean;
   };
+  history: HistorySettings;
 }
 
 /** Cấu hình 1 loại lỗ (Tròn hoặc Oval) */
@@ -720,3 +728,79 @@ export interface NestingResult {
   oversizeAlerts: OversizePartAlert[];
   totalPartsPlaced: number;
 }
+
+// ============================================================================
+// LỊCH SỬ VẼ OFFLINE (.json — Kiểu B chọn thư mục PC + fallback IndexedDB)
+// ============================================================================
+
+export type HistorySaveSource = 'pdf-single' | 'pdf-batch' | 'pdf-nesting' | 'manual' | 'import';
+export type HistoryStorageBackend = 'pc-folder' | 'indexeddb';
+export type HistoryPermissionState =
+  | 'granted'
+  | 'prompt'
+  | 'denied'
+  | 'unsupported'
+  | 'unconfigured';
+
+export interface DrawingHistorySummary {
+  itemCount: number;
+  totalQuantity: number;
+  productLabels: string[];
+  lsxList: string[];
+}
+
+export interface DrawingHistoryRecord {
+  schemaVersion: 1;
+  recordKey: string;
+  fileName: string;
+  lsx: string;
+  createdAt: string;
+  updatedAt: string;
+  /** Ngày lưu theo giờ địa phương YYYY-MM-DD (phục vụ lọc & đồng bộ Google Sheet) */
+  savedDate: string;
+  saveSource: HistorySaveSource;
+  note?: string;
+  summary: DrawingHistorySummary;
+  exportSnapshot?: {
+    pdfOptions?: PdfExportOptions;
+    nestingConfig?: NestingSheetConfig;
+  };
+  /** Lưu nguyên vẹn 100% thông số từng mục (vMaterial, moduleSplit, customEdgeHoles, Bích U, Tai Treo...) */
+  items: BatchFlangeItem[];
+  /** Metadata sẵn sàng cho tính năng đồng bộ Google Sheet về sau */
+  sheetSync?: {
+    syncedAt: string | null;
+    sheetRowId?: string | null;
+  };
+}
+
+export interface HistoryStorageStatus {
+  fsApiSupported: boolean;
+  activeBackend: HistoryStorageBackend;
+  hasConfiguredFolder: boolean;
+  folderName: string | null;
+  permission: HistoryPermissionState;
+}
+
+export type HistorySaveOutcome =
+  | {
+      status: 'saved';
+      record: DrawingHistoryRecord;
+      backend: HistoryStorageBackend;
+      locationLabel: string;
+      fellBackFromPcFolder?: boolean;
+    }
+  | {
+      status: 'conflict';
+      fileName: string;
+      lsx: string;
+      backend: HistoryStorageBackend;
+      locationLabel: string;
+      existingRecord: DrawingHistoryRecord | null;
+      suggestedRenameLsx: string;
+      fellBackFromPcFolder?: boolean;
+    }
+  | {
+      status: 'error';
+      error: string;
+    };

@@ -86,6 +86,10 @@ export const DEFAULT_GLOBAL_SETTINGS: GlobalSettings = {
     pdfBreakOnLsxChange: true,
     pdfRoundSymmetricInteger: true,
   },
+  history: {
+    autoSaveOnPdf: true,
+    pcFolderName: null,
+  },
 };
 
 export function createDefaultGlobalSettings(): GlobalSettings {
@@ -303,6 +307,15 @@ export function normalizeGlobalSettings(raw: unknown): GlobalSettings {
     (d.output as Record<string, unknown>).roundDim = resolvedRoundDim;
   } else {
     (d.output as Record<string, unknown>).roundDim = d.output.pdfRoundSymmetricInteger;
+  }
+
+  if (r.history && typeof r.history === 'object') {
+    const src = r.history as Record<string, unknown>;
+    d.history.autoSaveOnPdf = boolOr(src.autoSaveOnPdf, d.history.autoSaveOnPdf);
+    d.history.pcFolderName =
+      typeof src.pcFolderName === 'string' && src.pcFolderName.trim().length > 0
+        ? src.pcFolderName.trim()
+        : null;
   }
 
   if (r.cutColor !== undefined) {

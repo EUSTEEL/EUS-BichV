@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef } from 'react';
-import { Download, FileText, Layers, X } from 'lucide-react';
+import { Download, FileText, Layers, Save, X } from 'lucide-react';
 import { paginatePdfEntries } from '../pdfExporter';
 import type { NestingResult, PdfExportOptions } from '../types';
 import {
@@ -23,6 +23,8 @@ interface PdfPreviewModalProps {
   nesting?: NestingResult;
   initialSheetIndex?: number;
   onDownloadNestingPdf?: () => void;
+  onSaveHistory?: () => void;
+  savingHistory?: boolean;
   onClose: () => void;
 }
 
@@ -45,6 +47,8 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
   nesting,
   initialSheetIndex = 0,
   onDownloadNestingPdf,
+  onSaveHistory,
+  savingHistory = false,
   onClose,
 }) => {
   const perPage = pdfOptions.itemsPerPage;
@@ -211,6 +215,19 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
                   Tải PDF cả DS ({entries.length})
                 </button>
               </>
+            )}
+
+            {onSaveHistory && (
+              <button
+                type="button"
+                disabled={savingHistory || (isNesting ? nestingSheets.length === 0 : entries.length === 0)}
+                onClick={onSaveHistory}
+                className="inline-flex items-center gap-1.5 rounded-md border border-indigo-500/60 bg-indigo-950/70 px-3 py-1.5 text-[11px] font-medium text-indigo-200 hover:bg-indigo-900 disabled:opacity-40"
+                title="Lưu lịch sử vẽ hiện tại thành File Vẽ"
+              >
+                <Save className="h-3.5 w-3.5 text-indigo-300" />
+                <span>{savingHistory ? 'Đang lưu...' : 'Lưu lịch sử'}</span>
+              </button>
             )}
 
             <button
