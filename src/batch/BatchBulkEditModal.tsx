@@ -106,7 +106,7 @@ export const BatchBulkEditModal: React.FC<BatchBulkEditModalProps> = ({
   const [enDuctType, setEnDuctType] = useState(false);
   const [enStdWing, setEnStdWing] = useState(false);
   const [enUSpec, setEnUSpec] = useState(false);
-  const [enUWings, setEnUWings] = useState(true);
+  const [enUWings, setEnUWings] = useState(false);
   const [enULipG, setEnULipG] = useState(false);
   const [enUCorners, setEnUCorners] = useState(false);
   const [enHolesEnabled, setEnHolesEnabled] = useState(false);
@@ -169,7 +169,7 @@ export const BatchBulkEditModal: React.FC<BatchBulkEditModalProps> = ({
     setEnDuctType(false);
     setEnStdWing(false);
     setEnUSpec(false);
-    setEnUWings(true);
+    setEnUWings(false);
     setEnULipG(false);
     setEnUCorners(false);
     setEnHolesEnabled(false);
@@ -830,7 +830,12 @@ export const BatchBulkEditModal: React.FC<BatchBulkEditModalProps> = ({
 
               <FieldToggleCard
                 enabled={enHoleDist}
-                onToggle={setEnHoleDist}
+                onToggle={(next) => {
+                  setEnHoleDist(next);
+                  if (next && spCornerOnly) {
+                    setSpCornerOnly(false);
+                  }
+                }}
                 title="Kiểu chia lỗ"
                 scopeBadge="Bích vuông"
               >
@@ -904,7 +909,12 @@ export const BatchBulkEditModal: React.FC<BatchBulkEditModalProps> = ({
 
               <FieldToggleCard
                 enabled={enSpecialHoles}
-                onToggle={setEnSpecialHoles}
+                onToggle={(next) => {
+                  setEnSpecialHoles(next);
+                  if (next && spCornerOnly) {
+                    setEnHoleDist(false);
+                  }
+                }}
                 title="Lỗ tùy chọn (Góc / Giữa)"
                 scopeBadge="Bích vuông"
               >
@@ -969,6 +979,7 @@ export const BatchBulkEditModal: React.FC<BatchBulkEditModalProps> = ({
                           setSpSkipCorner(false);
                           setSpIndepCorner(false);
                           setSpCenterOne(false);
+                          setEnHoleDist(false);
                         }
                       }}
                       className="accent-sky-400"

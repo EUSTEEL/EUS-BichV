@@ -38,8 +38,10 @@ export function createOvalHolePolyline(
   rotationRad = 0,
   kind: Polyline2D['kind'] = 'hole-body',
 ): Polyline2D {
-  const w = Math.max(1, width);
-  const l = Math.max(w, length);
+  const rawW = Math.max(1, width);
+  const rawL = Math.max(1, length);
+  const w = Math.min(rawW, rawL);
+  const l = Math.max(rawW, rawL);
   const r = w / 2;
   const halfStraight = (l - w) / 2;
 
@@ -324,43 +326,131 @@ export function deduplicateCoEdgeContours(
 ): {
   /** Các đoạn thẳng sau khi khử trùng hoàn toàn (xuất ra layer CUT) */
   dedupSegments: DeduplicatedEdge[];
-  /** Các đa tuyến có chứa cung tròn (giữ nguyên LWPOLYLINE khép kín trên layer CUT) */
+  /** Các đa tuyến có chứa cung tròn hoặc phôi không có cạnh tiếp giáp chung (giữ nguyên LWPOLYLINE khép kín) */
   curvedContours: Polyline2D[];
   /** Số đoạn biên chung đã được gộp bỏ */
   removedOverlapCount: number;
 } {
   const TOL = 0.02;
   const curvedContours: Polyline2D[] = [];
-  const horizBuckets = new Map<number, Array<[number, number]>>();
-  const vertBuckets = new Map<number, Array<[number, number]>>();
-  const diagSegments: DeduplicatedEdge[] = [];
-
-  const quantizeKey = (v: number): number => Math.round(v / TOL) * TOL;
+  const straightPolys: Polyline2D[] = [];
 
   for (const poly of contours) {
     const hasArc = poly.vertices.some((v) => Math.abs(v.bulge ?? 0) > 1e-6);
-    if (hasArc) {
+    if (hasArc || !poly.closed) {
       curvedContours.push(poly);
-      continue;
+    } else {
+      straightPolys.push(poly);
     }
+  }
 
+  interface AxisEdgeRef {
+    polyIdx: number;
+    coord: number;
+    s: number;
+    e: number;
+  }
+
+  const allHoriz: AxisEdgeRef[] = [];
+  const allVert: AxisEdgeRef[] = [];
+  const diagOwners = new Map<string, Set<number>>();
+
+  const diagKeyOf = (ax: number, ay: number, bx: number, by: number): string => {
+    const pA = `${Math.round(ax / TOL)},${Math.round(ay / TOL)}`;
+    const pB = `${Math.round(bx / TOL)},${Math.round(by / TOL)}`;
+    return pA < pB ? `${pA}|${pB}` : `${pB}|${pA}`;
+  };
+
+  straightPolys.forEach((poly, polyIdx) => {
     const verts = poly.vertices;
-    const count = poly.closed ? verts.length : verts.length - 1;
+    const count = verts.length;
     for (let i = 0; i < count; i++) {
       const a = verts[i];
-      const b = verts[(i + 1) % verts.length];
+      const b = verts[(i + 1) % count];
+      if (Math.hypot(b.x - a.x, b.y - a.y) < 1e-4) continue;
+      if (Math.abs(a.y - b.y) < TOL) {
+        allHoriz.push({
+          polyIdx,
+          coord: cleanCoord((a.y + b.y) / 2),
+          s: Math.min(a.x, b.x),
+          e: Math.max(a.x, b.x),
+        });
+      } else if (Math.abs(a.x - b.x) < TOL) {
+        allVert.push({
+          polyIdx,
+          coord: cleanCoord((a.x + b.x) / 2),
+          s: Math.min(a.y, b.y),
+          e: Math.max(a.y, b.y),
+        });
+      } else {
+        const key = diagKeyOf(a.x, a.y, b.x, b.y);
+        const set = diagOwners.get(key) ?? new Set<number>();
+        set.add(polyIdx);
+        diagOwners.set(key, set);
+      }
+    }
+  });
+
+  // Chỉ tách & khử trùng những phôi thực sự có ít nhất 1 đoạn biên chồng lấn với phôi khác;
+  // phôi đứng độc lập giữ nguyên LWPOLYLINE kín 100% chuẩn Bodor!
+  const sharedPolyIndices = new Set<number>();
+  const markSharedAxis = (edges: AxisEdgeRef[]) => {
+    for (let i = 0; i < edges.length; i++) {
+      const a = edges[i];
+      for (let j = i + 1; j < edges.length; j++) {
+        const b = edges[j];
+        if (a.polyIdx === b.polyIdx) continue;
+        if (Math.abs(a.coord - b.coord) <= TOL) {
+          const overlap = Math.min(a.e, b.e) - Math.max(a.s, b.s);
+          if (overlap > TOL) {
+            sharedPolyIndices.add(a.polyIdx);
+            sharedPolyIndices.add(b.polyIdx);
+          }
+        }
+      }
+    }
+  };
+  markSharedAxis(allHoriz);
+  markSharedAxis(allVert);
+  for (const owners of diagOwners.values()) {
+    if (owners.size > 1) {
+      for (const idx of owners) sharedPolyIndices.add(idx);
+    }
+  }
+
+  interface ExactAxisBucket {
+    coord: number;
+    intervals: Array<[number, number]>;
+  }
+  const horizBuckets: ExactAxisBucket[] = [];
+  const vertBuckets: ExactAxisBucket[] = [];
+  const diagSegments: DeduplicatedEdge[] = [];
+
+  const pushToBucket = (buckets: ExactAxisBucket[], exactCoord: number, s: number, e: number) => {
+    let target = buckets.find((bk) => Math.abs(bk.coord - exactCoord) <= TOL);
+    if (!target) {
+      target = { coord: exactCoord, intervals: [] };
+      buckets.push(target);
+    }
+    target.intervals.push([s, e]);
+  };
+
+  straightPolys.forEach((poly, polyIdx) => {
+    if (!sharedPolyIndices.has(polyIdx)) {
+      curvedContours.push(poly);
+      return;
+    }
+    const verts = poly.vertices;
+    const count = verts.length;
+    for (let i = 0; i < count; i++) {
+      const a = verts[i];
+      const b = verts[(i + 1) % count];
       if (Math.hypot(b.x - a.x, b.y - a.y) < 1e-4) continue;
 
       if (Math.abs(a.y - b.y) < TOL) {
-        const yKey = quantizeKey((a.y + b.y) / 2);
-        const list = horizBuckets.get(yKey) ?? [];
-        list.push([Math.min(a.x, b.x), Math.max(a.x, b.x)]);
-        horizBuckets.set(yKey, list);
+        pushToBucket(horizBuckets, cleanCoord((a.y + b.y) / 2), Math.min(a.x, b.x), Math.max(a.x, b.x));
       } else if (Math.abs(a.x - b.x) < TOL) {
-        const xKey = quantizeKey((a.x + b.x) / 2);
-        const list = vertBuckets.get(xKey) ?? [];
-        list.push([Math.min(a.y, b.y), Math.max(a.y, b.y)]);
-        vertBuckets.set(xKey, list);
+        pushToBucket(vertBuckets, cleanCoord((a.x + b.x) / 2), Math.min(a.y, b.y), Math.max(a.y, b.y));
       } else {
         diagSegments.push({
           x1: cleanCoord(a.x),
@@ -370,16 +460,16 @@ export function deduplicateCoEdgeContours(
         });
       }
     }
-  }
+  });
 
   let removedOverlapCount = 0;
   const dedupSegments: DeduplicatedEdge[] = [];
 
-  // Khử trùng và hợp nhất các khoảng 1D chồng lấn trên cùng 1 đường thẳng
+  // Khử trùng và hợp nhất các khoảng 1D chồng lấn trên cùng 1 đường thẳng (giữ nguyên tọa độ chính xác!)
   const mergeIntervals1D = (intervals: Array<[number, number]>): Array<[number, number]> => {
     if (intervals.length === 0) return [];
     const sorted = [...intervals].sort((u, v) => u[0] - v[0] || u[1] - v[1]);
-    const merged: Array<[number, number]> = [sorted[0]];
+    const merged: Array<[number, number]> = [[sorted[0][0], sorted[0][1]]];
     for (let i = 1; i < sorted.length; i++) {
       const [s, e] = sorted[i];
       const last = merged[merged.length - 1];
@@ -393,18 +483,28 @@ export function deduplicateCoEdgeContours(
     return merged;
   };
 
-  for (const [y, intervals] of horizBuckets.entries()) {
-    for (const [x1, x2] of mergeIntervals1D(intervals)) {
+  for (const bk of horizBuckets) {
+    for (const [x1, x2] of mergeIntervals1D(bk.intervals)) {
       if (x2 - x1 > 1e-4) {
-        dedupSegments.push({ x1: cleanCoord(x1), y1: cleanCoord(y), x2: cleanCoord(x2), y2: cleanCoord(y) });
+        dedupSegments.push({
+          x1: cleanCoord(x1),
+          y1: bk.coord,
+          x2: cleanCoord(x2),
+          y2: bk.coord,
+        });
       }
     }
   }
 
-  for (const [x, intervals] of vertBuckets.entries()) {
-    for (const [y1, y2] of mergeIntervals1D(intervals)) {
+  for (const bk of vertBuckets) {
+    for (const [y1, y2] of mergeIntervals1D(bk.intervals)) {
       if (y2 - y1 > 1e-4) {
-        dedupSegments.push({ x1: cleanCoord(x), y1: cleanCoord(y1), x2: cleanCoord(x), y2: cleanCoord(y2) });
+        dedupSegments.push({
+          x1: bk.coord,
+          y1: cleanCoord(y1),
+          x2: bk.coord,
+          y2: cleanCoord(y2),
+        });
       }
     }
   }
@@ -412,9 +512,7 @@ export function deduplicateCoEdgeContours(
   // Khử trùng cạnh chéo nếu hai phôi có cùng 1 đoạn chéo trùng nhau hoàn toàn
   const seenDiag = new Set<string>();
   for (const seg of diagSegments) {
-    const pA = `${Math.round(seg.x1 / TOL)},${Math.round(seg.y1 / TOL)}`;
-    const pB = `${Math.round(seg.x2 / TOL)},${Math.round(seg.y2 / TOL)}`;
-    const key = pA < pB ? `${pA}|${pB}` : `${pB}|${pA}`;
+    const key = diagKeyOf(seg.x1, seg.y1, seg.x2, seg.y2);
     if (seenDiag.has(key)) {
       removedOverlapCount++;
       continue;

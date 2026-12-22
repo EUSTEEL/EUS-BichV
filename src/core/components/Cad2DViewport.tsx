@@ -4,7 +4,11 @@ import { createOvalHolePolyline, polylineToSvgPath } from '../geometry2d';
 import { formatDimValue } from '../globalSettings';
 import { formatCleanNumber } from '../holeDistribution';
 import { selectVisibleStepIndices } from '../pdfExporter';
-import { buildRectHoleDimPlan, type AxisHoleDimSegment } from '../rectFlangeBase';
+import {
+  buildModuleDimSpans,
+  buildRectHoleDimPlan,
+  type AxisHoleDimSegment,
+} from '../rectFlangeBase';
 import type {
   AccessoryPunchDrawing,
   AnyFlangeParams,
@@ -445,12 +449,18 @@ const RectCadSvg: React.FC<{
           })}
           {(() => {
             const dimY = oy + drawH + 30;
-            const segXs = [0, ...drawing.moduleCutXs, drawing.outerW];
-            return drawing.moduleLengths.map((segLen, si) => {
-              const x1 = mapX(segXs[si]);
-              const x2 = mapX(segXs[si + 1]);
+            const spansL = buildModuleDimSpans({
+              role: outerAxis === 'L' ? 'outer' : 'inner',
+              outerSpan: drawing.outerW,
+              wingB: drawing.wingB,
+              cuts: drawing.moduleCutXs,
+              lengths: drawing.moduleLengths,
+            });
+            return spansL.map((span) => {
+              const x1 = mapX(span.from);
+              const x2 = mapX(span.to);
               return (
-                <g key={`mseg-${si}`}>
+                <g key={`mseg-${span.index}`}>
                   <line x1={x1} y1={oy + drawH + 3} x2={x1} y2={dimY + 5} stroke="#fb923c" strokeWidth={0.9} strokeOpacity={0.75} />
                   <line x1={x2} y1={oy + drawH + 3} x2={x2} y2={dimY + 5} stroke="#fb923c" strokeWidth={0.9} strokeOpacity={0.75} />
                   <line x1={x1} y1={dimY} x2={x2} y2={dimY} stroke="#fb923c" strokeWidth={1.15} />
@@ -459,7 +469,7 @@ const RectCadSvg: React.FC<{
                   <CadDimText
                     x={(x1 + x2) / 2}
                     y={dimY + 18}
-                    text={`Đ${si + 1}: ${formatCleanNumber(segLen)}`}
+                    text={`Đ${span.index + 1}: ${formatCleanNumber(span.length)}`}
                     fontSize={12.5}
                     color="#fdba74"
                   />
@@ -491,12 +501,18 @@ const RectCadSvg: React.FC<{
           })}
           {(() => {
             const dimX = ox + drawW + 30;
-            const segYs = [0, ...drawing.moduleCutYs, drawing.outerH];
-            return drawing.moduleLengthsW.map((segLen, si) => {
-              const y1 = mapY(segYs[si]);
-              const y2 = mapY(segYs[si + 1]);
+            const spansW = buildModuleDimSpans({
+              role: outerAxis === 'W' ? 'outer' : 'inner',
+              outerSpan: drawing.outerH,
+              wingB: drawing.wingB,
+              cuts: drawing.moduleCutYs,
+              lengths: drawing.moduleLengthsW,
+            });
+            return spansW.map((span) => {
+              const y1 = mapY(span.from);
+              const y2 = mapY(span.to);
               return (
-                <g key={`msegw-${si}`}>
+                <g key={`msegw-${span.index}`}>
                   <line x1={ox + drawW + 3} y1={y1} x2={dimX + 5} y2={y1} stroke="#fb923c" strokeWidth={0.9} strokeOpacity={0.75} />
                   <line x1={ox + drawW + 3} y1={y2} x2={dimX + 5} y2={y2} stroke="#fb923c" strokeWidth={0.9} strokeOpacity={0.75} />
                   <line x1={dimX} y1={y1} x2={dimX} y2={y2} stroke="#fb923c" strokeWidth={1.15} />
@@ -505,7 +521,7 @@ const RectCadSvg: React.FC<{
                   <CadDimText
                     x={dimX + 8}
                     y={(y1 + y2) / 2 + 4}
-                    text={`${formatCleanNumber(segLen)}`}
+                    text={`${formatCleanNumber(span.length)}`}
                     fontSize={12}
                     color="#fdba74"
                     textAnchor="start"
@@ -550,7 +566,7 @@ const RectCadSvg: React.FC<{
         <CadDimText
           x={ox + drawW / 2}
           y={totalTopY - 7}
-          text={formatCleanNumber(drawing.outerW)}
+          text={formatDimValue(drawing.outerW, roundSymmetricInteger)}
           fontSize={14.5}
           color="#f8fafc"
           editField="L"
@@ -569,7 +585,7 @@ const RectCadSvg: React.FC<{
         <CadDimText
           x={totalRightX + 9}
           y={oy + drawH / 2 + 5}
-          text={formatCleanNumber(drawing.outerH)}
+          text={formatDimValue(drawing.outerH, roundSymmetricInteger)}
           fontSize={14.5}
           color="#f8fafc"
           textAnchor="start"
@@ -596,7 +612,7 @@ const RectCadSvg: React.FC<{
         <CadDimText
           x={ox + drawW / 2}
           y={innerHorizY - 6}
-          text={formatCleanNumber(drawing.innerW)}
+          text={formatDimValue(drawing.innerW, roundSymmetricInteger)}
           fontSize={13}
           color="#7dd3fc"
         />
@@ -616,7 +632,7 @@ const RectCadSvg: React.FC<{
         <CadDimText
           x={innerVertX + 9}
           y={oy + drawH / 2 + 5}
-          text={formatCleanNumber(drawing.innerH)}
+          text={formatDimValue(drawing.innerH, roundSymmetricInteger)}
           fontSize={13}
           color="#7dd3fc"
           textAnchor="start"

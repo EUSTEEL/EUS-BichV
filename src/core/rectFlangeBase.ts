@@ -12,6 +12,7 @@ import {
   formatHoleBoltTag,
   getEffectiveCornerHoleSpec,
   hasActiveCustomEdgeHoles,
+  validateOvalSpec,
 } from './holeDistribution';
 import {
   computeRectAssemblyDimensions,
@@ -229,6 +230,12 @@ export function resolveRectFourEdgesHoles(args: {
           if (role === 'inner' && (bx <= barStart + 1e-4 || bx >= barEnd - 1e-4)) {
             continue;
           }
+          if (
+            role === 'outer' &&
+            resolved.some((h) => h.role === 'corner' && Math.abs(h.pos - bx) < 0.5)
+          ) {
+            continue;
+          }
           if (isSplit && isNearModuleCut(bx, bodyHalfX, cuts, 5)) {
             dropped++;
             continue;
@@ -361,13 +368,14 @@ export function resolveRectFourEdgesHoles(args: {
     };
   };
 
-  // Nhánh chuẩn (không tùy chỉnh cạnh): tính đúng 1 lần mỗi trục L/W -> giữ 100% tương thích ngược
+  // Nhánh chuẩn (không tùy chỉnh cạnh): tính đúng 1 lần mỗi trục L/W và khóa tim lỗ an toàn trong biên cánh B
+  const safeDefaultEdgeY = clampEdgeY(defaultHoleEdgeOffset);
   const baseL = resolveFromRule(
     'top',
     'L',
     effectiveSwap ? 'inner' : 'outer',
     holes,
-    defaultHoleEdgeOffset,
+    safeDefaultEdgeY,
     false,
     'L',
   );
@@ -376,7 +384,7 @@ export function resolveRectFourEdgesHoles(args: {
     'W',
     effectiveSwap ? 'outer' : 'inner',
     holes,
-    defaultHoleEdgeOffset,
+    safeDefaultEdgeY,
     false,
     'W',
   );
@@ -400,11 +408,15 @@ export function resolveRectFourEdgesHoles(args: {
     }
     if (ov.mode === 'rule' && ov.rule) {
       const yOff = clampEdgeY(ov.rule.holeEdgeOffset);
+      const effectiveRuleCfg: RectBoltHoleConfig = {
+        ...ruleToBoltConfig(ov.rule),
+        enabled: holes.enabled && ov.rule.enabled,
+      };
       return resolveFromRule(
         edge,
         axis,
         role,
-        ruleToBoltConfig(ov.rule),
+        effectiveRuleCfg,
         yOff,
         true,
         RECT_EDGE_LABELS[edge],
@@ -996,6 +1008,14 @@ export function computeRectangularFlange(
 
   const cornerSpec = getEffectiveCornerHoleSpec(params.holes);
   const bodySpec = params.holes.bodyHole;
+  if (params.holes.enabled) {
+    const bodyOvalWarn = validateOvalSpec(bodySpec, 'BODY', 'Lỗ thân');
+    if (bodyOvalWarn) messages.push(bodyOvalWarn);
+    if (params.holes.independentCornerHoles && !params.holes.skipCornerHoles && !params.holes.cornerHolesOnly) {
+      const cornerOvalWarn = validateOvalSpec(cornerSpec, 'CORNER', 'Lỗ góc');
+      if (cornerOvalWarn) messages.push(cornerOvalWarn);
+    }
+  }
   const isCornerHolesOnly = !fourEdges.hasCustom && params.holes.cornerHolesOnly === true;
 
   const droppedTotalL = fourEdges.top.droppedByModuleCount + fourEdges.bottom.droppedByModuleCount;
@@ -1034,8 +1054,10 @@ export function computeRectangularFlange(
   const yB0 = lipG;
   const yB1 = lipG + B;
   const yA1 = blankH;
-  const yBoltForOffset = (edgeOffY: number) =>
-    cleanCoord(mode === 'inward' ? yB1 - edgeOffY : yB0 + edgeOffY);
+  const yBoltForOffset = (edgeOffY: number) => {
+    const safeOff = Math.max(2, Math.min(Math.max(2, B - 2), edgeOffY));
+    return cleanCoord(mode === 'inward' ? yB1 - safeOff : yB0 + safeOff);
+  };
   const yRivet = yB1 + A / 2;
 
   // Trên phôi phẳng 2D CNC, mọi thanh đều đặt nằm ngang -> lỗ Oval LUÔN xoay 0° dọc chiều dài thanh!
@@ -1200,7 +1222,6 @@ export function computeRectangularFlange(
             p2: { x: x0, y: yA1 },
             angle: 0,
             offset: 18,
-            label: formatCleanNumber(earL),
           });
         }
         segDims.push(
@@ -1210,7 +1231,6 @@ export function computeRectangularFlange(
             p2: { x: cleanCoord(x0 + nL), y: yA1 },
             angle: 0,
             offset: 18,
-            label: formatCleanNumber(nL),
           },
           {
             kind: 'linear',
@@ -1218,7 +1238,6 @@ export function computeRectangularFlange(
             p2: { x: cleanCoord(x1 - nL), y: yA1 },
             angle: 0,
             offset: 18,
-            label: formatCleanNumber(segLen - 2 * nL),
           },
           {
             kind: 'linear',
@@ -1226,7 +1245,6 @@ export function computeRectangularFlange(
             p2: { x: x1, y: yA1 },
             angle: 0,
             offset: 18,
-            label: formatCleanNumber(nL),
           },
         );
         if (earR > 0) {
@@ -1236,7 +1254,6 @@ export function computeRectangularFlange(
             p2: { x: totalW, y: yA1 },
             angle: 0,
             offset: 18,
-            label: formatCleanNumber(earR),
           });
         }
       } else if (mode === 'outward-wrap' && dims.outwardWrapChamfer > 0) {
@@ -1248,7 +1265,6 @@ export function computeRectangularFlange(
             p2: { x: ch, y: yA1 },
             angle: 0,
             offset: 18,
-            label: formatCleanNumber(ch),
           },
           {
             kind: 'linear',
@@ -1256,7 +1272,6 @@ export function computeRectangularFlange(
             p2: { x: segLen - ch, y: yA1 },
             angle: 0,
             offset: 18,
-            label: formatCleanNumber(segLen - 2 * ch),
           },
           {
             kind: 'linear',
@@ -1264,7 +1279,6 @@ export function computeRectangularFlange(
             p2: { x: segLen, y: yA1 },
             angle: 0,
             offset: 18,
-            label: formatCleanNumber(ch),
           },
         );
       }
@@ -1280,7 +1294,6 @@ export function computeRectangularFlange(
         p2: { x: totalW, y: yA1 },
         angle: 0,
         offset: hasDetailTier ? 46 : 22,
-        label: formatCleanNumber(totalW),
       });
 
       if (mode === 'outward-insert') {
@@ -1292,7 +1305,6 @@ export function computeRectangularFlange(
               p2: { x: totalW, y: yB0 },
               angle: 90,
               offset: 22,
-              label: formatCleanNumber(lipG),
             },
             {
               kind: 'linear',
@@ -1300,7 +1312,6 @@ export function computeRectangularFlange(
               p2: { x: totalW, y: yB1 },
               angle: 90,
               offset: 22,
-              label: formatCleanNumber(B),
             },
             {
               kind: 'linear',
@@ -1308,7 +1319,6 @@ export function computeRectangularFlange(
               p2: { x: totalW, y: yA1 },
               angle: 90,
               offset: 22,
-              label: formatCleanNumber(A),
             },
             {
               kind: 'linear',
@@ -1316,7 +1326,6 @@ export function computeRectangularFlange(
               p2: { x: totalW, y: yA1 },
               angle: 90,
               offset: 54,
-              label: formatCleanNumber(blankH),
             },
           );
         } else {
@@ -1327,7 +1336,6 @@ export function computeRectangularFlange(
               p2: { x: totalW, y: yA1 },
               angle: 90,
               offset: 22,
-              label: formatCleanNumber(A),
             },
             {
               kind: 'linear',
@@ -1335,7 +1343,6 @@ export function computeRectangularFlange(
               p2: { x: totalW, y: yB1 },
               angle: 90,
               offset: 22,
-              label: formatCleanNumber(yB1),
             },
             {
               kind: 'linear',
@@ -1343,7 +1350,6 @@ export function computeRectangularFlange(
               p2: { x: totalW, y: yA1 },
               angle: 90,
               offset: 54,
-              label: formatCleanNumber(blankH),
             },
           );
         }
@@ -1356,7 +1362,6 @@ export function computeRectangularFlange(
             p2: { x: totalW, y: yA1 },
             angle: 90,
             offset: 22,
-            label: formatCleanNumber(ch),
           },
           {
             kind: 'linear',
@@ -1364,7 +1369,6 @@ export function computeRectangularFlange(
             p2: { x: totalW, y: yA1 },
             angle: 90,
             offset: 54,
-            label: formatCleanNumber(blankH),
           },
         );
       } else {
@@ -1374,7 +1378,6 @@ export function computeRectangularFlange(
           p2: { x: totalW, y: yA1 },
           angle: 90,
           offset: 24,
-          label: formatCleanNumber(blankH),
         });
       }
     } else {
@@ -1385,7 +1388,6 @@ export function computeRectangularFlange(
           p2: { x: x0, y: yA1 },
           angle: 0,
           offset: 18,
-          label: formatCleanNumber(earL),
         });
       }
       if (hasLeftEnd && mode === 'outward-insert' && dims.outerInsertNotchLength > 0) {
@@ -1395,7 +1397,6 @@ export function computeRectangularFlange(
           p2: { x: cleanCoord(x0 + dims.outerInsertNotchLength), y: yA1 },
           angle: 0,
           offset: 18,
-          label: formatCleanNumber(dims.outerInsertNotchLength),
         });
       }
       if (hasRightEnd && mode === 'outward-insert' && dims.outerInsertNotchLength > 0) {
@@ -1405,7 +1406,6 @@ export function computeRectangularFlange(
           p2: { x: x1, y: yA1 },
           angle: 0,
           offset: 18,
-          label: formatCleanNumber(dims.outerInsertNotchLength),
         });
       }
       if (earR > 0) {
@@ -1415,7 +1415,6 @@ export function computeRectangularFlange(
           p2: { x: totalW, y: yA1 },
           angle: 0,
           offset: 18,
-          label: formatCleanNumber(earR),
         });
       }
       segDims.push({
@@ -1424,7 +1423,6 @@ export function computeRectangularFlange(
         p2: { x: totalW, y: yA1 },
         angle: 0,
         offset: 44,
-        label: formatCleanNumber(totalW),
       });
       if (hasRightEnd) {
         segDims.push({
@@ -1433,7 +1431,6 @@ export function computeRectangularFlange(
           p2: { x: totalW, y: yA1 },
           angle: 90,
           offset: 24,
-          label: formatCleanNumber(blankH),
         });
       }
     }
@@ -1587,7 +1584,6 @@ export function computeRectangularFlange(
             p2: { x: notch, y: 0 },
             angle: 0,
             offset: -20,
-            label: formatCleanNumber(notch),
           },
           {
             kind: 'linear',
@@ -1595,7 +1591,6 @@ export function computeRectangularFlange(
             p2: { x: Q_A - notch, y: 0 },
             angle: 0,
             offset: -20,
-            label: formatCleanNumber(Q_in),
           },
           {
             kind: 'linear',
@@ -1603,7 +1598,6 @@ export function computeRectangularFlange(
             p2: { x: Q_A, y: 0 },
             angle: 0,
             offset: -20,
-            label: formatCleanNumber(notch),
           },
           {
             kind: 'linear',
@@ -1611,7 +1605,6 @@ export function computeRectangularFlange(
             p2: { x: Q_A, y: 0 },
             angle: 0,
             offset: -48,
-            label: formatCleanNumber(Q_A),
           },
           {
             kind: 'linear',
@@ -1619,7 +1612,6 @@ export function computeRectangularFlange(
             p2: { x: Q_A, y: yB1 },
             angle: 90,
             offset: 22,
-            label: formatCleanNumber(yB1),
           },
           {
             kind: 'linear',
@@ -1627,7 +1619,6 @@ export function computeRectangularFlange(
             p2: { x: Q_A, y: yA1 },
             angle: 90,
             offset: 22,
-            label: formatCleanNumber(A),
           },
           {
             kind: 'linear',
@@ -1635,7 +1626,6 @@ export function computeRectangularFlange(
             p2: { x: Q_A, y: yA1 },
             angle: 90,
             offset: 54,
-            label: formatCleanNumber(blankH),
           },
         );
       } else {
@@ -1646,7 +1636,6 @@ export function computeRectangularFlange(
             p2: { x: Q_in, y: 0 },
             angle: 0,
             offset: -24,
-            label: formatCleanNumber(Q_in),
           },
           {
             kind: 'linear',
@@ -1654,7 +1643,6 @@ export function computeRectangularFlange(
             p2: { x: Q_in, y: yA1 },
             angle: 90,
             offset: 24,
-            label: formatCleanNumber(blankH),
           },
         );
       }
@@ -1666,7 +1654,6 @@ export function computeRectangularFlange(
         p2: { x: built.totalWidth, y: 0 },
         angle: 0,
         offset: -26,
-        label: formatCleanNumber(built.totalWidth),
       });
       if (hasRightEnd) {
         segDims.push({
@@ -1675,7 +1662,6 @@ export function computeRectangularFlange(
           p2: { x: built.totalWidth, y: yA1 },
           angle: 90,
           offset: 24,
-          label: formatCleanNumber(blankH),
         });
       }
     }
@@ -2375,4 +2361,93 @@ export function buildRectHoleDimPlan(drawing: RectPunchDrawing): RectHoleDimPlan
     hasAsymmetricLeftRight,
   };
 }
+
+export interface ModuleDimSpan {
+  index: number;
+  from: number;
+  to: number;
+  length: number;
+}
+
+/**
+ * Tính khoảng tọa độ gióng DIM chia module theo đúng vai trò thanh ('outer' = [0..outerSpan],
+ * 'inner' = [wingB..outerSpan - wingB]) để khớp 100% đường cắt đứt trên 2D, Punch Preview và PDF Đột.
+ */
+export function buildModuleDimSpans(args: {
+  role: 'outer' | 'inner';
+  outerSpan: number;
+  wingB: number;
+  cuts: number[];
+  lengths: number[];
+}): ModuleDimSpan[] {
+  const { role, outerSpan, wingB, cuts, lengths } = args;
+  const start = role === 'outer' ? 0 : wingB;
+  const end = role === 'outer' ? outerSpan : outerSpan - wingB;
+  const bounds = [start, ...cuts, end];
+  const spans: ModuleDimSpan[] = [];
+
+  for (let i = 0; i < lengths.length; i++) {
+    const from = bounds[i] ?? start;
+    const to = bounds[i + 1] ?? cleanCoord(from + lengths[i]);
+    spans.push({
+      index: i,
+      from: cleanCoord(from),
+      to: cleanCoord(to),
+      length: lengths[i],
+    });
+  }
+  return spans;
+}
+
+export interface Rect3DSyncOverrides {
+  effectiveOffset: number | null;
+  effectiveHoleEdgeOffset: number | null;
+  edgeHoles: Record<RectEdgeKey, Array<{ pos: number; edgeOffsetY: number; spec: HoleSpec }>> | null;
+}
+
+/**
+ * Trích xuất kích thước bù trừ và danh sách lỗ 4 cạnh trực tiếp từ `computed.punchDrawing`
+ * để mô hình 3D đồng bộ 100% với 2D, Phôi 2D, PDF Đột & DXF (kể cả khi đổi Cài đặt chung).
+ */
+export function resolveRect3DSyncOverrides(args: {
+  L: number;
+  geometryMode: RectGeometryMode;
+  computed?: ComputedFlangeResult;
+}): Rect3DSyncOverrides {
+  const { L, geometryMode, computed } = args;
+  if (!computed || computed.punchDrawing.kind !== 'rect') {
+    return { effectiveOffset: null, effectiveHoleEdgeOffset: null, edgeHoles: null };
+  }
+  const pd = computed.punchDrawing;
+  const effectiveOffset =
+    geometryMode === 'inward' ? cleanCoord(pd.outerW - L) : cleanCoord(pd.innerW - L);
+  const effectiveHoleEdgeOffset = pd.holeEdgeOffset;
+
+  const edgeHoles: Record<RectEdgeKey, Array<{ pos: number; edgeOffsetY: number; spec: HoleSpec }>> = {
+    top: [],
+    bottom: [],
+    left: [],
+    right: [],
+  };
+
+  for (const h of pd.holes) {
+    if (h.edge === 'top') {
+      edgeHoles.top.push({ pos: h.cx, edgeOffsetY: h.cy, spec: h.spec });
+    } else if (h.edge === 'bottom') {
+      edgeHoles.bottom.push({ pos: h.cx, edgeOffsetY: cleanCoord(pd.outerH - h.cy), spec: h.spec });
+    } else if (h.edge === 'left') {
+      edgeHoles.left.push({ pos: h.cy, edgeOffsetY: h.cx, spec: h.spec });
+    } else if (h.edge === 'right') {
+      edgeHoles.right.push({ pos: h.cy, edgeOffsetY: cleanCoord(pd.outerW - h.cx), spec: h.spec });
+    }
+  }
+
+  return {
+    effectiveOffset,
+    effectiveHoleEdgeOffset,
+    edgeHoles,
+  };
+}
+
+
 

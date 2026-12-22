@@ -429,9 +429,26 @@ function emitCutHoleEntity(dxf: DxfWriter, hole: Polyline2D, colorNumber: number
   });
 }
 
+/** Xuất biên cắt CUT: biên tròn kín 2 đỉnh (Vành V tròn 1 mảnh) xuất CIRCLE ACI 2, còn lại LWPOLYLINE */
+function emitCutContourEntity(dxf: DxfWriter, contour: Polyline2D, colorNumber: number): void {
+  const circle = extractCircleFromHolePolyline(contour);
+  if (circle) {
+    dxf.addCircle(point3d(circle.cx, circle.cy, 0), circle.radius, {
+      layerName: 'CUT',
+      colorNumber,
+    });
+    return;
+  }
+  dxf.addLWPolyline(toDxfVertices(contour), {
+    flags: contour.closed ? LWPolylineFlags.Closed : LWPolylineFlags.None,
+    layerName: 'CUT',
+    colorNumber,
+  });
+}
+
 /**
  * Tạo nội dung file `.DXF` chuẩn AC1021 cho 1 mục hoặc gộp LSX:
- * - `CUT`: biên phôi `LWPOLYLINE` khép kín (có sẵn Khấu Chấn 1×2 mm) + lỗ tròn `CIRCLE` + lỗ Oval `LWPOLYLINE` 4 đỉnh (`bulge = 1`),
+ * - `CUT`: biên phôi `LWPOLYLINE` khép kín (có sẵn Khấu Chấn 1×2 mm) + biên/lỗ tròn `CIRCLE` + lỗ Oval `LWPOLYLINE` 4 đỉnh (`bulge = 1`),
  *   gán màu ACI mặc định 2 (Vàng — Bodor Thinker 3.0 Ô 1 Big Graph) cả ở Layer lẫn từng Entity.
  * - `DIM`: chỉ `DIMENSION` gốc AutoCAD (màu White ACI 7, chỉ tạo khi `options.includeDim === true`).
  * - `MARK`: chỉ xuất khi phôi có nét khắc số 1 nét `txt.shx` (`LWPOLYLINE` hở, không dùng TEXT).
@@ -463,11 +480,7 @@ export function buildDxfFromLayout(
     const { part, offsetX, offsetY } = placed;
     for (const contour of part.contours) {
       const moved = translatePolyline(contour, offsetX, offsetY);
-      dxf.addLWPolyline(toDxfVertices(moved), {
-        flags: moved.closed ? LWPolylineFlags.Closed : LWPolylineFlags.None,
-        layerName: 'CUT',
-        colorNumber: aci.cut,
-      });
+      emitCutContourEntity(dxf, moved, aci.cut);
     }
     for (const hole of part.holes) {
       const moved = translatePolyline(hole, offsetX, offsetY);
@@ -700,11 +713,7 @@ export function exportNestingSheetToDxf(
   const { cutContours, cutHoles, removedCoEdgeOverlaps } = extractSheetCutPolylines(sheet, coEdge);
 
   for (const poly of cutContours) {
-    dxf.addLWPolyline(toDxfVertices(poly), {
-      flags: poly.closed ? LWPolylineFlags.Closed : LWPolylineFlags.None,
-      layerName: 'CUT',
-      colorNumber: aci.cut,
-    });
+    emitCutContourEntity(dxf, poly, aci.cut);
   }
 
   // Mọi lỗ cắt CNC trên tấm: lỗ tròn -> CIRCLE, lỗ Oval -> LWPOLYLINE kín 4 đỉnh (bulge = 1)

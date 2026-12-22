@@ -6,12 +6,13 @@
  */
 
 import { isVMaterialFlangeType } from './drawingWizard';
-import { DEFAULT_BEND_NOTCH, isRectFlangeId } from './thicknessGeometry';
+import { DEFAULT_BEND_NOTCH, isRectFlangeId, isV80x30Spec } from './thicknessGeometry';
 import type {
   BatchFlangeItem,
   BichUParams,
   BichVParams,
   ConnectionMode,
+  CustomEdgeHoleOverride,
   DuctType,
   FlangeOrientation,
   HoleSpec,
@@ -209,6 +210,7 @@ export interface BulkEditApplyResult {
   nextItems: BatchFlangeItem[];
   updatedCount: number;
   skippedIncompatibleCount: number;
+  conflictWarnings: string[];
 }
 
 const STANDARD_WING_MAP: Record<'v3' | 'v4' | 'v5', { a: number; b: number }> = {
@@ -221,6 +223,7 @@ const STANDARD_WING_MAP: Record<'v3' | 'v4' | 'v5', { a: number; b: number }> = 
  * Áp dụng `BulkEditPatch` lên tập `targetIds`:
  * - Tuyệt đối không sửa `itemNo`, `L`, `W`, `dIn`, `quantity`.
  * - Trường không tương thích họ sản phẩm được bỏ qua an toàn, không gây hỏng kiểu dữ liệu.
+ * - Phát hiện và báo cảnh báo xung đột kỹ thuật (VD: EI-120 với V3, tim lỗ vượt cánh B mới).
  */
 export function applyBulkEditPatch(
   items: readonly BatchFlangeItem[],
@@ -230,13 +233,18 @@ export function applyBulkEditPatch(
   const idSet = new Set(targetIds);
   let updatedCount = 0;
   let skippedIncompatibleCount = 0;
+  const conflictWarnings: string[] = [];
 
   const nextItems = items.map((item) => {
     if (!idSet.has(item.id)) return item;
 
     let touched = false;
+    let wingBChanged = false;
     const nextMeta = { ...item.meta };
     const nextParams = structuredClone(item.params);
+    const itemLabel = item.meta.itemNo?.trim()
+      ? `Mục ${item.meta.itemNo.trim()}`
+      : 'Mục chưa đánh số';
 
     const isRect = isRectFlangeId(item.flangeType);
     const isCirc = item.flangeType === 'vanh-v-tron';
@@ -278,6 +286,7 @@ export function applyBulkEditPatch(
     if (patch.standardWingPreset !== undefined && isStdV) {
       const dims = STANDARD_WING_MAP[patch.standardWingPreset];
       const vp = nextParams as BichVParams;
+      if (vp.wingB !== dims.b) wingBChanged = true;
       vp.wingA = dims.a;
       vp.wingB = dims.b;
       touched = true;
@@ -292,6 +301,7 @@ export function applyBulkEditPatch(
         uTouched = true;
       }
       if (patch.uSpec.wingB !== undefined && Number.isFinite(patch.uSpec.wingB) && patch.uSpec.wingB >= 15) {
+        if (up.wingB !== patch.uSpec.wingB) wingBChanged = true;
         up.wingB = patch.uSpec.wingB;
         uTouched = true;
       }
@@ -309,7 +319,12 @@ export function applyBulkEditPatch(
     // 8. Đột Lỗ bật/tắt (mọi họ)
     if (patch.holesEnabled !== undefined) {
       if (isRect) {
-        (nextParams as BichVParams).holes.enabled = patch.holesEnabled;
+        const rp = nextParams as BichVParams;
+        rp.holes.enabled = patch.holesEnabled;
+        if (!patch.holesEnabled) {
+          // A4: Tắt đột lỗ hàng loạt -> xóa luôn ghi đè riêng từng cạnh tránh bật lại ngoài ý muốn
+          rp.holes.customEdgeHoles = undefined;
+        }
       } else if (isCirc) {
         (nextParams as VanhVTronParams).holesEnabled = patch.holesEnabled;
       } else {
@@ -330,6 +345,31 @@ export function applyBulkEditPatch(
         rp.holes.bodyHole = { ...rp.holes.bodyHole, ...clonedSpec };
         if (!rp.holes.independentCornerHoles) {
           rp.holes.cornerHole = { ...rp.holes.bodyHole };
+        }
+        // A4: Đồng bộ cỡ lỗ xuống các cạnh đang ghi đè riêng (nếu không sắp bị xóa ở bước 10/11)
+        if (
+          rp.holes.customEdgeHoles &&
+          patch.holesEnabled !== false &&
+          patch.rectHoleDistribution === undefined &&
+          patch.rectSpecialHoles === undefined
+        ) {
+          for (const key of Object.keys(rp.holes.customEdgeHoles) as Array<
+            keyof typeof rp.holes.customEdgeHoles
+          >) {
+            const ov: CustomEdgeHoleOverride | undefined = rp.holes.customEdgeHoles[key];
+            if (!ov) continue;
+            if (ov.mode === 'rule' && ov.rule) {
+              ov.rule.bodyHole = { ...ov.rule.bodyHole, ...clonedSpec };
+              if (!ov.rule.independentCornerHoles) {
+                ov.rule.cornerHole = { ...ov.rule.bodyHole };
+              }
+            } else if (ov.mode === 'free' && ov.freeHoles) {
+              ov.freeHoles = ov.freeHoles.map((fh) => ({
+                ...fh,
+                spec: { ...fh.spec, ...clonedSpec },
+              }));
+            }
+          }
         }
       } else if (isCirc) {
         const cp = nextParams as VanhVTronParams;
@@ -358,6 +398,8 @@ export function applyBulkEditPatch(
       rp.holes.customStep = patch.rectHoleDistribution.customStep;
       rp.holes.edgeMin = patch.rectHoleDistribution.edgeMin;
       rp.holes.edgeMax = patch.rectHoleDistribution.edgeMax;
+      // A4: Ghi đè kiểu chia lỗ toàn bích -> xóa cấu hình ghi đè cũ từng cạnh để đồng bộ
+      rp.holes.customEdgeHoles = undefined;
       touched = true;
     }
 
@@ -367,6 +409,11 @@ export function applyBulkEditPatch(
       const sp = patch.rectSpecialHoles;
       if (patch.holesEnabled === undefined) {
         rp.holes.enabled = true;
+      }
+      if (sp.cornerHolesOnly && patch.rectHoleDistribution !== undefined) {
+        conflictWarnings.push(
+          `${itemLabel}: "Chỉ có lỗ góc" đã ghi đè cấu hình "Kiểu chia lỗ".`,
+        );
       }
       if (sp.cornerHolesOnly) {
         rp.holes.cornerHolesOnly = true;
@@ -381,6 +428,7 @@ export function applyBulkEditPatch(
         rp.holes.cornerHolesOnly = false;
         rp.holes.skipCornerHoles = sp.skipCornerHoles;
         rp.holes.independentCornerHoles = sp.independentCornerHoles;
+        rp.holes.customEdgeHoles = undefined;
         if (sp.independentCornerHoles && sp.cornerHole) {
           rp.holes.cornerHole = { ...rp.holes.cornerHole, ...sp.cornerHole };
         } else if (!sp.independentCornerHoles) {
@@ -397,8 +445,53 @@ export function applyBulkEditPatch(
 
     // 12. Vị trí tim lỗ (chỉ Bích vuông)
     if (patch.holeEdgeOffset !== undefined && isRect) {
-      (nextParams as BichVParams).holeEdgeOffset = patch.holeEdgeOffset;
+      const rp = nextParams as BichVParams;
+      rp.holeEdgeOffset = patch.holeEdgeOffset;
+      if (
+        patch.holeEdgeOffset !== null &&
+        (patch.holeEdgeOffset <= 2 || patch.holeEdgeOffset >= rp.wingB - 2)
+      ) {
+        conflictWarnings.push(
+          `${itemLabel}: Tim lỗ (${patch.holeEdgeOffset} mm) vượt biên cánh lỗ B=${rp.wingB} mm (cần trong khoảng 2..${rp.wingB - 2} mm).`,
+        );
+      }
       touched = true;
+    } else if (wingBChanged && isRect) {
+      // A2: Khi thu nhỏ cánh B hàng loạt mà tim lỗ cũ vượt biên -> tự đặt về mặc định + cảnh báo
+      const rp = nextParams as BichVParams;
+      if (
+        rp.holeEdgeOffset !== null &&
+        (rp.holeEdgeOffset <= 2 || rp.holeEdgeOffset >= rp.wingB - 2)
+      ) {
+        const oldOffset = rp.holeEdgeOffset;
+        rp.holeEdgeOffset = null;
+        conflictWarnings.push(
+          `${itemLabel}: Tim lỗ cũ (${oldOffset} mm) vượt biên cánh B=${rp.wingB} mm — đã tự đặt về mặc định.`,
+        );
+      }
+    }
+
+    // A8: Cảnh báo xung đột EI-120 Quay Ngoài khi cánh không phải V40×40 / V50×50 (trừ V80×30)
+    if (
+      supportsDuct &&
+      (patch.ductType !== undefined ||
+        patch.orientation !== undefined ||
+        patch.standardWingPreset !== undefined)
+    ) {
+      const vp = nextParams as BichVParams;
+      if (
+        vp.orientation === 'outward' &&
+        vp.ductType === 'EI-120' &&
+        !isV80x30Spec(vp.wingA, vp.wingB)
+      ) {
+        const validEi120 =
+          (vp.wingA === 40 && vp.wingB === 40) || (vp.wingA === 50 && vp.wingB === 50);
+        if (!validEi120) {
+          conflictWarnings.push(
+            `${itemLabel}: EI-120 Quay Ngoài yêu cầu V40×40 hoặc V50×50 (hiện đang là V${vp.wingA}×${vp.wingB}).`,
+          );
+        }
+      }
     }
 
     // 13. Cạnh phủ (chỉ Bích vuông)
@@ -480,5 +573,5 @@ export function applyBulkEditPatch(
     };
   });
 
-  return { nextItems, updatedCount, skippedIncompatibleCount };
+  return { nextItems, updatedCount, skippedIncompatibleCount, conflictWarnings };
 }

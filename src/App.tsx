@@ -634,7 +634,16 @@ export const App: React.FC = () => {
       res.skippedIncompatibleCount > 0
         ? ` (bỏ qua an toàn ${res.skippedIncompatibleCount} mục khác họ)`
         : '';
-    notify(`Đã sửa hàng loạt ${res.updatedCount} mục${skipNote}.`);
+    if (res.conflictWarnings.length > 0) {
+      const previewWarn = res.conflictWarnings.slice(0, 2).join(' | ');
+      const moreCount =
+        res.conflictWarnings.length > 2 ? ` (+${res.conflictWarnings.length - 2} cảnh báo khác)` : '';
+      notify(
+        `Đã sửa hàng loạt ${res.updatedCount} mục${skipNote}. ⚠ ${res.conflictWarnings.length} cảnh báo: ${previewWarn}${moreCount}`,
+      );
+    } else {
+      notify(`Đã sửa hàng loạt ${res.updatedCount} mục${skipNote}.`);
+    }
   };
 
   const handleAddBranchItem = (sourceId: string): string | null => {

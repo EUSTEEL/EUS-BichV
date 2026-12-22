@@ -696,7 +696,11 @@ function packFixedOrientation(args: {
           const gY = col.isRectCol && isRectCol ? rectGap : colGap;
           const yStart = col.usedY > margin ? cleanCoord(col.usedY + gY) : margin;
           for (const tpl of cands) {
-            if (tpl.w <= col.width + 1e-4 && yStart + tpl.h <= sheetW - margin + 1e-4) {
+            if (
+              tpl.w <= col.width + 1e-4 &&
+              yStart + tpl.h <= sheetW - margin + 1e-4 &&
+              canPlaceWithoutCollision(ws, tpl, col.x, yStart, margin, gap, coEdge, isRectCol)
+            ) {
               matches.push({ col, tpl, yStart });
             }
           }
@@ -713,7 +717,11 @@ function packFixedOrientation(args: {
         const gX = lastCol ? (lastCol.isRectCol && isRectCol ? rectGap : colGap) : 0;
         const nextX = lastCol ? cleanCoord(lastCol.x + lastCol.width + gX) : margin;
         for (const tpl of cands) {
-          if (nextX + tpl.w <= sheetL - margin + 1e-4 && margin + tpl.h <= sheetW - margin + 1e-4) {
+          if (
+            nextX + tpl.w <= sheetL - margin + 1e-4 &&
+            margin + tpl.h <= sheetW - margin + 1e-4 &&
+            canPlaceWithoutCollision(ws, tpl, nextX, margin, margin, gap, coEdge, isRectCol)
+          ) {
             ws.columns.push({
               x: nextX,
               width: tpl.w,
@@ -1034,7 +1042,8 @@ function packFixedOrientation(args: {
         const nextY = lastShelf ? cleanCoord(lastShelf.y + lastShelf.height + gap) : margin;
         if (
           nextY + effTpl.h <= sheetW - margin + 1e-4 &&
-          margin + effTpl.w <= ws.rightRotCursorX + 1e-4
+          margin + effTpl.w <= ws.rightRotCursorX + 1e-4 &&
+          canPlaceWithoutCollision(ws, effTpl, margin, nextY, margin, gap, coEdge, false)
         ) {
           ws.shelves.push({
             y: nextY,
@@ -1075,7 +1084,10 @@ function packFixedOrientation(args: {
       for (const shelf of ws.shelves) {
         if (effFallback.h <= shelf.height + 1e-4) {
           const xStart = shelf.usedX > margin ? shelf.usedX + gap : margin;
-          if (xStart + effFallback.w <= ws.rightRotCursorX + 1e-4) {
+          if (
+            xStart + effFallback.w <= ws.rightRotCursorX + 1e-4 &&
+            canPlaceWithoutCollision(ws, effFallback, xStart, shelf.y, margin, gap, coEdge, false)
+          ) {
             recordPlacement(ws, op, effFallback, xStart, shelf.y, laserMarkEnabled);
             shelf.usedX = cleanCoord(xStart + effFallback.w);
             placed = true;
@@ -1089,7 +1101,8 @@ function packFixedOrientation(args: {
       const nextY = lastShelf ? cleanCoord(lastShelf.y + lastShelf.height + gap) : margin;
       if (
         nextY + effFallback.h <= sheetW - margin + 1e-4 &&
-        margin + effFallback.w <= ws.rightRotCursorX + 1e-4
+        margin + effFallback.w <= ws.rightRotCursorX + 1e-4 &&
+        canPlaceWithoutCollision(ws, effFallback, margin, nextY, margin, gap, coEdge, false)
       ) {
         ws.shelves.push({
           y: nextY,

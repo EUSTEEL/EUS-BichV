@@ -2,10 +2,15 @@ import React, { useMemo } from 'react';
 import { EUS_LOGO_BW_DATA_URL } from '../../assets/eusLogoData';
 import { buildNestingSheetDxfFilename, getSheetFlangeTypes } from '../fileNaming';
 import { createOvalHolePolyline, polylineToSvgPath } from '../geometry2d';
+import { formatDimValue } from '../globalSettings';
 import { formatCleanNumber, formatPdfStepDim } from '../holeDistribution';
 import { resolveNestingRotationMode } from '../nestingEngine';
 import { paginatePdfEntries, selectVisibleStepIndices } from '../pdfExporter';
-import { buildRectHoleDimPlan, type AxisHoleDimSegment } from '../rectFlangeBase';
+import {
+  buildModuleDimSpans,
+  buildRectHoleDimPlan,
+  type AxisHoleDimSegment,
+} from '../rectFlangeBase';
 import type {
   AccessoryPunchDrawing,
   CircularPunchDrawing,
@@ -291,12 +296,18 @@ const RectDrawingSvg: React.FC<{
           })}
           {(() => {
             const dimY = oy + drawH + (compact ? 22 : 28);
-            const segXs = [0, ...drawing.moduleCutXs, drawing.outerW];
-            return drawing.moduleLengths.map((segLen, si) => {
-              const x1 = mapX(segXs[si]);
-              const x2 = mapX(segXs[si + 1]);
+            const spansL = buildModuleDimSpans({
+              role: outerAxis === 'L' ? 'outer' : 'inner',
+              outerSpan: drawing.outerW,
+              wingB: drawing.wingB,
+              cuts: drawing.moduleCutXs,
+              lengths: drawing.moduleLengths,
+            });
+            return spansL.map((span) => {
+              const x1 = mapX(span.from);
+              const x2 = mapX(span.to);
               return (
-                <g key={`mseg-${si}`}>
+                <g key={`mseg-${span.index}`}>
                   <line x1={x1} y1={oy + drawH + 3} x2={x1} y2={dimY + 5} stroke="#000000" strokeWidth={0.85} />
                   <line x1={x2} y1={oy + drawH + 3} x2={x2} y2={dimY + 5} stroke="#000000" strokeWidth={0.85} />
                   <line x1={x1} y1={dimY} x2={x2} y2={dimY} stroke="#000000" strokeWidth={1.0} />
@@ -310,7 +321,7 @@ const RectDrawingSvg: React.FC<{
                     fontWeight={700}
                     fill="#000000"
                   >
-                    Đ{si + 1}: {formatCleanNumber(segLen)}
+                    Đ{span.index + 1}: {formatCleanNumber(span.length)}
                   </text>
                 </g>
               );
@@ -340,12 +351,18 @@ const RectDrawingSvg: React.FC<{
           })}
           {(() => {
             const dimX = ox + drawW + (compact ? 22 : 28);
-            const segYs = [0, ...drawing.moduleCutYs, drawing.outerH];
-            return drawing.moduleLengthsW.map((segLen, si) => {
-              const y1 = mapY(segYs[si]);
-              const y2 = mapY(segYs[si + 1]);
+            const spansW = buildModuleDimSpans({
+              role: outerAxis === 'W' ? 'outer' : 'inner',
+              outerSpan: drawing.outerH,
+              wingB: drawing.wingB,
+              cuts: drawing.moduleCutYs,
+              lengths: drawing.moduleLengthsW,
+            });
+            return spansW.map((span) => {
+              const y1 = mapY(span.from);
+              const y2 = mapY(span.to);
               return (
-                <g key={`msegw-${si}`}>
+                <g key={`msegw-${span.index}`}>
                   <line x1={ox + drawW + 3} y1={y1} x2={dimX + 5} y2={y1} stroke="#000000" strokeWidth={0.85} />
                   <line x1={ox + drawW + 3} y1={y2} x2={dimX + 5} y2={y2} stroke="#000000" strokeWidth={0.85} />
                   <line x1={dimX} y1={y1} x2={dimX} y2={y2} stroke="#000000" strokeWidth={1.0} />
@@ -359,7 +376,7 @@ const RectDrawingSvg: React.FC<{
                     fontWeight={700}
                     fill="#000000"
                   >
-                    {formatCleanNumber(segLen)}
+                    {formatCleanNumber(span.length)}
                   </text>
                 </g>
               );
@@ -396,7 +413,7 @@ const RectDrawingSvg: React.FC<{
         <DimTick x={ox} y={totalTopY} />
         <DimTick x={ox + drawW} y={totalTopY} />
         <text x={ox + drawW / 2} y={totalTopY - 6} textAnchor="middle" fontSize={mainFont} fontWeight={700} fill="#000000">
-          {formatCleanNumber(drawing.outerW)}
+          {formatDimValue(drawing.outerW, roundSymmetricInteger)}
         </text>
       </g>
 
@@ -408,7 +425,7 @@ const RectDrawingSvg: React.FC<{
         <DimTick x={totalRightX} y={oy} />
         <DimTick x={totalRightX} y={oy + drawH} />
         <text x={totalRightX + 8} y={oy + drawH / 2 + 5} textAnchor="start" fontSize={mainFont} fontWeight={700} fill="#000000">
-          {formatCleanNumber(drawing.outerH)}
+          {formatDimValue(drawing.outerH, roundSymmetricInteger)}
         </text>
       </g>
 
@@ -418,7 +435,7 @@ const RectDrawingSvg: React.FC<{
         <DimTick x={ox + insetB} y={innerHorizY} />
         <DimTick x={ox + drawW - insetB} y={innerHorizY} />
         <text x={ox + drawW / 2} y={innerHorizY - 6} textAnchor="middle" fontSize={mainFont - 1} fontWeight={700} fill="#000000">
-          {formatCleanNumber(drawing.innerW)}
+          {formatDimValue(drawing.innerW, roundSymmetricInteger)}
         </text>
       </g>
 
@@ -428,7 +445,7 @@ const RectDrawingSvg: React.FC<{
         <DimTick x={innerVertX} y={oy + insetB} />
         <DimTick x={innerVertX} y={oy + drawH - insetB} />
         <text x={innerVertX + 8} y={oy + drawH / 2 + 5} textAnchor="start" fontSize={mainFont - 1} fontWeight={700} fill="#000000">
-          {formatCleanNumber(drawing.innerH)}
+          {formatDimValue(drawing.innerH, roundSymmetricInteger)}
         </text>
       </g>
 

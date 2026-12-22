@@ -7,6 +7,7 @@ import {
   DEFAULT_ACCESSORY_OVAL_HOLE,
   formatCleanNumber,
   formatHoleSpecShort,
+  validateOvalSpec,
 } from '../../core/holeDistribution';
 import type {
   AccessoryPunchDrawing,
@@ -100,12 +101,14 @@ export function computeTaiTreoTuyChon(
   }
 
   // Validate lỗ treo chính trên L1
-  const mainHoleW =
-    params.holeSpec.shape === 'oval' ? params.holeSpec.ovalLength : params.holeSpec.diameter;
-  const mainHoleH =
-    params.holeSpec.shape === 'oval' ? params.holeSpec.ovalWidth : params.holeSpec.diameter;
+  const mainOvalW = Math.min(params.holeSpec.ovalWidth, params.holeSpec.ovalLength);
+  const mainOvalL = Math.max(params.holeSpec.ovalWidth, params.holeSpec.ovalLength);
+  const mainHoleW = params.holeSpec.shape === 'oval' ? mainOvalL : params.holeSpec.diameter;
+  const mainHoleH = params.holeSpec.shape === 'oval' ? mainOvalW : params.holeSpec.diameter;
 
   if (holesEnabled) {
+    const ovalWarn = validateOvalSpec(params.holeSpec, 'TAI_CUSTOM', 'Lỗ tai treo tùy chọn');
+    if (ovalWarn) messages.push(ovalWarn);
     if (mainHoleW >= W - 4) {
       messages.push({
         severity: 'error',
@@ -227,8 +230,13 @@ export function computeTaiTreoTuyChon(
     }
   }
 
-  // Tạo contour CCW chuẩn Lisp TAITREOV (14 đỉnh) hoặc TAITREOU (20 đỉnh)
-  const notchHalfW = (ctx?.settings?.geometry.bendNotchWidth ?? 1.0) / 2;
+  // Tạo contour CCW chuẩn Lisp TAITREOV (14 đỉnh) hoặc TAITREOU (20 đỉnh) — clamp Khấu Chấn chống giao cắt khi L2 nhỏ
+  const rawNotchHalfW = Math.max(0.1, (ctx?.settings?.geometry.bendNotchWidth ?? 1.0) / 2);
+  const maxSafeNotchHalfW =
+    baseShape === 'u'
+      ? Math.max(0.1, Math.min(L1 - R - 0.1, L3 - ch - 0.1, L2 / 2 - 0.1))
+      : Math.max(0.1, Math.min(L1 - R - 0.1, L2 - ch - 0.1));
+  const notchHalfW = cleanCoord(Math.min(rawNotchHalfW, maxSafeNotchHalfW));
   const notchDepth = Math.min(ctx?.settings?.geometry.bendNotchDepth ?? 2.0, W / 4);
 
   const vertices: Vertex2D[] =
@@ -288,6 +296,12 @@ export function computeTaiTreoTuyChon(
     holes.push(createCircleHolePolyline(rv.cx, rv.cy, rv.diameter, 'hole-rivet'));
   }
 
+  // Dùng tọa độ lỗ đinh tán thực tế cho DIM (tránh DIM đảo chiều khi edgeLeft + edgeRight >= W)
+  const actualFirstX = tailRivetHoles[0]?.cx ?? xFirst;
+  const actualLastX = tailRivetHoles[tailRivetHoles.length - 1]?.cx ?? xLast;
+  const actualEdgeLeft = cleanCoord(actualFirstX);
+  const actualEdgeRight = cleanCoord(W - actualLastX);
+
   const dims: Dimension2D[] = [
     {
       kind: 'linear',
@@ -295,7 +309,6 @@ export function computeTaiTreoTuyChon(
       p2: { x: W, y: totalH },
       angle: 0,
       offset: 12,
-      label: formatCleanNumber(W),
     },
     ...(baseShape === 'v'
       ? [
@@ -305,7 +318,6 @@ export function computeTaiTreoTuyChon(
             p2: { x: W, y: L2 },
             angle: 90,
             offset: 10,
-            label: formatCleanNumber(L2),
           },
           {
             kind: 'linear' as const,
@@ -313,7 +325,6 @@ export function computeTaiTreoTuyChon(
             p2: { x: W, y: totalH },
             angle: 90,
             offset: 10,
-            label: formatCleanNumber(L1),
           },
         ]
       : [
@@ -323,7 +334,6 @@ export function computeTaiTreoTuyChon(
             p2: { x: W, y: bendYs[0] },
             angle: 90,
             offset: 10,
-            label: formatCleanNumber(L3),
           },
           {
             kind: 'linear' as const,
@@ -331,7 +341,6 @@ export function computeTaiTreoTuyChon(
             p2: { x: W, y: bendYs[1] },
             angle: 90,
             offset: 10,
-            label: formatCleanNumber(L2),
           },
           {
             kind: 'linear' as const,
@@ -339,7 +348,6 @@ export function computeTaiTreoTuyChon(
             p2: { x: W, y: totalH },
             angle: 90,
             offset: 10,
-            label: formatCleanNumber(L1),
           },
         ]),
     {
@@ -348,23 +356,20 @@ export function computeTaiTreoTuyChon(
       p2: { x: W, y: totalH },
       angle: 90,
       offset: 24,
-      label: formatCleanNumber(totalH),
     },
     {
       kind: 'linear',
       p1: { x: 0, y: 0 },
-      p2: { x: xFirst, y: 0 },
+      p2: { x: actualFirstX, y: 0 },
       angle: 0,
       offset: -10,
-      label: formatCleanNumber(edgeLeft, 1),
     },
     {
       kind: 'linear',
-      p1: { x: xLast, y: 0 },
+      p1: { x: actualLastX, y: 0 },
       p2: { x: W, y: 0 },
       angle: 0,
       offset: -10,
-      label: formatCleanNumber(edgeRight, 1),
     },
   ];
 
@@ -443,8 +448,8 @@ export function computeTaiTreoTuyChon(
     tailLength: tailLen,
     tailRivetHoles,
     tailRivetY: yRivet,
-    tailRivetEdgeLeft: edgeLeft,
-    tailRivetEdgeRight: edgeRight,
+    tailRivetEdgeLeft: actualEdgeLeft,
+    tailRivetEdgeRight: actualEdgeRight,
   };
 
   const widthEdgeSummary = tr.symmetricWidth
@@ -462,7 +467,7 @@ export function computeTaiTreoTuyChon(
       lines.push({ label: 'LSX:', value: effectiveLsx, bold: true, tier: 'hero' });
     }
     if (meta.itemNo.trim().length > 0) {
-      lines.push({ label: 'Số mục:', value: meta.itemNo.trim(), bold: true, tier: 'primary' });
+      lines.push({ label: 'Mục Số:', value: meta.itemNo.trim(), bold: true, tier: 'primary' });
     }
     lines.push(
       {

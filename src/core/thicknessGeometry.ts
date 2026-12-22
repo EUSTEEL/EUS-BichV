@@ -566,9 +566,9 @@ export function computeRectAssemblyDimensions(input: {
 
   if (resolvedHoleEdge <= 2 || resolvedHoleEdge >= wingB - 2) {
     messages.push({
-      severity: 'warning',
+      severity: 'error',
       code: 'HOLE_EDGE_OUT_OF_WING',
-      message: `Tim lỗ cách mép ngoài (${resolvedHoleEdge} mm) quá sát mép cánh đột lỗ B = ${wingB} mm.`,
+      message: `LỖI TIM LỖ: Tim lỗ cách mép ngoài (${resolvedHoleEdge} mm) nằm ngoài hoặc quá sát mép cánh đột lỗ B = ${wingB} mm (tọa độ phôi CNC được giới hạn an toàn trong cánh B).`,
     });
   }
 

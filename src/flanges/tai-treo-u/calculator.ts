@@ -3,6 +3,7 @@ import {
   DEFAULT_ACCESSORY_OVAL_HOLE,
   formatCleanNumber,
   formatHoleSpecShort,
+  validateOvalSpec,
 } from '../../core/holeDistribution';
 import type {
   AccessoryPunchDrawing,
@@ -79,12 +80,14 @@ export function computeTaiTreoU(
     });
   }
 
-  const holeW =
-    params.holeSpec.shape === 'oval' ? params.holeSpec.ovalLength : params.holeSpec.diameter;
-  const holeH =
-    params.holeSpec.shape === 'oval' ? params.holeSpec.ovalWidth : params.holeSpec.diameter;
+  const ovalW = Math.min(params.holeSpec.ovalWidth, params.holeSpec.ovalLength);
+  const ovalL = Math.max(params.holeSpec.ovalWidth, params.holeSpec.ovalLength);
+  const holeW = params.holeSpec.shape === 'oval' ? ovalL : params.holeSpec.diameter;
+  const holeH = params.holeSpec.shape === 'oval' ? ovalW : params.holeSpec.diameter;
 
   if (holesEnabled) {
+    const ovalWarn = validateOvalSpec(params.holeSpec, 'TAI_U', 'Lỗ tai treo U');
+    if (ovalWarn) messages.push(ovalWarn);
     if (holeW >= W - 4) {
       messages.push({
         severity: 'error',
@@ -101,8 +104,10 @@ export function computeTaiTreoU(
     }
   }
 
-  // Đúng 20 đỉnh khép kín CCW chuẩn Lisp TAITREOU
-  const notchHalfW = (ctx?.settings?.geometry.bendNotchWidth ?? 1.0) / 2;
+  // Đúng 20 đỉnh khép kín CCW chuẩn Lisp TAITREOU (clamp Khấu Chấn chống giao nhau khi L2 nhỏ)
+  const rawNotchHalfW = Math.max(0.1, (ctx?.settings?.geometry.bendNotchWidth ?? 1.0) / 2);
+  const maxSafeNotchHalfW = Math.max(0.1, Math.min(L1 - R - 0.1, L3 - ch - 0.1, L2 / 2 - 0.1));
+  const notchHalfW = cleanCoord(Math.min(rawNotchHalfW, maxSafeNotchHalfW));
   const notchDepth = Math.min(ctx?.settings?.geometry.bendNotchDepth ?? 2.0, W / 4);
   const vertices: Vertex2D[] = [
     { x: ch, y: 0 },
@@ -145,7 +150,6 @@ export function computeTaiTreoU(
       p2: { x: W, y: totalH },
       angle: 0,
       offset: 12,
-      label: formatCleanNumber(W),
     },
     {
       kind: 'linear',
@@ -153,7 +157,6 @@ export function computeTaiTreoU(
       p2: { x: W, y: yBend1 },
       angle: 90,
       offset: 10,
-      label: formatCleanNumber(L3),
     },
     {
       kind: 'linear',
@@ -161,7 +164,6 @@ export function computeTaiTreoU(
       p2: { x: W, y: yBend2 },
       angle: 90,
       offset: 10,
-      label: formatCleanNumber(L2),
     },
     {
       kind: 'linear',
@@ -169,7 +171,6 @@ export function computeTaiTreoU(
       p2: { x: W, y: totalH },
       angle: 90,
       offset: 10,
-      label: formatCleanNumber(L1),
     },
     {
       kind: 'linear',
@@ -177,7 +178,6 @@ export function computeTaiTreoU(
       p2: { x: W, y: totalH },
       angle: 90,
       offset: 24,
-      label: formatCleanNumber(totalH),
     },
   ];
 

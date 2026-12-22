@@ -3,9 +3,10 @@ import * as THREE from 'three';
 import type { ThreeEvent } from '@react-three/fiber';
 import { createHolePolylineFromSpec, samplePolylinePoints } from '../geometry2d';
 import { computeRivetPositions } from '../holeDistribution';
-import { resolveRectFourEdgesHoles } from '../rectFlangeBase';
+import { resolveRect3DSyncOverrides, resolveRectFourEdgesHoles } from '../rectFlangeBase';
 import {
   computeRectAssemblyDimensions,
+  getRectGeometryMode,
   getSimulatedDuctLipMm,
   resolveEffectiveOuterBarAxis,
   resolveModuleSplitPlan,
@@ -222,6 +223,9 @@ export const RectFlange3DMesh: React.FC<RectFlange3DMeshProps> = ({
         }).swapOuterBars;
 
   const sceneData = useMemo(() => {
+    const baseMode = getRectGeometryMode(flangeType, ductType, orientation, A, B);
+    const sync3D = resolveRect3DSyncOverrides({ L, geometryMode: baseMode, computed });
+
     const dims = computeRectAssemblyDimensions({
       flangeType,
       L,
@@ -231,8 +235,8 @@ export const RectFlange3DMesh: React.FC<RectFlange3DMeshProps> = ({
       thickness: t,
       ductType,
       orientation,
-      customOffset: params.customOffset,
-      holeEdgeOffset: params.holeEdgeOffset,
+      customOffset: sync3D.effectiveOffset ?? params.customOffset,
+      holeEdgeOffset: sync3D.effectiveHoleEdgeOffset ?? params.holeEdgeOffset,
       swapOuterBars,
     });
 
@@ -266,16 +270,27 @@ export const RectFlange3DMesh: React.FC<RectFlange3DMeshProps> = ({
     const moduleCutXs = splitPlanL.cutXsOnFrame;
     const moduleCutYs = splitPlanW.cutXsOnFrame;
 
-    const fourEdges = resolveRectFourEdgesHoles({
-      L_CAD: dims.L_CAD,
-      W_CAD: dims.W_CAD,
-      wingB: B,
-      defaultHoleEdgeOffset: dims.holeEdgeOffset,
-      holes: params.holes,
-      effectiveSwap: swapOuterBars,
-      moduleCutXs,
-      moduleCutYs,
-    });
+    const fallbackFourEdges = sync3D.edgeHoles
+      ? null
+      : resolveRectFourEdgesHoles({
+          L_CAD: dims.L_CAD,
+          W_CAD: dims.W_CAD,
+          wingB: B,
+          defaultHoleEdgeOffset: dims.holeEdgeOffset,
+          holes: params.holes,
+          effectiveSwap: swapOuterBars,
+          moduleCutXs,
+          moduleCutYs,
+        });
+
+    const resolvedTopHoles = sync3D.edgeHoles ? sync3D.edgeHoles.top : fallbackFourEdges!.top.holes;
+    const resolvedBottomHoles = sync3D.edgeHoles
+      ? sync3D.edgeHoles.bottom
+      : fallbackFourEdges!.bottom.holes;
+    const resolvedLeftHoles = sync3D.edgeHoles ? sync3D.edgeHoles.left : fallbackFourEdges!.left.holes;
+    const resolvedRightHoles = sync3D.edgeHoles
+      ? sync3D.edgeHoles.right
+      : fallbackFourEdges!.right.holes;
 
     const { L_CAD, W_CAD, L_in, W_in } = dims;
     const lipDepth = Math.max(0, lipG - t);
@@ -340,14 +355,14 @@ export const RectFlange3DMesh: React.FC<RectFlange3DMeshProps> = ({
       const hasRight = segIdx === segBoundsL.length - 1;
 
       const topHoles: Array<{ cx: number; cy: number; spec: HoleSpec; rot: number }> = [];
-      for (const h of fourEdges.top.holes) {
+      for (const h of resolvedTopHoles) {
         const cx = h.pos - L_CAD / 2;
         if (cx > seg.x0 + 0.5 && cx < seg.x1 - 0.5) {
           topHoles.push({ cx, cy: W_CAD / 2 - h.edgeOffsetY, spec: h.spec, rot: 0 });
         }
       }
       const botHoles: Array<{ cx: number; cy: number; spec: HoleSpec; rot: number }> = [];
-      for (const h of fourEdges.bottom.holes) {
+      for (const h of resolvedBottomHoles) {
         const cx = h.pos - L_CAD / 2;
         if (cx > seg.x0 + 0.5 && cx < seg.x1 - 0.5) {
           botHoles.push({ cx, cy: -(W_CAD / 2 - h.edgeOffsetY), spec: h.spec, rot: 0 });
@@ -464,14 +479,14 @@ export const RectFlange3DMesh: React.FC<RectFlange3DMeshProps> = ({
       const hasTop = segIdx === segBoundsW.length - 1;
 
       const rightHoles: Array<{ cx: number; cy: number; spec: HoleSpec; rot: number }> = [];
-      for (const h of fourEdges.right.holes) {
+      for (const h of resolvedRightHoles) {
         const cy = W_CAD / 2 - h.pos;
         if (cy > seg.y0 + 0.5 && cy < seg.y1 - 0.5) {
           rightHoles.push({ cx: L_CAD / 2 - h.edgeOffsetY, cy, spec: h.spec, rot: Math.PI / 2 });
         }
       }
       const leftHoles: Array<{ cx: number; cy: number; spec: HoleSpec; rot: number }> = [];
-      for (const h of fourEdges.left.holes) {
+      for (const h of resolvedLeftHoles) {
         const cy = W_CAD / 2 - h.pos;
         if (cy > seg.y0 + 0.5 && cy < seg.y1 - 0.5) {
           leftHoles.push({ cx: -(L_CAD / 2 - h.edgeOffsetY), cy, spec: h.spec, rot: Math.PI / 2 });
@@ -610,6 +625,7 @@ export const RectFlange3DMesh: React.FC<RectFlange3DMeshProps> = ({
     splitCountL,
     splitCountW,
     params,
+    computed,
   ]);
 
   const {

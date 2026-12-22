@@ -6,7 +6,11 @@ import { createOvalHolePolyline, samplePolylinePoints } from './geometry2d';
 import { formatDimValue } from './globalSettings';
 import { formatCleanNumber } from './holeDistribution';
 import { resolveNestingRotationMode } from './nestingEngine';
-import { buildRectHoleDimPlan, type AxisHoleDimSegment } from './rectFlangeBase';
+import {
+  buildModuleDimSpans,
+  buildRectHoleDimPlan,
+  type AxisHoleDimSegment,
+} from './rectFlangeBase';
 import type {
   AccessoryPunchDrawing,
   CircularPunchDrawing,
@@ -244,7 +248,7 @@ function drawRectFlangeInSlot(
     doc.line(ox + drawW - insetB, oy + drawH - insetB, ox + drawW - insetB, oy + drawH);
   }
 
-  // 3. Đường cắt chia Module chiều L (nét đứt đen + Dim từng đoạn bên dưới)
+  // 3. Đường cắt chia Module chiều L (nét đứt đen + Dim từng đoạn đúng mốc phủ bì / lọt lòng)
   if (hasModules && drawing.moduleCutXs && drawing.moduleLengths) {
     doc.setDrawColor(0, 0, 0);
     doc.setLineWidth(0.28);
@@ -257,10 +261,16 @@ function drawRectFlangeInSlot(
 
     const modDimY =
       oy + drawH + (hasBottomHoleDim ? (compact ? 12.5 : 16.5) : compact ? 5.2 : 7.5);
-    let cursorX = 0;
-    for (const segL of drawing.moduleLengths) {
-      const x1 = mapX(cursorX);
-      const x2 = mapX(cursorX + segL);
+    const modSpansL = buildModuleDimSpans({
+      role: outerAxis === 'L' ? 'outer' : 'inner',
+      outerSpan: drawing.outerW,
+      wingB: drawing.wingB,
+      cuts: drawing.moduleCutXs,
+      lengths: drawing.moduleLengths,
+    });
+    for (const span of modSpansL) {
+      const x1 = mapX(span.from);
+      const x2 = mapX(span.to);
       drawHorizontalDim(
         doc,
         x1,
@@ -268,15 +278,14 @@ function drawRectFlangeInSlot(
         oy + drawH,
         oy + drawH,
         modDimY,
-        formatCleanNumber(segL, 1),
+        formatCleanNumber(span.length, 1),
         dimFontStep,
         true,
       );
-      cursorX += segL;
     }
   }
 
-  // 3b. Đường cắt chia Module chiều W (V Tự Chọn chia W)
+  // 3b. Đường cắt chia Module chiều W (V Tự Chọn chia W — đúng mốc phủ bì / lọt lòng)
   if (hasModulesW && drawing.moduleCutYs && drawing.moduleLengthsW) {
     doc.setDrawColor(0, 0, 0);
     doc.setLineWidth(0.28);
@@ -289,10 +298,16 @@ function drawRectFlangeInSlot(
 
     const modDimX =
       ox + drawW + (hasRightHoleDim ? (compact ? 13 : 17.5) : compact ? 6 : 8.5);
-    let cursorY = 0;
-    for (const segW of drawing.moduleLengthsW) {
-      const y1 = mapY(cursorY);
-      const y2 = mapY(cursorY + segW);
+    const modSpansW = buildModuleDimSpans({
+      role: outerAxis === 'W' ? 'outer' : 'inner',
+      outerSpan: drawing.outerH,
+      wingB: drawing.wingB,
+      cuts: drawing.moduleCutYs,
+      lengths: drawing.moduleLengthsW,
+    });
+    for (const span of modSpansW) {
+      const y1 = mapY(span.from);
+      const y2 = mapY(span.to);
       drawVerticalDim(
         doc,
         y1,
@@ -300,11 +315,10 @@ function drawRectFlangeInSlot(
         ox + drawW,
         ox + drawW,
         modDimX,
-        formatCleanNumber(segW, 1),
+        formatCleanNumber(span.length, 1),
         dimFontStep,
         'right',
       );
-      cursorY += segW;
     }
   }
 

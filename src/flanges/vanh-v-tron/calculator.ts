@@ -8,6 +8,7 @@ import {
   DEFAULT_OVAL_HOLE,
   formatCleanNumber,
   formatHoleSpecShort,
+  validateOvalSpec,
 } from '../../core/holeDistribution';
 import { DEFAULT_MARK_CONFIG } from '../../core/thicknessGeometry';
 import {
@@ -473,6 +474,10 @@ export function computeVanhVTron(
       : params.holeSpec.diameter;
   const holeHalfMax = holeMaxDia / 2;
 
+  if (holesEnabled && holeCount > 0) {
+    const ovalWarn = validateOvalSpec(params.holeSpec, 'RING', 'Lỗ vành V tròn');
+    if (ovalWarn) messages.push(ovalWarn);
+  }
   if (holesEnabled && holeCount > 0 && (bcd <= dIn + holeMaxDia || bcd >= dOut - holeMaxDia)) {
     messages.push({
       severity: 'error',
@@ -532,13 +537,11 @@ export function computeVanhVTron(
         kind: 'diameter',
         p1: { x: -rOut, y: 0 },
         p2: { x: rOut, y: 0 },
-        label: `Ø${formatCleanNumber(dOut)}`,
       },
       {
         kind: 'diameter',
         p1: { x: 0, y: -rIn },
         p2: { x: 0, y: rIn },
-        label: `Ø${formatCleanNumber(dIn)}`,
       },
     ];
 
@@ -612,6 +615,7 @@ export function computeVanhVTron(
       });
     }
 
+    const ANGLE_EPS = 1e-7;
     for (let m = 0; m < segments; m++) {
       const startRad = opt.seamStartRad + m * delta;
       const endRad = startRad + delta;
@@ -644,8 +648,9 @@ export function computeVanhVTron(
       const segHoles: Polyline2D[] = [];
       const segHoleCncAngles: number[] = [];
       for (const phi of holeAngles) {
-        const rel = normalizeAngle(phi - startRad);
-        if (rel > 1e-6 && rel < delta - 1e-6) {
+        let rel = normalizeAngle(phi - startRad);
+        if (TWO_PI - rel < ANGLE_EPS) rel = 0;
+        if (rel >= 0 && rel < delta - ANGLE_EPS) {
           const cncPhi = startRad + rel + rotShift;
           segHoleCncAngles.push(cncPhi);
           const hx = cleanCoord(rBcd * Math.cos(cncPhi));
@@ -668,7 +673,6 @@ export function computeVanhVTron(
                 p2: { x: bbox.maxX, y: bbox.maxY },
                 angle: 0,
                 offset: 24,
-                label: formatCleanNumber(partW, 1),
               },
               {
                 kind: 'linear',
@@ -676,7 +680,6 @@ export function computeVanhVTron(
                 p2: { x: bbox.maxX, y: bbox.maxY },
                 angle: 90,
                 offset: 22,
-                label: formatCleanNumber(partH, 1),
               },
             ]
           : [];
@@ -731,11 +734,12 @@ export function computeVanhVTron(
     allSegmentsIdentical,
   };
 
-  // Khối thông tin gọn gàng cho PDF (dùng "ĐK vòng lỗ", ẩn LSX/Mục nếu trống, bỏ dòng Mộng Lego thừa)
+  // Khối thông tin gọn gàng cho PDF (dùng "ĐK vòng lỗ", ưu tiên meta.lsx ?? lsx, ẩn LSX/Mục nếu trống)
   const infoLines = (lsx: string, meta: FlangeItemMeta): InfoBlockLine[] => {
     const lines: InfoBlockLine[] = [];
-    if (lsx.trim().length > 0) {
-      lines.push({ label: 'LSX:', value: lsx.trim(), bold: true, tier: 'hero' });
+    const effectiveLsx = (meta.lsx ?? lsx).trim();
+    if (effectiveLsx.length > 0) {
+      lines.push({ label: 'LSX:', value: effectiveLsx, bold: true, tier: 'hero' });
     }
     if (meta.itemNo.trim().length > 0) {
       lines.push({ label: 'Mục Số:', value: meta.itemNo.trim(), bold: true, tier: 'primary' });

@@ -74,7 +74,7 @@ src/
    - `Quay Trong` (Ống thường & EI): `L_CAD = L - 3`, `W_CAD = W - 3`.
    - `Quay Ngoài + Ống thường`: `L_CAD = L + 5 + 2*B`, `W_CAD = W + 5 + 2*B`.
    - `Quay Ngoài + EI-30 / EI-45 / EI-60 / EI-120`: `L_CAD = L - 3 + 2*B`, `W_CAD = W - 3 + 2*B`.
-   - `Quay Ngoài + EI-120`: bắt buộc `V40x40` (cảnh báo lỗi đỏ nổi bật nếu khác), tim lỗ mặc định `8 mm` từ mép ngoài (`32 mm` từ lòng trong).
+   - `Quay Ngoài + EI-120`: bắt buộc `V40x40` (tim lỗ mặc định `8 mm` từ mép ngoài / `32 mm` từ lòng trong) hoặc `V50x50` (tim lỗ mặc định `10 mm` từ mép ngoài / `40 mm` từ lòng trong); cảnh báo lỗi đỏ nổi bật nếu khác V4/V5.
 3. **Bù trừ độ dày tôn `t` khi ghép 4 thanh:**
    - **V Quay Trong:** 2 thanh phủ bì chữ nhật `L_CAD × (A + B)`; 2 thanh lọt lòng cánh ôm `W_CAD - 2*t`, cánh lỗ `W_CAD - 2*B`, ngàm vuông mỗi đầu rộng `B - t`.
    - **V Quay Ngoài:** 2 thanh phủ bì dài `L_CAD`, cánh ôm vát chéo `45°` phần thừa ở 2 đầu phía đối diện hàng lỗ (giữ nguyên 4 lỗ góc); 2 thanh lọt lòng chữ nhật dài `W_in = W_CAD - 2*B`.

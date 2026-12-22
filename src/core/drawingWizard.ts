@@ -778,6 +778,14 @@ export function applyParamsPatchToWizard(
   const p = nextParams as BichVParams | BichUParams;
   return {
     ...state,
+    productChoice:
+      fType === 'bich-v-vuong'
+        ? p.wingA === 30 && p.wingB === 30
+          ? 'v3'
+          : p.wingA === 50 && p.wingB === 50
+            ? 'v5'
+            : 'v4'
+        : state.productChoice,
     L: p.L,
     W: p.W,
     wingA: p.wingA,

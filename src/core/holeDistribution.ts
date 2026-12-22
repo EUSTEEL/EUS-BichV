@@ -85,6 +85,23 @@ export function areHoleSpecsEqual(a: HoleSpec, b: HoleSpec): boolean {
   );
 }
 
+/** Cảnh báo khi người dùng nhập lỗ Oval có chiều rộng > chiều dài (hình học tự chuẩn hóa min×max) */
+export function validateOvalSpec(
+  spec: HoleSpec,
+  codeSuffix = 'BODY',
+  contextLabel = 'Lỗ đột',
+): ValidationMessage | null {
+  if (spec.shape !== 'oval') return null;
+  if (spec.ovalWidth > spec.ovalLength + 1e-6) {
+    return {
+      severity: 'warning',
+      code: `OVAL_WIDTH_EXCEEDS_LENGTH_${codeSuffix}`,
+      message: `${contextLabel}: lỗ Oval đang nhập rộng (${formatCleanNumber(spec.ovalWidth)}) > dài (${formatCleanNumber(spec.ovalLength)}) — hệ thống tự chuẩn hóa thành ${formatCleanNumber(spec.ovalLength)}×${formatCleanNumber(spec.ovalWidth)} mm.`,
+    };
+  }
+  return null;
+}
+
 /**
  * Ký hiệu cỡ bulong gọn đúng thực tế thợ đột (Cách B trên bản vẽ PDF):
  * - Oval 10×14 -> 'oval Ø8'
@@ -289,9 +306,11 @@ export function computeEdgeHoleDistribution(params: {
           message: `Cạnh ${axisLabel}: nửa nhịp ${formatCleanNumber(Math.max(0, halfSpan), 1)} mm < Mép Min (${formatCleanNumber(edgeMin)} mm).`,
         });
       } else {
+        const hasCornerAnchor = barRole === 'outer' && !config.skipCornerHoles;
+        const effectiveEdgeMin = hasCornerAnchor ? Math.max(edgeMin, 1) : edgeMin;
         let kMax = Math.floor(halfSpan / step);
         let rem = halfSpan - kMax * step;
-        if (kMax >= 1 && rem < edgeMin - 1e-6) {
+        if (kMax >= 1 && rem < effectiveEdgeMin - 1e-6) {
           kMax -= 1;
           rem = halfSpan - kMax * step;
         }
@@ -304,7 +323,9 @@ export function computeEdgeHoleDistribution(params: {
         if (rem > edgeMax + 1e-6) {
           const pinOffset = Math.round((edgeMin + edgeMax) / 2);
           const gapToAdj = rem - pinOffset;
+          const clearsCorner = !hasCornerAnchor || pinOffset > 0.5;
           if (
+            clearsCorner &&
             pinOffset >= edgeMin - 1e-6 &&
             pinOffset <= edgeMax + 1e-6 &&
             gapToAdj >= edgeMin - 1e-6 &&
@@ -334,6 +355,7 @@ export function computeEdgeHoleDistribution(params: {
       config.customStep <= 0 ||
       config.edgeMin === null ||
       !Number.isFinite(config.edgeMin) ||
+      config.edgeMin < 0 ||
       config.edgeMax === null ||
       !Number.isFinite(config.edgeMax)
     ) {
@@ -341,6 +363,12 @@ export function computeEdgeHoleDistribution(params: {
         severity: 'warning',
         code: 'CUSTOM_PARAMS_REQUIRED',
         message: `Cạnh ${axisLabel}: chế độ Theo yêu cầu cần nhập đủ Bước lỗ, Mép Min và Mép Max.`,
+      });
+    } else if (config.edgeMax < config.edgeMin) {
+      warnings.push({
+        severity: 'warning',
+        code: `CUSTOM_EDGE_RANGE_INVALID_${axisLabel}`,
+        message: `Cạnh ${axisLabel}: Mép Max (${formatCleanNumber(config.edgeMax)} mm) nhỏ hơn Mép Min (${formatCleanNumber(config.edgeMin)} mm).`,
       });
     } else {
       const step = Math.max(10, config.customStep);
