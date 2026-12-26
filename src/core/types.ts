@@ -119,6 +119,8 @@ export interface GlobalSettings {
     nestingSmartRotate: boolean;
     nestingRotationMode?: NestingRotationMode;
     nestingPackDirection: NestingPackDirection;
+    /** Bật/tắt đường cắt khoanh tách tôn thừa (mặc định BẬT) */
+    nestingRemnantCut?: boolean;
     dxfColors: DxfLayerColors;
     markDefaultEnabled: boolean;
     markHeight: number | null;
@@ -657,6 +659,61 @@ export interface NestingSheetConfig {
   packDirection?: NestingPackDirection;
   /** Công tắc khắc số laser MARK vào layer MARK trong DXF (mặc định TẮT, độc lập hoàn toàn với PDF!) */
   laserMarkEnabled: boolean;
+  /** Bật/tắt đường cắt khoanh tách tôn thừa thông minh (mặc định BẬT) */
+  remnantCutEnabled?: boolean;
+  /** Ngưỡng cạnh ngắn tối thiểu của mảng tôn thừa tái sử dụng (mm, mặc định 100) */
+  remnantMinShortMm?: number;
+  /** Ngưỡng cạnh dài tối thiểu của mảng tôn thừa tái sử dụng (mm, mặc định 500) */
+  remnantMinLongMm?: number;
+}
+
+/** Một mảng tôn thừa chữ nhật đạt ngưỡng tái sử dụng trên tấm tôn */
+export interface RemnantRect2D {
+  id: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  areaMm2: number;
+  kind: 'right-main' | 'top-corner' | 'step-pocket';
+}
+
+/** Một đường cắt thẳng khoanh tách tôn thừa (tuyệt đối không đè 4 mép ngoài tấm tôn) */
+export interface RemnantCutLine2D {
+  id: string;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  kind: 'main-y' | 'branch-vertical' | 'branch-horizontal';
+}
+
+/** Kế hoạch khoanh tách tôn thừa của 1 tấm tôn (đồng bộ DXF, NestingViewport & PDF) */
+export interface SheetRemnantPlan {
+  enabled: boolean;
+  mainCutX: number | null;
+  remnants: RemnantRect2D[];
+  cutLines: RemnantCutLine2D[];
+  totalRemnantAreaMm2: number;
+}
+
+/** Một bước trong trình tự cắt laser CNC để hiển thị trực quan trên Xem trước */
+export interface CutPathStep {
+  stepIndex: number;
+  stage:
+    | 'hole'
+    | 'part-inner'
+    | 'part-divider'
+    | 'y-release'
+    | 'part-standalone'
+    | 'remnant-main'
+    | 'remnant-branch';
+  start: { x: number; y: number };
+  end: { x: number; y: number };
+  lengthMm: number;
+  rapidFromPrevMm: number;
+  isClosed: boolean;
+  label?: string;
 }
 
 export interface NestedPartPlacement {
@@ -701,6 +758,8 @@ export interface NestedSheet {
   utilizationPct: number;
   usedAreaMm2: number;
   totalAreaMm2: number;
+  /** Kế hoạch đường cắt & mảng tôn thừa đạt ngưỡng tái sử dụng */
+  remnantPlan?: SheetRemnantPlan;
 }
 
 export interface OversizePartAlert {

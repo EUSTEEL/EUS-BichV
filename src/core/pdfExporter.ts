@@ -1458,7 +1458,6 @@ function drawNestingSheetPage(
   doc.text(fileText, fileX + padBadgeX, badgeY + 5.25);
 
   // Hàng phụ (cỡ chữ nhỏ gọn): LSX · Tấm #k/N · cấu hình · Tận dụng
-  const dirStr = nesting.config.packDirection === 'bottom-to-top' ? 'Dưới→Lên' : 'Trái→Phải';
   const rotMode = resolveNestingRotationMode(nesting.config);
   const rotStr =
     rotMode === '0'
@@ -1468,7 +1467,12 @@ function drawNestingSheetPage(
         : rotMode === '0-90'
           ? 'Xoay 0°/90°'
           : 'Xoay thông minh';
-  const modeStr = `${nesting.config.coEdge ? 'Cắt Trùng Đường 0mm' : `Khe ${nesting.config.gap}mm`} · Lề Tấm ${nesting.config.margin}mm · ${dirStr} · ${rotStr}`;
+  const remCount = sheet.remnantPlan?.enabled ? sheet.remnantPlan.remnants.length : 0;
+  const remAreaM2 =
+    remCount > 0
+      ? ((sheet.remnantPlan?.totalRemnantAreaMm2 ?? 0) / 1_000_000).toFixed(2)
+      : '';
+  const modeStr = `${nesting.config.coEdge ? 'Cắt Trùng Đường 0mm' : `Khe ${nesting.config.gap}mm`} · ${rotStr}${remCount > 0 ? ` · Tôn thừa: ${remCount} mảng (${remAreaM2} m²)` : ''}`;
   doc.setFont(FONT_NAME, 'normal');
   doc.setFontSize(7.8);
   doc.setTextColor(0, 0, 0);
@@ -1509,7 +1513,7 @@ function drawNestingSheetPage(
   const mapX = (x: number) => ox + x * scale;
   const mapY = (y: number) => oy + sh - y * scale;
 
-  // Khung tấm tôn (SHEET) — Nền trắng nét đen 0.5mm
+  // Khung tấm tôn — Nền trắng nét đen 0.5mm
   doc.setFillColor(255, 255, 255);
   doc.setDrawColor(0, 0, 0);
   doc.setLineWidth(0.5);
@@ -1610,6 +1614,32 @@ function drawNestingSheetPage(
       }
       doc.setTextColor(0, 0, 0);
       doc.text(labelStr, lx, baselineY, { align: 'center' });
+    }
+  }
+
+  // 4. Vẽ đường cắt khoanh tách tôn thừa & nhãn kích thước từng mảng tôn thừa (100% Đen Trắng)
+  if (sheet.remnantPlan?.enabled && sheet.remnantPlan.remnants.length > 0) {
+    doc.setDrawColor(0, 0, 0);
+    doc.setLineWidth(0.32);
+    doc.setLineDashPattern([2.4, 1.5], 0);
+    for (const rc of sheet.remnantPlan.cutLines) {
+      doc.line(mapX(rc.x1), mapY(rc.y1), mapX(rc.x2), mapY(rc.y2));
+    }
+    doc.setLineDashPattern([], 0);
+
+    for (const rem of sheet.remnantPlan.remnants) {
+      const rwPdf = rem.width * scale;
+      const rhPdf = rem.height * scale;
+      const cx = mapX(rem.x + rem.width / 2);
+      const cy = mapY(rem.y + rem.height / 2);
+      const label = `Dư: ${formatCleanNumber(rem.width)} × ${formatCleanNumber(rem.height)}`;
+      const maxByW = (rwPdf * 2.2) / Math.max(6, label.length * 0.52);
+      const maxByH = rhPdf * 0.55;
+      const fz = Math.max(5.5, Math.min(10.5, maxByW, maxByH));
+      doc.setFont(FONT_NAME, 'bold');
+      doc.setFontSize(fz);
+      doc.setTextColor(0, 0, 0);
+      doc.text(label, cx, cy + fz * 0.13, { align: 'center' });
     }
   }
 

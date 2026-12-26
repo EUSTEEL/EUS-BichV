@@ -87,12 +87,18 @@ src/
    - Chỉ vẽ vành phẳng; chia `1 / 2 / 3 / 4` mảnh.
    - Mộng Lego mặc định `rộng = W_rim / 3`, `sâu = W_rim / 3`, khe hở cắt laser mặc định `0.2 mm`.
    - Thuật toán tự xoay góc mối nối né lỗ bulong và ưu tiên các mảnh giống hệt nhau (`× N`).
-6. **Xuất `.DXF` (`AC1021`):**
-   - Dùng `@tarikjabiri/dxf`, `$INSUNITS = 4` (mm), tỷ lệ 1:1, trục Y hướng lên.
-   - Đúng 2 layer: `CUT` (chỉ `LWPOLYLINE` khép kín biên phôi + mọi lỗ dùng `LWPOLYLINE` `bulge = 1`, không đường chấn/text) và `DIM` (chỉ `DIMENSION` gốc AutoCAD, không vẽ Dim giả bằng `LINE + TEXT`).
+6. **Xuất `.DXF` (`AC1021` — chuẩn AutoCAD 2021 & Bodor Thinker 3.0):**
+   - Dùng `@tarikjabiri/dxf`, `$INSUNITS = 4` (mm), `$CLAYER = CUT`, tỷ lệ 1:1, trục Y hướng lên.
+   - **Tuyệt đối giữ nguyên mã nhóm `390`** trong bảng `LAYER` (bắt buộc để mở sạch trên AutoCAD 2021); **không** chèn mã TrueColor `420` hay `$CECOLOR` thừa; mọi entity & layer `CUT` dùng màu Vàng `62 = 2` (ACI 2, chặn tuyệt đối ACI 4).
+   - **Không ghi khung bao tấm tôn (`SHEET`)** vào `.DXF` (chỉ hiển thị trên UI Trải tấm & PDF). Các layer hợp lệ: `CUT`, `MARK` (1 nét `LWPOLYLINE` hở, chỉ tạo khi bật khắc số), `DIM` (chỉ `DIMENSION` gốc AutoCAD, không vẽ Dim giả bằng `LINE + TEXT`).
+   - Hình học lỗ trên `CUT`: 100% lỗ tròn & biên Vành V tròn 1 mảnh xuất `CIRCLE`; 100% lỗ Oval xuất liên tiếp 4 entity `LINE → ARC → LINE → ARC` CCW nối khít `< 1e-6 mm` (tuyệt đối không xuất `LWPOLYLINE` cho lỗ).
 7. **Quy chuẩn mép miệng ống 3D (`EUSTEEL DUCT3D`):**
    - `Bích V ngoài + Ống thường (V30/V40/V50)` bẻ lật mép `+8 mm`.
    - `Bích V ngoài + EI / V80x30`, `Bích V trong`, `Bích U`: để thẳng `+0 mm`.
+8. **Quy chuẩn Trải tấm, Chu trình cắt & Tôn thừa / Tôn cuộn:**
+   - Cho phép xếp khít `Lề Tấm = 0 mm, Khe = 0 mm` (không trừ kerf). Lõi tự chạy đa hướng & đa chiến lược (không bày nút chọn hướng thủ công hay UI `Xem thứ tự cắt`), chọn 1 phương án tốt nhất theo thứ tự: ít tấm nhất → dồn chặt Dưới-Trái để mảng tôn thừa Trên-Phải vuông vắn nhất (ưu tiên cạnh ngắn lớn nhất).
+   - Chu trình cắt trong `.DXF`: tuần tự từng cột `Trái → Phải`; trong mỗi cột cắt trọn bộ lỗ từng thanh (`Dưới → Lên`, zíc-zắc `Trái ↔ Phải`) → đường chia ngang & bậc chữ T trong phạm vi cột đó (không kéo ngang xuyên nhiều cột) → kéo dứt đường đứng trục Y chốt cột (nối liền Khấu Chấn V `1×2 mm`).
+   - Tôn thừa & tôn cuộn: mọi mảng tôn thừa bậc trên dừng đúng tại `X_end` (không kéo lố sang `sheetLength`); không sinh nét cắt cho khe hẹp `< 100 mm` hoặc dưới ngưỡng `100 × 500 mm`; không cắt đè 4 mép ngoài; giữ mảng cuối tấm vuông liền khối; với khổ tôn cuộn (`>= 6000 mm`) luôn sinh 1 đường cắt đứng trục Y (`Y: 0 → sheetWidth`) tại `X_end` ở bước cuối cùng trong DXF.
 
 ### 4. Lệnh kiểm chứng chuẩn & Quy trình Preview / Phát hành
 ```bash

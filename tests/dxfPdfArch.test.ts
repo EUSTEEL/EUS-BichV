@@ -78,26 +78,30 @@ describe('DXF AC1021, PDF A4 Unicode, Tên file trống LSX/Mục, Excel Paste &
     expect(dxfWithDim).toMatch(/\$INSUNITS[\r\n]+\s*70[\r\n]+4/);
 
     const entities = parseDxfEntities(dxfWithDim);
-    const cutEntities = entities.filter((e) => e.layer === 'CUT');
+    const cutEntities = entities.filter((e) => e.layer === '0');
     const dimEntities = entities.filter((e) => e.layer === 'DIM');
-    const otherLayerEntities = entities.filter((e) => e.layer !== 'CUT' && e.layer !== 'DIM');
+    const otherLayerEntities = entities.filter((e) => e.layer !== '0' && e.layer !== 'DIM');
 
     expect(otherLayerEntities).toHaveLength(0);
     expect(cutEntities.length).toBeGreaterThan(10);
     expect(dimEntities.length).toBeGreaterThan(0);
 
-    const contourAndOvalEnts = cutEntities.filter((e) => e.type === 'LWPOLYLINE');
+    const contourEnts = cutEntities.filter((e) => e.type === 'LWPOLYLINE');
     const circleEnts = cutEntities.filter((e) => e.type === 'CIRCLE');
-    expect(contourAndOvalEnts.length + circleEnts.length).toBe(cutEntities.length);
-    for (const e of contourAndOvalEnts) {
+    const lineEnts = cutEntities.filter((e) => e.type === 'LINE');
+    const arcEnts = cutEntities.filter((e) => e.type === 'ARC');
+    expect(contourEnts.length + circleEnts.length + lineEnts.length + arcEnts.length).toBe(
+      cutEntities.length,
+    );
+    for (const e of contourEnts) {
       expect(e.pairs.some(([c, v]) => c === '70' && v === '1')).toBe(true);
     }
 
-    const ovalHoleEntities = contourAndOvalEnts.filter((e) =>
-      e.pairs.some(([c, v]) => c === '42' && Math.abs(Number(v) - 1) < 1e-6),
-    );
+    // Mỗi lỗ Oval gồm đúng 2 LINE + 2 ARC (không xuất LWPOLYLINE); lỗ đinh tán tròn xuất CIRCLE
+    expect(lineEnts.length).toBe(arcEnts.length);
+    const ovalCount = lineEnts.length / 2;
     expect(circleEnts.length).toBeGreaterThan(0);
-    expect(ovalHoleEntities.length + circleEnts.length).toBe(
+    expect(ovalCount + circleEnts.length).toBe(
       computed.cncParts.reduce((sum, p) => sum + p.holes.length, 0),
     );
 
@@ -108,12 +112,12 @@ describe('DXF AC1021, PDF A4 Unicode, Tên file trống LSX/Mục, Excel Paste &
     const dxfNoDim = exportSingleItemToDxf(computed, { includeDim: false });
     expect(parseDxfEntities(dxfNoDim).filter((e) => e.layer === 'DIM')).toHaveLength(0);
 
-    // Khi tắt lỗ đột: DXF chỉ còn đúng 4 biên phôi CUT, 0 lỗ
+    // Khi tắt lỗ đột: DXF chỉ còn đúng 4 biên phôi trên lớp 0, 0 lỗ
     const noHoleDxf = exportSingleItemToDxf(
       computeBichV({ ...vParams, holes: { ...vParams.holes, enabled: false }, rivet: { ...vParams.rivet, mode: 'weld' } }),
       { includeDim: false },
     );
-    expect(parseDxfEntities(noHoleDxf).filter((e) => e.layer === 'CUT')).toHaveLength(4);
+    expect(parseDxfEntities(noHoleDxf).filter((e) => e.layer === '0')).toHaveLength(4);
   });
 
   it('Xuất DXF gộp cả LSX gồm Bích V + Bích U + Vành V tròn đều hợp lệ AC1021', () => {
@@ -131,8 +135,9 @@ describe('DXF AC1021, PDF A4 Unicode, Tên file trống LSX/Mục, Excel Paste &
     );
 
     expect(dxfBatch).toMatch(/\$ACADVER[\r\n]+\s*1[\r\n]+AC1021/);
-    const cutEntities = parseDxfEntities(dxfBatch).filter((e) => e.layer === 'CUT');
-    expect(cutEntities.every((e) => e.type === 'LWPOLYLINE')).toBe(true);
+    const cutEntities = parseDxfEntities(dxfBatch).filter((e) => e.layer === '0');
+    const allowedCutTypes = new Set(['LWPOLYLINE', 'CIRCLE', 'LINE', 'ARC']);
+    expect(cutEntities.every((e) => allowedCutTypes.has(e.type))).toBe(true);
     expect(cutEntities.length).toBeGreaterThan(40);
   });
 

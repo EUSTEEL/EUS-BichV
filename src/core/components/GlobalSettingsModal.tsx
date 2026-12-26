@@ -41,7 +41,6 @@ import type {
   DxfLayerColors,
   GlobalSettings,
   HistoryStorageStatus,
-  NestingPackDirection,
   NestingRotationMode,
 } from '../types';
 import { NumericDraftInput } from './NumericDraftInput';
@@ -914,17 +913,7 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
 
               {/* Tham số Nesting */}
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <div>
-                  <label className={labelCls}>Lề Tấm (mm)</label>
-                  <NumericDraftInput
-                    value={draft.output.nestingMargin}
-                    min={0}
-                    max={50}
-                    onCommit={(v) => v !== null && updateOutput({ nestingMargin: v })}
-                    className={inputCls}
-                  />
-                </div>
-                <div>
+                <div className="sm:col-span-2">
                   <label className={labelCls}>Khoảng hở giữa các phôi (mm)</label>
                   <NumericDraftInput
                     value={draft.output.nestingGap}
@@ -942,6 +931,15 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
                     className="accent-sky-500"
                   />
                   Bật Cắt Trùng Đường (khử cạnh chung) mặc định
+                </label>
+                <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-300">
+                  <input
+                    type="checkbox"
+                    checked={draft.output.nestingRemnantCut !== false}
+                    onChange={(e) => updateOutput({ nestingRemnantCut: e.target.checked })}
+                    className="accent-teal-500"
+                  />
+                  Bật Tách tôn thừa tự động mặc định
                 </label>
                 <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-2 rounded border border-slate-800 bg-slate-900/70 px-3 py-2">
                   <div>
@@ -984,37 +982,6 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
                         </button>
                       );
                     })}
-                  </div>
-                </div>
-                <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-2 rounded border border-slate-800 bg-slate-900/70 px-3 py-2">
-                  <div>
-                    <div className="text-[11px] font-medium text-slate-200">
-                      Hướng xếp phôi mặc định
-                    </div>
-                    <div className="text-[10px] text-slate-400">
-                      Chọn xếp theo hàng ngang (Trái → Phải) hoặc xếp cột đứng (Dưới → Lên)
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {(
-                      [
-                        { id: 'left-to-right', lbl: 'Trái → Phải' },
-                        { id: 'bottom-to-top', lbl: 'Dưới → Lên' },
-                      ] as { id: NestingPackDirection; lbl: string }[]
-                    ).map((dir) => (
-                      <button
-                        key={dir.id}
-                        type="button"
-                        onClick={() => updateOutput({ nestingPackDirection: dir.id })}
-                        className={`rounded border px-2.5 py-1 text-[11px] font-medium ${
-                          (draft.output.nestingPackDirection ?? 'left-to-right') === dir.id
-                            ? 'border-sky-400 bg-sky-600 text-white'
-                            : 'border-slate-700 bg-slate-800 text-slate-300'
-                        }`}
-                      >
-                        {dir.lbl}
-                      </button>
-                    ))}
                   </div>
                 </div>
               </div>
@@ -1126,16 +1093,15 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
                 </div>
               </div>
 
-              {/* Bảng màu Layer DXF (Bodor Thinker 3.0) */}
+              {/* Bảng màu đường cắt DXF (Bodor Thinker 3.0) */}
               <div className="space-y-2.5 rounded-lg border border-yellow-500/30 bg-slate-950/60 p-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <div className="text-xs font-medium text-yellow-300">
-                      Bảng màu Layer DXF (Bodor Thinker 3.0)
+                      Bảng màu file cắt CNC (Bodor Thinker 3.0)
                     </div>
                     <div className="text-[11px] text-slate-400">
-                      Mặc định đường cắt Layer <code className="text-yellow-300">CUT</code> dùng
-                      màu Vàng ACI 2 — Ô 1 Big Graph để nạp thẳng Bodor không cắt nhầm khung tôn.
+                      Mặc định đường cắt dùng màu Vàng (Ô 1 Big Graph) để nạp thẳng vào máy cắt laser; khung khổ tôn chỉ dùng để xem và in PDF, không ghi vào file DXF.
                     </div>
                   </div>
                   <button
@@ -1146,20 +1112,16 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
                     Đặt lại màu Bodor mặc định
                   </button>
                 </div>
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   {(
                     [
                       {
                         key: 'cut',
-                        label: 'Layer CUT (Đường cắt CNC)',
+                        label: 'Đường cắt CNC',
                       },
                       {
                         key: 'mark',
-                        label: 'Khắc Số Mục (Laser DXF)',
-                      },
-                      {
-                        key: 'sheet',
-                        label: 'Layer SHEET (Khung khổ tôn)',
+                        label: 'Khắc Số Mục (Laser)',
                       },
                     ] as const
                   ).map(({ key, label }) => {
@@ -1172,7 +1134,7 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
                           <span
                             className="inline-block h-5 w-5 shrink-0 rounded border border-white/30"
                             style={{ backgroundColor: aciToCssHex(aciValue) }}
-                            title={`ACI ${aciValue}`}
+                            title={`Màu #${aciValue}`}
                           />
                           <select
                             value={aciValue}

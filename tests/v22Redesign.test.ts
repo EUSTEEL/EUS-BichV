@@ -142,7 +142,7 @@ describe('Nâng cấp v2.2-preview — Tai Treo tùy chọn, Wizard Vẽ là Ph�
     const dxfText = exportSingleItemToDxf(res, { includeDim: true, includeMark: true });
     expect(dxfText).toContain('AC1021');
     const ents = parseDxfEntities(dxfText);
-    const cutEnts = ents.filter((e) => e.layer === 'CUT');
+    const cutEnts = ents.filter((e) => e.layer === '0');
     const markEnts = ents.filter((e) => e.layer === 'MARK');
     expect(cutEnts.length).toBeGreaterThan(0);
     expect(cutEnts.every((e) => e.color === '2')).toBe(true);

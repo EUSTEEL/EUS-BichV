@@ -69,11 +69,12 @@ export const DEFAULT_GLOBAL_SETTINGS: GlobalSettings = {
       { id: '1200x6000', label: '1200 × 6000', sheetWidth: 1200, sheetLength: 6000 },
     ],
     defaultSheetPresetId: '1250x3200',
-    nestingMargin: 3,
+    nestingMargin: 0,
     nestingGap: 3,
     nestingCoEdge: false,
     nestingSmartRotate: false,
     nestingPackDirection: 'left-to-right',
+    nestingRemnantCut: true,
     dxfColors: {
       cut: 2,
       mark: 1,
@@ -262,7 +263,8 @@ export function normalizeGlobalSettings(raw: unknown): GlobalSettings {
     } else {
       d.output.defaultSheetPresetId = d.output.sheetPresets[0].id;
     }
-    d.output.nestingMargin = numOr(src.nestingMargin, d.output.nestingMargin, 0, 50);
+    // Khóa cứng lề tấm = 0 mm vì máy cắt laser Bodor Thinker 3.0 tự dò mép (Edge Seek 2–3 mm)
+    d.output.nestingMargin = 0;
     d.output.nestingGap = numOr(src.nestingGap, d.output.nestingGap, 0, 50);
     d.output.nestingCoEdge = boolOr(src.nestingCoEdge, d.output.nestingCoEdge);
     d.output.nestingSmartRotate = boolOr(src.nestingSmartRotate, d.output.nestingSmartRotate);
@@ -277,6 +279,7 @@ export function normalizeGlobalSettings(raw: unknown): GlobalSettings {
     }
     d.output.nestingPackDirection =
       src.nestingPackDirection === 'bottom-to-top' ? 'bottom-to-top' : 'left-to-right';
+    d.output.nestingRemnantCut = boolOr(src.nestingRemnantCut, true);
     if (src.dxfColors && typeof src.dxfColors === 'object') {
       const dc = src.dxfColors as Record<string, unknown>;
       const rawCut = Math.round(numOr(dc.cut, d.output.dxfColors.cut, 1, 255));
@@ -532,13 +535,14 @@ export function createNestingConfigFromSettings(settings: GlobalSettings): Nesti
   return {
     sheetWidth: sheet.sheetWidth,
     sheetLength: sheet.sheetLength,
-    margin: settings.output.nestingMargin,
+    margin: 0,
     gap: settings.output.nestingGap,
     coEdge: settings.output.nestingCoEdge,
     smartRotate: rotationMode === 'smart',
     rotationMode,
     packDirection: settings.output.nestingPackDirection,
     laserMarkEnabled: settings.output.markDefaultEnabled,
+    remnantCutEnabled: settings.output.nestingRemnantCut !== false,
   };
 }
 

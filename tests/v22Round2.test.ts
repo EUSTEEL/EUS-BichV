@@ -178,22 +178,22 @@ describe('Nâng cấp v2.2 Lượt 2 — Logo EUS B&W, PDF Đột/Trải tấm &
       expect(p90.placedWidth).toBeCloseTo(p0.placedHeight, 2);
       expect(p90.placedHeight).toBeCloseTo(p0.placedWidth, 2);
 
-      // Biên phôi & lỗ nằm trọn trong [margin, sheetLength - margin] x [margin, sheetWidth - margin]
+      // Biên phôi & lỗ nằm trọn trong [0, sheetLength] x [0, sheetWidth] (margin luôn khóa = 0)
       const contourPts = p90.contours.flatMap((c) => samplePolylinePoints(c, 8));
       const cBBox = computePolygonPointsBBox(contourPts);
-      expect(cBBox.minX).toBeGreaterThanOrEqual(10 - 1e-4);
-      expect(cBBox.maxX).toBeLessThanOrEqual(2400 - 10 + 1e-4);
-      expect(cBBox.minY).toBeGreaterThanOrEqual(10 - 1e-4);
-      expect(cBBox.maxY).toBeLessThanOrEqual(1200 - 10 + 1e-4);
+      expect(cBBox.minX).toBeGreaterThanOrEqual(-1e-4);
+      expect(cBBox.maxX).toBeLessThanOrEqual(2400 + 1e-4);
+      expect(cBBox.minY).toBeGreaterThanOrEqual(-1e-4);
+      expect(cBBox.maxY).toBeLessThanOrEqual(1200 + 1e-4);
 
       const outerPts = samplePolylinePoints(p90.contours[0], 8);
       for (const hole of p90.holes) {
         const hPts = samplePolylinePoints(hole, 8);
         const hBBox = computePolygonPointsBBox(hPts);
-        expect(hBBox.minX).toBeGreaterThanOrEqual(10 - 1e-4);
-        expect(hBBox.maxX).toBeLessThanOrEqual(2400 - 10 + 1e-4);
-        expect(hBBox.minY).toBeGreaterThanOrEqual(10 - 1e-4);
-        expect(hBBox.maxY).toBeLessThanOrEqual(1200 - 10 + 1e-4);
+        expect(hBBox.minX).toBeGreaterThanOrEqual(-1e-4);
+        expect(hBBox.maxX).toBeLessThanOrEqual(2400 + 1e-4);
+        expect(hBBox.minY).toBeGreaterThanOrEqual(-1e-4);
+        expect(hBBox.maxY).toBeLessThanOrEqual(1200 + 1e-4);
         const cx = (hBBox.minX + hBBox.maxX) / 2;
         const cy = (hBBox.minY + hBBox.maxY) / 2;
         expect(pointInPolygon(cx, cy, outerPts)).toBe(true);
@@ -202,7 +202,8 @@ describe('Nâng cấp v2.2 Lượt 2 — Logo EUS B&W, PDF Đột/Trải tấm &
 
     const { dxfText } = exportNestingSheetToDxf(s90, false);
     expect(dxfText).toContain('AC1021');
-    expect(dxfText).toContain('CUT');
+    expect(dxfText).toMatch(/\$CLAYER[\r\n]+\s*8[\r\n]+0/);
+    expect(dxfText).not.toMatch(/\r?\n2\r?\nCUT\r?\n/);
   });
 
   it("Case 4: Chế độ 'smart' trên hỗn hợp Bích V + Vành tròn 3 mảnh + Tai treo không chồng chéo, đúng lề & nhãn PDF nằm trong phần thịt", () => {
@@ -227,7 +228,7 @@ describe('Nâng cấp v2.2 Lượt 2 — Logo EUS B&W, PDF Đột/Trải tấm &
       ...DEFAULT_NESTING_CONFIG,
       sheetWidth: 1200,
       sheetLength: 2400,
-      margin: 10,
+      margin: 0,
       gap: 5,
       coEdge: false,
       rotationMode: 'smart' as const,
@@ -280,10 +281,10 @@ describe('Nâng cấp v2.2 Lượt 2 — Logo EUS B&W, PDF Đột/Trải tấm &
         const pl = sheet.placements[i];
         const pts = sampledOuters[i];
         const bbox = computePolygonPointsBBox(pts);
-        expect(bbox.minX).toBeGreaterThanOrEqual(cfg.margin - 1e-3);
-        expect(bbox.maxX).toBeLessThanOrEqual(cfg.sheetLength - cfg.margin + 1e-3);
-        expect(bbox.minY).toBeGreaterThanOrEqual(cfg.margin - 1e-3);
-        expect(bbox.maxY).toBeLessThanOrEqual(cfg.sheetWidth - cfg.margin + 1e-3);
+        expect(bbox.minX).toBeGreaterThanOrEqual(-1e-3);
+        expect(bbox.maxX).toBeLessThanOrEqual(cfg.sheetLength + 1e-3);
+        expect(bbox.minY).toBeGreaterThanOrEqual(-1e-3);
+        expect(bbox.maxY).toBeLessThanOrEqual(cfg.sheetWidth + 1e-3);
 
         // Kiểm tra tâm nhãn PDF nằm trong biên ngoài và ngoài mọi lỗ
         expect(pointInPolygon(pl.pdfLabelPos.x, pl.pdfLabelPos.y, pts)).toBe(true);

@@ -24,8 +24,8 @@ interface DxfPreviewModalProps {
 
 /**
  * Cửa sổ xem trước file DXF AC1021 chuẩn máy cắt laser Bodor Thinker 3.0:
- * - Nền đen CAD hiển thị đúng màu ACI của từng layer (CUT mặc định ACI 2 Vàng Ô 1 Big Graph).
- * - Kiểm tra trực tiếp Co-Edge (cạnh trùng đã khử), đường MARK 1 nét txt.shx, DIM trước khi tải file.
+ * - Nền đen CAD hiển thị đúng màu vàng đường cắt (không ghi khung tôn vào file DXF).
+ * - Kiểm tra trực tiếp Cắt Trùng Đường, đường cắt tách tôn thừa và khắc số 1 nét.
  */
 export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
   open,
@@ -45,7 +45,6 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
   const [showCut, setShowCut] = useState(true);
   const [showMark, setShowMark] = useState(true);
   const [showDim, setShowDim] = useState(true);
-  const [showSheet, setShowSheet] = useState(true);
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [isPanning, setIsPanning] = useState(false);
@@ -87,7 +86,6 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
 
   const cutHex = aciToCssHex(dxfColors.cut, '#FFE600');
   const markHex = aciToCssHex(dxfColors.mark, '#FF3B30');
-  const sheetHex = aciToCssHex(dxfColors.sheet, '#9CA3AF');
   const isLayoutMode = mode === 'single' || mode === 'batch';
   const hasMarks = Boolean(sheet && sheet.markPolylines.length > 0 && includeMark);
   const hasDim = Boolean(sheet && isLayoutMode && includeDim && sheet.dimensions.length > 0);
@@ -241,7 +239,7 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
           <div className="flex flex-wrap items-center gap-2.5">
             <div className="flex items-center gap-1.5 font-semibold text-white">
               <Layers className="h-4 w-4 text-yellow-400" />
-              <span>Xem trước DXF AC1021 (Bodor Thinker 3.0)</span>
+              <span>Xem trước file cắt CNC (Bodor Thinker 3.0)</span>
             </div>
 
             <span
@@ -252,8 +250,7 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
                 className="h-2.5 w-2.5 rounded-full border border-white/25"
                 style={{ backgroundColor: cutHex }}
               />
-              CUT: ACI {dxfColors.cut}
-              {dxfColors.cut === 2 ? ' · Vàng (Ô 1 Big Graph)' : ''}
+              Đường cắt (Lớp 0): {dxfColors.cut === 2 ? 'Vàng (Ô 1 Big Graph)' : `Màu #${dxfColors.cut}`}
             </span>
 
             {sheet?.coEdge && (
@@ -272,20 +269,8 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
                 onChange={(e) => setShowCut(e.target.checked)}
                 className="accent-yellow-400"
               />
-              <span style={{ color: cutHex }}>CUT</span>
+              <span style={{ color: cutHex }}>Đường cắt</span>
             </label>
-
-            {sheet?.sheetBox && (
-              <label className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-semibold">
-                <input
-                  type="checkbox"
-                  checked={showSheet}
-                  onChange={(e) => setShowSheet(e.target.checked)}
-                  className="accent-slate-400"
-                />
-                <span style={{ color: sheetHex }}>SHEET</span>
-              </label>
-            )}
 
             {isLayoutMode && onToggleDim ? (
               <label className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-semibold text-cyan-300">
@@ -295,7 +280,7 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
                   onChange={(e) => onToggleDim(e.target.checked)}
                   className="accent-cyan-400"
                 />
-                <span>Ẩn/Hiện DIM</span>
+                <span>Ẩn/Hiện kích thước</span>
               </label>
             ) : (
               hasDim && (
@@ -306,7 +291,7 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
                     onChange={(e) => setShowDim(e.target.checked)}
                     className="accent-cyan-400"
                   />
-                  <span>Ẩn/Hiện DIM</span>
+                  <span>Ẩn/Hiện kích thước</span>
                 </label>
               )
             )}
@@ -368,7 +353,7 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
               className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-semibold text-slate-200 hover:bg-slate-800"
               title="Zoom vừa khung"
             >
-              <Maximize2 className="h-3 w-3" /> Fit
+              <Maximize2 className="h-3 w-3" /> Vừa khung
             </button>
 
             <button
@@ -448,22 +433,72 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
                 style={isPanning ? { transition: 'none' } : undefined}
                 transform={`translate(${vbW / 2 + pan.x}, ${vbH / 2 + pan.y}) scale(${zoom}) translate(${-vbW / 2}, ${-vbH / 2})`}
               >
-                {/* Layer SHEET */}
-                {showSheet && sheet.sheetBox && (
-                  <rect
-                    x={pad}
-                    y={pad}
-                    width={sheet.sheetBox.width}
-                    height={sheet.sheetBox.height}
-                    fill="none"
-                    stroke={sheetHex}
-                    strokeWidth={1.3}
-                    strokeDasharray="10 6"
-                    vectorEffect="non-scaling-stroke"
-                  />
+                {/* Khung tôn tham khảo mờ (KHÔNG ghi vào file DXF) */}
+                {sheet.sheetBox && (
+                  <g>
+                    <rect
+                      x={pad}
+                      y={pad}
+                      width={sheet.sheetBox.width}
+                      height={sheet.sheetBox.height}
+                      fill="none"
+                      stroke="#475569"
+                      strokeOpacity={0.65}
+                      strokeWidth={1.1}
+                      strokeDasharray="10 6"
+                      vectorEffect="non-scaling-stroke"
+                    />
+                    <text
+                      x={pad + 12}
+                      y={pad - Math.max(10, fontSz * 0.45)}
+                      fill="#64748b"
+                      fontSize={Math.max(10, fontSz * 0.65)}
+                    >
+                      Khung tôn tham khảo {formatCleanNumber(sheet.sheetBox.width)}×
+                      {formatCleanNumber(sheet.sheetBox.height)} mm (không ghi vào file DXF)
+                    </text>
+                  </g>
                 )}
 
-                {/* Layer CUT (Contours + Holes in exact ACI color, default Yellow #FFE600) */}
+                {/* Nhãn vùng tôn thừa tham khảo (nếu đang bật tách tôn thừa) */}
+                {sheet.remnantPlan?.enabled && sheet.remnantPlan.remnants.length > 0 && (
+                  <g className="pointer-events-none select-none">
+                    {sheet.remnantPlan.remnants.map((rem) => {
+                      const tl = mapPt(rem.x, rem.y + rem.height);
+                      const c = mapPt(rem.x + rem.width / 2, rem.y + rem.height / 2);
+                      const lbl = `Tôn thừa: ${formatCleanNumber(rem.width)}×${formatCleanNumber(rem.height)}`;
+                      const fz = Math.max(
+                        12,
+                        Math.min(34, (rem.width * 0.8) / Math.max(8, lbl.length * 0.58), rem.height * 0.25),
+                      );
+                      return (
+                        <g key={rem.id}>
+                          <rect
+                            x={tl.x}
+                            y={tl.y}
+                            width={rem.width}
+                            height={rem.height}
+                            fill="rgba(20, 184, 166, 0.07)"
+                            stroke="none"
+                          />
+                          <text
+                            x={c.x}
+                            y={c.y + fz * 0.35}
+                            fill="#2dd4bf"
+                            fillOpacity={0.75}
+                            fontSize={fz}
+                            fontWeight={600}
+                            textAnchor="middle"
+                          >
+                            {lbl}
+                          </text>
+                        </g>
+                      );
+                    })}
+                  </g>
+                )}
+
+                {/* Layer 0 (Contours + Holes + Remnant Cuts in exact ACI color, default Yellow #FFE600) */}
                 {showCut && (
                   <g>
                     {sheet.cutContours.map((poly, ci) => (
@@ -518,7 +553,7 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
           )}
 
           <div className="pointer-events-none absolute bottom-2.5 left-3 rounded-md border border-slate-800 bg-slate-950/85 px-2.5 py-1 text-[11px] text-slate-300">
-            Kéo: Di chuyển · Cuộn: Zoom ({Math.round(zoom * 100)}%) · Đúp chuột: Fit
+            Kéo: Di chuyển · Cuộn: Phóng to/thu nhỏ ({Math.round(zoom * 100)}%) · Đúp chuột: Vừa khung
           </div>
         </div>
 

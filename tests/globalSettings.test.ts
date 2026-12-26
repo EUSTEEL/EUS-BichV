@@ -127,7 +127,8 @@ describe('Cài đặt chung toàn App (GlobalSettings v2.1)', () => {
     expect(taiBuilt.W).toBe(45);
 
     const nestCfg = createNestingConfigFromSettings(settings);
-    expect(nestCfg.margin).toBe(5);
+    // Luôn khóa margin = 0 mm (máy Bodor tự Edge Seek 2–3 mm)
+    expect(nestCfg.margin).toBe(0);
     expect(nestCfg.coEdge).toBe(true);
   });
 

@@ -11,13 +11,16 @@ import type { LWPolylineVertex } from '@tarikjabiri/dxf';
 import { buildNestingSheetDxfFilename, getSheetFlangeTypes } from './fileNaming';
 import { formatDimValue } from './globalSettings';
 import {
+  buildAnchoredCoEdgeCutChains,
   cleanCoord,
   computePolylinesBBox,
-  deduplicateCoEdgeContours,
+  extractOvalSlotFromPolyline,
   translatePolyline,
+  type AnchoredCoEdgeCutItem,
 } from './geometry2d';
 import type {
   ComputedFlangeResult,
+  CutPathStep,
   Dimension2D,
   DxfExportOptions,
   DxfLayerColors,
@@ -25,12 +28,25 @@ import type {
   NestedSheet,
   NestingResult,
   Polyline2D,
+  RemnantCutLine2D,
+  SheetRemnantPlan,
 } from './types';
 
+/**
+ * Lớp cắt duy nhất dùng Layer `0` để luôn đứng vị trí #1 trong bảng `LAYER`:
+ * Bodor Thinker 3.0 ánh xạ màu gia công theo thứ tự lớp (#1 -> Ô 1 Big Graph - Vàng, #2 -> Ô 2 Mid Graph - Xanh dương).
+ */
+export const CUT_LAYER_NAME = '0';
+
+/**
+ * Tên khối `BLOCK` chuẩn ASCII bọc cụm đường cắt Trải tấm khi bật `Cắt Trùng Đường` (`coEdge = true`).
+ */
+export const COEDGE_BLOCK_NAME = 'EUS_COEDGE_SHEET';
+
 export const DEFAULT_DXF_COLORS: DxfLayerColors = {
-  cut: 2, // Vàng (AutoCAD ACI 2 — Bodor Thinker 3.0 Ô 1 Big Graph)
+  cut: 2, // Vàng (AutoCAD ACI 2 — Bodor Thinker 3.0 Ô 1 Big Graph trên lớp 0)
   mark: 1, // Đỏ (AutoCAD ACI 1 — khắc chữ MARK 1 nét)
-  sheet: 8, // Xám (AutoCAD ACI 8 — khung tấm tôn SHEET)
+  sheet: 8, // Xám (chỉ dùng nội bộ UI tham khảo; không ghi layer SHEET vào file DXF)
 };
 
 export interface AciColorPreset {
@@ -46,7 +62,7 @@ export const ACI_COLOR_PRESETS: AciColorPreset[] = [
   { aci: 5, label: 'ACI 5 · Xanh dương', hex: '#3B82F6' },
   { aci: 6, label: 'ACI 6 · Tím hồng (Magenta)', hex: '#FF40FF' },
   { aci: 7, label: 'ACI 7 · Trắng', hex: '#FFFFFF' },
-  { aci: 8, label: 'ACI 8 · Xám (Khung tấm)', hex: '#9CA3AF' },
+  { aci: 8, label: 'ACI 8 · Xám', hex: '#9CA3AF' },
 ];
 
 export const ACI_COLOR_MAP: Record<number, string> = Object.fromEntries(
@@ -62,7 +78,7 @@ export function resolveDxfColors(colors?: Partial<DxfLayerColors>): DxfLayerColo
     const n = Number(val);
     if (!Number.isFinite(n) || n < 1 || n > 255) return fb;
     const rounded = Math.round(n);
-    // Chặn tuyệt đối ACI 4 (Cyan) — Bodor Thinker 3.0 yêu cầu CUT dùng Vàng ACI 2
+    // Chặn tuyệt đối ACI 4 (Cyan) — Bodor Thinker 3.0 yêu cầu đường cắt trên lớp 0 dùng Vàng ACI 2
     return rounded === 4 ? fb : rounded;
   };
   return {
@@ -87,12 +103,17 @@ export interface DxfPreviewSheet {
   cutHoles: Polyline2D[];
   markPolylines: Polyline2D[];
   dimensions: Dimension2D[];
+  /** Khung tôn tham khảo CHỈ hiển thị trên giao diện (KHÔNG ghi vào file .DXF) */
   sheetBox?: { width: number; height: number };
   removedCoEdgeOverlaps: number;
   partCount: number;
   coEdge: boolean;
   includeDim: boolean;
   includeMark: boolean;
+  /** Kế hoạch tôn thừa hiển thị trên giao diện */
+  remnantPlan?: SheetRemnantPlan;
+  /** Các đường cắt tách tôn thừa (đã bao gồm trong DXF lớp 0) */
+  remnantCutLines?: RemnantCutLine2D[];
 }
 
 export interface PlacedCncPart {
@@ -285,6 +306,21 @@ function configureStandardDxfHeader(dxf: DxfWriter, roundDim = true): void {
   ds.DIMTAD = 1;
 }
 
+/**
+ * Chuẩn hóa lớp `0` làm lớp cắt chính (bản ghi #1 duy nhất khi không có MARK/DIM):
+ * - Giữ nguyên cấu trúc bản ghi `LAYER` chuẩn AC1021 (đủ mã nhóm `390` cho AutoCAD 2021).
+ * - Đặt màu lớp `0` là `62 = cutColorNumber` (mặc định Vàng ACI 2) và `$CLAYER = 0`.
+ */
+function configureCutLayerZero(dxf: DxfWriter, cutColorNumber: number): void {
+  const layer0 = dxf.layer(CUT_LAYER_NAME);
+  if (layer0) {
+    layer0.colorNumber = cutColorNumber;
+  } else {
+    dxf.addLayer(CUT_LAYER_NAME, cutColorNumber, 'Continuous');
+  }
+  dxf.setCurrentLayerName(CUT_LAYER_NAME);
+}
+
 function addDimensionEntity(
   dxf: DxfWriter,
   dim: Dimension2D,
@@ -340,57 +376,6 @@ function emitMarkPolylines(
   }
 }
 
-function extractSheetCutPolylines(
-  sheet: NestedSheet,
-  coEdge: boolean,
-): {
-  cutContours: Polyline2D[];
-  cutHoles: Polyline2D[];
-  removedCoEdgeOverlaps: number;
-} {
-  const cutContours: Polyline2D[] = [];
-  const cutHoles: Polyline2D[] = [];
-  let removedCoEdgeOverlaps = 0;
-
-  if (coEdge) {
-    const coEdgeContours: Polyline2D[] = [];
-    const regularContours: Polyline2D[] = [];
-
-    for (const pl of sheet.placements) {
-      if (pl.coEdgeEligible) {
-        coEdgeContours.push(...pl.contours);
-      } else {
-        regularContours.push(...pl.contours);
-      }
-    }
-
-    const dedup = deduplicateCoEdgeContours(coEdgeContours);
-    removedCoEdgeOverlaps = dedup.removedOverlapCount;
-
-    for (const seg of dedup.dedupSegments) {
-      cutContours.push({
-        closed: false,
-        kind: 'outer',
-        vertices: [
-          { x: seg.x1, y: seg.y1 },
-          { x: seg.x2, y: seg.y2 },
-        ],
-      });
-    }
-    cutContours.push(...dedup.curvedContours, ...regularContours);
-  } else {
-    for (const pl of sheet.placements) {
-      cutContours.push(...pl.contours);
-    }
-  }
-
-  for (const pl of sheet.placements) {
-    cutHoles.push(...pl.holes);
-  }
-
-  return { cutContours, cutHoles, removedCoEdgeOverlaps };
-}
-
 /**
  * Nhận diện đa tuyến lỗ tròn (2 đỉnh đối kính + 2 cung 180° bulge = ±1 cùng dấu)
  * — bất biến qua mọi phép tịnh tiến và phép quay Nesting.
@@ -413,43 +398,581 @@ export function extractCircleFromHolePolyline(
   };
 }
 
-function emitCutHoleEntity(dxf: DxfWriter, hole: Polyline2D, colorNumber: number): void {
+/** Đích ghi entity cắt: trực tiếp `DxfWriter` (`Model_Space`) hoặc bên trong 1 `DxfBlock`. */
+type CutEntityTarget = Pick<DxfWriter, 'addCircle' | 'addLine' | 'addArc' | 'addLWPolyline'>;
+
+/**
+ * Xuất 1 lỗ cắt trên lớp `0`:
+ * - 100% lỗ tròn -> 1 entity `CIRCLE` duy nhất.
+ * - 100% lỗ Oval -> đúng 4 entity nối tiếp CCW khép kín (`LINE → ARC → LINE → ARC`, sai số đầu mút `< 1e-6 mm`),
+ *   tuyệt đối KHÔNG xuất `LWPOLYLINE` để tránh lỗi vỡ/ghép nhiều mảnh trên Bodor Thinker 3.0.
+ */
+function emitCutHoleEntity(target: CutEntityTarget, hole: Polyline2D, colorNumber: number): void {
   const circle = extractCircleFromHolePolyline(hole);
   if (circle) {
-    dxf.addCircle(point3d(circle.cx, circle.cy, 0), circle.radius, {
-      layerName: 'CUT',
+    target.addCircle(point3d(circle.cx, circle.cy, 0), circle.radius, {
+      layerName: CUT_LAYER_NAME,
       colorNumber,
     });
     return;
   }
-  dxf.addLWPolyline(toDxfVertices(hole), {
-    flags: LWPolylineFlags.Closed,
-    layerName: 'CUT',
-    colorNumber,
-  });
-}
 
-/** Xuất biên cắt CUT: biên tròn kín 2 đỉnh (Vành V tròn 1 mảnh) xuất CIRCLE ACI 2, còn lại LWPOLYLINE */
-function emitCutContourEntity(dxf: DxfWriter, contour: Polyline2D, colorNumber: number): void {
-  const circle = extractCircleFromHolePolyline(contour);
-  if (circle) {
-    dxf.addCircle(point3d(circle.cx, circle.cy, 0), circle.radius, {
-      layerName: 'CUT',
+  const oval = extractOvalSlotFromPolyline(hole);
+  if (oval) {
+    target.addLine(point3d(oval.p0.x, oval.p0.y, 0), point3d(oval.p1.x, oval.p1.y, 0), {
+      layerName: CUT_LAYER_NAME,
       colorNumber,
     });
+    target.addArc(
+      point3d(oval.c1.x, oval.c1.y, 0),
+      oval.radius,
+      oval.arc1StartDeg,
+      oval.arc1EndDeg,
+      { layerName: CUT_LAYER_NAME, colorNumber },
+    );
+    target.addLine(point3d(oval.p2.x, oval.p2.y, 0), point3d(oval.p3.x, oval.p3.y, 0), {
+      layerName: CUT_LAYER_NAME,
+      colorNumber,
+    });
+    target.addArc(
+      point3d(oval.c2.x, oval.c2.y, 0),
+      oval.radius,
+      oval.arc2StartDeg,
+      oval.arc2EndDeg,
+      { layerName: CUT_LAYER_NAME, colorNumber },
+    );
     return;
   }
-  dxf.addLWPolyline(toDxfVertices(contour), {
-    flags: contour.closed ? LWPolylineFlags.Closed : LWPolylineFlags.None,
-    layerName: 'CUT',
+
+  target.addLWPolyline(toDxfVertices(hole), {
+    flags: LWPolylineFlags.Closed,
+    layerName: CUT_LAYER_NAME,
     colorNumber,
   });
 }
 
 /**
- * Tạo nội dung file `.DXF` chuẩn AC1021 cho 1 mục hoặc gộp LSX:
- * - `CUT`: biên phôi `LWPOLYLINE` khép kín (có sẵn Khấu Chấn 1×2 mm) + biên/lỗ tròn `CIRCLE` + lỗ Oval `LWPOLYLINE` 4 đỉnh (`bulge = 1`),
- *   gán màu ACI mặc định 2 (Vàng — Bodor Thinker 3.0 Ô 1 Big Graph) cả ở Layer lẫn từng Entity.
+ * Xuất biên cắt trên lớp `0`:
+ * - Biên tròn kín 2 đỉnh (Vành V tròn 1 mảnh) -> `CIRCLE`.
+ * - Đoạn thẳng hở 2 đỉnh (đường chia Co-Edge, đường cắt tách tôn thừa) -> `LINE`.
+ * - Các biên đa tuyến còn lại (biên phôi kín hoặc chuỗi dọc có Khấu Chấn V `1×2 mm`) -> `LWPOLYLINE`.
+ */
+function emitCutContourEntity(target: CutEntityTarget, contour: Polyline2D, colorNumber: number): void {
+  const circle = extractCircleFromHolePolyline(contour);
+  if (circle) {
+    target.addCircle(point3d(circle.cx, circle.cy, 0), circle.radius, {
+      layerName: CUT_LAYER_NAME,
+      colorNumber,
+    });
+    return;
+  }
+
+  if (
+    !contour.closed &&
+    contour.vertices.length === 2 &&
+    Math.abs(contour.vertices[0].bulge ?? 0) < 1e-6 &&
+    Math.abs(contour.vertices[1].bulge ?? 0) < 1e-6
+  ) {
+    const [a, b] = contour.vertices;
+    target.addLine(point3d(a.x, a.y, 0), point3d(b.x, b.y, 0), {
+      layerName: CUT_LAYER_NAME,
+      colorNumber,
+    });
+    return;
+  }
+
+  target.addLWPolyline(toDxfVertices(contour), {
+    flags: contour.closed ? LWPolylineFlags.Closed : LWPolylineFlags.None,
+    layerName: CUT_LAYER_NAME,
+    colorNumber,
+  });
+}
+
+function estimatePolylineLength(poly: Polyline2D): number {
+  const circle = extractCircleFromHolePolyline(poly);
+  if (circle) return 2 * Math.PI * circle.radius;
+  const oval = extractOvalSlotFromPolyline(poly);
+  if (oval) return 2 * oval.straightLength + 2 * Math.PI * oval.radius;
+  const v = poly.vertices;
+  if (v.length < 2) return 0;
+  let total = 0;
+  const count = poly.closed ? v.length : v.length - 1;
+  for (let i = 0; i < count; i++) {
+    const a = v[i];
+    const b = v[(i + 1) % v.length];
+    const chord = Math.hypot(b.x - a.x, b.y - a.y);
+    const bulge = Math.abs(a.bulge ?? 0);
+    if (bulge < 1e-6) {
+      total += chord;
+    } else {
+      const theta = 4 * Math.atan(bulge);
+      const r = chord / (2 * Math.sin(theta / 2));
+      total += r * theta;
+    }
+  }
+  return total;
+}
+
+function getPolylineStartEnd(poly: Polyline2D): {
+  start: { x: number; y: number };
+  end: { x: number; y: number };
+} {
+  const circle = extractCircleFromHolePolyline(poly);
+  if (circle) {
+    const pt = { x: cleanCoord(circle.cx + circle.radius), y: cleanCoord(circle.cy) };
+    return { start: pt, end: pt };
+  }
+  const oval = extractOvalSlotFromPolyline(poly);
+  if (oval) {
+    const pt = { x: cleanCoord(oval.p0.x), y: cleanCoord(oval.p0.y) };
+    return { start: pt, end: pt };
+  }
+  if (poly.vertices.length === 0) {
+    return { start: { x: 0, y: 0 }, end: { x: 0, y: 0 } };
+  }
+  const first = poly.vertices[0];
+  const last = poly.closed ? first : poly.vertices[poly.vertices.length - 1];
+  return {
+    start: { x: cleanCoord(first.x), y: cleanCoord(first.y) },
+    end: { x: cleanCoord(last.x), y: cleanCoord(last.y) },
+  };
+}
+
+/**
+ * Sắp xếp trọn bộ lỗ của ĐÚNG 1 THANH theo chiều dài thanh (zíc-zắc `Trái ↔ Phải` cho thanh ngang
+ * hoặc `Dưới ↔ Lên` cho thanh đứng) để không bao giờ nhảy xuyên nhiều thanh theo cột X.
+ */
+function sortBarHolesZigZag(
+  holes: Polyline2D[],
+  reverse: boolean,
+  isVerticalBar: boolean,
+): Polyline2D[] {
+  if (holes.length <= 1) return [...holes];
+  const tagged = holes.map((poly) => {
+    const b = computePolylinesBBox([poly]);
+    return { poly, cx: (b.minX + b.maxX) / 2, cy: (b.minY + b.maxY) / 2 };
+  });
+  tagged.sort((a, b) => {
+    if (isVerticalBar) {
+      if (Math.abs(a.cy - b.cy) > 1e-2) return reverse ? b.cy - a.cy : a.cy - b.cy;
+      return reverse ? b.cx - a.cx : a.cx - b.cx;
+    }
+    if (Math.abs(a.cx - b.cx) > 1e-2) return reverse ? b.cx - a.cx : a.cx - b.cx;
+    return a.cy - b.cy;
+  });
+  return tagged.map((t) => t.poly);
+}
+
+/** Trừ các đoạn trùng cạnh biên đứng/ngang của standaloneContour khi coEdge=true để đảm bảo 0% cắt đúp */
+function trimRemnantLinesAgainstStandaloneContours(
+  lines: RemnantCutLine2D[],
+  standaloneContours: Polyline2D[],
+): RemnantCutLine2D[] {
+  if (lines.length === 0 || standaloneContours.length === 0) return lines;
+  const vEdges: Array<{ x: number; y1: number; y2: number }> = [];
+  const hEdges: Array<{ y: number; x1: number; x2: number }> = [];
+  for (const poly of standaloneContours) {
+    const v = poly.vertices;
+    const cnt = poly.closed ? v.length : v.length - 1;
+    for (let i = 0; i < cnt; i++) {
+      const a = v[i];
+      const b = v[(i + 1) % v.length];
+      if (Math.abs(a.bulge ?? 0) > 1e-6) continue;
+      if (Math.abs(a.x - b.x) < 0.05) {
+        vEdges.push({ x: (a.x + b.x) / 2, y1: Math.min(a.y, b.y), y2: Math.max(a.y, b.y) });
+      } else if (Math.abs(a.y - b.y) < 0.05) {
+        hEdges.push({ y: (a.y + b.y) / 2, x1: Math.min(a.x, b.x), x2: Math.max(a.x, b.x) });
+      }
+    }
+  }
+
+  const subtract1D = (base: [number, number], cuts: Array<[number, number]>): Array<[number, number]> => {
+    let rem: Array<[number, number]> = [[base[0], base[1]]];
+    for (const [cs, ce] of cuts) {
+      const next: Array<[number, number]> = [];
+      for (const [rs, re] of rem) {
+        if (ce <= rs + 0.05 || cs >= re - 0.05) {
+          next.push([rs, re]);
+        } else {
+          if (cs > rs + 0.05) next.push([rs, cs]);
+          if (ce < re - 0.05) next.push([ce, re]);
+        }
+      }
+      rem = next;
+    }
+    return rem.filter(([s, e]) => e - s > 0.5);
+  };
+
+  const out: RemnantCutLine2D[] = [];
+  for (const ln of lines) {
+    const isVert = Math.abs(ln.x1 - ln.x2) < 0.05;
+    const isHoriz = Math.abs(ln.y1 - ln.y2) < 0.05;
+    if (isVert) {
+      const x = (ln.x1 + ln.x2) / 2;
+      const cuts = vEdges.filter((e) => Math.abs(e.x - x) <= 0.08).map((e): [number, number] => [e.y1, e.y2]);
+      if (cuts.length === 0) {
+        out.push(ln);
+        continue;
+      }
+      const goesDown = ln.y1 > ln.y2;
+      const pieces = subtract1D([Math.min(ln.y1, ln.y2), Math.max(ln.y1, ln.y2)], cuts);
+      pieces.forEach(([yLow, yHigh], idx) => {
+        out.push({
+          ...ln,
+          id: pieces.length === 1 ? ln.id : `${ln.id}-p${idx + 1}`,
+          y1: cleanCoord(goesDown ? yHigh : yLow),
+          y2: cleanCoord(goesDown ? yLow : yHigh),
+        });
+      });
+    } else if (isHoriz) {
+      const y = (ln.y1 + ln.y2) / 2;
+      const cuts = hEdges.filter((e) => Math.abs(e.y - y) <= 0.08).map((e): [number, number] => [e.x1, e.x2]);
+      if (cuts.length === 0) {
+        out.push(ln);
+        continue;
+      }
+      const goesLeft = ln.x1 > ln.x2;
+      const pieces = subtract1D([Math.min(ln.x1, ln.x2), Math.max(ln.x1, ln.x2)], cuts);
+      pieces.forEach(([xLeft, xRight], idx) => {
+        out.push({
+          ...ln,
+          id: pieces.length === 1 ? ln.id : `${ln.id}-p${idx + 1}`,
+          x1: cleanCoord(goesLeft ? xRight : xLeft),
+          x2: cleanCoord(goesLeft ? xLeft : xRight),
+        });
+      });
+    } else {
+      out.push(ln);
+    }
+  }
+  return out;
+}
+
+export type OrderedSheetCutOp =
+  | { kind: 'hole'; poly: Polyline2D }
+  | {
+      kind: 'contour';
+      poly: Polyline2D;
+      stage: 'part-inner' | 'part-divider' | 'y-release' | 'part-standalone';
+    }
+  | { kind: 'remnant'; line: RemnantCutLine2D };
+
+export interface SheetCutPlan {
+  /** Chuỗi thao tác cắt theo đúng thứ tự ghi vào file DXF (tuần tự theo từng cột -> cắt đứt cuối tấm ở cuối cùng) */
+  orderedOps: OrderedSheetCutOp[];
+  orderedHoles: Polyline2D[];
+  orderedCoEdgeChains: AnchoredCoEdgeCutItem[];
+  orderedStandaloneContours: Polyline2D[];
+  remainingRemnantCuts: RemnantCutLine2D[];
+  cutContours: Polyline2D[];
+  cutHoles: Polyline2D[];
+  remnantCutLines: RemnantCutLine2D[];
+  removedCoEdgeOverlaps: number;
+  cutSteps: CutPathStep[];
+  pierceCount: number;
+  totalCutLengthMm: number;
+  totalRapidLengthMm: number;
+}
+
+/**
+ * Xây dựng chu trình cắt gọn theo từng cột (`Trái → Phải`) cho file `.DXF`:
+ * - Trong mỗi cột:
+ *   1. Cắt trọn bộ lỗ của từng thanh một từ `Dưới → Lên` (bên trong mỗi thanh đi zíc-zắc `Trái ↔ Phải`).
+ *   2. Cắt đường chia ngang & bậc chữ T trong phạm vi cột đó từ `Dưới → Lên` (giữ neo vào biên phải cột, không kéo xuyên nhiều cột)
+ *      hoặc cắt biên từng thanh độc lập (`inner-contour` trước `outer`).
+ *   3. Kéo dứt điểm đường đứng trục Y chốt cột (nối liền Khấu Chấn V `1×2 mm`).
+ * - Sau các cột: cắt nhánh tôn thừa bên trong `[0..X_end]`, và **bước cuối cùng** là đường cắt đứng trục Y (`Y: 0 → sheetWidth`)
+ *   tại `X_end` để cắt đứt rời cuối tấm / chuyển cuộn tôn vuông phẳng.
+ */
+export function buildSheetCutPlan(sheet: NestedSheet, coEdge: boolean): SheetCutPlan {
+  // Lấy toàn bộ đường cắt từ remnantPlan (trên tôn cuộn >= 6000 mm, cutLines vẫn có main-y kể cả khi tắt tách tôn thừa)
+  const activeRemnantLines =
+    sheet.remnantPlan && sheet.remnantPlan.cutLines.length > 0 ? sheet.remnantPlan.cutLines : [];
+
+  const orderedOps: OrderedSheetCutOp[] = [];
+  const orderedHoles: Polyline2D[] = [];
+  let orderedCoEdgeChains: AnchoredCoEdgeCutItem[] = [];
+  const orderedStandaloneContours: Polyline2D[] = [];
+  let removedCoEdgeOverlaps = 0;
+  let consumedRemnantCutIds = new Set<string>();
+  const deferredFinalMainReleaseChains: Polyline2D[] = [];
+
+  if (coEdge) {
+    const coEdgePlacements = sheet.placements.filter((pl) => pl.coEdgeEligible);
+    const regularPlacements = sheet.placements
+      .filter((pl) => !pl.coEdgeEligible)
+      .sort((a, b) => a.x - b.x || a.y - b.y);
+
+    const coEdgeContours: Polyline2D[] = [];
+    for (const pl of coEdgePlacements) {
+      coEdgeContours.push(...pl.contours);
+    }
+
+    const anchored = buildAnchoredCoEdgeCutChains(coEdgeContours, activeRemnantLines);
+    orderedCoEdgeChains = anchored.orderedChains;
+    removedCoEdgeOverlaps = anchored.removedOverlapCount;
+    consumedRemnantCutIds = anchored.consumedRemnantCutIds;
+
+    if (anchored.columns.length > 0) {
+      // Gán từng thanh coEdgeEligible vào đúng cột vật lý của nó
+      const barsPerCol: Array<typeof coEdgePlacements> = anchored.columns.map(() => []);
+      for (const pl of coEdgePlacements) {
+        let bestIdx = 0;
+        let bestDist = Infinity;
+        for (let ci = 0; ci < anchored.columns.length; ci++) {
+          const d = Math.abs(pl.x - anchored.columns[ci].minX);
+          if (d < bestDist) {
+            bestDist = d;
+            bestIdx = ci;
+          }
+        }
+        barsPerCol[bestIdx].push(pl);
+      }
+
+      // Quét tuần tự từng cột Trái → Phải
+      anchored.columns.forEach((col, ci) => {
+        const colBars = barsPerCol[ci].sort((a, b) => a.y - b.y || a.x - b.x);
+        // 1. Cắt trọn bộ lỗ của từng thanh trong cột từ Dưới → Lên (zíc-zắc Trái ↔ Phải)
+        colBars.forEach((bar, barIdx) => {
+          const isVertBar = bar.placedHeight > bar.placedWidth + 1;
+          const barHoles = sortBarHolesZigZag(bar.holes, barIdx % 2 === 1, isVertBar);
+          for (const h of barHoles) {
+            orderedHoles.push(h);
+            orderedOps.push({ kind: 'hole', poly: h });
+          }
+        });
+
+        // 2. Cắt đường chia ngang & bậc chữ T trong phạm vi cột này từ Dưới → Lên (giữ neo vào biên phải cột)
+        for (const div of col.dividers) {
+          orderedOps.push({ kind: 'contour', poly: div, stage: 'part-divider' });
+        }
+
+        // 3. Kéo dứt điểm đường đứng trục Y chốt cột (cột cuối có hợp nhất main-y thì hoãn sang bước cuối cùng DXF)
+        const isLastColMainCutoff = ci === anchored.columns.length - 1 && col.hasMainRemnant;
+        if (isLastColMainCutoff) {
+          deferredFinalMainReleaseChains.push(...col.releaseChains);
+        } else {
+          for (const rel of col.releaseChains) {
+            orderedOps.push({ kind: 'contour', poly: rel, stage: 'y-release' });
+          }
+        }
+      });
+
+      for (const td of anchored.tailDividers) {
+        orderedOps.push({ kind: 'contour', poly: td, stage: 'part-divider' });
+      }
+    } else if (coEdgePlacements.length > 0) {
+      // Trường hợp tấm chỉ có 1 thanh thẳng độc lập (không có cạnh chung)
+      const soloSorted = [...coEdgePlacements].sort((a, b) => a.x - b.x || a.y - b.y);
+      soloSorted.forEach((bar, idx) => {
+        const isVertBar = bar.placedHeight > bar.placedWidth + 1;
+        const barHoles = sortBarHolesZigZag(bar.holes, idx % 2 === 1, isVertBar);
+        for (const h of barHoles) {
+          orderedHoles.push(h);
+          orderedOps.push({ kind: 'hole', poly: h });
+        }
+        const innerC = bar.contours.filter((c) => c.kind === 'inner-contour');
+        const outerC = bar.contours.filter((c) => c.kind !== 'inner-contour');
+        for (const c of [...innerC, ...outerC]) {
+          orderedStandaloneContours.push(c);
+          orderedOps.push({
+            kind: 'contour',
+            poly: c,
+            stage: c.kind === 'inner-contour' ? 'part-inner' : 'part-standalone',
+          });
+        }
+      });
+    }
+
+    // Biên độc lập còn lại (nếu có chi tiết cong/không Co-Edge)
+    regularPlacements.forEach((pl, idx) => {
+      const isVertBar = pl.placedHeight > pl.placedWidth + 1;
+      const barHoles = sortBarHolesZigZag(pl.holes, idx % 2 === 1, isVertBar);
+      for (const h of barHoles) {
+        orderedHoles.push(h);
+        orderedOps.push({ kind: 'hole', poly: h });
+      }
+      const innerC = pl.contours.filter((c) => c.kind === 'inner-contour');
+      const outerC = pl.contours.filter((c) => c.kind !== 'inner-contour');
+      for (const c of [...innerC, ...outerC]) {
+        orderedStandaloneContours.push(c);
+        orderedOps.push({
+          kind: 'contour',
+          poly: c,
+          stage: c.kind === 'inner-contour' ? 'part-inner' : 'part-standalone',
+        });
+      }
+    });
+  } else {
+    // Co-Edge = TẮT: gom phôi theo cột Trái → Phải, trong mỗi cột đi từng thanh Dưới → Lên
+    const sortedPls = [...sheet.placements].sort((a, b) => a.x - b.x || a.y - b.y);
+    const cols: Array<{ minX: number; bars: typeof sortedPls }> = [];
+    for (const pl of sortedPls) {
+      let col = cols.find((c) => Math.abs(c.minX - pl.x) <= 2);
+      if (!col) {
+        col = { minX: pl.x, bars: [] };
+        cols.push(col);
+      }
+      col.bars.push(pl);
+    }
+
+    for (const col of cols) {
+      col.bars.sort((a, b) => a.y - b.y || a.x - b.x);
+      // 1. Trọn bộ lỗ của từng thanh trong cột (zíc-zắc Dưới → Lên)
+      col.bars.forEach((pl, barIdx) => {
+        const isVertBar = pl.placedHeight > pl.placedWidth + 1;
+        const barHoles = sortBarHolesZigZag(pl.holes, barIdx % 2 === 1, isVertBar);
+        for (const h of barHoles) {
+          orderedHoles.push(h);
+          orderedOps.push({ kind: 'hole', poly: h });
+        }
+      });
+      // 2. Biên cắt từng thanh trong cột (biên trong trước biên ngoài, Dưới → Lên)
+      for (const pl of col.bars) {
+        const innerC = pl.contours.filter((c) => c.kind === 'inner-contour');
+        const outerC = pl.contours.filter((c) => c.kind !== 'inner-contour');
+        for (const c of [...innerC, ...outerC]) {
+          orderedStandaloneContours.push(c);
+          orderedOps.push({
+            kind: 'contour',
+            poly: c,
+            stage: c.kind === 'inner-contour' ? 'part-inner' : 'part-standalone',
+          });
+        }
+      }
+    }
+  }
+
+  // Các đường cắt tách tôn thừa / cắt đứt cuộn chưa hợp nhất vào trục Y Co-Edge:
+  // Luôn trừ sạch mọi đoạn đã trùng cạnh phôi standalone (cả coEdge=false & coEdge=true) để 0 cắt đúp lên cạnh phôi nằm trên X_end!
+  let remainingRemnantCuts = activeRemnantLines.filter((rc) => !consumedRemnantCutIds.has(rc.id));
+  if (orderedStandaloneContours.length > 0 && remainingRemnantCuts.length > 0) {
+    remainingRemnantCuts = trimRemnantLinesAgainstStandaloneContours(
+      remainingRemnantCuts,
+      orderedStandaloneContours,
+    );
+  }
+
+  // Nhánh tôn thừa bên trong cắt TRƯỚC; đường đứng cắt đứt trục Y `main-y` tại X_end luôn ở BƯỚC CUỐI CÙNG!
+  const branchRemnants = remainingRemnantCuts
+    .filter((rc) => rc.kind !== 'main-y')
+    .sort(
+      (a, b) =>
+        Math.min(a.x1, a.x2) - Math.min(b.x1, b.x2) ||
+        Math.min(a.y1, a.y2) - Math.min(b.y1, b.y2),
+    );
+  const mainYRemnants = remainingRemnantCuts.filter((rc) => rc.kind === 'main-y');
+  remainingRemnantCuts = [...branchRemnants, ...mainYRemnants];
+
+  for (const rc of branchRemnants) {
+    orderedOps.push({ kind: 'remnant', line: rc });
+  }
+  for (const rel of deferredFinalMainReleaseChains) {
+    orderedOps.push({ kind: 'contour', poly: rel, stage: 'y-release' });
+  }
+  for (const rc of mainYRemnants) {
+    orderedOps.push({ kind: 'remnant', line: rc });
+  }
+
+  // Xây dựng mảng cutSteps phục vụ kiểm định unit test
+  const cutSteps: CutPathStep[] = [];
+  let prevPos: { x: number; y: number } | null = null;
+  let totalCutLengthMm = 0;
+  let totalRapidLengthMm = 0;
+
+  const pushStep = (
+    stage: CutPathStep['stage'],
+    start: { x: number; y: number },
+    end: { x: number; y: number },
+    lengthMm: number,
+    isClosed: boolean,
+    label?: string,
+  ) => {
+    const rapid = prevPos ? Math.hypot(start.x - prevPos.x, start.y - prevPos.y) : 0;
+    totalCutLengthMm += lengthMm;
+    totalRapidLengthMm += rapid;
+    cutSteps.push({
+      stepIndex: cutSteps.length + 1,
+      stage,
+      start,
+      end,
+      lengthMm: cleanCoord(lengthMm),
+      rapidFromPrevMm: cleanCoord(rapid),
+      isClosed,
+      label,
+    });
+    prevPos = end;
+  };
+
+  for (const op of orderedOps) {
+    if (op.kind === 'hole') {
+      const se = getPolylineStartEnd(op.poly);
+      pushStep('hole', se.start, se.end, estimatePolylineLength(op.poly), true, 'Lỗ đột');
+    } else if (op.kind === 'contour') {
+      const se = getPolylineStartEnd(op.poly);
+      const lbl =
+        op.stage === 'y-release'
+          ? 'Cắt dứt trục Y'
+          : op.stage === 'part-divider'
+            ? 'Đường chia giữ neo'
+            : op.stage === 'part-inner'
+              ? 'Biên trong'
+              : 'Biên ngoài';
+      pushStep(op.stage, se.start, se.end, estimatePolylineLength(op.poly), op.poly.closed, lbl);
+    } else {
+      const rc = op.line;
+      const len = Math.hypot(rc.x2 - rc.x1, rc.y2 - rc.y1);
+      const stage: CutPathStep['stage'] = rc.kind === 'main-y' ? 'remnant-main' : 'remnant-branch';
+      pushStep(
+        stage,
+        { x: rc.x1, y: rc.y1 },
+        { x: rc.x2, y: rc.y2 },
+        len,
+        false,
+        rc.kind === 'main-y' ? 'Cắt đứng cuối tấm' : 'Cắt nhánh tách tôn thừa',
+      );
+    }
+  }
+
+  const cutContours: Polyline2D[] = [];
+  for (const op of orderedOps) {
+    if (op.kind === 'contour') {
+      cutContours.push(op.poly);
+    } else if (op.kind === 'remnant') {
+      cutContours.push({
+        closed: false,
+        kind: 'outer',
+        vertices: [
+          { x: op.line.x1, y: op.line.y1 },
+          { x: op.line.x2, y: op.line.y2 },
+        ],
+      });
+    }
+  }
+
+  return {
+    orderedOps,
+    orderedHoles,
+    orderedCoEdgeChains,
+    orderedStandaloneContours,
+    remainingRemnantCuts,
+    cutContours,
+    cutHoles: orderedHoles,
+    remnantCutLines: activeRemnantLines,
+    removedCoEdgeOverlaps,
+    cutSteps,
+    pierceCount: cutSteps.length,
+    totalCutLengthMm: Math.round(totalCutLengthMm),
+    totalRapidLengthMm: Math.round(totalRapidLengthMm),
+  };
+}
+
+/**
+ * Tạo nội dung file `.DXF` chuẩn AC1021 (tương thích AutoCAD 2021 & Bodor Thinker 3.0) cho 1 mục hoặc gộp LSX:
+ * - Giữ nguyên cấu trúc bảng `LAYER` chuẩn AC1021 (gồm mã `390`), không chèn mã `420` hay `$CECOLOR` thừa.
+ * - Lớp `0` (Ô 1 Big Graph - Vàng ACI 2, không tạo thêm lớp `CUT`): ghi toàn bộ lỗ đột trước
+ *   (`CIRCLE` cho lỗ tròn, `LINE→ARC→LINE→ARC` CCW cho lỗ Oval), rồi mới đến biên phôi (`CIRCLE` cho biên tròn 1 mảnh,
+ *   `LWPOLYLINE` khép kín có Khấu Chấn V `1×2 mm`).
  * - `DIM`: chỉ `DIMENSION` gốc AutoCAD (màu White ACI 7, chỉ tạo khi `options.includeDim === true`).
  * - `MARK`: chỉ xuất khi phôi có nét khắc số 1 nét `txt.shx` (`LWPOLYLINE` hở, không dùng TEXT).
  */
@@ -458,15 +981,15 @@ export function buildDxfFromLayout(
   options: DxfExportOptionsWithDim = { includeDim: true, includeMark: true },
 ): string {
   const roundDim = options.roundDim !== false;
+  const aci = resolveDxfColors(options.colors);
   const dxf = new DxfWriter();
   configureStandardDxfHeader(dxf, roundDim);
-  const aci = resolveDxfColors(options.colors);
 
   const hasMarks =
     options.includeMark !== false &&
     layout.placedParts.some((p) => (p.part.marks?.length ?? 0) > 0);
 
-  dxf.addLayer('CUT', aci.cut, 'Continuous');
+  configureCutLayerZero(dxf, aci.cut);
   if (options.includeDim) {
     dxf.addLayer('DIM', Colors.White, 'Continuous');
   }
@@ -474,17 +997,23 @@ export function buildDxfFromLayout(
     dxf.addLayer('MARK', aci.mark, 'Continuous');
   }
 
-  // 1. Layer CUT (cùng màu ACI 2 trên mọi entity để Bodor Thinker nhận đúng layer)
-  dxf.setCurrentLayerName('CUT');
+  // 1. Lớp 0 — Cắt toàn bộ lỗ đột từng thanh TRƯỚC, sau đó mới cắt biên phôi (biên trong trước biên ngoài)
+  dxf.setCurrentLayerName(CUT_LAYER_NAME);
+  layout.placedParts.forEach((placed, idx) => {
+    const { part, offsetX, offsetY } = placed;
+    const movedHoles = part.holes.map((h) => translatePolyline(h, offsetX, offsetY));
+    const sortedHoles = sortBarHolesZigZag(movedHoles, idx % 2 === 1, false);
+    for (const hole of sortedHoles) {
+      emitCutHoleEntity(dxf, hole, aci.cut);
+    }
+  });
   for (const placed of layout.placedParts) {
     const { part, offsetX, offsetY } = placed;
-    for (const contour of part.contours) {
+    const innerC = part.contours.filter((c) => c.kind === 'inner-contour');
+    const outerC = part.contours.filter((c) => c.kind !== 'inner-contour');
+    for (const contour of [...innerC, ...outerC]) {
       const moved = translatePolyline(contour, offsetX, offsetY);
       emitCutContourEntity(dxf, moved, aci.cut);
-    }
-    for (const hole of part.holes) {
-      const moved = translatePolyline(hole, offsetX, offsetY);
-      emitCutHoleEntity(dxf, moved, aci.cut);
     }
   }
 
@@ -508,6 +1037,7 @@ export function buildDxfFromLayout(
     }
   }
 
+  dxf.setCurrentLayerName(CUT_LAYER_NAME);
   return dxf.stringify();
 }
 
@@ -548,11 +1078,13 @@ export function buildLayoutDxfPreviewData(
 
   for (const placed of layout.placedParts) {
     const { part, offsetX, offsetY } = placed;
-    for (const contour of part.contours) {
-      cutContours.push(translatePolyline(contour, offsetX, offsetY));
-    }
     for (const hole of part.holes) {
       cutHoles.push(translatePolyline(hole, offsetX, offsetY));
+    }
+    const innerC = part.contours.filter((c) => c.kind === 'inner-contour');
+    const outerC = part.contours.filter((c) => c.kind !== 'inner-contour');
+    for (const contour of [...innerC, ...outerC]) {
+      cutContours.push(translatePolyline(contour, offsetX, offsetY));
     }
     if (includeMark && part.marks) {
       for (const stroke of part.marks) {
@@ -610,7 +1142,7 @@ export function buildLayoutDxfPreviewData(
 }
 
 /**
- * Tạo dữ liệu xem trước DXF cho 1 tấm tôn Trải tấm (hiển thị khung SHEET, cạnh Co-Edge, lỗ & MARK).
+ * Tạo dữ liệu xem trước DXF cho 1 tấm tôn Trải tấm (hiển thị khung tôn tham khảo, đường cắt, lỗ & tôn thừa).
  */
 export function buildNestingSheetDxfPreviewData(
   lsx: string,
@@ -618,7 +1150,7 @@ export function buildNestingSheetDxfPreviewData(
   coEdge = false,
   date: Date = new Date(),
 ): DxfPreviewSheet {
-  const { cutContours, cutHoles, removedCoEdgeOverlaps } = extractSheetCutPolylines(sheet, coEdge);
+  const plan = buildSheetCutPlan(sheet, coEdge);
   const markPolylines: Polyline2D[] = [];
   for (const pl of sheet.placements) {
     if (pl.marks.length > 0) {
@@ -644,16 +1176,18 @@ export function buildNestingSheetDxfPreviewData(
     maxY: sheet.sheetWidth,
     width: sheet.sheetLength,
     height: sheet.sheetWidth,
-    cutContours,
-    cutHoles,
+    cutContours: plan.cutContours,
+    cutHoles: plan.cutHoles,
     markPolylines,
     dimensions: [],
     sheetBox: { width: sheet.sheetLength, height: sheet.sheetWidth },
-    removedCoEdgeOverlaps,
+    removedCoEdgeOverlaps: plan.removedCoEdgeOverlaps,
     partCount: sheet.placements.length,
     coEdge,
     includeDim: false,
     includeMark: markPolylines.length > 0,
+    remnantPlan: sheet.remnantPlan,
+    remnantCutLines: plan.remnantCutLines,
   };
 }
 
@@ -668,69 +1202,76 @@ export function buildNestingDxfPreviewSheets(
 }
 
 /**
- * Xuất 1 file `.DXF` chuẩn `AC1021` cho ĐÚNG 1 TẤM TÔN (Kiểu B — chuẩn máy cắt laser Bodor):
- * - Layer `SHEET`: khung biên tấm tôn `(0,0) -> (sheetLength, sheetWidth)` (KHÔNG nằm trong `CUT`).
- * - Layer `CUT`:
- *   + Màu ACI mặc định `2` (Vàng — Bodor Thinker Ô 1 Big Graph) trên cả Layer & từng Entity.
- *   + Khi `coEdge = false`: biên phôi `LWPOLYLINE` khép kín + toàn bộ lỗ `LWPOLYLINE` (`bulge = 1`).
- *   + Khi `coEdge = true`: tự động tách và khử trùng mọi đoạn biên thẳng tiếp giáp chung giữa 2 thanh kề nhau.
- * - Layer `MARK`: số thứ tự / mã mục 1 nét font `txt.shx` (`LWPOLYLINE` hở).
+ * Xuất 1 file `.DXF` chuẩn `AC1021` cho ĐÚNG 1 TẤM TÔN (mở sạch AutoCAD 2021 & nạp thẳng Bodor Thinker 3.0 Ô 1 Big Graph):
+ * - Giữ nguyên mã nhóm `390` chuẩn `AC1021` trong bảng `LAYER`, không chèn `420` hay `$CECOLOR` thừa.
+ * - Ghi toàn bộ đường cắt, lỗ đột, tôn thừa và đường cắt đứt cuối tấm trực tiếp lên lớp `0` (màu Vàng ACI 2, `$CLAYER = 0`,
+ *   KHÔNG tạo lớp `CUT`, KHÔNG ghi khung `SHEET`). Khi tắt Khắc Số Mục, bảng `LAYER` chỉ có ĐÚNG 1 bản ghi duy nhất là lớp `0`.
+ * - Khi bật `Cắt Trùng Đường` (`coEdge = true`): bọc toàn bộ đường cắt/lỗ/tôn thừa/cắt đứt cuối tấm vào ĐÚNG 1 `BLOCK`
+ *   (`EUS_COEDGE_SHEET`, gốc `(0,0,0)`) giữ nguyên thứ tự cuốn chiếu, rồi chèn đúng 1 `INSERT` tại `(0,0,0)` vào `Model_Space`;
+ *   nét `MARK` (nếu có) vẫn nằm ngoài block trên `Model_Space` layer `MARK`.
+ * - Ghi tuần tự theo từng cột `Trái → Phải`: trọn bộ lỗ từng thanh (`Dưới → Lên`, zíc-zắc `Trái ↔ Phải`)
+ *   → đường chia ngang/bậc chữ T trong cột → kéo dứt đường đứng trục Y chốt cột (nối liền Khấu Chấn V `1×2 mm`)
+ *   → nhánh tôn thừa bên trong → đường cắt đứng trục Y (`Y: 0 → sheetWidth`) tại `X_end` ở bước cuối cùng.
  */
 export function exportNestingSheetToDxf(
   sheet: NestedSheet,
   coEdge = false,
   colors?: Partial<DxfLayerColors>,
 ): { dxfText: string; removedCoEdgeOverlaps: number } {
-  const dxf = new DxfWriter();
-  configureStandardDxfHeader(dxf);
   const aci = resolveDxfColors(colors);
+  const dxf = new DxfWriter();
+  configureStandardDxfHeader(dxf, true);
 
   const hasMarks = sheet.placements.some((p) => p.marks.length > 0);
-  dxf.addLayer('SHEET', aci.sheet, 'Continuous');
-  dxf.addLayer('CUT', aci.cut, 'Continuous');
+  configureCutLayerZero(dxf, aci.cut);
   if (hasMarks) {
     dxf.addLayer('MARK', aci.mark, 'Continuous');
   }
 
-  // 1. Khung tấm tôn trên layer SHEET (tuyệt đối không vào layer CUT)
-  dxf.setCurrentLayerName('SHEET');
-  dxf.addLWPolyline(
-    [
-      { point: point2d(0, 0) },
-      { point: point2d(sheet.sheetLength, 0) },
-      { point: point2d(sheet.sheetLength, sheet.sheetWidth) },
-      { point: point2d(0, sheet.sheetWidth) },
-    ],
-    {
-      flags: LWPolylineFlags.Closed,
-      layerName: 'SHEET',
-      colorNumber: aci.sheet,
-    },
-  );
+  const plan = buildSheetCutPlan(sheet, coEdge);
+  dxf.setCurrentLayerName(CUT_LAYER_NAME);
 
-  // 2. Biên cắt & lỗ trên layer CUT (màu ACI 2 — Vàng mặc định)
-  dxf.setCurrentLayerName('CUT');
-  const { cutContours, cutHoles, removedCoEdgeOverlaps } = extractSheetCutPolylines(sheet, coEdge);
-
-  for (const poly of cutContours) {
-    emitCutContourEntity(dxf, poly, aci.cut);
+  let cutTarget: CutEntityTarget = dxf;
+  if (coEdge) {
+    const coEdgeBlock = dxf.addBlock(COEDGE_BLOCK_NAME);
+    coEdgeBlock.basePoint = point3d(0, 0, 0);
+    coEdgeBlock.setLayerName(CUT_LAYER_NAME);
+    cutTarget = coEdgeBlock;
   }
 
-  // Mọi lỗ cắt CNC trên tấm: lỗ tròn -> CIRCLE, lỗ Oval -> LWPOLYLINE kín 4 đỉnh (bulge = 1)
-  for (const hole of cutHoles) {
-    emitCutHoleEntity(dxf, hole, aci.cut);
+  for (const op of plan.orderedOps) {
+    if (op.kind === 'hole') {
+      emitCutHoleEntity(cutTarget, op.poly, aci.cut);
+    } else if (op.kind === 'contour') {
+      emitCutContourEntity(cutTarget, op.poly, aci.cut);
+    } else {
+      const rc = op.line;
+      cutTarget.addLine(point3d(rc.x1, rc.y1, 0), point3d(rc.x2, rc.y2, 0), {
+        layerName: CUT_LAYER_NAME,
+        colorNumber: aci.cut,
+      });
+    }
   }
 
-  // 3. Khắc số 1 nét trên layer MARK
+  if (coEdge) {
+    dxf.setCurrentLayerName(CUT_LAYER_NAME);
+    dxf.addInsert(COEDGE_BLOCK_NAME, point3d(0, 0, 0), {
+      layerName: CUT_LAYER_NAME,
+      colorNumber: aci.cut,
+    });
+  }
+
+  // Nét khắc MARK luôn nằm ngoài block cắt (ghi trực tiếp vào Model_Space trên layer MARK)
   if (hasMarks) {
     for (const pl of sheet.placements) {
       emitMarkPolylines(dxf, pl.marks, 0, 0, aci.mark);
     }
   }
 
+  dxf.setCurrentLayerName(CUT_LAYER_NAME);
   return {
     dxfText: dxf.stringify(),
-    removedCoEdgeOverlaps,
+    removedCoEdgeOverlaps: plan.removedCoEdgeOverlaps,
   };
 }
 

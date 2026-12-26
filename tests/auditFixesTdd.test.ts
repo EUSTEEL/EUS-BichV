@@ -526,9 +526,9 @@ describe('TDD khóa toàn bộ lỗi mức (A1–A8) & mức (B1–B5) sau rà s
       const entsRounded = parseDxfEntities(dxfRounded);
       const entsExact = parseDxfEntities(dxfExact);
 
-      // Toàn bộ entity CUT phải giống hệt nhau 100% (tọa độ cắt CNC độc lập roundDim)
-      const cutRounded = entsRounded.filter((e) => e.layer === 'CUT').map((e) => e.raw);
-      const cutExact = entsExact.filter((e) => e.layer === 'CUT').map((e) => e.raw);
+      // Toàn bộ entity lớp 0 phải giống hệt nhau 100% (tọa độ cắt CNC độc lập roundDim)
+      const cutRounded = entsRounded.filter((e) => e.layer === '0').map((e) => e.raw);
+      const cutExact = entsExact.filter((e) => e.layer === '0').map((e) => e.raw);
       expect(cutRounded).toEqual(cutExact);
 
       // DIM trên preview khi roundDim=false phải chứa "41.5", còn khi roundDim=true không còn "41.5"
@@ -767,7 +767,7 @@ describe('TDD khóa toàn bộ lỗi mức (A1–A8) & mức (B1–B5) sau rà s
   // B1: Vành V tròn 1 mảnh xuất DXF dùng CIRCLE (ACI 2 Vàng) cho outer & inner
   // ============================================================================
   describe('B1 — Vành V tròn 1 mảnh xuất DXF dùng entity CIRCLE màu Vàng ACI 2', () => {
-    it('Xuất DXF đơn & Nesting cho Vành V tròn 1 mảnh có 2 CIRCLE biên (outer & inner) trên layer CUT màu 2', () => {
+    it('Xuất DXF đơn & Nesting cho Vành V tròn 1 mảnh có 2 CIRCLE biên (outer & inner) trên lớp 0 màu 2', () => {
       const res = computeVanhVTron({
         ...createDefaultVanhVTronParams(),
         dIn: 300,
@@ -778,7 +778,7 @@ describe('TDD khóa toàn bộ lỗi mức (A1–A8) & mức (B1–B5) sau rà s
       });
 
       const singleDxf = exportSingleItemToDxf(res, { includeDim: false });
-      const singleCut = parseDxfEntities(singleDxf).filter((e) => e.layer === 'CUT');
+      const singleCut = parseDxfEntities(singleDxf).filter((e) => e.layer === '0');
       const circles = singleCut.filter((e) => e.type === 'CIRCLE');
       const lwPolys = singleCut.filter((e) => e.type === 'LWPOLYLINE');
       expect(circles).toHaveLength(2);
@@ -803,7 +803,7 @@ describe('TDD khóa toàn bộ lỗi mức (A1–A8) & mức (B1–B5) sau rà s
       );
       const { dxfText: nestDxf } = exportNestingSheetToDxf(nest.sheets[0]);
       const nestCutCircles = parseDxfEntities(nestDxf).filter(
-        (e) => e.layer === 'CUT' && e.type === 'CIRCLE',
+        (e) => e.layer === '0' && e.type === 'CIRCLE',
       );
       expect(nestCutCircles).toHaveLength(2);
       for (const c of nestCutCircles) {

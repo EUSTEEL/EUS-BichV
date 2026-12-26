@@ -137,9 +137,10 @@ describe('Sửa 2 lỗi DXF Bodor Thinker 3.0 (ACI 2 & CIRCLE / Oval LWPOLYLINE)
       includeMark: false,
       colors: { cut: 4, mark: 1, sheet: 8 },
     });
-    expect(parseDxfLayerColors(singleWithDim).get('CUT')).toBe('2');
+    expect(parseDxfLayerColors(singleWithDim).get('0')).toBe('2');
+    expect(parseDxfLayerColors(singleWithDim).has('CUT')).toBe(false);
     expect(hasAnyGroup62EqualTo(singleWithDim, '4')).toBe(false);
-    const singleCutEnts = parseDxfEntities(singleWithDim).filter((e) => e.layer === 'CUT');
+    const singleCutEnts = parseDxfEntities(singleWithDim).filter((e) => e.layer === '0');
     expect(singleCutEnts.length).toBeGreaterThan(8);
     expect(singleCutEnts.every((e) => e.color === '2')).toBe(true);
 
@@ -148,7 +149,8 @@ describe('Sửa 2 lỗi DXF Bodor Thinker 3.0 (ACI 2 & CIRCLE / Oval LWPOLYLINE)
       includeMark: false,
       colors: { cut: 4 },
     });
-    expect(parseDxfLayerColors(singleNoDim).get('CUT')).toBe('2');
+    expect(parseDxfLayerColors(singleNoDim).get('0')).toBe('2');
+    expect(parseDxfLayerColors(singleNoDim).has('CUT')).toBe(false);
     expect(parseDxfLayerColors(singleNoDim).has('DIM')).toBe(false);
     expect(hasAnyGroup62EqualTo(singleNoDim, '4')).toBe(false);
 
@@ -158,7 +160,8 @@ describe('Sửa 2 lỗi DXF Bodor Thinker 3.0 (ACI 2 & CIRCLE / Oval LWPOLYLINE)
       includeMark: false,
       colors: { cut: 4 },
     });
-    expect(parseDxfLayerColors(batchDxf).get('CUT')).toBe('2');
+    expect(parseDxfLayerColors(batchDxf).get('0')).toBe('2');
+    expect(parseDxfLayerColors(batchDxf).has('CUT')).toBe(false);
     expect(hasAnyGroup62EqualTo(batchDxf, '4')).toBe(false);
 
     // 1d. DXF tấm trải phôi Nesting & gói .ZIP (cả coEdge = false và true)
@@ -180,9 +183,10 @@ describe('Sửa 2 lỗi DXF Bodor Thinker 3.0 (ACI 2 & CIRCLE / Oval LWPOLYLINE)
 
     for (const coEdge of [false, true]) {
       const { dxfText } = exportNestingSheetToDxf(nesting.sheets[0], coEdge, { cut: 4 });
-      expect(parseDxfLayerColors(dxfText).get('CUT')).toBe('2');
+      expect(parseDxfLayerColors(dxfText).get('0')).toBe('2');
+      expect(parseDxfLayerColors(dxfText).has('CUT')).toBe(false);
       expect(hasAnyGroup62EqualTo(dxfText, '4')).toBe(false);
-      const cutEnts = parseDxfEntities(dxfText).filter((e) => e.layer === 'CUT');
+      const cutEnts = parseDxfEntities(dxfText).filter((e) => e.layer === '0');
       expect(cutEnts.length).toBeGreaterThan(0);
       expect(cutEnts.every((e) => e.color === '2')).toBe(true);
     }
@@ -196,14 +200,15 @@ describe('Sửa 2 lỗi DXF Bodor Thinker 3.0 (ACI 2 & CIRCLE / Oval LWPOLYLINE)
     const loadedZip = await JSZip.loadAsync(zipUint8Array);
     for (const fn of fileNames) {
       const txt = await loadedZip.file(fn)!.async('string');
-      expect(parseDxfLayerColors(txt).get('CUT')).toBe('2');
+      expect(parseDxfLayerColors(txt).get('0')).toBe('2');
+      expect(parseDxfLayerColors(txt).has('CUT')).toBe(false);
       expect(hasAnyGroup62EqualTo(txt, '4')).toBe(false);
-      const cutEnts = parseDxfEntities(txt).filter((e) => e.layer === 'CUT');
+      const cutEnts = parseDxfEntities(txt).filter((e) => e.layer === '0');
       expect(cutEnts.every((e) => e.color === '2')).toBe(true);
     }
   });
 
-  it('Lỗi 2: 100% lỗ tròn (bulong Tròn, đinh tán Ø4, Vành V tròn, Tai Treo, kể cả khi xoay Nesting) xuất đúng 1 entity CIRCLE; mọi lỗ Oval xuất 1 LWPOLYLINE kín 4 đỉnh bulge=1', () => {
+  it('Lỗi 2: 100% lỗ tròn (bulong Tròn, đinh tán Ø4, Vành V tròn, Tai Treo, kể cả khi xoay Nesting) xuất đúng 1 entity CIRCLE; mọi lỗ Oval xuất 4 entity LINE→ARC→LINE→ARC CCW (0 LWPOLYLINE)', () => {
     const settings = createDefaultGlobalSettings();
 
     // 2a. Bích V lỗ bulong Tròn Ø12 + đinh tán Ø4 -> tất cả lỗ là CIRCLE (r=6 và r=2)
@@ -220,7 +225,7 @@ describe('Sửa 2 lỗi DXF Bodor Thinker 3.0 (ACI 2 & CIRCLE / Oval LWPOLYLINE)
     const resVRound = computeBichV(vRound, { itemNo: '1', settings });
 
     const dxfVRound = exportSingleItemToDxf(resVRound, { includeDim: false, includeMark: false });
-    const cutVRound = parseDxfEntities(dxfVRound).filter((e) => e.layer === 'CUT');
+    const cutVRound = parseDxfEntities(dxfVRound).filter((e) => e.layer === '0');
     const circlesVRound = cutVRound.filter((e) => e.type === 'CIRCLE');
     const lwpsVRound = cutVRound.filter((e) => e.type === 'LWPOLYLINE');
 
@@ -237,25 +242,27 @@ describe('Sửa 2 lỗi DXF Bodor Thinker 3.0 (ACI 2 & CIRCLE / Oval LWPOLYLINE)
     );
     expect(circlesVRound.every((c) => c.color === '2')).toBe(true);
 
-    // 2b. Bích V lỗ Oval 10×14 + đinh tán Ø4 -> Oval xuất LWPOLYLINE kín 4 đỉnh (2 bulge=1), đinh tán xuất CIRCLE (r=2)
+    // 2b. Bích V lỗ Oval 10×14 + đinh tán Ø4 -> mỗi lỗ Oval xuất đúng 2 LINE + 2 ARC (0 LWPOLYLINE), đinh tán xuất CIRCLE (r=2)
     const vOval = createDefaultBichVParams();
     vOval.rivet = { mode: 'rivet', diameter: 4, maxStep: 100 };
     const resVOval = computeBichV(vOval, { itemNo: '2', settings });
     const dxfVOval = exportSingleItemToDxf(resVOval, { includeDim: false, includeMark: false });
-    const cutVOval = parseDxfEntities(dxfVOval).filter((e) => e.layer === 'CUT');
+    const cutVOval = parseDxfEntities(dxfVOval).filter((e) => e.layer === '0');
     const circlesVOval = cutVOval.filter((e) => e.type === 'CIRCLE');
     const ovalLwps = cutVOval.filter(
       (e) =>
         e.type === 'LWPOLYLINE' &&
         e.pairs.some(([c, v]) => c === '42' && Math.abs(Number(v) - 1) < 1e-6),
     );
+    const ovalLines = cutVOval.filter((e) => e.type === 'LINE');
+    const ovalArcs = cutVOval.filter((e) => e.type === 'ARC');
     expect(circlesVOval).toHaveLength(resVOval.summary.totalRivetHoles);
-    expect(ovalLwps).toHaveLength(resVOval.summary.totalBoltHoles);
-    for (const ov of ovalLwps) {
-      expect(ov.pairs.some(([c, v]) => c === '70' && v === '1')).toBe(true);
-      expect(getEntityNumberPair(ov, '90')).toBe(4);
-      const bulgeOnes = ov.pairs.filter(([c, v]) => c === '42' && Math.abs(Number(v) - 1) < 1e-6);
-      expect(bulgeOnes).toHaveLength(2);
+    expect(ovalLwps).toHaveLength(0);
+    expect(ovalLines).toHaveLength(resVOval.summary.totalBoltHoles * 2);
+    expect(ovalArcs).toHaveLength(resVOval.summary.totalBoltHoles * 2);
+    for (const a of ovalArcs) {
+      expect(getEntityNumberPair(a, '40')).toBeCloseTo(5, 4);
+      expect(a.color).toBe('2');
     }
 
     // 2c. Vành V tròn (3 mảnh Lego) lỗ Tròn Ø10 -> toàn bộ lỗ là CIRCLE (r=5)
@@ -272,38 +279,34 @@ describe('Sửa 2 lỗi DXF Bodor Thinker 3.0 (ACI 2 & CIRCLE / Oval LWPOLYLINE)
     const resRingRound = computeVanhVTron(ringRound, { itemNo: '3', settings });
     const dxfRingRound = exportSingleItemToDxf(resRingRound, { includeDim: false, includeMark: false });
     const ringCircles = parseDxfEntities(dxfRingRound).filter(
-      (e) => e.layer === 'CUT' && e.type === 'CIRCLE',
+      (e) => e.layer === '0' && e.type === 'CIRCLE',
     );
     expect(ringCircles).toHaveLength(12);
     expect(ringCircles.every((c) => Math.abs((getEntityNumberPair(c, '40') ?? 0) - 5) < 1e-4)).toBe(true);
 
-    // 2d. Tai Treo V (lỗ Tròn Ø10), Tai Treo U (lỗ Oval 11×15), Tai Treo tùy chọn (Oval 11×15 + 2 đinh tán Ø6)
+    // 2d. Tai Treo V (lỗ Tròn Ø10), Tai Treo U (lỗ Oval 11×15 -> 2 LINE + 2 ARC), Tai Treo tùy chọn (Oval 11×15 + 2 đinh tán Ø6)
     const taiV = createDefaultTaiTreoVParams();
     taiV.holeSpec = { shape: 'round', diameter: 10, ovalWidth: 11, ovalLength: 15 };
     const resTaiV = computeTaiTreoV(taiV, { settings });
     const taiVCircles = parseDxfEntities(
       exportSingleItemToDxf(resTaiV, { includeDim: false, includeMark: false }),
-    ).filter((e) => e.layer === 'CUT' && e.type === 'CIRCLE');
+    ).filter((e) => e.layer === '0' && e.type === 'CIRCLE');
     expect(taiVCircles).toHaveLength(1);
     expect(getEntityNumberPair(taiVCircles[0], '40')).toBeCloseTo(5, 4);
 
     const resTaiU = computeTaiTreoU(createDefaultTaiTreoUParams(), { settings });
     const taiUEnts = parseDxfEntities(
       exportSingleItemToDxf(resTaiU, { includeDim: false, includeMark: false }),
-    ).filter((e) => e.layer === 'CUT');
+    ).filter((e) => e.layer === '0');
     expect(taiUEnts.filter((e) => e.type === 'CIRCLE')).toHaveLength(0);
-    const taiUOval = taiUEnts.filter(
-      (e) =>
-        e.type === 'LWPOLYLINE' &&
-        getEntityNumberPair(e, '90') === 4 &&
-        e.pairs.filter(([c, v]) => c === '42' && Math.abs(Number(v) - 1) < 1e-6).length === 2,
-    );
-    expect(taiUOval).toHaveLength(1);
+    expect(taiUEnts.filter((e) => e.type === 'LINE')).toHaveLength(2);
+    expect(taiUEnts.filter((e) => e.type === 'ARC')).toHaveLength(2);
+    expect(taiUEnts.filter((e) => e.type === 'LWPOLYLINE')).toHaveLength(1); // chỉ biên ngoài Tai U
 
     const resTaiCustom = computeTaiTreoTuyChon(createDefaultTaiTreoTuyChonParams(), { settings });
     const taiCustomEnts = parseDxfEntities(
       exportSingleItemToDxf(resTaiCustom, { includeDim: false, includeMark: false }),
-    ).filter((e) => e.layer === 'CUT');
+    ).filter((e) => e.layer === '0');
     const taiCustomCircles = taiCustomEnts.filter((e) => e.type === 'CIRCLE');
     expect(taiCustomCircles).toHaveLength(2); // 2 lỗ đinh tán Ø6 -> r=3
     expect(taiCustomCircles.every((c) => Math.abs((getEntityNumberPair(c, '40') ?? 0) - 3) < 1e-4)).toBe(true);
@@ -351,7 +354,7 @@ describe('Sửa 2 lỗi DXF Bodor Thinker 3.0 (ACI 2 & CIRCLE / Oval LWPOLYLINE)
     let actualTotalCircles = 0;
     for (const sh of nestingRot.sheets) {
       const { dxfText } = exportNestingSheetToDxf(sh, false);
-      const ents = parseDxfEntities(dxfText).filter((e) => e.layer === 'CUT');
+      const ents = parseDxfEntities(dxfText).filter((e) => e.layer === '0');
       const circles = ents.filter((e) => e.type === 'CIRCLE');
       actualTotalCircles += circles.length;
       // Không có bất kỳ LWPOLYLINE 2 đỉnh bulge=1 nào còn sót lại

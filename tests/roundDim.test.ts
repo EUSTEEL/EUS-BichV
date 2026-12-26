@@ -9,7 +9,7 @@ import {
 } from '../src/core/globalSettings';
 import { bichVVuongModule } from '../src/flanges/bich-v-vuong';
 
-/** Trích toàn bộ khối entity trên layer CUT (LWPOLYLINE / CIRCLE) trong chuỗi DXF */
+/** Trích toàn bộ khối entity trên lớp 0 (LWPOLYLINE / CIRCLE) trong chuỗi DXF */
 function extractCutEntities(dxfText: string): string[] {
   const lines = dxfText.split(/\r?\n/);
   const entities: string[] = [];
@@ -24,7 +24,7 @@ function extractCutEntities(dxfText: string): string[] {
       while (i < lines.length - 1 && lines[i].trim() !== '0') {
         const c = lines[i].trim();
         const v = lines[i + 1].trim();
-        if (c === '8' && v === 'CUT') isCut = true;
+        if (c === '8' && v === '0') isCut = true;
         chunk.push(c, v);
         i += 2;
       }

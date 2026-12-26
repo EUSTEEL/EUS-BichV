@@ -265,11 +265,15 @@ describe('Nâng cấp v1.3 — 7 sản phẩm, EI-120 V4/V5, Oval chuẩn, 1 l�
     expect(tuPart.contours[0].vertices).toContainEqual({ x: 38, y: 45 });
     expect(tuPart.contours[0].vertices).toContainEqual({ x: 38, y: 85 });
 
-    // Xuất DXF AC1021 của Tai treo V & U phải sạch 0 MARK, chỉ LWPOLYLINE khép kín trên CUT
+    // Xuất DXF AC1021 của Tai treo V & U phải sạch 0 MARK, 1 biên LWPOLYLINE + 4 entity (2 LINE + 2 ARC) cho lỗ Oval
     const tvDxf = exportSingleItemToDxf(tvRes, { includeDim: true, includeMark: true });
     const tvEnts = parseDxfEntities(tvDxf);
+    const tvCut = tvEnts.filter((e) => e.layer === '0');
     expect(tvEnts.filter((e) => e.layer === 'MARK')).toHaveLength(0);
-    expect(tvEnts.filter((e) => e.layer === 'CUT')).toHaveLength(2); // biên + 1 lỗ oval bulge=1
+    expect(tvCut).toHaveLength(5);
+    expect(tvCut.filter((e) => e.type === 'LWPOLYLINE')).toHaveLength(1);
+    expect(tvCut.filter((e) => e.type === 'LINE')).toHaveLength(2);
+    expect(tvCut.filter((e) => e.type === 'ARC')).toHaveLength(2);
 
     // Xếp Tai treo V/U chung tấm tôn t = 2 mm cùng Bích V và BẬT laserMarkEnabled = true:
     // Bích V có nét MARK, nhưng Tai treo V/U TUYỆT ĐỐI 0 nét MARK!

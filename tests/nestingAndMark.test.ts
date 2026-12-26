@@ -58,6 +58,51 @@ function parseDxfEntities(
   return entities;
 }
 
+function parseBlockEntities(
+  dxfText: string,
+  blockName: string,
+): Array<{ type: string; layer: string; pairs: Array<[string, string]> }> {
+  const lines = dxfText.replace(/\r\n/g, '\n').split('\n');
+  let i = 0;
+  while (i < lines.length - 1) {
+    if (lines[i].trim() === '2' && lines[i + 1].trim() === 'BLOCKS') {
+      i += 2;
+      break;
+    }
+    i += 2;
+  }
+  while (i < lines.length - 1) {
+    if (lines[i].trim() === '0' && lines[i + 1].trim() === 'ENDSEC') break;
+    if (lines[i].trim() === '0' && lines[i + 1].trim() === 'BLOCK') {
+      i += 2;
+      let name = '';
+      while (i < lines.length - 1 && lines[i].trim() !== '0') {
+        if (lines[i].trim() === '2') name = lines[i + 1].trim();
+        i += 2;
+      }
+      const ents: Array<{ type: string; layer: string; pairs: Array<[string, string]> }> = [];
+      let cur: { type: string; layer: string; pairs: Array<[string, string]> } | null = null;
+      while (i < lines.length - 1) {
+        const code = lines[i].trim();
+        const val = lines[i + 1].trim();
+        i += 2;
+        if (code === '0') {
+          if (cur) ents.push(cur);
+          if (val === 'ENDBLK') break;
+          cur = { type: val, layer: '', pairs: [] };
+        } else if (cur) {
+          cur.pairs.push([code, val]);
+          if (code === '8' && cur.layer === '') cur.layer = val;
+        }
+      }
+      if (name === blockName) return ents;
+      continue;
+    }
+    i += 2;
+  }
+  return [];
+}
+
 describe('Nâng cấp v1.2 — Chia module chiều L, Khấu Chấn, Khắc MARK txt.shx & Trải tấm Nesting Kiểu B', () => {
   it('Chia module chiều L (chỉ chia chiều L, giữ nguyên chiều W) & tự loại bỏ lỗ cách đường cắt < 5 mm', () => {
     const params = createDefaultBichVParams();
@@ -240,14 +285,19 @@ describe('Nâng cấp v1.2 — Chia module chiều L, Khấu Chấn, Khắc MARK
     expect(removedCoEdgeOverlaps).toBeGreaterThan(0);
 
     const sheetEntities = parseDxfEntities(sheetDxf);
+    const blockCutEnts = parseBlockEntities(sheetDxf, 'EUS_COEDGE_SHEET').filter((e) => e.layer === '0');
     const sheetFrame = sheetEntities.filter((e) => e.layer === 'SHEET');
-    const cutEnts = sheetEntities.filter((e) => e.layer === 'CUT');
+    const modelLayer0Ents = sheetEntities.filter((e) => e.layer === '0');
     const markEnts = sheetEntities.filter((e) => e.layer === 'MARK');
     const textEnts = sheetEntities.filter((e) => e.type === 'TEXT' || e.type === 'MTEXT');
 
-    // Khung tôn nằm ĐÚNG 1 entity trong layer SHEET (tuyệt đối không vào layer CUT)
-    expect(sheetFrame).toHaveLength(1);
-    expect(cutEnts.length).toBeGreaterThan(20);
+    // Chuẩn Bodor mới: KHÔNG ghi khung tấm tôn (SHEET), KHÔNG tạo lớp CUT; khi coEdge=true bọc toàn bộ đường cắt trong BLOCK EUS_COEDGE_SHEET + 1 INSERT, còn MARK giữ nguyên ngoài Model_Space
+    expect(sheetFrame).toHaveLength(0);
+    expect(sheetDxf).not.toMatch(/\n2\nSHEET\n/);
+    expect(sheetDxf).not.toMatch(/\n2\nCUT\n/);
+    expect(modelLayer0Ents).toHaveLength(1);
+    expect(modelLayer0Ents[0].type).toBe('INSERT');
+    expect(blockCutEnts.length).toBeGreaterThan(20);
     expect(markEnts.length).toBeGreaterThan(0);
     expect(textEnts).toHaveLength(0);
 
@@ -282,8 +332,9 @@ describe('Nâng cấp v1.2 — Chia module chiều L, Khấu Chấn, Khắc MARK
       expect(entry).not.toBeNull();
       const text = await entry!.async('string');
       expect(text).toMatch(/\$ACADVER[\r\n]+\s*1[\r\n]+AC1021/);
-      expect(text).toContain('SHEET');
-      expect(text).toContain('CUT');
+      expect(text).not.toMatch(/\r?\n(2|8)\r?\nSHEET\r?\n/);
+      expect(text).not.toMatch(/\r?\n(2|8)\r?\nCUT\r?\n/);
+      expect(text).toMatch(/\$CLAYER[\r\n]+\s*8[\r\n]+0/);
     }
 
     // Xuất PDF sơ đồ trải tấm hợp lệ

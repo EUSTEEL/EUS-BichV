@@ -1024,7 +1024,6 @@ export const NestingSheetBwSvg: React.FC<{
           ? `LSX ${lsx.trim()} — `
           : '';
 
-  const dirStr = nesting.config.packDirection === 'bottom-to-top' ? 'Dưới→Lên' : 'Trái→Phải';
   const rotMode = resolveNestingRotationMode(nesting.config);
   const rotStr =
     rotMode === '0'
@@ -1034,7 +1033,7 @@ export const NestingSheetBwSvg: React.FC<{
         : rotMode === '0-90'
           ? 'Xoay 0°/90°'
           : 'Xoay thông minh';
-  const modeStr = `${nesting.config.coEdge ? 'Cắt Trùng Đường 0mm' : `Khe ${nesting.config.gap}mm`} · Lề Tấm ${nesting.config.margin}mm · ${dirStr} · ${rotStr}`;
+  const modeStr = `${nesting.config.coEdge ? 'Cắt Trùng Đường 0mm' : `Khe ${nesting.config.gap}mm`} · ${rotStr}`;
 
   const vbW = 1080;
   const vbH = 650;
@@ -1193,6 +1192,46 @@ export const NestingSheetBwSvg: React.FC<{
               </g>
             );
           })}
+
+          {/* Đường cắt khoanh tách tôn thừa & kích thước mảng tôn thừa (100% Đen Trắng) */}
+          {sheet.remnantPlan?.enabled && sheet.remnantPlan.remnants.length > 0 && (
+            <g>
+              {sheet.remnantPlan.cutLines.map((rc) => (
+                <line
+                  key={rc.id}
+                  x1={mapX(rc.x1)}
+                  y1={mapY(rc.y1)}
+                  x2={mapX(rc.x2)}
+                  y2={mapY(rc.y2)}
+                  stroke="#000000"
+                  strokeWidth={1.15}
+                  strokeDasharray="6 4"
+                  vectorEffect="non-scaling-stroke"
+                />
+              ))}
+              {sheet.remnantPlan.remnants.map((rem) => {
+                const cx = mapX(rem.x + rem.width / 2);
+                const cy = mapY(rem.y + rem.height / 2);
+                const rwPx = rem.width * scale;
+                const rhPx = rem.height * scale;
+                const lbl = `Dư: ${formatCleanNumber(rem.width)} × ${formatCleanNumber(rem.height)}`;
+                const fz = Math.max(8, Math.min(16, (rwPx * 0.85) / Math.max(7, lbl.length * 0.56), rhPx * 0.35));
+                return (
+                  <text
+                    key={rem.id}
+                    x={cx}
+                    y={cy + fz * 0.35}
+                    textAnchor="middle"
+                    fontSize={fz}
+                    fontWeight={700}
+                    fill="#000000"
+                  >
+                    {lbl}
+                  </text>
+                );
+              })}
+            </g>
+          )}
         </svg>
       </div>
 

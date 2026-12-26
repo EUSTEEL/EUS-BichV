@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Archive,
+  Crop,
   Download,
   FileText,
   Filter,
@@ -22,7 +23,6 @@ import type {
   ContextTargetKind,
   NestedPartPlacement,
   NestedSheet,
-  NestingPackDirection,
   NestingResult,
   NestingRotationMode,
   NestingSheetConfig,
@@ -141,6 +141,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
   );
 
   const activeSheet: NestedSheet | null = nesting.sheets[selectedSheetIdx] ?? nesting.sheets[0] ?? null;
+  const remnantEnabled = config.remnantCutEnabled !== false;
 
   const padX = 110;
   const padY = 95;
@@ -298,19 +299,8 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
             />
           </div>
 
-          {/* Lề Tấm & Khe hở */}
+          {/* Khe hở giữa các phôi (mép tôn tự khóa 0 mm theo máy cắt Bodor tự dò mép) */}
           <div className="flex items-center gap-1.5 text-[11px] text-slate-300">
-            <span>Lề Tấm</span>
-            <NumericDraftInput
-              value={config.margin}
-              min={0}
-              max={50}
-              ariaLabel="Lề tấm tôn"
-              onCommit={(v) =>
-                v !== null && onChangeConfig({ ...config, margin: Math.max(0, v) })
-              }
-              className="w-11 rounded border border-slate-700 bg-slate-800 px-1 py-1 text-center font-semibold tabular-nums text-white focus:border-sky-500 focus:outline-none"
-            />
             <span>Khe</span>
             <NumericDraftInput
               value={config.gap}
@@ -320,33 +310,6 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
               onCommit={(v) => v !== null && onChangeConfig({ ...config, gap: Math.max(0, v) })}
               className="w-11 rounded border border-slate-700 bg-slate-800 px-1 py-1 text-center font-semibold tabular-nums text-white focus:border-sky-500 focus:outline-none"
             />
-          </div>
-
-          {/* Hướng xếp: Trái -> Phải | Dưới -> Lên */}
-          <div className="inline-flex items-center rounded-md border border-slate-700 bg-slate-800/80 p-0.5">
-            {(
-              [
-                { id: 'left-to-right', lbl: 'Trái → Phải', title: 'Xếp hàng ngang từ trái sang phải' },
-                { id: 'bottom-to-top', lbl: 'Dưới → Lên', title: 'Xếp cột đứng từ dưới lên trên (chừa phần dư bên phải)' },
-              ] as { id: NestingPackDirection; lbl: string; title: string }[]
-            ).map((dir) => {
-              const active = (config.packDirection ?? 'left-to-right') === dir.id;
-              return (
-                <button
-                  key={dir.id}
-                  type="button"
-                  title={dir.title}
-                  onClick={() => onChangeConfig({ ...config, packDirection: dir.id })}
-                  className={`rounded px-2 py-1 text-[11px] font-medium transition-colors ${
-                    active
-                      ? 'bg-indigo-600 text-white'
-                      : 'text-slate-300 hover:bg-slate-700 hover:text-white'
-                  }`}
-                >
-                  {dir.lbl}
-                </button>
-              );
-            })}
           </div>
 
           {/* Cắt Trùng Đường 0 mm */}
@@ -425,6 +388,21 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
               </button>
             );
           })()}
+
+          {/* Công tắc Đường cắt khoanh tách tôn thừa thông minh — MẶC ĐỊNH BẬT */}
+          <button
+            type="button"
+            onClick={() => onChangeConfig({ ...config, remnantCutEnabled: !remnantEnabled })}
+            title="Tự động tạo đường cắt thẳng vuông góc tách mảng tôn thừa đạt chuẩn tái sử dụng (không cắt đè 4 mép ngoài tấm tôn)"
+            className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+              remnantEnabled
+                ? 'border-teal-400 bg-teal-500/20 text-teal-200 shadow-xs'
+                : 'border-slate-700 bg-slate-800 text-slate-400 hover:bg-slate-700 hover:text-slate-200'
+            }`}
+          >
+            <Crop className="h-3.5 w-3.5" />
+            <span>Tách tôn thừa: {remnantEnabled ? 'BẬT' : 'TẮT'}</span>
+          </button>
 
           {/* Công tắc Khắc Số Mục (DXF) — MẶC ĐỊNH TẮT, độc lập hoàn toàn với PDF Trải tấm! */}
           <button
@@ -618,21 +596,6 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                 strokeWidth={2}
                 vectorEffect="non-scaling-stroke"
               />
-              {/* Lề an toàn bên trong tấm tôn */}
-              {config.margin > 0 && (
-                <rect
-                  x={padX + config.margin}
-                  y={padY + config.margin}
-                  width={Math.max(0, sheetL - 2 * config.margin)}
-                  height={Math.max(0, sheetW - 2 * config.margin)}
-                  fill="none"
-                  stroke="#22c55e"
-                  strokeOpacity={0.35}
-                  strokeWidth={1}
-                  strokeDasharray="8 6"
-                  vectorEffect="non-scaling-stroke"
-                />
-              )}
 
               {/* Kích thước phủ bì khổ tôn */}
               <text
@@ -731,6 +694,65 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                   </g>
                 );
               })}
+
+              {/* 3. Các mảng tôn thừa & đường cắt khoanh tách tôn thừa */}
+              {activeSheet.remnantPlan?.enabled && activeSheet.remnantPlan.remnants.length > 0 && (
+                <g className="pointer-events-none select-none">
+                  {activeSheet.remnantPlan.remnants.map((rem) => {
+                    const topLeft = mapPt(rem.x, rem.y + rem.height);
+                    const center = mapPt(rem.x + rem.width / 2, rem.y + rem.height / 2);
+                    const lbl = `Tôn thừa: ${formatCleanNumber(rem.width)} × ${formatCleanNumber(rem.height)}`;
+                    const maxFontByW = (rem.width * 0.85) / Math.max(8, lbl.length * 0.58);
+                    const maxFontByH = rem.height * 0.28;
+                    const remFont = Math.max(14, Math.min(38, maxFontByW, maxFontByH));
+                    return (
+                      <g key={rem.id}>
+                        <rect
+                          x={topLeft.x}
+                          y={topLeft.y}
+                          width={rem.width}
+                          height={rem.height}
+                          fill="rgba(20, 184, 166, 0.11)"
+                          stroke="#2dd4bf"
+                          strokeWidth={1.1}
+                          strokeDasharray="10 6"
+                          vectorEffect="non-scaling-stroke"
+                        />
+                        <text
+                          x={center.x}
+                          y={center.y + remFont * 0.35}
+                          fill="#5eead4"
+                          stroke="#0f172a"
+                          strokeWidth={Math.max(2.5, remFont * 0.18)}
+                          paintOrder="stroke"
+                          fontSize={remFont}
+                          fontWeight={700}
+                          textAnchor="middle"
+                        >
+                          {lbl}
+                        </text>
+                      </g>
+                    );
+                  })}
+                  {activeSheet.remnantPlan.cutLines.map((rc) => {
+                    const p1 = mapPt(rc.x1, rc.y1);
+                    const p2 = mapPt(rc.x2, rc.y2);
+                    return (
+                      <line
+                        key={rc.id}
+                        x1={p1.x}
+                        y1={p1.y}
+                        x2={p2.x}
+                        y2={p2.y}
+                        stroke={rc.kind === 'main-y' ? '#fbbf24' : '#2dd4bf'}
+                        strokeWidth={rc.kind === 'main-y' ? 2.2 : 1.7}
+                        strokeDasharray="12 6"
+                        vectorEffect="non-scaling-stroke"
+                      />
+                    );
+                  })}
+                </g>
+              )}
             </g>
           </svg>
         )}
@@ -751,17 +773,22 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
           </div>
         )}
 
-        {/* Thanh trạng thái đáy */}
-        <div className="pointer-events-none absolute bottom-2.5 left-3 flex flex-wrap items-center gap-3 rounded-md border border-slate-700/80 bg-slate-900/90 px-2.5 py-1 text-[11px] text-slate-300">
-          <span className="text-emerald-400">SHEET: khung tôn</span>
+        {/* Thanh trạng thái đáy — 100% tiếng Việt phổ thông */}
+        <div className="pointer-events-none absolute bottom-2.5 left-3 flex flex-wrap items-center gap-2.5 rounded-md border border-slate-700/80 bg-slate-900/90 px-2.5 py-1 text-[11px] text-slate-300">
+          <span className="text-emerald-400">Khung khổ tôn (không ghi vào DXF)</span>
           <span className="text-slate-600">·</span>
-          <span className="text-white">CUT: phôi + lỗ</span>
+          <span className="text-white">Đường cắt &amp; lỗ</span>
           <span className="text-slate-600">·</span>
           <span className="text-orange-300">Số cam: nhãn in PDF</span>
-          <span className="text-slate-600">·</span>
-          <span className={config.laserMarkEnabled ? 'text-yellow-300' : 'text-slate-500'}>
-            Khắc Số Mục: {config.laserMarkEnabled ? 'Đang BẬT' : 'Đang TẮT'}
-          </span>
+          {activeSheet?.remnantPlan?.enabled && activeSheet.remnantPlan.remnants.length > 0 && (
+            <>
+              <span className="text-slate-600">·</span>
+              <span className="text-teal-300">
+                Tôn thừa: {activeSheet.remnantPlan.remnants.length} mảng (
+                {(activeSheet.remnantPlan.totalRemnantAreaMm2 / 1_000_000).toFixed(2)} m²)
+              </span>
+            </>
+          )}
           <span className="text-slate-600">|</span>
           <span>
             Tổng {lsx.trim() ? `LSX ${lsx.trim()}` : 'tất cả'}:{' '}
@@ -772,7 +799,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
           {config.coEdge && (
             <>
               <span className="text-slate-600">|</span>
-              <span className="font-semibold text-emerald-300">Cắt Trùng Đường: khử trùng cạnh chung</span>
+              <span className="font-semibold text-emerald-300">Cắt Trùng Đường: giữ neo, đứt trục Y</span>
             </>
           )}
         </div>

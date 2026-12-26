@@ -143,27 +143,28 @@ describe('Nâng cấp EUS-BichV v2.1', () => {
     expect(rForceLong.punchDrawing.kind === 'rect' && rForceLong.punchDrawing.outerBarAxis).toBe('L');
   });
 
-  it('4. Bodor Thinker 3.0 DXF: Layer CUT & toàn bộ entity CUT mặc định màu Vàng ACI 2 (62=2) + DXF Preview data', () => {
+  it('4. Bodor Thinker 3.0 DXF: Lớp 0 & toàn bộ entity cắt mặc định màu Vàng ACI 2 (62=2) + DXF Preview data', () => {
     expect(DEFAULT_DXF_COLORS).toEqual({ cut: 2, mark: 1, sheet: 8 });
     const vRes = computeBichV(createDefaultBichVParams(), { itemNo: '1' });
 
     const singleDxf = exportSingleItemToDxf(vRes, { includeDim: true, includeMark: false });
-    // Layer table có LAYER CUT kèm group 62 = 2
-    expect(singleDxf).toMatch(/CUT[\s\S]*?62[\r\n]+\s*2[\r\n]/);
+    // Layer table có lớp 0 kèm group 62 = 2 và không có lớp CUT
+    expect(singleDxf).toMatch(/AcDbLayerTableRecord[\r\n]+\s*2[\r\n]+0[\s\S]*?62[\r\n]+\s*2[\r\n]/);
+    expect(singleDxf).not.toMatch(/\r?\n2\r?\nCUT\r?\n/);
 
-    const cutEntities = parseDxfSections(singleDxf).filter((e) => e.layer === 'CUT');
+    const cutEntities = parseDxfSections(singleDxf).filter((e) => e.layer === '0');
     expect(cutEntities.length).toBeGreaterThan(8);
     for (const ent of cutEntities) {
       expect(ent.color).toBe('2');
     }
 
-    // Override màu CUT = 3 (Xanh lá ACI 3)
+    // Override màu cắt = 3 (Xanh lá ACI 3) trên lớp 0
     const customDxf = exportSingleItemToDxf(vRes, {
       includeDim: false,
       includeMark: false,
       colors: { cut: 3, mark: 1, sheet: 8 },
     });
-    const customCuts = parseDxfSections(customDxf).filter((e) => e.layer === 'CUT');
+    const customCuts = parseDxfSections(customDxf).filter((e) => e.layer === '0');
     expect(customCuts.every((e) => e.color === '3')).toBe(true);
 
     // DxfPreviewData cho layout
@@ -220,9 +221,9 @@ describe('Nâng cấp EUS-BichV v2.1', () => {
       );
     }
 
-    // Kiểm tra DXF Trải tấm dùng đúng màu ACI 2 trên CUT & xem trước DXF sheet
+    // Kiểm tra DXF Trải tấm dùng đúng màu ACI 2 trên lớp 0 & xem trước DXF sheet
     const { dxfText } = exportNestingSheetToDxf(sh0, true);
-    const sheetCutEnts = parseDxfSections(dxfText).filter((e) => e.layer === 'CUT');
+    const sheetCutEnts = parseDxfSections(dxfText).filter((e) => e.layer === '0');
     expect(sheetCutEnts.length).toBeGreaterThan(0);
     expect(sheetCutEnts.every((e) => e.color === '2')).toBe(true);
 
