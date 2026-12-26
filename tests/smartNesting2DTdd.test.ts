@@ -5,9 +5,11 @@ import {
   polygonsIntersectOrCloserThan,
   samplePolylinePoints,
 } from '../src/core/geometry2d';
+import { exportNestingSheetToCnc } from '../src/core/cncExporter';
 import { computeNestingLayout, DEFAULT_NESTING_CONFIG } from '../src/core/nestingEngine';
 import type { NestedSheet } from '../src/core/types';
 import { computeBichU, createDefaultBichUParams } from '../src/flanges/bich-u-vuong/calculator';
+import { computeBichV8, createDefaultBichV8Params } from '../src/flanges/bich-v8/calculator';
 import {
   computeBichVTuyChon,
   createDefaultBichVTuyChonParams,
@@ -382,5 +384,549 @@ describe('TDD Lát 2 — Xoay thông minh thực sự (0°/90° độc lập, đ
     for (const sh of nest.sheets) {
       assertSheetPolygonValid(sh, false, 3);
     }
+  });
+
+  it('5. Xếp lồng liên hoàn cả hàng 0°→180°→0°→180°... cho thanh V8 quay trong: loại bỏ khoảng hở chữ Z giữa các cặp, giảm đúng (N-1) bước lồng (cả Cắt Trùng Đường lẫn Khe > 0)', () => {
+    // V80×30 quay trong, t = 2 -> ngàm sâu d = B - t = 78 mm; W = 1350 -> cánh ôm dài L_bar = 1350 - 3 - 4 = 1343 mm (> 1200 nên luôn nằm ngang)
+    const pV8 = createDefaultBichV8Params();
+    pV8.orientation = 'inward';
+    pV8.thickness = 2;
+    pV8.L = 1350;
+    pV8.W = 1350;
+    const resV8 = computeBichV8(pV8);
+    const v8InnerOnly = {
+      ...resV8,
+      cncParts: resV8.cncParts.filter((c) => c.id.includes('inner') || c.label.includes('lọt')),
+    };
+    // Có 2 thanh lọt lòng riêng biệt (inner-1 & inner-2) -> lõi phải gộp theo hình học biên ngoài thành chuỗi liên hoàn!
+    expect(v8InnerOnly.cncParts.length).toBe(2);
+
+    const notchDepth = 80 - 2; // 78 mm
+    const barLen = 1350 - 3 - 2 * 2; // 1343 mm
+
+    // 5a. 20 bộ = 40 thanh chữ T (10 hàng × 4 thanh/hàng) trên tấm tôn cuộn 6000 × 1200 — Cắt Trùng Đường (gap = 0):
+    // Hộp cặp rời cũ: 4*1343 - 2*78 = 5216 mm (khoảng hở chữ Z rộng 78 mm giữa thanh #2 và #3).
+    // Chuỗi liên hoàn: 4*1343 - 3*78 = 5138 mm (giảm đủ N - 1 = 3 bước lồng trên cả 10 hàng!).
+    const items40 = [
+      {
+        id: 'v8-chain-40',
+        lsx: '30001',
+        itemNo: '1',
+        flangeType: 'bich-v8' as const,
+        thickness: 2,
+        quantity: 20, // 20 × 2 = 40 thanh chữ T
+        computed: v8InnerOnly,
+      },
+    ];
+
+    const nestCoEdge = computeNestingLayout(items40, {
+      ...DEFAULT_NESTING_CONFIG,
+      sheetWidth: 1200,
+      sheetLength: 6000,
+      gap: 0,
+      coEdge: true,
+      rotationMode: 'smart',
+      smartRotate: true,
+    });
+    expect(nestCoEdge.sheets.length).toBe(1);
+    const shCo = nestCoEdge.sheets[0];
+    expect(shCo.placements.length).toBe(40);
+    assertSheetPolygonValid(shCo, true, 0);
+
+    // Gom theo từng hàng Y và kiểm định 100% các hàng đều luân phiên 0°↔180° không còn khoảng hở chữ Z
+    const rowsCo = new Map<number, typeof shCo.placements>();
+    for (const pl of shCo.placements) {
+      const yKey = Math.round(pl.y / 20) * 20;
+      const list = rowsCo.get(yKey) ?? [];
+      list.push(pl);
+      rowsCo.set(yKey, list);
+    }
+    expect(rowsCo.size).toBe(10);
+    const expectedChainLenCo = 4 * barLen - 3 * notchDepth; // 5138 mm
+    const oldPairedLenCo = 4 * barLen - 2 * notchDepth; // 5216 mm
+    for (const row of rowsCo.values()) {
+      expect(row.length).toBe(4);
+      const sorted = [...row].sort((a, b) => a.x - b.x);
+      for (let i = 1; i < sorted.length; i++) {
+        expect(sorted[i].rotationDeg).not.toBe(sorted[i - 1].rotationDeg);
+        expect([0, 180]).toContain(sorted[i].rotationDeg);
+        // Không còn khoảng hở chữ Z giữa cặp 1 (#1-#2) và cặp 2 (#3-#4)
+        expect(sorted[i].x - sorted[i - 1].x).toBeLessThanOrEqual(barLen - notchDepth + 0.6);
+      }
+      const span =
+        Math.max(...sorted.map((p) => p.x + p.placedWidth)) - Math.min(...sorted.map((p) => p.x));
+      expect(span).toBeLessThanOrEqual(expectedChainLenCo + 2);
+      expect(span).toBeLessThan(oldPairedLenCo - 50);
+    }
+
+    // Kiểm tra xuất .CNC trên tấm có chuỗi lồng liên hoàn sạch 100%
+    const cncOut = exportNestingSheetToCnc(shCo, true);
+    expect(cncOut.stats.pierceCount).toBeGreaterThan(0);
+    expect(cncOut.cncText).not.toContain('NaN');
+
+    // 5b. 20 bộ = 40 thanh — có khe cắt (coEdge = false, gap = 3 mm): 10 × 110 + 9 × 3 = 1127 <= 1200 -> 10 hàng × 4 thanh
+    const nestGap = computeNestingLayout(items40, {
+      ...DEFAULT_NESTING_CONFIG,
+      sheetWidth: 1200,
+      sheetLength: 6000,
+      gap: 3,
+      coEdge: false,
+      rotationMode: 'smart',
+      smartRotate: true,
+    });
+    expect(nestGap.sheets.length).toBe(1);
+    const shGap = nestGap.sheets[0];
+    expect(shGap.placements.length).toBe(40);
+    assertSheetPolygonValid(shGap, false, 3);
+
+    const rowsGap = new Map<number, typeof shGap.placements>();
+    for (const pl of shGap.placements) {
+      const yKey = Math.round(pl.y / 20) * 20;
+      const list = rowsGap.get(yKey) ?? [];
+      list.push(pl);
+      rowsGap.set(yKey, list);
+    }
+    expect(rowsGap.size).toBe(10);
+    const expectedChainLenGap = 4 * barLen - 3 * (notchDepth - 3); // 5147 mm
+    const oldPairedLenGap = 4 * barLen - 2 * (notchDepth - 3) + 3; // 5225 mm
+    for (const row of rowsGap.values()) {
+      expect(row.length).toBe(4);
+      const sorted = [...row].sort((a, b) => a.x - b.x);
+      for (let i = 1; i < sorted.length; i++) {
+        expect(sorted[i].rotationDeg).not.toBe(sorted[i - 1].rotationDeg);
+        expect(sorted[i].x - sorted[i - 1].x).toBeLessThanOrEqual(barLen - (notchDepth - 3) + 1);
+      }
+      const span =
+        Math.max(...sorted.map((p) => p.x + p.placedWidth)) - Math.min(...sorted.map((p) => p.x));
+      expect(span).toBeLessThanOrEqual(expectedChainLenGap + 3);
+      expect(span).toBeLessThan(oldPairedLenGap - 50);
+    }
+  });
+
+  it('6. Xếp lồng liên hoàn cho Bích V5 EI quay trong (V50×50, cả Khe = 0 lẫn Khe = 3) và chuỗi số thanh lẻ N = 5/hàng giảm hẳn từ 2 tấm xuống 1 tấm', () => {
+    // 6a. V50×50 EI-60 quay trong (A = 50, B = 50, t = 2 -> ngàm d = 48 mm, W = 1250 -> L_bar = 1243 mm)
+    const pV5 = createDefaultBichVParams();
+    pV5.orientation = 'inward';
+    pV5.ductType = 'EI-60';
+    pV5.wingA = 50;
+    pV5.wingB = 50;
+    pV5.thickness = 2;
+    pV5.L = 1250;
+    pV5.W = 1250;
+    const resV5 = computeBichV(pV5);
+    const v5InnerOnly = {
+      ...resV5,
+      cncParts: resV5.cncParts.filter((c) => c.id.includes('inner') || c.label.includes('lọt')),
+    };
+    const barLenV5 = 1250 - 3 - 2 * 2; // 1243 mm
+    const notchV5 = 50 - 2; // 48 mm
+
+    // coEdge=true: 12 hàng × 4 thanh = 48 thanh (24 bộ); coEdge=false gap=3: 11 hàng × 4 thanh = 44 thanh (22 bộ)
+    for (const [coEdge, gap, qtySets, expectedRows] of [
+      [true, 0, 24, 12],
+      [false, 3, 22, 11],
+    ] as const) {
+      const nest = computeNestingLayout(
+        [
+          {
+            id: `v5-ei-chain-${gap}`,
+            lsx: '30002',
+            itemNo: '1',
+            flangeType: 'bich-v-vuong' as const,
+            thickness: 2,
+            quantity: qtySets,
+            computed: v5InnerOnly,
+          },
+        ],
+        {
+          ...DEFAULT_NESTING_CONFIG,
+          sheetWidth: 1200,
+          sheetLength: 6000,
+          gap,
+          coEdge,
+          rotationMode: 'smart',
+          smartRotate: true,
+        },
+      );
+      expect(nest.sheets.length).toBe(1);
+      const sh = nest.sheets[0];
+      expect(sh.placements.length).toBe(qtySets * 2);
+      assertSheetPolygonValid(sh, coEdge, gap);
+
+      const rows = new Map<number, typeof sh.placements>();
+      for (const pl of sh.placements) {
+        const yKey = Math.round(pl.y / 30) * 30;
+        const list = rows.get(yKey) ?? [];
+        list.push(pl);
+        rows.set(yKey, list);
+      }
+      expect(rows.size).toBe(expectedRows);
+      const expectedChain = 4 * barLenV5 - 3 * (notchV5 - gap);
+      const oldPaired = 4 * barLenV5 - 2 * (notchV5 - gap) + (coEdge ? 0 : gap);
+      for (const row of rows.values()) {
+        expect(row.length).toBe(4);
+        const sorted = [...row].sort((a, b) => a.x - b.x);
+        for (let i = 1; i < sorted.length; i++) {
+          expect(sorted[i].rotationDeg).not.toBe(sorted[i - 1].rotationDeg);
+        }
+        const span =
+          Math.max(...sorted.map((p) => p.x + p.placedWidth)) - Math.min(...sorted.map((p) => p.x));
+        expect(span).toBeLessThanOrEqual(expectedChain + 3);
+        expect(span).toBeLessThan(oldPaired - 30);
+      }
+    }
+
+    // 6b. Chuỗi số thanh LẺ N = 5 thanh/hàng: 25 bộ = 50 thanh V8 quay trong (L_bar = 1243 mm, ngàm 78 mm) trên tấm 6000 × 1200:
+    // - Xếp 0°: 5*1243 = 6215 > 6000 -> chỉ được 4 thanh/hàng (40 thanh/tấm) -> BẮT BUỘC 2 TẤM!
+    // - Hộp cặp rời cũ: 2 cặp (4816) + 1 thanh lẻ (1243) = 6059 > 6000 -> VẪN BẮT BUỘC 2 TẤM!
+    // - Chuỗi liên hoàn 0°→180°→0°→180°→0°: 5*1243 - 4*78 = 5903 <= 6000 -> 50 thanh GỌN TRONG ĐÚNG 1 TẤM!
+    const pV8Odd = createDefaultBichV8Params();
+    pV8Odd.orientation = 'inward';
+    pV8Odd.thickness = 2;
+    pV8Odd.L = 1250;
+    pV8Odd.W = 1250;
+    const resV8Odd = computeBichV8(pV8Odd);
+    const v8OddInner = {
+      ...resV8Odd,
+      cncParts: resV8Odd.cncParts.filter((c) => c.id.includes('inner') || c.label.includes('lọt')),
+    };
+    const items50 = [
+      {
+        id: 'v8-odd-50',
+        lsx: '30003',
+        itemNo: '1',
+        flangeType: 'bich-v8' as const,
+        thickness: 2,
+        quantity: 25, // 50 thanh chữ T = 10 hàng × 5 thanh
+        computed: v8OddInner,
+      },
+    ];
+
+    const nestOdd0 = computeNestingLayout(items50, {
+      ...DEFAULT_NESTING_CONFIG,
+      sheetWidth: 1200,
+      sheetLength: 6000,
+      gap: 0,
+      coEdge: true,
+      rotationMode: '0',
+      smartRotate: false,
+    });
+    const nestOddSmart = computeNestingLayout(items50, {
+      ...DEFAULT_NESTING_CONFIG,
+      sheetWidth: 1200,
+      sheetLength: 6000,
+      gap: 0,
+      coEdge: true,
+      rotationMode: 'smart',
+      smartRotate: true,
+    });
+
+    expect(nestOdd0.sheets.length).toBe(2);
+    expect(nestOddSmart.sheets.length).toBe(1);
+    const shOdd = nestOddSmart.sheets[0];
+    expect(shOdd.placements.length).toBe(50);
+    assertSheetPolygonValid(shOdd, true, 0);
+
+    const rowsOdd = new Map<number, typeof shOdd.placements>();
+    for (const pl of shOdd.placements) {
+      const yKey = Math.round(pl.y / 20) * 20;
+      const list = rowsOdd.get(yKey) ?? [];
+      list.push(pl);
+      rowsOdd.set(yKey, list);
+    }
+    expect(rowsOdd.size).toBe(10);
+    for (const row of rowsOdd.values()) {
+      expect(row.length).toBe(5);
+      const sorted = [...row].sort((a, b) => a.x - b.x);
+      for (let i = 1; i < sorted.length; i++) {
+        expect(sorted[i].rotationDeg).not.toBe(sorted[i - 1].rotationDeg);
+      }
+      const span =
+        Math.max(...sorted.map((p) => p.x + p.placedWidth)) - Math.min(...sorted.map((p) => p.x));
+      expect(span).toBeLessThanOrEqual(5 * 1243 - 4 * 78 + 2);
+    }
+  });
+
+  it('7. Lồng chéo khác mục trên cùng một hàng Y (Mục 2 nối sau Mục 1 cùng khổ 110 mm): rút ngắn X_end đúng bước lồng chéo, cả Khe = 0 lẫn Khe = 3, 0 va chạm', () => {
+    // 2 mục Bích V8 quay trong khác chiều dài (cùng khổ bản cánh 110 mm, t = 2, ngàm sâu d = 78 mm):
+    // Mục 1: W = 1350 -> L1 = 1343 mm; Mục 2: W = 1550 -> L2 = 1543 mm (cả hai > 1200 nên nằm ngang)
+    const makeV8Inner = (W: number) => {
+      const p = createDefaultBichV8Params();
+      p.orientation = 'inward';
+      p.thickness = 2;
+      p.L = W;
+      p.W = W;
+      const res = computeBichV8(p);
+      return {
+        ...res,
+        cncParts: res.cncParts.filter((c) => c.id.includes('inner') || c.label.includes('lọt')),
+      };
+    };
+
+    const itemsCross = [
+      {
+        id: 'v8-cross-m2',
+        lsx: '40001',
+        itemNo: '1',
+        flangeType: 'bich-v8' as const,
+        thickness: 2,
+        quantity: 10, // 20 thanh 1543 × 110
+        computed: makeV8Inner(1550),
+      },
+      {
+        id: 'v8-cross-m1',
+        lsx: '40001',
+        itemNo: '2',
+        flangeType: 'bich-v8' as const,
+        thickness: 2,
+        quantity: 10, // 20 thanh 1343 × 110
+        computed: makeV8Inner(1350),
+      },
+    ];
+
+    const notch = 78;
+    const L1 = 1343;
+    const L2 = 1543;
+
+    // 7a & 7b: Cả Cắt Trùng Đường (gap = 0) lẫn Khe = 3 mm trên tấm tôn cuộn 6000 × 1200
+    for (const [coEdge, gap] of [
+      [true, 0],
+      [false, 3],
+    ] as const) {
+      const nest = computeNestingLayout(itemsCross, {
+        ...DEFAULT_NESTING_CONFIG,
+        sheetWidth: 1200,
+        sheetLength: 6000,
+        gap,
+        coEdge,
+        rotationMode: 'smart',
+        smartRotate: true,
+      });
+
+      expect(nest.sheets.length).toBe(1);
+      const sh = nest.sheets[0];
+      expect(sh.placements.length).toBe(40);
+      assertSheetPolygonValid(sh, coEdge, gap);
+
+      // Không lồng chéo giữa Mục 1 và Mục 2: 2*L2 - (d-g) + 2*L1 - (d-g) + g = 5616 (g=0) / 5625 (g=3)
+      // Có lồng chéo giữa Mục 1 và Mục 2: giảm thêm đúng (d - g) -> 5538 (g=0) / 5547 (g=3)!
+      const noCrossLen = 2 * L2 + 2 * L1 - 2 * (notch - gap) + (coEdge ? 0 : gap);
+      const crossExpected = 2 * L2 + 2 * L1 - 3 * (notch - gap);
+      const maxX = Math.max(...sh.placements.map((p) => p.x + p.placedWidth));
+      expect(maxX).toBeLessThanOrEqual(crossExpected + 4);
+      expect(maxX).toBeLessThan(noCrossLen - 50);
+    }
+
+    // 7c. 3 mục khác kích thước hoàn toàn, mỗi mục chỉ 1 thanh/hàng (10 hàng × [1543 + 1343 + 1143]):
+    // Lồng chéo cả 2 mối nối khác mục trên từng hàng -> X_end <= 1543 + 1343 + 1143 - 2*78 = 3873 mm!
+    const items3Diff = [
+      {
+        id: 'v8-3d-1',
+        lsx: '40002',
+        itemNo: '1',
+        flangeType: 'bich-v8' as const,
+        thickness: 2,
+        quantity: 5, // 10 thanh 1543
+        computed: makeV8Inner(1550),
+      },
+      {
+        id: 'v8-3d-2',
+        lsx: '40002',
+        itemNo: '2',
+        flangeType: 'bich-v8' as const,
+        thickness: 2,
+        quantity: 5, // 10 thanh 1343
+        computed: makeV8Inner(1350),
+      },
+      {
+        id: 'v8-3d-3',
+        lsx: '40002',
+        itemNo: '3',
+        flangeType: 'bich-v8' as const,
+        thickness: 2,
+        quantity: 5, // 10 thanh 1143
+        computed: makeV8Inner(1150),
+      },
+    ];
+    const nest3Diff = computeNestingLayout(items3Diff, {
+      ...DEFAULT_NESTING_CONFIG,
+      sheetWidth: 1200,
+      sheetLength: 6000,
+      gap: 0,
+      coEdge: true,
+      rotationMode: 'smart',
+      smartRotate: true,
+    });
+    expect(nest3Diff.sheets.length).toBe(1);
+    const sh3 = nest3Diff.sheets[0];
+    expect(sh3.placements.length).toBe(30);
+    assertSheetPolygonValid(sh3, true, 0);
+
+    const maxX3 = Math.max(...sh3.placements.map((p) => p.x + p.placedWidth));
+    const expected3Cross = 1543 + 1343 + 1143 - 2 * 78; // 3873 mm
+    expect(maxX3).toBeLessThanOrEqual(expected3Cross + 4);
+  });
+
+  it('8. Xếp dải đồng nhất (Band Packing) khi xoay 0°/90°: dải dưới liền mạch cột dọc bám Y=0, toàn bộ thanh ngang dồn lên dải trên, không thanh ngang lẻ chui xuống đáy', () => {
+    // 8a. Hỗn hợp 2 thanh ngang bắt buộc (1450×110, > 1200) + 12 thanh xoay dọc được (950×110) trên tấm 6000×1200:
+    // Dải dưới phải là 12 cột dọc bám Y = 0 từ X = 0 sang phải; 2 thanh ngang nằm gọn ở dải trên (Y >= 900), 0 thanh ngang ở đáy Y = 0!
+    const pLong = createDefaultBichV8Params();
+    pLong.orientation = 'inward';
+    pLong.thickness = 2;
+    pLong.L = 1450;
+    pLong.W = 950;
+    const resMix = computeBichV8(pLong);
+    const outerLong = resMix.cncParts.filter((c) => c.id.includes('outer') || c.label.includes('phủ')); // 2 thanh 1447×110
+    const innerShort = resMix.cncParts.filter((c) => c.id.includes('inner') || c.label.includes('lọt')); // 2 thanh 943×110
+
+    const nestMix = computeNestingLayout(
+      [
+        {
+          id: 'band-long',
+          lsx: '40003',
+          itemNo: '1',
+          flangeType: 'bich-v8' as const,
+          thickness: 2,
+          quantity: 1, // 2 thanh ngang bắt buộc 1447×110
+          computed: { ...resMix, cncParts: outerLong },
+        },
+        {
+          id: 'band-short',
+          lsx: '40003',
+          itemNo: '2',
+          flangeType: 'bich-v8' as const,
+          thickness: 2,
+          quantity: 6, // 12 thanh dọc 943×110
+          computed: { ...resMix, cncParts: innerShort },
+        },
+      ],
+      {
+        ...DEFAULT_NESTING_CONFIG,
+        sheetWidth: 1200,
+        sheetLength: 6000,
+        gap: 0,
+        coEdge: true,
+        rotationMode: 'smart',
+        smartRotate: true,
+      },
+    );
+
+    expect(nestMix.sheets.length).toBe(1);
+    const shMix = nestMix.sheets[0];
+    expect(shMix.placements.length).toBe(14);
+    assertSheetPolygonValid(shMix, true, 0);
+
+    const horizBars = shMix.placements.filter((p) => p.placedWidth > p.placedHeight + 10);
+    const vertBars = shMix.placements.filter((p) => p.placedHeight > p.placedWidth + 10);
+    expect(vertBars.length).toBeGreaterThanOrEqual(10);
+    expect(horizBars.length).toBeGreaterThanOrEqual(2);
+
+    // Dải dưới: 100% thanh dọc bám sát đáy Y = 0; KHÔNG thanh ngang nào chui xuống đáy Y = 0!
+    for (const vb of vertBars) {
+      expect(vb.y).toBeLessThanOrEqual(0.5);
+    }
+    for (const hb of horizBars) {
+      expect(hb.y).toBeGreaterThanOrEqual(900);
+    }
+
+    // 8b. Nhóm đồng nhất 20 thanh 960×150 trên tấm 3200×1200:
+    // Band Packing chuẩn: 18 thanh dọc bám Y = 0 (X = 0..2700) + 2 thanh ngang dải trên (Y = 960..1110, X = 0..1920) -> X_end <= 2701 mm!
+    const pBand = createDefaultBichVTuyChonParams();
+    pBand.orientation = 'inward';
+    pBand.wingA = 75;
+    pBand.wingB = 75;
+    pBand.L = 963; // thanh phủ bì 960 × 150
+    pBand.W = 963;
+    const resBand = computeBichVTuyChon(pBand);
+    const outerOnly960 = {
+      ...resBand,
+      cncParts: resBand.cncParts.filter((c) => c.id.includes('outer') || c.label.includes('phủ')),
+    };
+
+    const nestBand20 = computeNestingLayout(
+      [
+        {
+          id: 'band-20-960',
+          lsx: '40004',
+          itemNo: '1',
+          flangeType: 'bich-v-tuy-chon' as const,
+          thickness: 2,
+          quantity: 10, // 20 thanh 960×150
+          computed: outerOnly960,
+        },
+      ],
+      {
+        ...DEFAULT_NESTING_CONFIG,
+        sheetWidth: 1200,
+        sheetLength: 3200,
+        gap: 0,
+        coEdge: true,
+        rotationMode: 'smart',
+        smartRotate: true,
+      },
+    );
+
+    expect(nestBand20.sheets.length).toBe(1);
+    const sh20 = nestBand20.sheets[0];
+    expect(sh20.placements.length).toBe(20);
+    assertSheetPolygonValid(sh20, true, 0);
+
+    const maxX20 = Math.max(...sh20.placements.map((p) => p.x + p.placedWidth));
+    expect(maxX20).toBeLessThanOrEqual(2705);
+    const h20 = sh20.placements.filter((p) => p.placedWidth > p.placedHeight + 10);
+    const v20 = sh20.placements.filter((p) => p.placedHeight > p.placedWidth + 10);
+    expect(v20.length).toBe(18);
+    expect(h20.length).toBe(2);
+    for (const vb of v20) expect(vb.y).toBeLessThanOrEqual(0.5);
+    for (const hb of h20) expect(hb.y).toBeGreaterThanOrEqual(955);
+  });
+
+  it('9. Chấm điểm 4 tầng (1. Ít tấm -> 2. X_end nhỏ nhất dồn TRÁI -> 3. Dồn DƯỚI bám Y=0 -> 4. Tôn thừa vuông vắn): 6 bộ Bích V8 1000×1000 gọn dải & X_end tối thiểu', () => {
+    const pV8Full = createDefaultBichV8Params();
+    pV8Full.orientation = 'inward';
+    pV8Full.thickness = 2;
+    pV8Full.L = 1000; // 2 thanh phủ 997×110 + 2 thanh lọt 993×110
+    pV8Full.W = 1000;
+    const resV8Full = computeBichV8(pV8Full);
+
+    const nestFull = computeNestingLayout(
+      [
+        {
+          id: 'v8-4tier-6',
+          lsx: '40005',
+          itemNo: '1',
+          flangeType: 'bich-v8' as const,
+          thickness: 2,
+          quantity: 6, // 24 thanh (~997/993 × 110) trên tấm 6000×1200
+          computed: resV8Full,
+        },
+      ],
+      {
+        ...DEFAULT_NESTING_CONFIG,
+        sheetWidth: 1200,
+        sheetLength: 6000,
+        gap: 0,
+        coEdge: true,
+        rotationMode: 'smart',
+        smartRotate: true,
+      },
+    );
+
+    expect(nestFull.sheets.length).toBe(1);
+    const sh = nestFull.sheets[0];
+    expect(sh.placements.length).toBe(24);
+    assertSheetPolygonValid(sh, true, 0);
+
+    // 24 dọc thuần = 2640 mm; Band Packing 4 tầng: 22 dọc (2420 mm) + 2 ngang trên dải trên (1908 mm) -> X_end <= 2425 mm!
+    const maxX = Math.max(...sh.placements.map((p) => p.x + p.placedWidth));
+    expect(maxX).toBeLessThanOrEqual(2425);
+
+    // Không có thanh ngang nào chui xuống đáy Y = 0 làm gãy dải cột dọc
+    const horiz = sh.placements.filter((p) => p.placedWidth > p.placedHeight + 10);
+    const vert = sh.placements.filter((p) => p.placedHeight > p.placedWidth + 10);
+    expect(vert.length).toBeGreaterThanOrEqual(20);
+    expect(horiz.length).toBeGreaterThanOrEqual(2);
+    for (const vb of vert) expect(vb.y).toBeLessThanOrEqual(0.5);
+    for (const hb of horiz) expect(hb.y).toBeGreaterThanOrEqual(990);
   });
 });

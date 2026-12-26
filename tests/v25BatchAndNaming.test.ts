@@ -100,13 +100,13 @@ describe('Đợt cải tiến — Tiền tố file 4 mã, + Nhánh tự đánh s
     ).toBe('U-TT-10016-0512.pdf');
     expect(
       buildNestingSheetDxfFilename('10016', 2, 1, dec5, ['tai-treo-v', 'bich-u-vuong']),
-    ).toBe('U-TT-10016_2mm_Tam1_0512.dxf');
+    ).toBe('10016_#1.dxf');
     expect(
       buildNestingArchiveFilename('10016', 'pdf', dec5, ['bich-u-vuong', 'bich-v-vuong']),
     ).toBe('V-U-10016-Nesting-0512.pdf');
   });
 
-  it('2. Đồng bộ tiền tố trên dxfExporter (Preview + ZIP) và pdfExporter (PDF Trải tấm) cho hỗn hợp U + TT', async () => {
+  it('2. Đồng bộ tên file đơn giản trên dxfExporter (Preview + ZIP) và pdfExporter (PDF Trải tấm) cho hỗn hợp U + TT', async () => {
     const uRes = computeBichU(createDefaultBichUParams(), { lsx: '10016', itemNo: '1' });
     const ttRes = computeTaiTreoV(createDefaultTaiTreoVParams(), { lsx: '10016', itemNo: '2' });
     const nest = computeNestingLayout(
@@ -136,7 +136,7 @@ describe('Đợt cải tiến — Tiền tố file 4 mã, + Nhánh tự đánh s
     const previewSheets = buildNestingDxfPreviewSheets('10016', nest, dec5);
     const { fileNames } = await exportNestingToZip('10016', nest, dec5);
     expect(previewSheets.map((s) => s.filename)).toEqual(fileNames);
-    expect(fileNames[0]).toBe('U-TT-10016_2mm_Tam1_0512.dxf');
+    expect(fileNames[0]).toBe('10016_#1.dxf');
 
     const pdfBlob = exportNestingPdfBlob('10016', nest);
     expect(pdfBlob.size).toBeGreaterThan(1000);

@@ -12,7 +12,7 @@
   - `src/App.tsx` là composition root duy nhất.
 
 ## 2. Bản đồ file lõi
-- **`src/core/`**: `types.ts`, `drawingWizard.ts`, `globalSettings.ts`, `historyStorage.ts`, `templateStorage.ts`, `batchOperations.ts`, `thicknessGeometry.ts`, `holeDistribution.ts`, `rectFlangeBase.ts`, `nestingEngine.ts`, `dxfExporter.ts`, `pdfExporter.ts`, `fileNaming.ts`, `vMaterial.ts`, `txtFontVector.ts`.
+- **`src/core/`**: `types.ts`, `drawingWizard.ts`, `globalSettings.ts`, `historyStorage.ts`, `templateStorage.ts`, `batchOperations.ts`, `thicknessGeometry.ts`, `holeDistribution.ts`, `rectFlangeBase.ts`, `geometry2d.ts`, `nestingEngine.ts`, `cncExporter.ts`, `dxfExporter.ts`, `pdfExporter.ts`, `fileNaming.ts`, `vMaterial.ts`, `txtFontVector.ts`.
 - **`src/core/components/`**: `RightParamDrawer.tsx`, `EdgeHoleEditorModal.tsx`, `HistoryModal.tsx`, `SaveHistoryDialog.tsx`, `TemplatesModal.tsx` (gồm `SaveTemplateDialog`), `Cad2DViewport.tsx`, `Cnc2DViewport.tsx`, `Punch2DViewport.tsx`, `RectFlange3DMesh.tsx`, `Viewport3DFrame.tsx`, `NestingViewport.tsx`, `DxfPreviewModal.tsx`, `PdfPreviewModal.tsx`, `GlobalSettingsModal.tsx`, `SmartContextMenu.tsx`, `HoleSpecEditor.tsx`, `ErrorBoundary.tsx`.
 - **`src/flanges/`**: `registry.ts` + 8 module (`bich-v-vuong`, `bich-v8`, `bich-v-tuy-chon`, `bich-u-vuong`, `vanh-v-tron`, `tai-treo-v`, `tai-treo-u`, `tai-treo-tuy-chon`).
 - **`src/batch/`**: `BatchDock.tsx`, `BatchTableViewport.tsx`, `BatchRowSpecModal.tsx`, `BatchBulkEditModal.tsx`, `excelFileImporter.ts`, `excelPasteParser.ts`.
@@ -27,32 +27,29 @@
    - **Vành V tròn:** `... → Kích thước → Chia mảnh Lego → Đột Lỗ → Loại lỗ đột`.
    - **Tai Treo:** Giữ nguyên (`... → Kích thước → Đột Lỗ → Loại lỗ đột` / `Lỗ đinh tán cánh ôm`).
    - **2 mốc trạng thái:** `isWizardReadyToPreview` dựng hình xem trước tức thì khi xong `Gia Công` / `Chia mảnh Lego`; `isWizardReadyToSave` chỉ mở khóa `Lưu vẽ hàng loạt`, `Lưu làm mẫu` & xuất PDF/DXF khi chọn xong `Đột Lỗ` (+ `Loại lỗ đột`).
-5. **Chuẩn DXF Bodor Thinker 3.0 (`AC1021`) & Tiền tố tên file 4 mã:**
-   - `$INSUNITS = 4` (mm), tỷ lệ 1:1, trục Y hướng lên; ép màu **Vàng ACI 2 (`62 = 2`)** trên `LAYER CUT` & từng entity `CUT` (chặn tuyệt đối ACI 4); layer `DIM` màu White (`7`, chỉ tạo khi `includeDim = true`).
-   - **100% lỗ tròn & biên Vành V tròn 1 mảnh** xuất đúng **entity `CIRCLE`** (ACI 2); **100% lỗ Oval** xuất **1 `LWPOLYLINE` kín 4 đỉnh** (`bulge = 1`).
-   - Tiền tố tên file đồng bộ PDF Đột/Trải tấm & DXF đơn/batch/Nesting `.ZIP` dùng đúng 4 mã `V`, `U`, `TT`, `V_tron` (đa họ ghép theo thứ tự cố định, VD `V-U`, `U-TT`).
-6. **PDF Đột, PDF Trải tấm & Làm tròn DIM (`roundDim`):** 100% Đen-Trắng `#000000/#FFFFFF`, nhúng Logo EUS B&W offline; công tắc `roundDim` đồng bộ làm tròn đối xứng `.5` giữa 2D, Phôi 2D, Modal sửa lỗ, PDF và layer `DIM` DXF (tọa độ cắt `CUT` luôn giữ số thực chính xác); chuỗi **DIM lỗ động** (`buildRectHoleDimPlan`) & **DIM chia module** (`buildModuleDimSpans`) khớp Cạnh phủ / Cạnh lọt lòng.
-7. **Kho Offline & Ngôn ngữ phổ thông:** Giao diện 100% từ phổ thông (`File Vẽ`, `File Mẫu`, `Thư mục lưu trên máy tính`, `Bộ nhớ trình duyệt`; không lộ `JSON`/`schemaVersion`/`IndexedDB`).
-   - **Lịch sử vẽ:** tách 2 thư mục con `BanVe\<LSX>.json` (Bản vẽ) và `TraiTam\<LSX>-Nesting.json` (Trải tấm), kho trình duyệt tách khóa `drawing::` / `nesting::` không ghi đè nhau, đọc tương thích ngược file cũ ở thư mục gốc.
-   - **Mẫu hay dùng:** lưu 100% quy cách kỹ thuật trong `MauHayDung\` (tự fallback Bộ nhớ trình duyệt), **không lưu cứng** `L×W`, `D_in`, `bcd`, `SL`, `Số mục`, `LSX`.
+5. **Xuất `.CNC` Trải tấm & `.DXF` (`AC1021`) chuẩn Bodor Thinker 3.0:**
+   - **Trải tấm xuất `.CNC` (và `.ZIP` chứa `.CNC`)** qua `src/core/cncExporter.ts`: tọa độ 1 thập phân (không `-0.0`), `N00..`, `CRLF`, lọc `G00` trùng, kết thúc `T20 → T02 → M03`, cấm đục mồi ngoài `[0..sheetWidth]`, lỗ tròn/Oval cắt kín bằng cung `G02/G03` (`chord < 2*R`), chu trình cắt cuốn chiếu theo cột `Trái → Phải`, tôn cuộn `>= 6000 mm` khổ `1200/1205` khóa cắt đứt `X_end` đi đúng `Y: 0.0 → 1202.0` (`sheetWidth + 2.0` cho khổ cuộn khác).
+   - **Tên file Trải tấm đơn giản:** `<LSX>_#1.cnc`, `<LSX>_#2.cnc`... (đánh số liên tục qua nhiều độ dày, đồng bộ 1:1 với tiêu đề PDF Trải tấm và nút tải `.DXF` phụ kiểm tra CAD `<LSX>_#1.dxf`; nếu trống LSX dùng `BanVe_#1.cnc`). Bản vẽ đơn/batch giữ tiền tố 4 mã `V`, `U`, `TT`, `V_tron`.
+   - **`.DXF` `AC1021`:** `$INSUNITS = 4` (mm), tỷ lệ 1:1, trục Y hướng lên, giữ mã `390` trong `LAYER`, không mã `420`/`$CECOLOR`, màu Vàng ACI 2 (`62 = 2`, chặn ACI 4), không xuất `SHEET`, đã gỡ hoàn toàn `Khắc Số Mục` (`MARK`) khỏi UI & file xuất Trải tấm (giữ nguyên số mục in trên PDF). Lỗ tròn xuất `CIRCLE`; lỗ Oval xuất 4 entity `LINE → ARC → LINE → ARC` CCW nối khít.
+6. **Trải tấm `Xoay thông minh` & Chuẩn 4 tầng (`nestingEngine.ts`):**
+   - Chấm điểm từ điển 4 tầng: `(1)` ít tấm / ít tôn thừa nhất → `(2)` dồn chặt TRÁI để `X_end` nhỏ nhất → `(3)` dồn chặt DƯỚI bám `Y = 0` không gãy dải đáy → `(4)` mảng tôn thừa vuông vắn nhất (cạnh ngắn lớn nhất, ít mảnh vụn).
+   - Ghép chuỗi lồng liên hoàn `0° → 180° → 0° → ...` cả hàng + lồng chéo khác mục cùng khổ `H` + Xếp dải đồng nhất (Band Packing `0°/90°` cột dọc bám đáy `Y = 0`, thanh ngang dồn dải trên), 100% kiểm định đa giác thật (`polygonsIntersectOrCloserThan` + `validateWorkingSheets`), `< 300 ms`.
+7. **PDF Đột/Trải tấm, DIM Modal & Ngôn ngữ phổ thông:**
+   - PDF 100% Đen-Trắng `#000000/#FFFFFF`, nhúng Logo EUS B&W offline; `roundDim` đồng bộ làm tròn `.5` giữa 2D, Phôi 2D, Modal sửa lỗ, PDF và `DIM` DXF.
+   - Modal `Sửa lỗ từng cạnh / Tự do` vẽ đủ 100% chuỗi bước lỗ liên tục kèm đường gióng + tự so le chữ khi sát nhau + cột `BƯỚC ΔX` gọn tối đa 2 số thập phân.
+   - Header chỉ hiện `PDF` / `DXF` trên tab Bản Vẽ đơn (`Bản Vẽ`, `Phôi 2D`, `3D`), ẩn ở `Vẽ Hàng Loạt` và `Trải tấm`; menu chuột phải Trải tấm không còn hướng xếp thủ công; 100% tiếng Việt phổ thông (không lộ `SeYoung`, `G00`, `API`, `JSON`, `IndexedDB`).
 
 ## 4. Trạng thái các Đợt (Đã hoàn thiện trên `main` & Production)
-- **Mốc v2.2 – v2.5 Production (nền tảng):** 10 sản phẩm (gồm `Tai Treo tùy chọn` Dáng V/U), `Vật Liệu V`, `Chỉ có lỗ góc`, DXF Bodor (`ACI 2` + `CIRCLE`), chia lỗ `Từ tâm ra biên`, Modal `Sửa lỗ từng cạnh / Tự do`, Bích U `Kín 4 góc ngoài` + Khấu Chấn V, Trải tấm + PDF B&W, tiền tố 4 mã, `+ Nhánh`, `Sửa hàng loạt`, bố cục 3 cột, Lịch sử vẽ tách `BanVe\` & `TraiTam\`, `Mẫu hay dùng`.
-- **Mốc v2.6 Production (Rà soát toàn diện & vá TDD A1–A8 + B1–B5):**
-  1. **Hình học lõi, chia lỗ & đồng bộ 2D/3D/DIM (`rectFlangeBase.ts`, `holeDistribution.ts`, `thicknessGeometry.ts`, `RectFlange3DMesh.tsx`, `Cad2DViewport.tsx`, `Punch2DViewport.tsx`, `pdfExporter.ts`):**
-     - `buildModuleDimSpans`: sửa mốc gióng DIM chia module khi chia trên trục lọt lòng (`inner`), đồng bộ 100% 2D / Phôi 2D / PDF Đột.
-     - Clamp an toàn `holeEdgeOffset` trong biên cánh `B` & nâng `HOLE_EDGE_OUT_OF_WING` lên `error`; chống trùng lỗ góc `Từ tâm ra biên` khi `edgeMin = 0`; cảnh báo `edgeMax < edgeMin` cho `Theo yêu cầu`; chuẩn hóa & cảnh báo Oval khi `ovalWidth > ovalLength`.
-     - `customEdgeHoles` tôn trọng `holes.enabled = false`; `resolveRect3DSyncOverrides` đồng bộ 100% 3D theo `computed`/`GlobalSettings`; gỡ hardcode `dim.label` và đồng bộ `roundDim` cho 4 kích thước tổng trên 2D/Punch/DXF DIM (tọa độ `CUT` bất biến).
-  2. **DXF Bodor, Nesting Co-Edge, Vành V tròn & Tai Treo (`geometry2d.ts`, `dxfExporter.ts`, `nestingEngine.ts`, `vanh-v-tron`, `tai-treo-*`):**
-     - `packFixedOrientation`: thêm kiểm tra va chạm `canPlaceWithoutCollision` cho cả `bottom-to-top` và `left-to-right` khi bật `Co-Edge`; `deduplicateCoEdgeContours` bỏ lệch `quantizeKey` (0 khe hở tại Khấu Chấn V) và giữ nguyên `LWPOLYLINE` kín cho thanh đứng độc lập.
-     - Vành V tròn 1 mảnh xuất `outerCircle` & `innerCircle` bằng `CIRCLE` ACI 2; lọc lỗ nửa khoảng `[0, delta)`; ưu tiên `meta.lsx ?? lsx`.
-     - Tai Treo U/Tùy chọn: clamp Khấu Chấn V khi `L2` nhỏ, chuẩn hóa nhãn `'Mục Số:'` và DIM đinh tán dự phòng khớp tâm lỗ thực.
-  3. **Sửa hàng loạt & đồng bộ Wizard (`batchOperations.ts`, `BatchBulkEditModal.tsx`, `drawingWizard.ts`, `App.tsx`):**
-     - Mặc định `enUWings = false` tránh ghi đè nhầm cánh U3/U5; tự reset `holeEdgeOffset` khi thu nhỏ cánh `B`; xóa/đồng bộ `customEdgeHoles`; chặn xung đột `rectHoleDistribution` + `cornerHolesOnly`; trả `conflictWarnings` (gồm cảnh báo `EI-120` sai quy cách cánh) lên thông báo UI; đồng bộ `productChoice` (`v3/v4/v5`) trong Wizard.
+- **Mốc v2.2 – v2.6 Production (nền tảng):** 10 sản phẩm, `Vật Liệu V`, `Chỉ có lỗ góc`, DXF Bodor, chia lỗ `Từ tâm ra biên`, Modal `Sửa lỗ từng cạnh / Tự do`, Bích U `Kín 4 góc ngoài` + Khấu Chấn V, Trải tấm + PDF B&W, tiền tố 4 mã, `+ Nhánh`, `Sửa hàng loạt`, Lịch sử vẽ tách `BanVe\` & `TraiTam\`, `Mẫu hay dùng`, và bản vá toàn diện A1–A8 + B1–B5.
+- **Mốc v2.7 Production:** DXF Layer 0 ACI 2 + bọc BLOCK `EUS_COEDGE_SHEET` khi Cắt Trùng Đường, tôn thừa Kiểu B dừng đúng `X_end`, cắt đứt tôn cuộn `>= 6000 mm`, và Xoay thông minh đa giác thật.
+- **Mốc v2.8 Production (mới nhất):**
+  1. **Chuyển Trải tấm sang `.CNC` chuẩn Bodor (`cncExporter.ts`, `fileNaming.ts`, `dxfExporter.ts`, `pdfExporter.ts`, `DxfPreviewModal.tsx`, `NestingViewport.tsx`, `GlobalSettingsModal.tsx`):** Xuất `.CNC` / `.ZIP` (`.CNC`) chuẩn tôn cuộn (cắt đứt cuối tấm 6m `Y: 0.0 → 1202.0`), giữ nút `.DXF` phụ kiểm tra CAD; đơn giản hóa tên file `<LSX>_#n.cnc` đồng bộ PDF; gỡ hoàn toàn `Khắc Số Mục` (`MARK`) khỏi Trải tấm & Cài đặt (giữ đọc tương thích ngược).
+  2. **Nâng cấp UI & DIM (`App.tsx`, `SmartContextMenu.tsx`, `EdgeHoleEditorModal.tsx`):** Ẩn nút `PDF`/`DXF` trên header ở cả `Vẽ Hàng Loạt` lẫn `Trải tấm`; gỡ hẳn tùy chọn hướng xếp thủ công khỏi menu chuột phải; nâng cấp DIM Modal sửa lỗ đủ 100% bước lỗ + đường gióng + tự so le + gọn `BƯỚC ΔX`.
+  3. **Nâng cấp lõi `Xoay thông minh` (`nestingEngine.ts`):** Chuỗi lồng liên hoàn `0° → 180° → 0° → ...` loại bỏ khoảng hở chữ Z; lồng chéo khác mục cùng khổ `H` trên cùng hàng; Xếp dải đồng nhất `0°/90°` (Band Packing); và chấm điểm từ điển 4 tầng chuẩn.
 - **Kết quả kiểm chứng (`/eus-verify`):**
-  - `npm run check:hooks`: 0 vi phạm (**82 file `src/`**).
+  - `npm run check:hooks`: 0 vi phạm (**83 file `src/`**).
   - `npx tsc --noEmit`: 0 lỗi.
-  - `npm test`: **23 file test / 131 test PASS 100%** (gồm bộ TDD mới `tests/auditFixesTdd.test.ts` — 24 test khóa A1–A8 & B1–B5).
+  - `npm test`: **26 file test / 155 test PASS 100%** (gồm `tests/stage1CncAndDimTdd.test.ts` & 9 test TDD `tests/smartNesting2DTdd.test.ts`).
   - `npm run build`: Thành công sạch lỗi.
 
 ## 5. Mục tiêu Đợt tiếp theo

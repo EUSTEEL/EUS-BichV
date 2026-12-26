@@ -1,7 +1,7 @@
 import { jsPDF } from 'jspdf';
 import { EUS_LOGO_ASPECT_RATIO, EUS_LOGO_BW_DATA_URL } from '../assets/eusLogoData';
 import { ROBOTO_BOLD_BASE64, ROBOTO_REGULAR_BASE64 } from '../assets/fonts/robotoFontData';
-import { buildNestingSheetDxfFilename, getSheetFlangeTypes } from './fileNaming';
+import { buildNestingSheetCncFilename } from './fileNaming';
 import { createOvalHolePolyline, samplePolylinePoints } from './geometry2d';
 import { formatDimValue } from './globalSettings';
 import { formatCleanNumber } from './holeDistribution';
@@ -1395,16 +1395,10 @@ function drawNestingSheetPage(
           ? `LSX ${lsx.trim()} — `
           : '';
 
-  const dxfFilename = buildNestingSheetDxfFilename(
-    lsx,
-    sheet.thickness,
-    sheet.sheetIndex,
-    undefined,
-    getSheetFlangeTypes(sheet),
-  );
+  const cncFilename = buildNestingSheetCncFilename(lsx, sheet.sheetIndex);
 
   // 1. Tiêu đề gọn sạch kèm Logo EUS B&W — 100% Đen Trắng
-  // Phân cấp nổi bật 3 thông số vận hành máy cắt: ĐỘ DÀY · KHỔ TÔN · TÊN FILE DXF
+  // Phân cấp nổi bật 3 thông số vận hành máy cắt: ĐỘ DÀY · KHỔ TÔN · TÊN FILE .CNC
   const hdrH = 15.2;
   doc.setFillColor(255, 255, 255);
   doc.setDrawColor(0, 0, 0);
@@ -1423,7 +1417,7 @@ function drawNestingSheetPage(
   const badgeBaselineY = badgeY + 5.35;
   const thkText = `ĐỘ DÀY: ${formatCleanNumber(sheet.thickness)}mm`;
   const sizeText = `KHỔ: ${formatCleanNumber(sheet.sheetWidth)} × ${formatCleanNumber(sheet.sheetLength)} mm`;
-  const fileText = `FILE: ${dxfFilename}`;
+  const fileText = `FILE: ${cncFilename}`;
 
   doc.setFont(FONT_NAME, 'bold');
   doc.setFontSize(12.2);

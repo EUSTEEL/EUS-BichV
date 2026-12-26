@@ -291,40 +291,33 @@ describe('Nâng cấp v1.2 — Chia module chiều L, Khấu Chấn, Khắc MARK
     const markEnts = sheetEntities.filter((e) => e.layer === 'MARK');
     const textEnts = sheetEntities.filter((e) => e.type === 'TEXT' || e.type === 'MTEXT');
 
-    // Chuẩn Bodor mới: KHÔNG ghi khung tấm tôn (SHEET), KHÔNG tạo lớp CUT; khi coEdge=true bọc toàn bộ đường cắt trong BLOCK EUS_COEDGE_SHEET + 1 INSERT, còn MARK giữ nguyên ngoài Model_Space
+    // Chuẩn mới: KHÔNG ghi khung tấm tôn (SHEET), KHÔNG tạo lớp CUT hay MARK; khi coEdge=true bọc toàn bộ đường cắt trong BLOCK EUS_COEDGE_SHEET + 1 INSERT
     expect(sheetFrame).toHaveLength(0);
     expect(sheetDxf).not.toMatch(/\n2\nSHEET\n/);
     expect(sheetDxf).not.toMatch(/\n2\nCUT\n/);
     expect(modelLayer0Ents).toHaveLength(1);
     expect(modelLayer0Ents[0].type).toBe('INSERT');
     expect(blockCutEnts.length).toBeGreaterThan(20);
-    expect(markEnts.length).toBeGreaterThan(0);
+    expect(markEnts).toHaveLength(0);
     expect(textEnts).toHaveLength(0);
 
-    // Xuất gói .ZIP Kiểu B: mỗi tấm là 1 file DXF riêng biệt chuẩn tên <Prefix><LSX>_<t>mm_Tam<n>_<DDMM>.dxf
+    // Xuất gói .ZIP: tên file từng tấm đơn giản hóa thành <LSX>_#<n>.dxf (hoặc BanVe_#<n>.dxf khi trống LSX)
     const dec5 = new Date(2026, 11, 5);
     expect(buildNestingArchiveFilename('10016', 'zip', dec5)).toBe('V10016-Nesting-0512.zip');
     expect(
       buildNestingArchiveFilename('10016', 'zip', dec5, ['bich-v-vuong', 'bich-u-vuong', 'vanh-v-tron']),
     ).toBe('V-U-V_tron-10016-Nesting-0512.zip');
-    expect(buildNestingSheetDxfFilename('10016', 2, 1, dec5)).toBe('V10016_2mm_Tam1_0512.dxf');
+    expect(buildNestingSheetDxfFilename('10016', 2, 1, dec5)).toBe('10016_#1.dxf');
     expect(buildNestingSheetDxfFilename('10016', 3, 2, dec5, ['bich-u-vuong'])).toBe(
-      'U10016_3mm_Tam2_0512.dxf',
+      '10016_#2.dxf',
     );
     expect(
-      buildNestingSheetDxfFilename('10016', 2, 1, dec5, ['bich-v-vuong', 'vanh-v-tron']),
-    ).toBe('V-V_tron-10016_2mm_Tam1_0512.dxf');
+      buildNestingSheetDxfFilename('', 2, 1, dec5, ['bich-v-vuong', 'vanh-v-tron']),
+    ).toBe('BanVe_#1.dxf');
 
     const { zipUint8Array, fileNames } = await exportNestingToZip('10016', nesting, dec5);
     expect(fileNames).toHaveLength(nesting.sheets.length);
-    // Tấm t=3mm chỉ có Bích U -> tiền tố phải là U10016_3mm_...
-    expect(fileNames.some((fn) => fn.startsWith('U10016_3mm_'))).toBe(true);
-    // Tấm t=2mm có Bích V + Vành tròn (hoặc riêng từng loại) -> không sai tiền tố U hay TT
-    for (const fn of fileNames) {
-      if (fn.includes('_2mm_')) {
-        expect(fn).toMatch(/^(V10016|V_tron-10016|V-V_tron-10016)_2mm_/);
-      }
-    }
+    expect(fileNames).toEqual(nesting.sheets.map((_, idx) => `10016_#${idx + 1}.dxf`));
 
     const loadedZip = await JSZip.loadAsync(zipUint8Array);
     for (const fn of fileNames) {

@@ -312,7 +312,7 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
   const tabs: Array<{ id: SettingsTab; label: string; icon: React.ReactNode; soon?: boolean }> = [
     { id: 'geometry', label: '1. Bù trừ & Hình học', icon: <Ruler className="h-3.5 w-3.5" /> },
     { id: 'holes', label: '2. Quy chuẩn Lỗ đột', icon: <Wrench className="h-3.5 w-3.5" /> },
-    { id: 'output', label: '3. Trải tấm, Khắc Số Mục & PDF', icon: <Layers className="h-3.5 w-3.5" /> },
+    { id: 'output', label: '3. Trải tấm & PDF', icon: <Layers className="h-3.5 w-3.5" /> },
     { id: 'quickText', label: '4. Từ khóa Vẽ nhanh', icon: <Terminal className="h-3.5 w-3.5" />, soon: true },
     { id: 'historySheet', label: '5. Lịch sử vẽ', icon: <History className="h-3.5 w-3.5" /> },
   ];
@@ -986,63 +986,10 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
                 </div>
               </div>
 
-              {/* Khắc Số Mục (Laser DXF) & PDF */}
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <div className="space-y-2.5 rounded-lg border border-slate-700 bg-slate-950/60 p-3">
-                  <div className="text-xs font-medium text-amber-300">Khắc Số Mục (Laser DXF)</div>
-                  <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-300">
-                    <input
-                      type="checkbox"
-                      checked={draft.output.markDefaultEnabled}
-                      onChange={(e) => updateOutput({ markDefaultEnabled: e.target.checked })}
-                      className="accent-amber-500"
-                    />
-                    Mặc định BẬT Khắc Số Mục trong DXF
-                  </label>
-                  <div className="grid grid-cols-2 gap-2">
-                    <div>
-                      <div className="mb-1 flex items-center justify-between">
-                        <label className="text-[11px] font-semibold text-slate-300">
-                          Chiều cao chữ
-                        </label>
-                        <label className="inline-flex cursor-pointer items-center gap-1 text-[10px] text-sky-300">
-                          <input
-                            type="checkbox"
-                            checked={draft.output.markHeight === null}
-                            onChange={(e) =>
-                              updateOutput({ markHeight: e.target.checked ? null : 8 })
-                            }
-                            className="accent-sky-500"
-                          />
-                          Tự động
-                        </label>
-                      </div>
-                      <NumericDraftInput
-                        value={draft.output.markHeight}
-                        allowEmpty
-                        disabled={draft.output.markHeight === null}
-                        placeholder="Auto (6–10)"
-                        min={5}
-                        max={12}
-                        onCommit={(v) => updateOutput({ markHeight: v })}
-                        className={inputCls}
-                      />
-                    </div>
-                    <div>
-                      <label className={labelCls}>Cách đầu phôi (mm)</label>
-                      <NumericDraftInput
-                        value={draft.output.markEdgeOffset}
-                        min={5}
-                        max={150}
-                        onCommit={(v) => v !== null && updateOutput({ markEdgeOffset: v })}
-                        className={inputCls}
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                <div className="space-y-2.5 rounded-lg border border-slate-700 bg-slate-950/60 p-3">
-                  <div className="text-xs font-medium text-sky-300">Bản vẽ Đột PDF A4</div>
+              {/* Bản vẽ Đột PDF A4 */}
+              <div className="space-y-2.5 rounded-lg border border-slate-700 bg-slate-950/60 p-3">
+                <div className="text-xs font-medium text-sky-300">Bản vẽ Đột PDF A4</div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div>
                     <label className={labelCls}>Bố cục trang mặc định</label>
                     <div className="grid grid-cols-2 gap-1.5">
@@ -1070,26 +1017,28 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
                       </button>
                     </div>
                   </div>
-                  <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-300">
-                    <input
-                      type="checkbox"
-                      checked={draft.output.pdfBreakOnLsxChange}
-                      onChange={(e) => updateOutput({ pdfBreakOnLsxChange: e.target.checked })}
-                      className="accent-sky-500"
-                    />
-                    Tự ngắt sang trang mới khi đổi số LSX
-                  </label>
-                  <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-300">
-                    <input
-                      type="checkbox"
-                      checked={draft.output.pdfRoundSymmetricInteger}
-                      onChange={(e) =>
-                        updateOutput({ pdfRoundSymmetricInteger: e.target.checked })
-                      }
-                      className="accent-sky-500"
-                    />
-                    Làm tròn DIM (72.5 → 72 - 72)
-                  </label>
+                  <div className="flex flex-col justify-center gap-2">
+                    <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-300">
+                      <input
+                        type="checkbox"
+                        checked={draft.output.pdfBreakOnLsxChange}
+                        onChange={(e) => updateOutput({ pdfBreakOnLsxChange: e.target.checked })}
+                        className="accent-sky-500"
+                      />
+                      Tự ngắt sang trang mới khi đổi số LSX
+                    </label>
+                    <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-300">
+                      <input
+                        type="checkbox"
+                        checked={draft.output.pdfRoundSymmetricInteger}
+                        onChange={(e) =>
+                          updateOutput({ pdfRoundSymmetricInteger: e.target.checked })
+                        }
+                        className="accent-sky-500"
+                      />
+                      Làm tròn DIM (72.5 → 72 - 72)
+                    </label>
+                  </div>
                 </div>
               </div>
 
@@ -1098,10 +1047,10 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <div className="text-xs font-medium text-yellow-300">
-                      Bảng màu file cắt CNC (Bodor Thinker 3.0)
+                      Màu đường cắt file kiểm tra DXF (Bodor Thinker 3.0)
                     </div>
                     <div className="text-[11px] text-slate-400">
-                      Mặc định đường cắt dùng màu Vàng (Ô 1 Big Graph) để nạp thẳng vào máy cắt laser; khung khổ tôn chỉ dùng để xem và in PDF, không ghi vào file DXF.
+                      Mặc định đường cắt dùng màu Vàng (Ô 1 Big Graph); khung khổ tôn chỉ dùng để xem và in PDF, không ghi vào file cắt.
                     </div>
                   </div>
                   <button
@@ -1109,56 +1058,43 @@ export const GlobalSettingsModal: React.FC<GlobalSettingsModalProps> = ({
                     onClick={() => updateOutput({ dxfColors: { ...DEFAULT_DXF_COLORS } })}
                     className="rounded border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] font-semibold text-slate-200 hover:bg-slate-700"
                   >
-                    Đặt lại màu Bodor mặc định
+                    Đặt lại màu mặc định
                   </button>
                 </div>
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  {(
-                    [
-                      {
-                        key: 'cut',
-                        label: 'Đường cắt CNC',
-                      },
-                      {
-                        key: 'mark',
-                        label: 'Khắc Số Mục (Laser)',
-                      },
-                    ] as const
-                  ).map(({ key, label }) => {
-                    const colors: DxfLayerColors = draft.output.dxfColors ?? DEFAULT_DXF_COLORS;
-                    const aciValue = colors[key];
-                    return (
-                      <div key={key} className="rounded border border-slate-800 bg-slate-900/70 p-2">
-                        <label className={labelCls}>{label}</label>
-                        <div className="flex items-center gap-2">
-                          <span
-                            className="inline-block h-5 w-5 shrink-0 rounded border border-white/30"
-                            style={{ backgroundColor: aciToCssHex(aciValue) }}
-                            title={`Màu #${aciValue}`}
-                          />
-                          <select
-                            value={aciValue}
-                            onChange={(e) =>
-                              updateOutput({
-                                dxfColors: {
-                                  ...colors,
-                                  [key]: Number(e.target.value),
-                                },
-                              })
-                            }
-                            className={inputCls}
-                          >
-                            {ACI_COLOR_PRESETS.map((p) => (
-                              <option key={p.aci} value={p.aci}>
-                                {p.label}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
+                {(() => {
+                  const colors: DxfLayerColors = draft.output.dxfColors ?? DEFAULT_DXF_COLORS;
+                  const aciValue = colors.cut;
+                  return (
+                    <div className="max-w-sm rounded border border-slate-800 bg-slate-900/70 p-2">
+                      <label className={labelCls}>Đường cắt chính</label>
+                      <div className="flex items-center gap-2">
+                        <span
+                          className="inline-block h-5 w-5 shrink-0 rounded border border-white/30"
+                          style={{ backgroundColor: aciToCssHex(aciValue) }}
+                          title={`Màu #${aciValue}`}
+                        />
+                        <select
+                          value={aciValue}
+                          onChange={(e) =>
+                            updateOutput({
+                              dxfColors: {
+                                ...colors,
+                                cut: Number(e.target.value),
+                              },
+                            })
+                          }
+                          className={inputCls}
+                        >
+                          {ACI_COLOR_PRESETS.map((p) => (
+                            <option key={p.aci} value={p.aci}>
+                              {p.label}
+                            </option>
+                          ))}
+                        </select>
                       </div>
-                    );
-                  })}
-                </div>
+                    </div>
+                  );
+                })()}
               </div>
             </div>
           )}

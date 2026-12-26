@@ -56,18 +56,22 @@ import {
   type WizardStepId,
 } from './core/drawingWizard';
 import {
+  buildNestingCncPreviewSheets,
+  exportNestingSheetToCnc,
+  exportNestingToCncZip,
+} from './core/cncExporter';
+import {
   arrangeSingleItemParts,
   buildLayoutDxfPreviewData,
-  buildNestingDxfPreviewSheets,
   type DxfPreviewSheet,
   exportBatchToDxf,
   exportNestingSheetToDxf,
-  exportNestingToZip,
   exportSingleItemToDxf,
 } from './core/dxfExporter';
 import {
   buildBatchExportFilename,
   buildNestingArchiveFilename,
+  buildNestingSheetCncFilename,
   buildNestingSheetDxfFilename,
   buildSingleExportFilename,
   getNestingFlangeTypes,
@@ -95,7 +99,6 @@ import {
   TEMPLATE_SUBDIR_NAME,
 } from './core/templateStorage';
 import {
-  DEFAULT_MARK_CONFIG,
   isAccessoryId,
   isRectFlangeId,
 } from './core/thicknessGeometry';
@@ -459,7 +462,7 @@ export const App: React.FC = () => {
         itemNo: it.meta.itemNo,
         autoIndex: idx + 1,
         markTagOverride: tagMap.get(it.id),
-        forceMark: nestingConfig.laserMarkEnabled,
+        forceMark: false,
         settings: globalSettings,
       });
       const metrics = computed.summary.metrics;
@@ -913,7 +916,7 @@ export const App: React.FC = () => {
         );
       });
     }
-    return buildNestingDxfPreviewSheets(nestingLsxLabel, nestingResult);
+    return buildNestingCncPreviewSheets(nestingLsxLabel, nestingResult);
   }, [
     dxfPreviewState.open,
     dxfPreviewState.mode,
@@ -1363,7 +1366,22 @@ export const App: React.FC = () => {
     }
     const sheet = nestingResult.sheets[sheetIndex] ?? nestingResult.sheets[0];
     if (!sheet) return;
-    const { dxfText, removedCoEdgeOverlaps } = exportNestingSheetToDxf(
+    const exported = exportNestingSheetToCnc(sheet, nestingConfig.coEdge);
+    const filename = buildNestingSheetCncFilename(nestingLsxLabel, sheet.sheetIndex);
+    triggerFileDownload(exported.cncText, filename, 'text/plain;charset=utf-8');
+    const coNote =
+      nestingConfig.coEdge && exported.removedCoEdgeOverlaps > 0
+        ? ` (đã khử ${exported.removedCoEdgeOverlaps} cạnh trùng)`
+        : '';
+    notify(
+      `Đã xuất file cắt .CNC Tấm #${sheet.sheetIndex}: ${filename} (${exported.stats.pierceCount} điểm bắt đầu)${coNote}`,
+    );
+  };
+
+  const executeDownloadNestingFallbackDxfAt = (sheetIndex: number) => {
+    const sheet = nestingResult.sheets[sheetIndex] ?? nestingResult.sheets[0];
+    if (!sheet) return;
+    const { dxfText } = exportNestingSheetToDxf(
       sheet,
       nestingConfig.coEdge,
       globalSettings.output.dxfColors,
@@ -1376,11 +1394,7 @@ export const App: React.FC = () => {
       getSheetFlangeTypes(sheet),
     );
     triggerFileDownload(dxfText, filename, 'application/dxf');
-    const coNote =
-      nestingConfig.coEdge && removedCoEdgeOverlaps > 0
-        ? ` (đã khử ${removedCoEdgeOverlaps} cạnh trùng Cắt Trùng Đường)`
-        : '';
-    notify(`Đã xuất DXF Tấm ${sheet.sheetIndex}: ${filename}${coNote}`);
+    notify(`Đã xuất file .DXF kiểm tra CAD Tấm #${sheet.sheetIndex}: ${filename}`);
   };
 
   const executeDownloadAllDxf = async () => {
@@ -1401,12 +1415,7 @@ export const App: React.FC = () => {
       return;
     }
     if (nestingResult.sheets.length === 0) return;
-    const { zipBlob, fileNames } = await exportNestingToZip(
-      nestingLsxLabel,
-      nestingResult,
-      undefined,
-      globalSettings.output.dxfColors,
-    );
+    const { zipBlob, fileNames } = await exportNestingToCncZip(nestingLsxLabel, nestingResult);
     const filename = buildNestingArchiveFilename(
       nestingLsxLabel,
       'zip',
@@ -1414,7 +1423,7 @@ export const App: React.FC = () => {
       getNestingFlangeTypes(nestingResult),
     );
     triggerFileDownload(zipBlob, filename, 'application/zip');
-    notify(`Đã xuất gói ZIP Trải tấm (${fileNames.length} file DXF): ${filename}`);
+    notify(`Đã xuất gói .ZIP Trải tấm (${fileNames.length} file .CNC): ${filename}`);
   };
 
   const handleToggleRoundDim = (nextRound: boolean) => {
@@ -1496,25 +1505,6 @@ export const App: React.FC = () => {
       }
       return { ...prev, expandedStep: step };
     });
-  };
-
-  const toggleActiveMark = (nextVal: boolean) => {
-    const target = contextEntry?.item ?? primaryActiveEntry?.item ?? null;
-    if (!target || isAccessoryId(target.flangeType)) return;
-    setDxfOptions((prev) => ({ ...prev, includeMark: nextVal }));
-    if (isRectFlangeId(target.flangeType)) {
-      const p = target.params as BichVParams;
-      handleUpdateParamsForItem(target.id, {
-        ...p,
-        mark: { ...(p.mark ?? DEFAULT_MARK_CONFIG), enabled: nextVal },
-      });
-    } else if (target.flangeType === 'vanh-v-tron') {
-      const p = target.params as VanhVTronParams;
-      handleUpdateParamsForItem(target.id, {
-        ...p,
-        mark: { ...(p.mark ?? DEFAULT_MARK_CONFIG), enabled: nextVal },
-      });
-    }
   };
 
   const contextEntry = useMemo<ComputedEntry | null>(() => {
@@ -1870,25 +1860,29 @@ export const App: React.FC = () => {
             <span>{savingHistory ? 'Đang lưu...' : 'Lưu lịch sử'}</span>
           </button>
 
-          <button
-            type="button"
-            onClick={handleHeaderPdfClick}
-            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-slate-700 bg-slate-800/90 px-2.5 py-1.5 text-[12px] font-medium text-amber-200 hover:border-amber-500/60 hover:bg-slate-800 2xl:gap-1.5 2xl:px-3 2xl:text-[13px]"
-            title="Mở cửa sổ xem trước & xuất PDF A4 Đen-Trắng"
-          >
-            <FileText className="h-3.5 w-3.5 text-amber-300 2xl:h-4 2xl:w-4" />
-            <span>PDF</span>
-          </button>
+          {showDrawingWorkspace && (
+            <>
+              <button
+                type="button"
+                onClick={handleHeaderPdfClick}
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-slate-700 bg-slate-800/90 px-2.5 py-1.5 text-[12px] font-medium text-amber-200 hover:border-amber-500/60 hover:bg-slate-800 2xl:gap-1.5 2xl:px-3 2xl:text-[13px]"
+                title="Mở cửa sổ xem trước & xuất PDF A4 Đen-Trắng"
+              >
+                <FileText className="h-3.5 w-3.5 text-amber-300 2xl:h-4 2xl:w-4" />
+                <span>PDF</span>
+              </button>
 
-          <button
-            type="button"
-            onClick={handleHeaderDxfClick}
-            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-yellow-500/60 bg-yellow-500/15 px-2.5 py-1.5 text-[12px] font-medium text-yellow-200 hover:bg-yellow-500/25 2xl:gap-1.5 2xl:px-3 2xl:text-[13px]"
-            title="Mở cửa sổ xem trước & tải file DXF AC1021 chuẩn Bodor"
-          >
-            <Download className="h-3.5 w-3.5 text-yellow-300 2xl:h-4 2xl:w-4" />
-            <span>DXF</span>
-          </button>
+              <button
+                type="button"
+                onClick={handleHeaderDxfClick}
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-yellow-500/60 bg-yellow-500/15 px-2.5 py-1.5 text-[12px] font-medium text-yellow-200 hover:bg-yellow-500/25 2xl:gap-1.5 2xl:px-3 2xl:text-[13px]"
+                title="Mở cửa sổ xem trước & tải file DXF AC1021 chuẩn Bodor"
+              >
+                <Download className="h-3.5 w-3.5 text-yellow-300 2xl:h-4 2xl:w-4" />
+                <span>DXF</span>
+              </button>
+            </>
+          )}
 
           <button
             type="button"
@@ -2158,7 +2152,7 @@ export const App: React.FC = () => {
               fitSignal={fitSignal}
               onContextMenuTarget={(cx, cy, t) => openSmartContextMenu(cx, cy, t)}
               onAutoSplitOversize={handleAutoSplitOversize}
-              onDownloadSheetDxf={(sheet: NestedSheet) =>
+              onDownloadSheetCnc={(sheet: NestedSheet) =>
                 openDxfPreview('nesting-sheet', Math.max(0, sheet.sheetIndex - 1))
               }
               onDownloadAllZip={() => openDxfPreview('nesting-zip', 0)}
@@ -2270,11 +2264,11 @@ export const App: React.FC = () => {
         />
       </ErrorBoundary>
 
-      {/* === MODAL XEM TRƯỚC DXF AC1021 CHUẨN BODOR THINKER 3.0 === */}
+      {/* === MODAL XEM TRƯỚC FILE CẮT (.CNC TRẢI TẤM / .DXF BẢN VẼ) === */}
       <ErrorBoundary
         compact
-        title="Lỗi cửa sổ Xem trước DXF"
-        description="Đã phát sinh lỗi khi dựng bản xem trước DXF. Dữ liệu Vẽ Hàng Loạt vẫn được giữ nguyên."
+        title="Lỗi cửa sổ Xem trước file cắt"
+        description="Đã phát sinh lỗi khi dựng bản xem trước file cắt. Dữ liệu Vẽ Hàng Loạt vẫn được giữ nguyên."
         resetKey={`dxf-${dxfPreviewState.open}-${dxfPreviewState.mode}`}
         onDismiss={() => setDxfPreviewState((prev) => ({ ...prev, open: false }))}
       >
@@ -2286,19 +2280,12 @@ export const App: React.FC = () => {
           dxfColors={globalSettings.output.dxfColors}
           includeDim={dxfOptions.includeDim}
           onToggleDim={(v) => setDxfOptions((prev) => ({ ...prev, includeDim: v }))}
-          includeMark={
-            dxfPreviewState.mode.startsWith('nesting')
-              ? nestingConfig.laserMarkEnabled
-              : dxfOptions.includeMark !== false
-          }
-          onToggleMark={(v) => {
-            if (dxfPreviewState.mode.startsWith('nesting')) {
-              setNestingConfig((prev) => ({ ...prev, laserMarkEnabled: v }));
-            } else {
-              toggleActiveMark(v);
-            }
-          }}
           onDownloadCurrent={executeDownloadDxfAt}
+          onDownloadFallbackDxf={
+            dxfPreviewState.mode.startsWith('nesting')
+              ? executeDownloadNestingFallbackDxfAt
+              : undefined
+          }
           onDownloadAll={
             dxfPreviewState.mode === 'batch' ||
             dxfPreviewState.mode === 'nesting-zip' ||

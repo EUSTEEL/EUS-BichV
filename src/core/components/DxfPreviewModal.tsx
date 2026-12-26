@@ -19,13 +19,22 @@ interface DxfPreviewModalProps {
   onToggleMark?: (v: boolean) => void;
   onDownloadCurrent: (sheetIndex: number) => void;
   onDownloadAll?: () => void;
+  /** Nút phụ gọn để tải file .DXF kiểm tra trên AutoCAD 2021 khi đang xem trước Trải tấm .CNC */
+  onDownloadFallbackDxf?: (sheetIndex: number) => void;
   onClose: () => void;
 }
 
+function formatTravelLength(mm: number): string {
+  if (!Number.isFinite(mm) || mm <= 0) return '0 mm';
+  if (mm >= 1000) return `${(mm / 1000).toFixed(2)} m`;
+  return `${Math.round(mm)} mm`;
+}
+
 /**
- * Cửa sổ xem trước file DXF AC1021 chuẩn máy cắt laser Bodor Thinker 3.0:
- * - Nền đen CAD hiển thị đúng màu vàng đường cắt (không ghi khung tôn vào file DXF).
- * - Kiểm tra trực tiếp Cắt Trùng Đường, đường cắt tách tôn thừa và khắc số 1 nét.
+ * Cửa sổ xem trước file cắt CNC (.CNC cho Trải tấm, .DXF cho Bản Vẽ đơn/gộp):
+ * - Nền tối CAD hiển thị trực quan đường cắt, lỗ đột, Cắt Trùng Đường và tôn thừa.
+ * - Chế độ Trải tấm hiển thị đầy đủ thông số file .CNC (tên file .cnc, số điểm bắt đầu, hành trình)
+ *   kèm 1 nút tải .DXF phụ gọn để mở kiểm tra trên AutoCAD 2021 khi cần.
  */
 export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
   open,
@@ -35,15 +44,13 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
   dxfColors,
   includeDim = true,
   onToggleDim,
-  includeMark = true,
-  onToggleMark,
   onDownloadCurrent,
   onDownloadAll,
+  onDownloadFallbackDxf,
   onClose,
 }) => {
   const [sheetIdx, setSheetIdx] = useState(0);
   const [showCut, setShowCut] = useState(true);
-  const [showMark, setShowMark] = useState(true);
   const [showDim, setShowDim] = useState(true);
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
@@ -85,10 +92,10 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
   const sheet = sheets[safeIdx];
 
   const cutHex = aciToCssHex(dxfColors.cut, '#FFE600');
-  const markHex = aciToCssHex(dxfColors.mark, '#FF3B30');
   const isLayoutMode = mode === 'single' || mode === 'batch';
-  const hasMarks = Boolean(sheet && sheet.markPolylines.length > 0 && includeMark);
+  const isCncMode = sheet?.exportFormat === 'cnc' || mode === 'nesting-sheet' || mode === 'nesting-zip';
   const hasDim = Boolean(sheet && isLayoutMode && includeDim && sheet.dimensions.length > 0);
+  const cncStats = sheet?.cncStats;
 
   const minX = sheet && Number.isFinite(sheet.minX) ? sheet.minX : 0;
   const maxX = sheet && Number.isFinite(sheet.maxX) ? sheet.maxX : 1000;
@@ -105,7 +112,6 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
     x: x - minX + pad,
     y: maxY - y + pad,
   });
-
 
   const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
     if (e.button !== 0) return;
@@ -239,19 +245,36 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
           <div className="flex flex-wrap items-center gap-2.5">
             <div className="flex items-center gap-1.5 font-semibold text-white">
               <Layers className="h-4 w-4 text-yellow-400" />
-              <span>Xem trước file cắt CNC (Bodor Thinker 3.0)</span>
+              <span>
+                {isCncMode
+                  ? 'Xem trước file cắt .CNC (Máy laser tôn cuộn)'
+                  : 'Xem trước file cắt DXF (Bodor Thinker 3.0)'}
+              </span>
             </div>
 
-            <span
-              className="inline-flex items-center gap-1.5 rounded-full border border-slate-700 bg-slate-900 px-2.5 py-0.5 text-[11px] font-medium"
-              style={{ color: cutHex }}
-            >
+            {isCncMode ? (
+              <>
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-sky-500/40 bg-sky-950/60 px-2.5 py-0.5 text-[11px] font-medium text-sky-200">
+                  File cắt .CNC
+                </span>
+                {cncStats?.hasCoilCutoff && (
+                  <span className="rounded-full border border-amber-500/40 bg-amber-950/60 px-2.5 py-0.5 text-[11px] font-medium text-amber-200">
+                    Có cắt đứt cuối tấm 6m
+                  </span>
+                )}
+              </>
+            ) : (
               <span
-                className="h-2.5 w-2.5 rounded-full border border-white/25"
-                style={{ backgroundColor: cutHex }}
-              />
-              Đường cắt (Lớp 0): {dxfColors.cut === 2 ? 'Vàng (Ô 1 Big Graph)' : `Màu #${dxfColors.cut}`}
-            </span>
+                className="inline-flex items-center gap-1.5 rounded-full border border-slate-700 bg-slate-900 px-2.5 py-0.5 text-[11px] font-medium"
+                style={{ color: cutHex }}
+              >
+                <span
+                  className="h-2.5 w-2.5 rounded-full border border-white/25"
+                  style={{ backgroundColor: cutHex }}
+                />
+                Đường cắt (Lớp 0): {dxfColors.cut === 2 ? 'Vàng (Ô 1 Big Graph)' : `Màu #${dxfColors.cut}`}
+              </span>
+            )}
 
             {sheet?.coEdge && (
               <span className="rounded-full border border-emerald-500/40 bg-emerald-950/60 px-2.5 py-0.5 text-[11px] font-medium text-emerald-300">
@@ -261,7 +284,6 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {/* Layer preview visibility */}
             <label className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-semibold">
               <input
                 type="checkbox"
@@ -292,36 +314,6 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
                     className="accent-cyan-400"
                   />
                   <span>Ẩn/Hiện kích thước</span>
-                </label>
-              )
-            )}
-
-            {onToggleMark ? (
-              <label
-                className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-semibold"
-                style={{ color: markHex }}
-              >
-                <input
-                  type="checkbox"
-                  checked={includeMark}
-                  onChange={(e) => onToggleMark(e.target.checked)}
-                  className="accent-red-500"
-                />
-                <span>Khắc Số Mục</span>
-              </label>
-            ) : (
-              hasMarks && (
-                <label
-                  className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-semibold"
-                  style={{ color: markHex }}
-                >
-                  <input
-                    type="checkbox"
-                    checked={showMark}
-                    onChange={(e) => setShowMark(e.target.checked)}
-                    className="accent-red-500"
-                  />
-                  <span>Khắc Số Mục</span>
                 </label>
               )
             )}
@@ -392,11 +384,11 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
           </div>
         )}
 
-        {/* Black Bodor CAD preview canvas */}
+        {/* Black CAD preview canvas */}
         <div className="relative h-[64vh] min-h-[360px] w-full overflow-hidden bg-[#090D12]">
           {!sheet ? (
             <div className="flex h-full items-center justify-center text-sm text-slate-400">
-              Chưa có hình học DXF để hiển thị.
+              Chưa có hình học cắt để hiển thị.
             </div>
           ) : (
             <svg
@@ -433,7 +425,7 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
                 style={isPanning ? { transition: 'none' } : undefined}
                 transform={`translate(${vbW / 2 + pan.x}, ${vbH / 2 + pan.y}) scale(${zoom}) translate(${-vbW / 2}, ${-vbH / 2})`}
               >
-                {/* Khung tôn tham khảo mờ (KHÔNG ghi vào file DXF) */}
+                {/* Khung tôn tham khảo mờ (KHÔNG ghi vào file cắt) */}
                 {sheet.sheetBox && (
                   <g>
                     <rect
@@ -455,7 +447,7 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
                       fontSize={Math.max(10, fontSz * 0.65)}
                     >
                       Khung tôn tham khảo {formatCleanNumber(sheet.sheetBox.width)}×
-                      {formatCleanNumber(sheet.sheetBox.height)} mm (không ghi vào file DXF)
+                      {formatCleanNumber(sheet.sheetBox.height)} mm (không ghi vào file cắt)
                     </text>
                   </g>
                 )}
@@ -498,7 +490,7 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
                   </g>
                 )}
 
-                {/* Layer 0 (Contours + Holes + Remnant Cuts in exact ACI color, default Yellow #FFE600) */}
+                {/* Đường cắt & lỗ đột */}
                 {showCut && (
                   <g>
                     {sheet.cutContours.map((poly, ci) => (
@@ -526,25 +518,7 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
                   </g>
                 )}
 
-                {/* Layer MARK */}
-                {showMark && includeMark && (
-                  <g>
-                    {sheet.markPolylines.map((stroke, mi) => (
-                      <path
-                        key={`mk-${mi}`}
-                        d={polylineToSvgPath(stroke, mapPt)}
-                        fill="none"
-                        stroke={markHex}
-                        strokeWidth={1.35}
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        vectorEffect="non-scaling-stroke"
-                      />
-                    ))}
-                  </g>
-                )}
-
-                {/* Layer DIM */}
+                {/* Layer DIM (chỉ ở chế độ Bản Vẽ đơn / gộp) */}
                 {hasDim && showDim && (
                   <g>{sheet.dimensions.map((d, di) => renderDxfDim(d, di))}</g>
                 )}
@@ -559,18 +533,34 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
 
         {/* Footer metadata & download actions */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 bg-slate-950 px-4 py-2.5 text-xs">
-          <div className="flex flex-wrap items-center gap-3 text-slate-300">
+          <div className="flex flex-wrap items-center gap-2.5 text-slate-300">
             {sheet && (
               <>
-                <span className="font-mono font-medium text-white">{sheet.filename}</span>
-                <span className="text-slate-600">·</span>
-                <span>
-                  {formatCleanNumber(sheet.width, 1)} × {formatCleanNumber(sheet.height, 1)} mm
-                </span>
-                <span className="text-slate-600">·</span>
-                <span>
-                  {sheet.cutContours.length} đường cắt · {sheet.cutHoles.length} lỗ đột
-                </span>
+                <span className="font-mono font-semibold text-white">{sheet.filename}</span>
+                {isCncMode && cncStats ? (
+                  <>
+                    <span className="text-slate-600">·</span>
+                    <span className="font-medium text-amber-300 tabular-nums">
+                      {cncStats.pierceCount} điểm bắt đầu
+                    </span>
+                    <span className="text-slate-600">·</span>
+                    <span className="tabular-nums text-sky-300">
+                      Cắt {formatTravelLength(cncStats.totalCutLengthMm)} · Chạy không{' '}
+                      {formatTravelLength(cncStats.totalRapidLengthMm)}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <span className="text-slate-600">·</span>
+                    <span>
+                      {formatCleanNumber(sheet.width, 1)} × {formatCleanNumber(sheet.height, 1)} mm
+                    </span>
+                    <span className="text-slate-600">·</span>
+                    <span>
+                      {sheet.cutContours.length} đường cắt · {sheet.cutHoles.length} lỗ đột
+                    </span>
+                  </>
+                )}
                 {sheet.subtitle && (
                   <>
                     <span className="text-slate-600">·</span>
@@ -581,7 +571,19 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
             )}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {isCncMode && onDownloadFallbackDxf && sheet && (
+              <button
+                type="button"
+                onClick={() => onDownloadFallbackDxf(safeIdx)}
+                className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-[11px] font-medium text-slate-300 hover:border-slate-500 hover:bg-slate-800 hover:text-white"
+                title="Tải file .DXF phụ để mở kiểm tra trên AutoCAD 2021 khi cần"
+              >
+                <Download className="h-3 w-3 text-slate-400" />
+                <span>Tải .DXF kiểm tra CAD</span>
+              </button>
+            )}
+
             <button
               type="button"
               disabled={!sheet}
@@ -589,7 +591,7 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
               className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-3.5 py-1.5 text-xs font-medium text-white shadow hover:bg-emerald-500 disabled:opacity-40"
             >
               <Download className="h-3.5 w-3.5" />
-              <span>{sheet ? `Tải ${sheet.filename}` : 'Tải DXF'}</span>
+              <span>{sheet ? `Tải ${sheet.filename}` : isCncMode ? 'Tải .CNC' : 'Tải DXF'}</span>
             </button>
 
             {onDownloadAll && sheets.length > 1 && (
@@ -599,7 +601,11 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
                 className="inline-flex items-center gap-1.5 rounded-md border border-sky-500/60 bg-sky-700/85 px-3.5 py-1.5 text-xs font-medium text-white shadow hover:bg-sky-600"
               >
                 <Download className="h-3.5 w-3.5" />
-                <span>Tải gói .ZIP ({sheets.length} file DXF)</span>
+                <span>
+                  {isCncMode
+                    ? `Tải gói .ZIP (${sheets.length} file .CNC)`
+                    : `Tải gộp (${sheets.length} mục DXF)`}
+                </span>
               </button>
             )}
           </div>

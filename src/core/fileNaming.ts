@@ -122,20 +122,30 @@ export function buildBatchExportFilename(
   return `${joinPrefixAndToken(prefix, cleanLsx)}-${ddmm}.${ext}`;
 }
 
-/** Tên file DXF riêng cho 1 tấm tôn trong gói Nesting Kiểu B: <Prefix><LSX>_<t>mm_Tam<n>_<DDMM>.dxf */
+/** Chuẩn hóa mã gốc cho tên file Trải tấm: dùng số LSX đã làm sạch hoặc `BanVe` nếu trống */
+function resolveNestingSheetBaseToken(lsx: string): string {
+  const cleanLsx = sanitizeOptionalToken(lsx);
+  return cleanLsx || 'BanVe';
+}
+
+/** Tên file .CNC riêng cho 1 tấm tôn Trải tấm: `<LSX>_#<n>.cnc` (hoặc `BanVe_#<n>.cnc` nếu chưa nhập LSX) */
+export function buildNestingSheetCncFilename(lsx: string, sheetNumber: number): string {
+  const base = resolveNestingSheetBaseToken(lsx);
+  const idx = Math.max(1, Math.round(Number.isFinite(sheetNumber) ? sheetNumber : 1));
+  return `${base}_#${idx}.cnc`;
+}
+
+/** Tên file .DXF phụ kiểm tra CAD cho 1 tấm tôn Trải tấm: `<LSX>_#<n>.dxf` (hoặc `BanVe_#<n>.dxf` nếu chưa nhập LSX) */
 export function buildNestingSheetDxfFilename(
   lsx: string,
-  thickness: number,
-  sheetNumber: number,
-  date: Date = new Date(),
-  flangeTypes?: FlangeTypesInput,
+  _thickness?: number,
+  sheetNumber = 1,
+  _date: Date = new Date(),
+  _flangeTypes?: FlangeTypesInput,
 ): string {
-  const prefix = resolveExportProductPrefix(flangeTypes);
-  const cleanLsx = sanitizeOptionalToken(lsx);
-  const ddmm = formatDateDDMM(date);
-  const thk = String(Number(thickness.toFixed(2))).replace('.', 'p');
-  const head = joinPrefixAndToken(prefix, cleanLsx);
-  return `${head}_${thk}mm_Tam${sheetNumber}_${ddmm}.dxf`;
+  const base = resolveNestingSheetBaseToken(lsx);
+  const idx = Math.max(1, Math.round(Number.isFinite(sheetNumber) ? sheetNumber : 1));
+  return `${base}_#${idx}.dxf`;
 }
 
 /** Tên file ZIP hoặc PDF cho bộ Trải tấm Nesting */

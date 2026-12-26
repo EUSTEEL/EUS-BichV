@@ -1257,7 +1257,7 @@ describe('Khóa TDD 4 hạng mục — AutoCAD 2021 AC1021, Cắt gọn theo c�
       expect(parseLayerRecords(text).map((l) => l.name)).toEqual(['0']);
     }
 
-    // 8c. Trải tấm CÓ bật Khắc Số Mục: bảng LAYER chỉ gồm ['0', 'MARK'], lớp '0' vẫn đứng vị trí #1 (Ô 1 Big Graph)
+    // 8c. Trải tấm đã gỡ hoàn toàn Khắc Số Mục (MARK): kể cả dữ liệu cũ có laserMarkEnabled=true, bảng LAYER chỉ gồm duy nhất ['0']
     const vResMarked = computeBichV(createDefaultBichVParams(), {
       itemNo: '1',
       settings,
@@ -1281,9 +1281,9 @@ describe('Khóa TDD 4 hạng mục — AutoCAD 2021 AC1021, Cắt gọn theo c�
       },
     );
     const { dxfText: markedDxf } = exportNestingSheetToDxf(nestWithMark.sheets[0], true);
-    assertValidAutoCad2021BodorDxf(markedDxf, { expectCoEdgeBlock: true });
-    expect(parseLayerRecords(markedDxf).map((l) => l.name)).toEqual(['0', 'MARK']);
-    expect(parseLayerTableHeaderCount(markedDxf)).toBe(2);
+    assertValidAutoCad2021BodorDxf(markedDxf, { expectSingleLayer0: true, expectCoEdgeBlock: true });
+    expect(parseLayerRecords(markedDxf).map((l) => l.name)).toEqual(['0']);
+    expect(parseLayerTableHeaderCount(markedDxf)).toBe(1);
 
     // 8d. DXF đơn & DXF gộp batch:
     // - Không DIM, không MARK -> đúng 1 lớp duy nhất ['0'], không bọc block
@@ -1376,8 +1376,8 @@ describe('Khóa TDD 4 hạng mục — AutoCAD 2021 AC1021, Cắt gọn theo c�
     expect(modelEntsNoMark).toHaveLength(1);
     expect(modelEntsNoMark[0].type).toBe('INSERT');
 
-    // 9b. Khi BẬT Khắc Số Mục + coEdge = true:
-    // Toàn bộ nét MARK nằm NGOÀI block (ghi trực tiếp ở Model_Space trên layer MARK), bên trong block EUS_COEDGE_SHEET có 0 nét MARK
+    // 9b. Kể cả khi dữ liệu cũ truyền laserMarkEnabled = true + coEdge = true:
+    // Trải tấm đã gỡ hoàn toàn MARK -> bảng LAYER chỉ còn duy nhất ['0'], Model_Space chỉ đúng 1 INSERT (0 entity MARK)
     const nestCoilMark = computeNestingLayout(
       [
         {
@@ -1400,8 +1400,11 @@ describe('Khóa TDD 4 hạng mục — AutoCAD 2021 AC1021, Cắt gọn theo c�
       },
     );
     const { dxfText: dxfCoEdgeMark } = exportNestingSheetToDxf(nestCoilMark.sheets[0], true);
-    assertValidAutoCad2021BodorDxf(dxfCoEdgeMark, { expectCoEdgeBlock: true });
-    expect(parseLayerRecords(dxfCoEdgeMark).map((l) => l.name)).toEqual(['0', 'MARK']);
+    assertValidAutoCad2021BodorDxf(dxfCoEdgeMark, {
+      expectSingleLayer0: true,
+      expectCoEdgeBlock: true,
+    });
+    expect(parseLayerRecords(dxfCoEdgeMark).map((l) => l.name)).toEqual(['0']);
 
     const blkMarked = parseBlockDefinition(dxfCoEdgeMark, 'EUS_COEDGE_SHEET')!;
     expect(blkMarked.entities.some((e) => e.layer === 'MARK')).toBe(false);
@@ -1411,9 +1414,8 @@ describe('Khóa TDD 4 hạng mục — AutoCAD 2021 AC1021, Cắt gọn theo c�
     const modelInserts = modelEntsMarked.filter((e) => e.type === 'INSERT');
     const modelMarks = modelEntsMarked.filter((e) => e.layer === 'MARK');
     expect(modelInserts).toHaveLength(1);
-    expect(modelMarks.length).toBeGreaterThan(0);
-    expect(modelMarks.every((e) => e.type === 'LWPOLYLINE')).toBe(true);
-    expect(modelEntsMarked).toHaveLength(1 + modelMarks.length);
+    expect(modelMarks).toHaveLength(0);
+    expect(modelEntsMarked).toHaveLength(1);
 
     // 9c. Khi coEdge = false: giữ nguyên xuất trực tiếp vào Model_Space (0 BLOCK EUS_COEDGE_SHEET, 0 INSERT)
     const { dxfText: dxfNoCoEdge } = exportNestingSheetToDxf(shCoil, false);

@@ -20,12 +20,11 @@ import {
   formatCleanNumber,
   sanitizeCustomEdgeHoles,
 } from '../holeDistribution';
-import { selectVisibleStepIndices } from '../pdfExporter';
 import {
   buildRectHoleDimPlan,
   computeRectangularFlange,
   RECT_EDGE_LABELS,
-  type AxisHoleDimSegment,
+  type AxisHoleDimChain,
 } from '../rectFlangeBase';
 import type {
   BichUParams,
@@ -63,6 +62,167 @@ const INPUT_CLS =
 
 const MIN_MODAL_ZOOM = 0.5;
 const MAX_MODAL_ZOOM = 12;
+
+/**
+ * Làm gọn giá trị bước lỗ hiển thị ở bảng Sửa lỗ tự do tối đa 1–2 số thập phân sạch
+ * (VD: `136.333333 → 136.33`, `72.5 → 72.5`, `150.000001 → 150`, `-0 → 0`).
+ */
+export function formatEditorStepValue(value: number, maxDecimals = 2): number {
+  if (!Number.isFinite(value)) return 0;
+  const decimals = Math.max(0, Math.min(2, Math.round(maxDecimals)));
+  const factor = 10 ** decimals;
+  const rounded = Math.round(value * factor) / factor;
+  return Object.is(rounded, -0) ? 0 : rounded;
+}
+
+export interface FullEdgeDimSegmentItem {
+  key: string;
+  kind: 'start' | 'step' | 'end';
+  /** Chỉ số bước trong `chain.steps` (chỉ có khi `kind === 'step'`) */
+  stepIndex?: number;
+  /** Chỉ số lỗ đích tương ứng trong danh sách lỗ của cạnh (0 = lỗ đầu, i = lỗ thứ i) */
+  targetHoleIndex?: number;
+  fromPx: number;
+  toPx: number;
+  midPx: number;
+  spanPx: number;
+  value: number;
+  label: string;
+  staggerLevel: 0 | 1 | 2;
+}
+
+export interface FullEdgeDimLayout {
+  ticksPx: number[];
+  items: FullEdgeDimSegmentItem[];
+  spanStartPx: number;
+  spanEndPx: number;
+}
+
+/**
+ * Dựng 100% chuỗi DIM liên tục cho 1 cạnh (không cắt khuyết khoảng giữa),
+ * thu thập đủ toàn bộ mốc gióng (mép đầu, từng tim lỗ, mép cuối) và tự động so le chữ
+ * theo tầng (`staggerLevel: 0 | 1 | 2`) khi các bước lỗ đứng sát nhau.
+ */
+export function computeFullEdgeDimLayout(args: {
+  chain: AxisHoleDimChain;
+  mapCoord: (v: number) => number;
+  orientation: 'horiz' | 'vert';
+  roundDim: boolean;
+  fontSize?: number;
+}): FullEdgeDimLayout {
+  const { chain, mapCoord, orientation, roundDim, fontSize = 10.5 } = args;
+  if (!chain.hasDims) {
+    return { ticksPx: [], items: [], spanStartPx: 0, spanEndPx: 0 };
+  }
+
+  const rawItems: Array<Omit<FullEdgeDimSegmentItem, 'staggerLevel'>> = [];
+  const rawTicks: number[] = [];
+
+  const pushTick = (px: number) => {
+    if (!Number.isFinite(px)) return;
+    if (!rawTicks.some((t) => Math.abs(t - px) <= 0.35)) {
+      rawTicks.push(px);
+    }
+  };
+
+  if (chain.startEdge) {
+    const f = mapCoord(chain.startEdge.from);
+    const t = mapCoord(chain.startEdge.to);
+    pushTick(f);
+    pushTick(t);
+    rawItems.push({
+      key: 'start',
+      kind: 'start',
+      targetHoleIndex: 0,
+      fromPx: f,
+      toPx: t,
+      midPx: (f + t) / 2,
+      spanPx: Math.abs(t - f),
+      value: chain.startEdge.value,
+      label: formatDimValue(chain.startEdge.value, roundDim),
+    });
+  }
+
+  for (let i = 0; i < chain.steps.length; i++) {
+    const seg = chain.steps[i];
+    const f = mapCoord(seg.from);
+    const t = mapCoord(seg.to);
+    pushTick(f);
+    pushTick(t);
+    rawItems.push({
+      key: `step-${i}`,
+      kind: 'step',
+      stepIndex: i,
+      targetHoleIndex: i + 1,
+      fromPx: f,
+      toPx: t,
+      midPx: (f + t) / 2,
+      spanPx: Math.abs(t - f),
+      value: seg.value,
+      label: formatDimValue(seg.value, roundDim),
+    });
+  }
+
+  if (chain.endEdge) {
+    const f = mapCoord(chain.endEdge.from);
+    const t = mapCoord(chain.endEdge.to);
+    pushTick(f);
+    pushTick(t);
+    rawItems.push({
+      key: 'end',
+      kind: 'end',
+      fromPx: f,
+      toPx: t,
+      midPx: (f + t) / 2,
+      spanPx: Math.abs(t - f),
+      value: chain.endEdge.value,
+      label: formatDimValue(chain.endEdge.value, roundDim),
+    });
+  }
+
+  rawTicks.sort((a, b) => a - b);
+
+  // Thuật toán tự so le chữ theo 3 tầng (0, 1, 2) để 100% nhãn đều đọc rõ, không đè chữ
+  const laneOccupiedEnd = [-Infinity, -Infinity, -Infinity];
+  const minGapPx = orientation === 'horiz' ? 5 : 3;
+
+  const items: FullEdgeDimSegmentItem[] = rawItems.map((it) => {
+    const labelSpan =
+      orientation === 'horiz'
+        ? Math.max(18, it.label.length * fontSize * 0.66 + 8)
+        : fontSize + 5;
+    const half = labelSpan / 2;
+    const leftEdge = it.midPx - half;
+    const rightEdge = it.midPx + half;
+
+    let chosen: 0 | 1 | 2 = 0;
+    let foundFree = false;
+    for (const lv of [0, 1, 2] as const) {
+      if (leftEdge >= laneOccupiedEnd[lv] + minGapPx) {
+        chosen = lv;
+        foundFree = true;
+        break;
+      }
+    }
+    if (!foundFree) {
+      // Chọn tầng có điểm kết thúc sớm nhất để giãn tối đa
+      let bestLv: 0 | 1 | 2 = 0;
+      for (const lv of [1, 2] as const) {
+        if (laneOccupiedEnd[lv] < laneOccupiedEnd[bestLv]) bestLv = lv;
+      }
+      chosen = bestLv;
+    }
+    laneOccupiedEnd[chosen] = rightEdge;
+    return { ...it, staggerLevel: chosen };
+  });
+
+  return {
+    ticksPx: rawTicks,
+    items,
+    spanStartPx: rawTicks[0] ?? 0,
+    spanEndPx: rawTicks[rawTicks.length - 1] ?? 0,
+  };
+}
 
 function makeHoleUid(): string {
   return `fh-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
@@ -115,6 +275,7 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
   const [selection, setSelection] = useState<TargetSelection>(initialEdge ?? 'pair-outer');
   const [freeInputMode, setFreeInputMode] = useState<'cumulative' | 'step'>('cumulative');
   const [freeSymmetric, setFreeSymmetric] = useState(false);
+  const [activeFreeHoleIdx, setActiveFreeHoleIdx] = useState<number | null>(null);
 
   // Camera Zoom & Pan 1:1 cho khung bản vẽ bên trái (đặt toàn bộ Hook trước if (!open) return null)
   const [cam, setCam] = useState<{ zoom: number; panX: number; panY: number }>({
@@ -148,10 +309,15 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
     if (!open) return;
     setDraftHoles(structuredClone(params.holes));
     setSelection(initialEdge ?? 'pair-outer');
+    setActiveFreeHoleIdx(null);
     setCam({ zoom: 1, panX: 0, panY: 0 });
     setIsPanning(false);
     dragRef.current = null;
   }, [open, params.holes, initialEdge]);
+
+  useEffect(() => {
+    setActiveFreeHoleIdx(null);
+  }, [selection]);
 
   useEffect(() => {
     if (!open) return;
@@ -456,10 +622,10 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
   // === DỰNG SƠ ĐỒ SVG 4 CẠNH + DIM TỨC THÌ (CỘT TRÁI — FIT SÁT VIỀN + ZOOM/PAN 1:1) ===
   const svgW = 900;
   const svgH = 620;
-  const padT = 56;
-  const padB = dimPlan.hasAsymmetricTopBottom ? 54 : 26;
-  const padL = 62;
-  const padR = dimPlan.hasAsymmetricLeftRight ? 62 : 34;
+  const padT = 84;
+  const padB = dimPlan.hasAsymmetricTopBottom ? 78 : 34;
+  const padL = 96;
+  const padR = dimPlan.hasAsymmetricLeftRight ? 96 : 42;
   const availW = svgW - padL - padR;
   const availH = svgH - padT - padB;
   const scale = Math.min(availW / Math.max(1, drawing.outerW), availH / Math.max(1, drawing.outerH));
@@ -571,58 +737,174 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
     return 'bg-slate-600';
   };
 
+  const roundDimEnabled = getRoundDim(globalSettings);
+  const highlightedFreePos =
+    activeMode === 'free' && activeFreeHoleIdx !== null
+      ? activeFreeHoles[activeFreeHoleIdx]?.pos ?? null
+      : null;
+
+  const isHighlightedSegment = (
+    edgeKey: RectEdgeKey,
+    item: FullEdgeDimSegmentItem,
+  ): boolean => {
+    if (activeMode !== 'free' || activeFreeHoleIdx === null) return false;
+    if (!isEdgeSelected(edgeKey)) return false;
+    return item.targetHoleIndex === activeFreeHoleIdx;
+  };
+
+  const renderCadTick = (cx: number, cy: number, color: string, bold = false) => {
+    const d = bold ? 4.2 : 3.2;
+    return (
+      <line
+        x1={cx - d}
+        y1={cy + d}
+        x2={cx + d}
+        y2={cy - d}
+        stroke={color}
+        strokeWidth={bold ? 1.8 : 1.15}
+        vectorEffect="non-scaling-stroke"
+      />
+    );
+  };
+
   const renderSvgDimChainHoriz = (
-    chain: typeof dimPlan.top,
+    edgeKey: 'top' | 'bottom',
+    chain: AxisHoleDimChain | null,
     yLine: number,
+    yOrigin: number,
     isBottom: boolean,
   ) => {
     if (!chain || !chain.hasDims) return null;
-    const vis = selectVisibleStepIndices(chain.steps.length, 3);
-    const fmt = (seg: AxisHoleDimSegment) =>
-      formatDimValue(seg.value, getRoundDim(globalSettings));
-    const ty = isBottom ? yLine + 14 : yLine - 6;
+    const layout = computeFullEdgeDimLayout({
+      chain,
+      mapCoord: mapX,
+      orientation: 'horiz',
+      roundDim: roundDimEnabled,
+      fontSize: 10.5,
+    });
+    if (layout.items.length === 0) return null;
+
+    const selected = isEdgeSelected(edgeKey);
+    const baseLineColor = selected ? '#38bdf8' : '#64748b';
+    const baseExtColor = selected ? '#38bdf8' : '#475569';
+    const dir = isBottom ? 1 : -1;
+    const extStartY = yOrigin + dir * 2.5;
+    const extEndY = yLine + dir * 5;
+
+    const highlightedItem = layout.items.find((it) => isHighlightedSegment(edgeKey, it)) ?? null;
+
     return (
-      <g className="pointer-events-none">
-        {chain.startEdge && (
-          <g>
-            <line x1={mapX(chain.startEdge.from)} y1={yLine} x2={mapX(chain.startEdge.to)} y2={yLine} stroke="#38bdf8" strokeWidth={1} vectorEffect="non-scaling-stroke" />
-            <text
-              x={chain.role === 'outer' ? mapX(chain.startEdge.from) - 5 : (mapX(chain.startEdge.from) + mapX(chain.startEdge.to)) / 2}
-              y={chain.role === 'outer' ? yLine + 3.5 : ty}
-              textAnchor={chain.role === 'outer' ? 'end' : 'middle'}
-              fontSize={11}
-              fontWeight={600}
-              fill="#7dd3fc"
-            >
-              {fmt(chain.startEdge)}
-            </text>
-          </g>
-        )}
-        {chain.endEdge && (
-          <g>
-            <line x1={mapX(chain.endEdge.from)} y1={yLine} x2={mapX(chain.endEdge.to)} y2={yLine} stroke="#38bdf8" strokeWidth={1} vectorEffect="non-scaling-stroke" />
-            <text
-              x={chain.role === 'outer' ? mapX(chain.endEdge.to) + 5 : (mapX(chain.endEdge.from) + mapX(chain.endEdge.to)) / 2}
-              y={chain.role === 'outer' ? yLine + 3.5 : ty}
-              textAnchor={chain.role === 'outer' ? 'start' : 'middle'}
-              fontSize={11}
-              fontWeight={600}
-              fill="#7dd3fc"
-            >
-              {fmt(chain.endEdge)}
-            </text>
-          </g>
-        )}
-        {vis.map((idx) => {
-          const s = chain.steps[idx];
-          const x1 = mapX(s.from);
-          const x2 = mapX(s.to);
-          if (x2 - x1 < 14) return null;
+      <g className="pointer-events-none" opacity={selected ? 1 : 0.72}>
+        {/* Đường gióng thẳng xuống mép & từng tim lỗ */}
+        {layout.ticksPx.map((tx, ti) => {
+          const isHlTick =
+            highlightedItem !== null &&
+            (Math.abs(tx - highlightedItem.fromPx) <= 0.6 ||
+              Math.abs(tx - highlightedItem.toPx) <= 0.6);
           return (
-            <g key={`${isBottom ? 'b' : 't'}-${idx}`}>
-              <line x1={x1} y1={yLine} x2={x2} y2={yLine} stroke="#38bdf8" strokeWidth={1} vectorEffect="non-scaling-stroke" />
-              <text x={(x1 + x2) / 2} y={ty} textAnchor="middle" fontSize={11} fontWeight={600} fill="#e2e8f0">
-                {fmt(s)}
+            <line
+              key={`eh-${edgeKey}-${ti}`}
+              x1={tx}
+              y1={extStartY}
+              x2={tx}
+              y2={extEndY}
+              stroke={isHlTick ? '#fbbf24' : baseExtColor}
+              strokeOpacity={isHlTick ? 0.95 : 0.6}
+              strokeWidth={isHlTick ? 1.25 : 0.8}
+              vectorEffect="non-scaling-stroke"
+            />
+          );
+        })}
+
+        {/* Đường kích thước liên tục 100% suốt chuỗi */}
+        <line
+          x1={layout.spanStartPx}
+          y1={yLine}
+          x2={layout.spanEndPx}
+          y2={yLine}
+          stroke={baseLineColor}
+          strokeWidth={1.05}
+          vectorEffect="non-scaling-stroke"
+        />
+
+        {/* Đoạn tô sáng nổi bật nhịp đang chỉnh */}
+        {highlightedItem && (
+          <line
+            x1={highlightedItem.fromPx}
+            y1={yLine}
+            x2={highlightedItem.toPx}
+            y2={yLine}
+            stroke="#fbbf24"
+            strokeWidth={2.2}
+            vectorEffect="non-scaling-stroke"
+          />
+        )}
+
+        {/* Gạch chéo mốc chuẩn CAD 45° tại 100% mốc */}
+        {layout.ticksPx.map((tx, ti) => {
+          const isHlTick =
+            highlightedItem !== null &&
+            (Math.abs(tx - highlightedItem.fromPx) <= 0.6 ||
+              Math.abs(tx - highlightedItem.toPx) <= 0.6);
+          return (
+            <g key={`th-${edgeKey}-${ti}`}>
+              {renderCadTick(tx, yLine, isHlTick ? '#fbbf24' : baseLineColor, isHlTick)}
+            </g>
+          );
+        })}
+
+        {/* 100% nhãn bước lỗ, tự so le theo staggerLevel để không đè chữ */}
+        {layout.items.map((it) => {
+          const isHl = isHighlightedSegment(edgeKey, it);
+          const staggerOffset = it.staggerLevel * 14;
+          const textY = isBottom
+            ? yLine + 13 + staggerOffset
+            : yLine - 6 - staggerOffset;
+          const boxW = Math.max(18, it.label.length * 6.6 + 6);
+          const boxH = 12.5;
+          const fillText = isHl
+            ? '#fef08a'
+            : it.kind === 'step'
+              ? selected
+                ? '#f1f5f9'
+                : '#cbd5e1'
+              : '#7dd3fc';
+          return (
+            <g key={`lh-${edgeKey}-${it.key}`}>
+              {it.staggerLevel > 0 && (
+                <line
+                  x1={it.midPx}
+                  y1={yLine}
+                  x2={it.midPx}
+                  y2={isBottom ? textY - 9.5 : textY + 2}
+                  stroke={isHl ? '#fbbf24' : baseExtColor}
+                  strokeOpacity={0.55}
+                  strokeWidth={0.75}
+                  strokeDasharray="2 2"
+                  vectorEffect="non-scaling-stroke"
+                />
+              )}
+              <rect
+                x={it.midPx - boxW / 2}
+                y={textY - 9.5}
+                width={boxW}
+                height={boxH}
+                rx={2.5}
+                fill={isHl ? '#451a03' : '#171D25'}
+                fillOpacity={isHl ? 0.96 : 0.88}
+                stroke={isHl ? '#fbbf24' : 'none'}
+                strokeWidth={isHl ? 1 : 0}
+                vectorEffect="non-scaling-stroke"
+              />
+              <text
+                x={it.midPx}
+                y={textY}
+                textAnchor="middle"
+                fontSize={10.5}
+                fontWeight={isHl ? 700 : 600}
+                fill={fillText}
+              >
+                {it.label}
               </text>
             </g>
           );
@@ -632,44 +914,143 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
   };
 
   const renderSvgDimChainVert = (
-    chain: typeof dimPlan.left,
+    edgeKey: 'left' | 'right',
+    chain: AxisHoleDimChain | null,
     xLine: number,
+    xOrigin: number,
     isRight: boolean,
   ) => {
     if (!chain || !chain.hasDims) return null;
-    const vis = selectVisibleStepIndices(chain.steps.length, 2);
-    const fmt = (seg: AxisHoleDimSegment) =>
-      formatDimValue(seg.value, getRoundDim(globalSettings));
-    const tx = isRight ? xLine + 7 : xLine - 7;
+    const layout = computeFullEdgeDimLayout({
+      chain,
+      mapCoord: mapY,
+      orientation: 'vert',
+      roundDim: roundDimEnabled,
+      fontSize: 10.5,
+    });
+    if (layout.items.length === 0) return null;
+
+    const selected = isEdgeSelected(edgeKey);
+    const baseLineColor = selected ? '#38bdf8' : '#64748b';
+    const baseExtColor = selected ? '#38bdf8' : '#475569';
+    const dir = isRight ? 1 : -1;
+    const extStartX = xOrigin + dir * 2.5;
+    const extEndX = xLine + dir * 5;
     const anchor = isRight ? 'start' : 'end';
+
+    const highlightedItem = layout.items.find((it) => isHighlightedSegment(edgeKey, it)) ?? null;
+
     return (
-      <g className="pointer-events-none">
-        {chain.startEdge && (
-          <g>
-            <line x1={xLine} y1={mapY(chain.startEdge.from)} x2={xLine} y2={mapY(chain.startEdge.to)} stroke="#38bdf8" strokeWidth={1} vectorEffect="non-scaling-stroke" />
-            <text x={tx} y={(mapY(chain.startEdge.from) + mapY(chain.startEdge.to)) / 2 + 3.5} textAnchor={anchor} fontSize={11} fontWeight={600} fill="#7dd3fc">
-              {fmt(chain.startEdge)}
-            </text>
-          </g>
-        )}
-        {chain.endEdge && (
-          <g>
-            <line x1={xLine} y1={mapY(chain.endEdge.from)} x2={xLine} y2={mapY(chain.endEdge.to)} stroke="#38bdf8" strokeWidth={1} vectorEffect="non-scaling-stroke" />
-            <text x={tx} y={(mapY(chain.endEdge.from) + mapY(chain.endEdge.to)) / 2 + 3.5} textAnchor={anchor} fontSize={11} fontWeight={600} fill="#7dd3fc">
-              {fmt(chain.endEdge)}
-            </text>
-          </g>
-        )}
-        {vis.map((idx) => {
-          const s = chain.steps[idx];
-          const y1 = mapY(s.from);
-          const y2 = mapY(s.to);
-          if (y2 - y1 < 14) return null;
+      <g className="pointer-events-none" opacity={selected ? 1 : 0.72}>
+        {/* Đường gióng ngang sang mép & từng tim lỗ */}
+        {layout.ticksPx.map((ty, ti) => {
+          const isHlTick =
+            highlightedItem !== null &&
+            (Math.abs(ty - highlightedItem.fromPx) <= 0.6 ||
+              Math.abs(ty - highlightedItem.toPx) <= 0.6);
           return (
-            <g key={`${isRight ? 'r' : 'l'}-${idx}`}>
-              <line x1={xLine} y1={y1} x2={xLine} y2={y2} stroke="#38bdf8" strokeWidth={1} vectorEffect="non-scaling-stroke" />
-              <text x={tx} y={(y1 + y2) / 2 + 3.5} textAnchor={anchor} fontSize={11} fontWeight={600} fill="#e2e8f0">
-                {fmt(s)}
+            <line
+              key={`ev-${edgeKey}-${ti}`}
+              x1={extStartX}
+              y1={ty}
+              x2={extEndX}
+              y2={ty}
+              stroke={isHlTick ? '#fbbf24' : baseExtColor}
+              strokeOpacity={isHlTick ? 0.95 : 0.6}
+              strokeWidth={isHlTick ? 1.25 : 0.8}
+              vectorEffect="non-scaling-stroke"
+            />
+          );
+        })}
+
+        {/* Đường kích thước dọc liên tục 100% suốt chuỗi */}
+        <line
+          x1={xLine}
+          y1={layout.spanStartPx}
+          x2={xLine}
+          y2={layout.spanEndPx}
+          stroke={baseLineColor}
+          strokeWidth={1.05}
+          vectorEffect="non-scaling-stroke"
+        />
+
+        {/* Đoạn tô sáng nổi bật nhịp đang chỉnh */}
+        {highlightedItem && (
+          <line
+            x1={xLine}
+            y1={highlightedItem.fromPx}
+            x2={xLine}
+            y2={highlightedItem.toPx}
+            stroke="#fbbf24"
+            strokeWidth={2.2}
+            vectorEffect="non-scaling-stroke"
+          />
+        )}
+
+        {/* Gạch chéo mốc chuẩn CAD 45° tại 100% mốc */}
+        {layout.ticksPx.map((ty, ti) => {
+          const isHlTick =
+            highlightedItem !== null &&
+            (Math.abs(ty - highlightedItem.fromPx) <= 0.6 ||
+              Math.abs(ty - highlightedItem.toPx) <= 0.6);
+          return (
+            <g key={`tv-${edgeKey}-${ti}`}>
+              {renderCadTick(xLine, ty, isHlTick ? '#fbbf24' : baseLineColor, isHlTick)}
+            </g>
+          );
+        })}
+
+        {/* 100% nhãn bước lỗ cạnh dọc, tự so le ngang theo staggerLevel */}
+        {layout.items.map((it) => {
+          const isHl = isHighlightedSegment(edgeKey, it);
+          const staggerOffset = it.staggerLevel * 30;
+          const tx = isRight ? xLine + 7 + staggerOffset : xLine - 7 - staggerOffset;
+          const boxW = Math.max(18, it.label.length * 6.6 + 6);
+          const boxH = 12.5;
+          const boxX = isRight ? tx - 3 : tx - boxW + 3;
+          const fillText = isHl
+            ? '#fef08a'
+            : it.kind === 'step'
+              ? selected
+                ? '#f1f5f9'
+                : '#cbd5e1'
+              : '#7dd3fc';
+          return (
+            <g key={`lv-${edgeKey}-${it.key}`}>
+              {it.staggerLevel > 0 && (
+                <line
+                  x1={xLine}
+                  y1={it.midPx}
+                  x2={isRight ? boxX : boxX + boxW}
+                  y2={it.midPx}
+                  stroke={isHl ? '#fbbf24' : baseExtColor}
+                  strokeOpacity={0.55}
+                  strokeWidth={0.75}
+                  strokeDasharray="2 2"
+                  vectorEffect="non-scaling-stroke"
+                />
+              )}
+              <rect
+                x={boxX}
+                y={it.midPx - boxH / 2}
+                width={boxW}
+                height={boxH}
+                rx={2.5}
+                fill={isHl ? '#451a03' : '#171D25'}
+                fillOpacity={isHl ? 0.96 : 0.88}
+                stroke={isHl ? '#fbbf24' : 'none'}
+                strokeWidth={isHl ? 1 : 0}
+                vectorEffect="non-scaling-stroke"
+              />
+              <text
+                x={tx}
+                y={it.midPx + 3.5}
+                textAnchor={anchor}
+                fontSize={10.5}
+                fontWeight={isHl ? 700 : 600}
+                fill={fillText}
+              >
+                {it.label}
               </text>
             </g>
           );
@@ -697,7 +1078,7 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
             <div>
               <h2 className="text-sm font-semibold text-white">Sửa lỗ từng cạnh / Tự do</h2>
               <p className="text-[11px] text-slate-400">
-                Chọn cặp cạnh hoặc từng cạnh bên trái · Chỉnh quy luật riêng hoặc tọa độ từng lỗ bên phải (đồng bộ 2D / Phôi 2D / 3D / PDF / DXF)
+                Chọn cặp cạnh hoặc từng cạnh bên trái · Chỉnh quy luật riêng hoặc tọa độ từng lỗ bên phải (đồng bộ 2D / Phôi 2D / 3D / PDF / cắt CNC)
               </p>
             </div>
           </div>
@@ -921,22 +1302,43 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
                   </g>
                 )}
 
-                {/* Lỗ đột thực tế */}
+                {/* Lỗ đột thực tế + tô sáng lỗ đang chỉnh ở chế độ Tự do */}
                 {drawing.holes.map((h, i) => {
                   const highlight = h.edge ? isEdgeSelected(h.edge) : false;
-                  const stroke = highlight ? '#fde047' : '#94a3b8';
+                  const holeAxisCoord =
+                    h.edge === 'top' || h.edge === 'bottom' ? h.cx : h.cy;
+                  const isActiveHole =
+                    highlight &&
+                    highlightedFreePos !== null &&
+                    Math.abs(holeAxisCoord - highlightedFreePos) <= 0.3;
+                  const stroke = isActiveHole ? '#fbbf24' : highlight ? '#fde047' : '#94a3b8';
+                  const hx = mapX(h.cx);
+                  const hy = mapY(h.cy);
                   if (h.spec.shape === 'round') {
+                    const r = Math.max(1.5, (h.spec.diameter / 2) * scale);
                     return (
-                      <circle
-                        key={i}
-                        cx={mapX(h.cx)}
-                        cy={mapY(h.cy)}
-                        r={Math.max(1.5, (h.spec.diameter / 2) * scale)}
-                        fill="#171D25"
-                        stroke={stroke}
-                        strokeWidth={highlight ? 1.4 : 1}
-                        vectorEffect="non-scaling-stroke"
-                      />
+                      <g key={i}>
+                        {isActiveHole && (
+                          <circle
+                            cx={hx}
+                            cy={hy}
+                            r={r + 4.5}
+                            fill="rgba(251, 191, 36, 0.22)"
+                            stroke="#fbbf24"
+                            strokeWidth={1.5}
+                            vectorEffect="non-scaling-stroke"
+                          />
+                        )}
+                        <circle
+                          cx={hx}
+                          cy={hy}
+                          r={r}
+                          fill="#171D25"
+                          stroke={stroke}
+                          strokeWidth={isActiveHole ? 2 : highlight ? 1.4 : 1}
+                          vectorEffect="non-scaling-stroke"
+                        />
+                      </g>
                     );
                   }
                   const poly = createOvalHolePolyline(
@@ -948,25 +1350,39 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
                     'hole-body',
                   );
                   return (
-                    <path
-                      key={i}
-                      d={polylineToSvgPath(poly, (x, y) => ({ x: mapX(x), y: mapY(y) }))}
-                      fill="#171D25"
-                      stroke={stroke}
-                      strokeWidth={highlight ? 1.4 : 1}
-                      vectorEffect="non-scaling-stroke"
-                    />
+                    <g key={i}>
+                      {isActiveHole && (
+                        <circle
+                          cx={hx}
+                          cy={hy}
+                          r={Math.max(6, (h.spec.ovalLength / 2) * scale + 4)}
+                          fill="rgba(251, 191, 36, 0.22)"
+                          stroke="#fbbf24"
+                          strokeWidth={1.5}
+                          vectorEffect="non-scaling-stroke"
+                        />
+                      )}
+                      <path
+                        d={polylineToSvgPath(poly, (x, y) => ({ x: mapX(x), y: mapY(y) }))}
+                        fill="#171D25"
+                        stroke={stroke}
+                        strokeWidth={isActiveHole ? 2 : highlight ? 1.4 : 1}
+                        vectorEffect="non-scaling-stroke"
+                      />
+                    </g>
                   );
                 })}
 
-                {/* DIM tức thì 4 cạnh */}
-                {renderSvgDimChainHoriz(dimPlan.top, oy - 18, false)}
-                {dimPlan.bottom && renderSvgDimChainHoriz(dimPlan.bottom, oy + drawH + 18, true)}
-                {renderSvgDimChainVert(dimPlan.left, ox - 18, false)}
-                {dimPlan.right && renderSvgDimChainVert(dimPlan.right, ox + drawW + 18, true)}
+                {/* DIM tức thì 4 cạnh — đủ 100% bước lỗ + đường gióng + gạch chéo CAD + tự so le */}
+                {renderSvgDimChainHoriz('top', dimPlan.top, oy - 22, oy, false)}
+                {dimPlan.bottom &&
+                  renderSvgDimChainHoriz('bottom', dimPlan.bottom, oy + drawH + 22, oy + drawH, true)}
+                {renderSvgDimChainVert('left', dimPlan.left, ox - 22, ox, false)}
+                {dimPlan.right &&
+                  renderSvgDimChainVert('right', dimPlan.right, ox + drawW + 22, ox + drawW, true)}
 
                 {/* Chú thích kích thước tổng */}
-                <text x={ox + drawW / 2} y={oy - 38} textAnchor="middle" fontSize={12} fontWeight={700} fill="#f8fafc">
+                <text x={ox + drawW / 2} y={oy - 58} textAnchor="middle" fontSize={12} fontWeight={700} fill="#f8fafc">
                   {formatCleanNumber(drawing.outerW)} × {formatCleanNumber(drawing.outerH)} mm
                 </text>
               </svg>
@@ -1330,14 +1746,33 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
                       </thead>
                       <tbody className="divide-y divide-slate-800/80">
                         {activeFreeHoles.map((h, idx) => {
-                          const fromStart = cleanCoord(h.pos - primaryBarStart);
-                          const stepVal =
+                          const fromStart = formatEditorStepValue(h.pos - primaryBarStart, 2);
+                          const stepVal = formatEditorStepValue(
                             idx === 0
-                              ? fromStart
-                              : cleanCoord(h.pos - activeFreeHoles[idx - 1].pos);
+                              ? h.pos - primaryBarStart
+                              : h.pos - activeFreeHoles[idx - 1].pos,
+                            2,
+                          );
+                          const isRowActive = activeFreeHoleIdx === idx;
                           return (
-                            <tr key={h.id} className="hover:bg-slate-800/40">
-                              <td className="px-2 py-1 font-mono text-[10.5px] text-slate-400">
+                            <tr
+                              key={h.id}
+                              onMouseEnter={() => setActiveFreeHoleIdx(idx)}
+                              onMouseLeave={() =>
+                                setActiveFreeHoleIdx((cur) => (cur === idx ? null : cur))
+                              }
+                              onFocusCapture={() => setActiveFreeHoleIdx(idx)}
+                              className={
+                                isRowActive
+                                  ? 'bg-amber-500/15 transition-colors'
+                                  : 'hover:bg-slate-800/40'
+                              }
+                            >
+                              <td
+                                className={`px-2 py-1 font-mono text-[10.5px] ${
+                                  isRowActive ? 'font-bold text-amber-300' : 'text-slate-400'
+                                }`}
+                              >
                                 {idx + 1}
                               </td>
                               <td className="w-24 px-1.5 py-1">

@@ -58,7 +58,7 @@ interface NestingViewportProps {
   fitSignal?: number;
   onContextMenuTarget?: (clientX: number, clientY: number, target: ContextTargetKind) => void;
   onAutoSplitOversize: (alert: OversizePartAlert) => void;
-  onDownloadSheetDxf: (sheet: NestedSheet) => void;
+  onDownloadSheetCnc: (sheet: NestedSheet) => void;
   onDownloadAllZip: () => void;
   onExportNestingPdf: () => void;
 }
@@ -78,7 +78,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
   fitSignal = 0,
   onContextMenuTarget,
   onAutoSplitOversize,
-  onDownloadSheetDxf,
+  onDownloadSheetCnc,
   onDownloadAllZip,
   onExportNestingPdf,
 }) => {
@@ -316,7 +316,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
           <button
             type="button"
             onClick={() => onChangeConfig({ ...config, coEdge: !config.coEdge })}
-            title="Xếp sát 0 mm cho thanh thẳng và tự khử trùng đoạn biên chung trong DXF để máy laser chỉ cắt 1 lần"
+            title="Xếp sát 0 mm cho thanh thẳng và tự khử trùng đoạn biên chung để máy laser chỉ cắt 1 lần"
             className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
               config.coEdge
                 ? 'border-emerald-500 bg-emerald-950/70 text-emerald-300'
@@ -402,27 +402,6 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
           >
             <Crop className="h-3.5 w-3.5" />
             <span>Tách tôn thừa: {remnantEnabled ? 'BẬT' : 'TẮT'}</span>
-          </button>
-
-          {/* Công tắc Khắc Số Mục (DXF) — MẶC ĐỊNH TẮT, độc lập hoàn toàn với PDF Trải tấm! */}
-          <button
-            type="button"
-            onClick={() =>
-              onChangeConfig({ ...config, laserMarkEnabled: !config.laserMarkEnabled })
-            }
-            title="Công tắc khắc Số Mục laser vào file DXF (mặc định TẮT, chỉ bật khi nhiều V hoặc V chia module; không bao giờ khắc trên Tai Treo). Số mục trên PDF luôn hiển thị độc lập."
-            className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
-              config.laserMarkEnabled
-                ? 'border-yellow-400 bg-yellow-500/20 text-yellow-200 shadow-xs'
-                : 'border-slate-700 bg-slate-800 text-slate-400 hover:bg-slate-700 hover:text-slate-200'
-            }`}
-          >
-            <span
-              className={`h-2 w-2 rounded-full ${
-                config.laserMarkEnabled ? 'bg-yellow-400' : 'bg-slate-500'
-              }`}
-            />
-            Khắc Số Mục: {config.laserMarkEnabled ? 'BẬT' : 'TẮT'}
           </button>
         </div>
       </div>
@@ -659,21 +638,6 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                       />
                     ))}
 
-                    {/* Nét khắc Số Mục 1 nét font txt.shx (điều khiển duy nhất bởi nút Khắc Số Mục) */}
-                    {config.laserMarkEnabled &&
-                      pl.marks.map((stroke, mi) => (
-                        <path
-                          key={`m-${mi}`}
-                          d={polylineToSvgPath(stroke, mapPt)}
-                          fill="none"
-                          stroke="#facc15"
-                          strokeWidth={1.35}
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          vectorEffect="non-scaling-stroke"
-                        />
-                      ))}
-
                     {/* Số mục hiển thị PDF (nằm trong vùng trống an toàn nhất né lỗ đột & nét phôi) */}
                     {pl.pdfLabel && (
                       <text
@@ -768,14 +732,13 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
             <div className="mt-0.5 text-[11px] text-slate-300 tabular-nums">
               KT: {formatCleanNumber(hoveredPart.placedWidth)} × {formatCleanNumber(hoveredPart.placedHeight)} mm · Góc{' '}
               {hoveredPart.rotationDeg}° · Nhãn PDF: {hoveredPart.pdfLabel}
-              {hoveredPart.markText ? ` · Khắc DXF: ${hoveredPart.markText}` : ''}
             </div>
           </div>
         )}
 
         {/* Thanh trạng thái đáy — 100% tiếng Việt phổ thông */}
         <div className="pointer-events-none absolute bottom-2.5 left-3 flex flex-wrap items-center gap-2.5 rounded-md border border-slate-700/80 bg-slate-900/90 px-2.5 py-1 text-[11px] text-slate-300">
-          <span className="text-emerald-400">Khung khổ tôn (không ghi vào DXF)</span>
+          <span className="text-emerald-400">Khung khổ tôn (chỉ tham khảo)</span>
           <span className="text-slate-600">·</span>
           <span className="text-white">Đường cắt &amp; lỗ</span>
           <span className="text-slate-600">·</span>
@@ -994,14 +957,14 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
             )}
           </div>
 
-          {/* Cụm nút Xuất .ZIP / DXF / PDF ghim đáy cột phải */}
+          {/* Cụm nút Xuất .ZIP / .CNC / PDF ghim đáy cột phải */}
           <div className="shrink-0 space-y-1.5 border-t border-slate-800 bg-[#0D1117] p-2.5">
             <button
               type="button"
               disabled={totalUsedSheets === 0}
               onClick={onDownloadAllZip}
               className="flex w-full items-center justify-center gap-1.5 rounded-md bg-sky-600 px-2.5 py-2 text-[11.5px] font-medium text-white shadow-xs hover:bg-sky-500 disabled:opacity-40"
-              title="Xem trước tất cả tấm & tải file .ZIP chứa DXF từng tấm tôn"
+              title="Xem trước tất cả tấm & tải gói .ZIP chứa file .CNC từng tấm tôn"
             >
               <Archive className="h-3.5 w-3.5" />
               Xem &amp; Tải .ZIP ({totalUsedSheets} tấm)
@@ -1009,12 +972,12 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
             {activeSheet && (
               <button
                 type="button"
-                onClick={() => onDownloadSheetDxf(activeSheet)}
+                onClick={() => onDownloadSheetCnc(activeSheet)}
                 className="flex w-full items-center justify-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-[11px] font-medium text-slate-100 hover:bg-slate-700"
-                title="Xem trước DXF chuẩn Bodor & tải cho tấm đang xem"
+                title="Xem trước & tải file cắt .CNC cho tấm đang xem"
               >
                 <Download className="h-3.5 w-3.5 text-sky-400" />
-                Xem &amp; Tải DXF Tấm #{activeSheet.sheetIndex}
+                Xem &amp; Tải .CNC Tấm #{activeSheet.sheetIndex}
               </button>
             )}
             <button

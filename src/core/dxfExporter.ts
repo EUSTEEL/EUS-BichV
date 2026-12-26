@@ -88,6 +88,16 @@ export function resolveDxfColors(colors?: Partial<DxfLayerColors>): DxfLayerColo
   };
 }
 
+export interface CncPreviewStatsSummary {
+  pierceCount: number;
+  totalCutLengthMm: number;
+  totalRapidLengthMm: number;
+  lineCount: number;
+  maxX: number;
+  maxY: number;
+  hasCoilCutoff: boolean;
+}
+
 export interface DxfPreviewSheet {
   id: string;
   title: string;
@@ -103,7 +113,7 @@ export interface DxfPreviewSheet {
   cutHoles: Polyline2D[];
   markPolylines: Polyline2D[];
   dimensions: Dimension2D[];
-  /** Khung tôn tham khảo CHỈ hiển thị trên giao diện (KHÔNG ghi vào file .DXF) */
+  /** Khung tôn tham khảo CHỈ hiển thị trên giao diện (KHÔNG ghi vào file cắt) */
   sheetBox?: { width: number; height: number };
   removedCoEdgeOverlaps: number;
   partCount: number;
@@ -112,8 +122,14 @@ export interface DxfPreviewSheet {
   includeMark: boolean;
   /** Kế hoạch tôn thừa hiển thị trên giao diện */
   remnantPlan?: SheetRemnantPlan;
-  /** Các đường cắt tách tôn thừa (đã bao gồm trong DXF lớp 0) */
+  /** Các đường cắt tách tôn thừa (đã bao gồm trong file cắt) */
   remnantCutLines?: RemnantCutLine2D[];
+  /** Định dạng xuất chính ('dxf' cho Bản Vẽ đơn/gộp; 'cnc' cho Trải tấm) */
+  exportFormat?: 'dxf' | 'cnc';
+  /** Tên file .DXF phụ khi cần mở kiểm tra trên AutoCAD 2021 */
+  dxfFallbackFilename?: string;
+  /** Thông số vận hành thực tế của file cắt .CNC */
+  cncStats?: CncPreviewStatsSummary;
 }
 
 export interface PlacedCncPart {
@@ -1151,12 +1167,6 @@ export function buildNestingSheetDxfPreviewData(
   date: Date = new Date(),
 ): DxfPreviewSheet {
   const plan = buildSheetCutPlan(sheet, coEdge);
-  const markPolylines: Polyline2D[] = [];
-  for (const pl of sheet.placements) {
-    if (pl.marks.length > 0) {
-      markPolylines.push(...pl.marks);
-    }
-  }
   const filename = buildNestingSheetDxfFilename(
     lsx,
     sheet.thickness,
@@ -1178,16 +1188,17 @@ export function buildNestingSheetDxfPreviewData(
     height: sheet.sheetWidth,
     cutContours: plan.cutContours,
     cutHoles: plan.cutHoles,
-    markPolylines,
+    markPolylines: [],
     dimensions: [],
     sheetBox: { width: sheet.sheetLength, height: sheet.sheetWidth },
     removedCoEdgeOverlaps: plan.removedCoEdgeOverlaps,
     partCount: sheet.placements.length,
     coEdge,
     includeDim: false,
-    includeMark: markPolylines.length > 0,
+    includeMark: false,
     remnantPlan: sheet.remnantPlan,
     remnantCutLines: plan.remnantCutLines,
+    exportFormat: 'dxf',
   };
 }
 
@@ -1222,11 +1233,7 @@ export function exportNestingSheetToDxf(
   const dxf = new DxfWriter();
   configureStandardDxfHeader(dxf, true);
 
-  const hasMarks = sheet.placements.some((p) => p.marks.length > 0);
   configureCutLayerZero(dxf, aci.cut);
-  if (hasMarks) {
-    dxf.addLayer('MARK', aci.mark, 'Continuous');
-  }
 
   const plan = buildSheetCutPlan(sheet, coEdge);
   dxf.setCurrentLayerName(CUT_LAYER_NAME);
@@ -1259,13 +1266,6 @@ export function exportNestingSheetToDxf(
       layerName: CUT_LAYER_NAME,
       colorNumber: aci.cut,
     });
-  }
-
-  // Nét khắc MARK luôn nằm ngoài block cắt (ghi trực tiếp vào Model_Space trên layer MARK)
-  if (hasMarks) {
-    for (const pl of sheet.placements) {
-      emitMarkPolylines(dxf, pl.marks, 0, 0, aci.mark);
-    }
   }
 
   dxf.setCurrentLayerName(CUT_LAYER_NAME);

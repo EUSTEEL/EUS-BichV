@@ -869,38 +869,21 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
               Zoom vừa khung (Fit)
             </button>
 
-            <div className="grid grid-cols-2 gap-1 px-1">
+            <div className="px-1">
               <button
                 type="button"
                 onClick={() => {
                   onChangeNestingConfig({ ...nestingConfig, coEdge: !nestingConfig.coEdge });
                   onClose();
                 }}
-                className={`inline-flex items-center justify-center gap-1 rounded border px-1.5 py-1 text-[10px] font-medium ${
+                className={`inline-flex w-full items-center justify-center gap-1 rounded border px-2 py-1 text-[10.5px] font-medium ${
                   nestingConfig.coEdge
                     ? 'border-emerald-400 bg-emerald-700 text-white'
                     : 'border-slate-700 bg-slate-800 text-slate-300'
                 }`}
               >
                 <Scissors className="h-3 w-3 shrink-0" />
-                <span className="truncate">Cắt Trùng</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  onChangeNestingConfig({
-                    ...nestingConfig,
-                    laserMarkEnabled: !nestingConfig.laserMarkEnabled,
-                  });
-                  onClose();
-                }}
-                className={`rounded border px-1.5 py-1 text-[10px] font-medium ${
-                  nestingConfig.laserMarkEnabled
-                    ? 'border-yellow-400 bg-yellow-600/30 text-yellow-200'
-                    : 'border-slate-700 bg-slate-800 text-slate-400'
-                }`}
-              >
-                Khắc Số Mục
+                <span className="truncate">Cắt Trùng Đường (0mm)</span>
               </button>
             </div>
 
@@ -945,34 +928,6 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
               </div>
             </div>
 
-            <div className="px-1">
-              <div className="mb-1 text-[10px] font-semibold text-slate-400">Hướng xếp tôn</div>
-              <div className="grid grid-cols-2 gap-1">
-                {(
-                  [
-                    { id: 'left-to-right', lbl: 'Trái → Phải' },
-                    { id: 'bottom-to-top', lbl: 'Dưới → Lên' },
-                  ] as const
-                ).map((d) => (
-                  <button
-                    key={d.id}
-                    type="button"
-                    onClick={() => {
-                      onChangeNestingConfig({ ...nestingConfig, packDirection: d.id });
-                      onClose();
-                    }}
-                    className={`rounded border px-2 py-1 text-[10.5px] font-medium ${
-                      (nestingConfig.packDirection ?? 'left-to-right') === d.id
-                        ? 'border-sky-400 bg-sky-600 text-white'
-                        : 'border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700'
-                    }`}
-                  >
-                    {d.lbl}
-                  </button>
-                ))}
-              </div>
-            </div>
-
             {onPreviewNestingSheetDxf && (
               <button
                 type="button"
@@ -983,7 +938,7 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
                 className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left font-semibold text-slate-200 hover:bg-slate-800"
               >
                 <Download className="h-3.5 w-3.5 text-emerald-400" />
-                Xem trước DXF tấm đang xem
+                Xem trước .CNC tấm đang xem
               </button>
             )}
 

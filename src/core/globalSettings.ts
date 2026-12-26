@@ -541,7 +541,8 @@ export function createNestingConfigFromSettings(settings: GlobalSettings): Nesti
     smartRotate: rotationMode === 'smart',
     rotationMode,
     packDirection: settings.output.nestingPackDirection,
-    laserMarkEnabled: settings.output.markDefaultEnabled,
+    /** Gỡ tính năng Khắc Số Mục trên Trải tấm (.CNC & .DXF phụ); số mục in PDF luôn hiển thị độc lập */
+    laserMarkEnabled: false,
     remnantCutEnabled: settings.output.nestingRemnantCut !== false,
   };
 }

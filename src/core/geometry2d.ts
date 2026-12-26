@@ -1762,23 +1762,44 @@ export function buildAnchoredCoEdgeCutChains(
   const allVertChains: VertChainRecord[] = [];
   for (const grp of vertGroups) {
     const merged = mergeAxisIntervals1D(grp.intervals, TOL);
-    const notches = [...grp.notches].sort((a, b) => a.yLow - b.yLow);
+    const sortedNotches = [...grp.notches].sort(
+      (a, b) => a.yLow - b.yLow || (a.tipX < grp.x ? -1 : 1) - (b.tipX < grp.x ? -1 : 1),
+    );
+
+    const isReleaseAxis =
+      grp.x > globalMinX + 1 &&
+      (grp.hasMainRemnant || colRightXs.some((rx) => Math.abs(rx - grp.x) <= 0.15));
+
+    // Phân loại mũi Khấu Chấn V tại cùng trục X:
+    // - primaryNotches: nối liền trực tiếp vào chuỗi đứng chính (1 lần đục mồi duy nhất) khi khoảng [yLow..yHigh] chưa bị cạnh thẳng che và không chồng lấn mũi V trước.
+    // - detachedNotches: mũi V đối đỉnh ở cùng [yLow..yHigh] (ranh giới 2 cột) hoặc mũi V áp cạnh thẳng liền -> cắt gọn 3 điểm (baseX,yLow)->(tip)->(baseX,yHigh), 0 sót & 0 cắt đúp.
+    const primaryNotches: VNotchFeature[] = [];
+    const detachedNotches: VNotchFeature[] = [];
+    for (const nf of sortedNotches) {
+      const coveredByStraight = merged.some(
+        ([y1, y2]) => y1 <= nf.yLow + TOL && y2 >= nf.yHigh - TOL,
+      );
+      const overlapsPrimary = primaryNotches.some(
+        (pn) => Math.min(pn.yHigh, nf.yHigh) - Math.max(pn.yLow, nf.yLow) > TOL,
+      );
+      if (coveredByStraight || overlapsPrimary) {
+        detachedNotches.push(nf);
+      } else {
+        primaryNotches.push(nf);
+      }
+    }
 
     type VertPiece =
       | { kind: 'seg'; y1: number; y2: number }
       | { kind: 'notch'; nf: VNotchFeature };
     const pieces: VertPiece[] = [
       ...merged.map(([y1, y2]) => ({ kind: 'seg' as const, y1, y2 })),
-      ...notches.map((nf) => ({ kind: 'notch' as const, nf })),
+      ...primaryNotches.map((nf) => ({ kind: 'notch' as const, nf })),
     ].sort((a, b) => {
       const ay = a.kind === 'seg' ? a.y1 : a.nf.yLow;
       const by = b.kind === 'seg' ? b.y1 : b.nf.yLow;
       return ay - by;
     });
-
-    const isReleaseAxis =
-      grp.x > globalMinX + 1 &&
-      (grp.hasMainRemnant || colRightXs.some((rx) => Math.abs(rx - grp.x) <= 0.15));
 
     let curVerts: Vertex2D[] = [];
     let curYMin = Infinity;
@@ -1834,6 +1855,26 @@ export function buildAnchoredCoEdgeCutChains(
       }
     }
     flushChain();
+
+    // Xuất gọn các mũi V đối đỉnh (nếu có) ngay sau chuỗi đứng chính (không có hasMainRemnant để tránh kéo cắt đứt 6m)
+    for (const nf of detachedNotches) {
+      allVertChains.push({
+        x: grp.x,
+        yMin: nf.yLow,
+        yMax: nf.yHigh,
+        poly: {
+          closed: false,
+          kind: 'outer',
+          vertices: [
+            { x: grp.x, y: nf.yLow },
+            { x: nf.tipX, y: nf.tipY },
+            { x: grp.x, y: nf.yHigh },
+          ],
+        },
+        isReleaseAxis,
+        hasMainRemnant: false,
+      });
+    }
   }
 
   // 5. Gom từng cột vật lý (Trái → Phải); trong mỗi cột: Dưới → Lên giữ neo → đứt trục Y chốt cột!
