@@ -84,6 +84,27 @@ export function resolveNestingRotationMode(config: NestingSheetConfig): NestingR
   return config.smartRotate ? 'smart' : '0';
 }
 
+/** Tạo khóa định danh ổn định cho từng tấm trong nhóm độ dày tôn (`${thickness}:${groupIndex}`) */
+export function makeSheetOrientationKey(thickness: number, groupIndex: number): string {
+  const thk = Number(thickness.toFixed(2));
+  return `${thk}:${Math.max(1, Math.round(groupIndex))}`;
+}
+
+/** Tra chế độ xoay hiệu lực của 1 tấm tôn cụ thể (ưu tiên ghi đè riêng của tấm, mặc định theo config chung) */
+export function resolveSheetRotationMode(
+  config: NestingSheetConfig,
+  thickness: number,
+  groupIndex: number,
+): { mode: NestingRotationMode; hasOverride: boolean; key: string } {
+  const key = makeSheetOrientationKey(thickness, groupIndex);
+  const defaultMode = resolveNestingRotationMode(config);
+  const ov = config.sheetOrientationOverrides?.[key];
+  if (ov === '0' || ov === '90' || ov === '0-90' || ov === 'smart') {
+    return { mode: ov, hasOverride: ov !== defaultMode, key };
+  }
+  return { mode: defaultMode, hasOverride: false, key };
+}
+
 /**
  * Tạo bảng nhãn hiển thị phân biệt khi nhiều LSX khác nhau trùng số mục trên cùng 1 phiên Trải tấm:
  * - Không trùng số mục giữa các LSX: giữ nguyên số mục (VD '33', '1')
@@ -389,20 +410,6 @@ function estimatePartAreaMm2(part: FlatPart2D, w: number, h: number): number {
   return w * h;
 }
 
-interface WorkingShelf {
-  y: number;
-  height: number;
-  usedX: number;
-  isRectShelf: boolean;
-}
-
-interface WorkingColumn {
-  x: number;
-  width: number;
-  usedY: number;
-  isRectCol: boolean;
-}
-
 interface OccupiedPolyRecord {
   outerPts: Array<{ x: number; y: number }>;
   innerHolePts: Array<{ x: number; y: number }> | null;
@@ -422,11 +429,6 @@ interface WorkingSheet {
   thickness: number;
   sheetLength: number;
   sheetWidth: number;
-  shelves: WorkingShelf[];
-  columns: WorkingColumn[];
-  rightRotCursorX: number;
-  rightRotCursorY: number;
-  rightRotColW: number;
   placements: NestedPartPlacement[];
   placementSpecs: PlacementSpecRecord[];
   occupied: OccupiedPolyRecord[];
@@ -437,17 +439,11 @@ function createWorkingSheet(
   thickness: number,
   sheetLength: number,
   sheetWidth: number,
-  margin: number,
 ): WorkingSheet {
   return {
     thickness,
     sheetLength,
     sheetWidth,
-    shelves: [],
-    columns: [],
-    rightRotCursorX: sheetLength - margin,
-    rightRotCursorY: margin,
-    rightRotColW: 0,
     placements: [],
     placementSpecs: [],
     occupied: [],
@@ -557,73 +553,6 @@ function recordPlacement(
   ws.usedAreaMm2 += raw.areaMm2;
 }
 
-interface FreeRect {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
-
-function subtractFreeRects(rects: FreeRect[], used: FreeRect): FreeRect[] {
-  const next: FreeRect[] = [];
-  for (const r of rects) {
-    if (
-      used.x >= r.x + r.w - SHEET_BOUND_EPS ||
-      used.x + used.w <= r.x + SHEET_BOUND_EPS ||
-      used.y >= r.y + r.h - SHEET_BOUND_EPS ||
-      used.y + used.h <= r.y + SHEET_BOUND_EPS
-    ) {
-      next.push(r);
-      continue;
-    }
-    if (used.x > r.x + SHEET_BOUND_EPS) {
-      next.push({ x: r.x, y: r.y, w: cleanCoord(used.x - r.x), h: r.h });
-    }
-    if (used.x + used.w < r.x + r.w - SHEET_BOUND_EPS) {
-      next.push({
-        x: cleanCoord(used.x + used.w),
-        y: r.y,
-        w: cleanCoord(r.x + r.w - (used.x + used.w)),
-        h: r.h,
-      });
-    }
-    if (used.y > r.y + SHEET_BOUND_EPS) {
-      next.push({ x: r.x, y: r.y, w: r.w, h: cleanCoord(used.y - r.y) });
-    }
-    if (used.y + used.h < r.y + r.h - SHEET_BOUND_EPS) {
-      next.push({
-        x: r.x,
-        y: cleanCoord(used.y + used.h),
-        w: r.w,
-        h: cleanCoord(r.y + r.h - (used.y + used.h)),
-      });
-    }
-  }
-
-  // Loại bỏ các hình chữ nhật bị chứa hoàn toàn trong hình chữ nhật khác
-  const filtered: FreeRect[] = [];
-  for (let i = 0; i < next.length; i++) {
-    const a = next[i];
-    if (a.w < 2 || a.h < 2) continue;
-    let contained = false;
-    for (let j = 0; j < next.length; j++) {
-      if (i === j) continue;
-      const b = next[j];
-      if (
-        a.x >= b.x - SHEET_BOUND_EPS &&
-        a.y >= b.y - SHEET_BOUND_EPS &&
-        a.x + a.w <= b.x + b.w + SHEET_BOUND_EPS &&
-        a.y + a.h <= b.y + b.h + SHEET_BOUND_EPS
-      ) {
-        contained = true;
-        break;
-      }
-    }
-    if (!contained) filtered.push(a);
-  }
-  return filtered;
-}
-
 /**
  * Tìm bước dịch tối thiểu theo X hoặc Y cho 2 mảnh (cặp hoặc hàng) bằng tìm kiếm nhị phân đa giác thật.
  */
@@ -634,12 +563,13 @@ function findMinHorizontalPitch(
   bboxB: PolygonBBox,
   dy: number,
   gap: number,
+  iters = 12,
 ): number {
   const shiftedB = dy === 0 ? ptsB : translatePts(ptsB, 0, dy);
   const shiftedBBox = dy === 0 ? bboxB : translateBBox(bboxB, 0, dy);
   let lo = 0;
   let hi = cleanCoord(bboxA.maxX - bboxB.minX + gap + 2);
-  for (let iter = 0; iter < 11; iter++) {
+  for (let iter = 0; iter < iters; iter++) {
     const mid = (lo + hi) / 2;
     const candB = translatePts(shiftedB, mid, 0);
     const candBox = translateBBox(shiftedBBox, mid, 0);
@@ -649,7 +579,7 @@ function findMinHorizontalPitch(
       hi = mid;
     }
   }
-  return cleanCoord(hi + 0.15);
+  return cleanCoord(hi + 0.05);
 }
 
 function findMinVerticalPitch(
@@ -659,12 +589,13 @@ function findMinVerticalPitch(
   bboxB: PolygonBBox,
   dx: number,
   gap: number,
+  iters = 12,
 ): number {
   const shiftedB = dx === 0 ? ptsB : translatePts(ptsB, dx, 0);
   const shiftedBBox = dx === 0 ? bboxB : translateBBox(bboxB, dx, 0);
   let lo = 0;
   let hi = cleanCoord(bboxA.maxY - bboxB.minY + gap + 2);
-  for (let iter = 0; iter < 11; iter++) {
+  for (let iter = 0; iter < iters; iter++) {
     const mid = (lo + hi) / 2;
     const candB = translatePts(shiftedB, 0, mid);
     const candBox = translateBBox(shiftedBBox, 0, mid);
@@ -674,1016 +605,7 @@ function findMinVerticalPitch(
       hi = mid;
     }
   }
-  return cleanCoord(hi + 0.15);
-}
-
-/**
- * Tìm bước dịch chính xác theo trục X/Y cho chuỗi thanh lồng liên hoàn 0°→180°→0°→180°...
- * Dùng 16 vòng tìm kiếm nhị phân + làm tròn tinh không va chạm đa giác thật (chạm khít 0.0 mm khi coEdge).
- */
-function findExactHorizontalPitch(
-  ptsA: Array<{ x: number; y: number }>,
-  bboxA: PolygonBBox,
-  ptsB: Array<{ x: number; y: number }>,
-  bboxB: PolygonBBox,
-  gap: number,
-): number {
-  let lo = 0;
-  let hi = cleanCoord(bboxA.maxX - bboxB.minX + gap + 2);
-  for (let iter = 0; iter < 16; iter++) {
-    const mid = (lo + hi) / 2;
-    const candB = translatePts(ptsB, mid, 0);
-    const candBox = translateBBox(bboxB, mid, 0);
-    if (polygonsIntersectOrCloserThan(ptsA, candB, gap, bboxA, candBox)) {
-      lo = mid;
-    } else {
-      hi = mid;
-    }
-  }
-  const snapCandidates =
-    gap <= 1e-4
-      ? [
-          cleanCoord(Math.floor(hi * 10) / 10),
-          cleanCoord(Math.round(hi * 10) / 10),
-          cleanCoord(Math.ceil(hi * 10) / 10),
-          cleanCoord(hi),
-        ]
-      : [
-          cleanCoord(Math.round(hi * 10) / 10),
-          cleanCoord(Math.ceil(hi * 10) / 10),
-          cleanCoord(hi + 0.05),
-        ];
-  for (const dx of snapCandidates) {
-    if (dx < 0) continue;
-    const candB = translatePts(ptsB, dx, 0);
-    const candBox = translateBBox(bboxB, dx, 0);
-    if (!polygonsIntersectOrCloserThan(ptsA, candB, gap, bboxA, candBox)) {
-      return dx;
-    }
-  }
   return cleanCoord(hi + 0.05);
-}
-
-function findExactVerticalPitch(
-  ptsA: Array<{ x: number; y: number }>,
-  bboxA: PolygonBBox,
-  ptsB: Array<{ x: number; y: number }>,
-  bboxB: PolygonBBox,
-  gap: number,
-): number {
-  let lo = 0;
-  let hi = cleanCoord(bboxA.maxY - bboxB.minY + gap + 2);
-  for (let iter = 0; iter < 16; iter++) {
-    const mid = (lo + hi) / 2;
-    const candB = translatePts(ptsB, 0, mid);
-    const candBox = translateBBox(bboxB, 0, mid);
-    if (polygonsIntersectOrCloserThan(ptsA, candB, gap, bboxA, candBox)) {
-      lo = mid;
-    } else {
-      hi = mid;
-    }
-  }
-  const snapCandidates =
-    gap <= 1e-4
-      ? [
-          cleanCoord(Math.floor(hi * 10) / 10),
-          cleanCoord(Math.round(hi * 10) / 10),
-          cleanCoord(Math.ceil(hi * 10) / 10),
-          cleanCoord(hi),
-        ]
-      : [
-          cleanCoord(Math.round(hi * 10) / 10),
-          cleanCoord(Math.ceil(hi * 10) / 10),
-          cleanCoord(hi + 0.05),
-        ];
-  for (const dy of snapCandidates) {
-    if (dy < 0) continue;
-    const candB = translatePts(ptsB, 0, dy);
-    const candBox = translateBBox(bboxB, 0, dy);
-    if (!polygonsIntersectOrCloserThan(ptsA, candB, gap, bboxA, candBox)) {
-      return dy;
-    }
-  }
-  return cleanCoord(hi + 0.05);
-}
-
-function getRectOuterGeomKey(rp: RawNestPart): string {
-  const outerVerts = rp.normContours[0]?.vertices ?? [];
-  const geomSig = outerVerts
-    .map((v) => `${Math.round(v.x * 10)},${Math.round(v.y * 10)},${Math.round((v.bulge ?? 0) * 1000)}`)
-    .join(';');
-  return `${rp.normW.toFixed(1)}x${rp.normH.toFixed(1)}|${geomSig}`;
-}
-
-function isNotchedRectTemplate(tpl: RotatedTemplateCache): boolean {
-  return tpl.polyAreaMm2 < tpl.w * tpl.h - 200;
-}
-
-/**
- * Tìm vị trí trượt lồng chéo (thử cả 0° và 180°, và lệch dải dy khi có khe cắt)
- * cho thanh `nextPart` nối ngay sau `prev` trên cùng một hàng `rowY`.
- * Hỗ trợ cả cùng mục lẫn khác mục cùng khổ, kiểm định 100% qua `canPlaceWithoutCollision`.
- */
-function findCrossRowInterlockPlacement(args: {
-  ws: WorkingSheet;
-  prevGeomKey: string;
-  prevTpl: RotatedTemplateCache;
-  prevX: number;
-  prevLocalY: number;
-  nextPart: RawNestPart;
-  nextGeomKey: string;
-  rowY: number;
-  rowBandH: number;
-  effGap: number;
-  margin: number;
-  gap: number;
-  coEdge: boolean;
-  tplCache: Map<string, RotatedTemplateCache>;
-  pitchCache: Map<string, number>;
-}): { tpl: RotatedTemplateCache; x: number; y: number; localY: number; endX: number } | null {
-  const {
-    ws,
-    prevGeomKey,
-    prevTpl,
-    prevX,
-    prevLocalY,
-    nextPart,
-    nextGeomKey,
-    rowY,
-    rowBandH,
-    effGap,
-    margin,
-    gap,
-    coEdge,
-    tplCache,
-    pitchCache,
-  } = args;
-
-  const tpl0 = getRotatedTemplate(nextPart, 0, tplCache);
-  const tpl180 = getRotatedTemplate(nextPart, 180, tplCache);
-  const preferOpposite = prevTpl.angleDeg === 0 ? [tpl180, tpl0] : [tpl0, tpl180];
-  const prevNotched = isNotchedRectTemplate(prevTpl);
-  const nextNotched = isNotchedRectTemplate(tpl0);
-
-  // Nếu cả hai không có khuyết hình học, đặt sát ngay sau prevX + prevTpl.w + effGap
-  if (!prevNotched || !nextNotched) {
-    const candX = cleanCoord(prevX + prevTpl.w + effGap);
-    const candY = cleanCoord(rowY);
-    if (
-      candX + tpl0.w <= ws.sheetLength - margin + SHEET_BOUND_EPS &&
-      candY + tpl0.h <= ws.sheetWidth - margin + SHEET_BOUND_EPS &&
-      canPlaceWithoutCollision(ws, tpl0, candX, candY, margin, gap, coEdge, true)
-    ) {
-      return { tpl: tpl0, x: candX, y: candY, localY: 0, endX: cleanCoord(candX + tpl0.w) };
-    }
-    return null;
-  }
-
-  let best: { tpl: RotatedTemplateCache; x: number; y: number; localY: number; endX: number } | null = null;
-  const maxLocalY = Math.max(0, cleanCoord(rowBandH - tpl0.h));
-  const localYCands =
-    maxLocalY > 0.05
-      ? prevLocalY > 0.05
-        ? [0, maxLocalY]
-        : [maxLocalY, 0]
-      : [0];
-
-  for (const candTpl of preferOpposite) {
-    for (const localY of localYCands) {
-      const candY = cleanCoord(rowY + localY);
-      if (candY + candTpl.h > ws.sheetWidth - margin + SHEET_BOUND_EPS) continue;
-
-      const cacheKey = `${prevGeomKey}|${prevTpl.angleDeg}|${prevLocalY.toFixed(2)}|${nextGeomKey}|${candTpl.angleDeg}|${localY.toFixed(2)}|${effGap.toFixed(2)}`;
-      let stepX = pitchCache.get(cacheKey);
-      if (stepX === undefined) {
-        const ptsA = prevLocalY === 0 ? prevTpl.outerPts : translatePts(prevTpl.outerPts, 0, prevLocalY);
-        const bbA = prevLocalY === 0 ? prevTpl.outerBBox : translateBBox(prevTpl.outerBBox, 0, prevLocalY);
-        const ptsB = localY === 0 ? candTpl.outerPts : translatePts(candTpl.outerPts, 0, localY);
-        const bbB = localY === 0 ? candTpl.outerBBox : translateBBox(candTpl.outerBBox, 0, localY);
-        stepX = findExactHorizontalPitch(ptsA, bbA, ptsB, bbB, effGap);
-        pitchCache.set(cacheKey, stepX);
-      }
-
-      const candX = cleanCoord(prevX + stepX);
-      const endX = cleanCoord(candX + candTpl.w);
-      if (endX > ws.sheetLength - margin + SHEET_BOUND_EPS) continue;
-      if (best && endX >= best.endX - 1e-3) continue;
-
-      if (canPlaceWithoutCollision(ws, candTpl, candX, candY, margin, gap, coEdge, true)) {
-        best = { tpl: candTpl, x: candX, y: candY, localY, endX };
-      }
-    }
-  }
-
-  return best;
-}
-
-/**
- * Xác định chiều cao dải hàng ngang tối ưu cho nhóm thanh có cùng khổ rộng `H`:
- * - V8 (A=30, B=80): lồng sâu ngay tại dy = 0 -> giữ nguyên rowBandH = H (110 mm) kể cả khi gap > 0.
- * - V5 (A=50, B=50): khi gap > 0, cần lệch dải dy = gap + 0.05 để 0° và 180° lồng sâu vào ngàm.
- */
-function resolveNotchedRowBandHeight(
-  sample: RawNestPart,
-  effGap: number,
-  usableW: number,
-  tplCache: Map<string, RotatedTemplateCache>,
-): number {
-  const tpl0 = getRotatedTemplate(sample, 0, tplCache);
-  if (effGap <= 1e-4 || !isNotchedRectTemplate(tpl0)) {
-    return tpl0.h;
-  }
-  const tpl180 = getRotatedTemplate(sample, 180, tplCache);
-  const step0 = findExactHorizontalPitch(tpl0.outerPts, tpl0.outerBBox, tpl180.outerPts, tpl180.outerBBox, effGap);
-  if (step0 < tpl0.w + effGap - 3) {
-    return tpl0.h;
-  }
-  const dyShift = cleanCoord(effGap + 0.05);
-  const shiftedH = cleanCoord(tpl0.h + dyShift);
-  if (shiftedH > usableW + SHEET_BOUND_EPS) return tpl0.h;
-
-  for (const [dyA, dyB] of [
-    [0, dyShift],
-    [dyShift, 0],
-  ] as const) {
-    const ptsA = dyA === 0 ? tpl0.outerPts : translatePts(tpl0.outerPts, 0, dyA);
-    const bbA = dyA === 0 ? tpl0.outerBBox : translateBBox(tpl0.outerBBox, 0, dyA);
-    const ptsB = dyB === 0 ? tpl180.outerPts : translatePts(tpl180.outerPts, 0, dyB);
-    const bbB = dyB === 0 ? tpl180.outerBBox : translateBBox(tpl180.outerBBox, 0, dyB);
-    const stepShift = findExactHorizontalPitch(ptsA, bbA, ptsB, bbB, effGap);
-    if (stepShift < step0 - 3) {
-      return shiftedH;
-    }
-  }
-  return tpl0.h;
-}
-
-/**
- * Tìm tọa độ X trượt lồng sát nhất vào thanh có ngàm khuyết đứng ngay bên trái trên cùng dải Y
- * (dùng khi đặt chuỗi hoặc thanh lẻ vào FreeRect nối sau một mục khác).
- */
-function findLeftInterlockXOnSheet(args: {
-  ws: WorkingSheet;
-  tpl: RotatedTemplateCache;
-  by: number;
-  frX: number;
-  effGap: number;
-  margin: number;
-}): number {
-  const { ws, tpl, by, frX, effGap, margin } = args;
-  if (frX <= margin + 1e-3 || !isNotchedRectTemplate(tpl)) return frX;
-
-  let leftNeighbor: (typeof ws.occupied)[number] | null = null;
-  for (const occ of ws.occupied) {
-    if (occ.outerBBox.maxY <= by + 0.5 || occ.outerBBox.minY >= by + tpl.h - 0.5) continue;
-    if (occ.outerBBox.maxX > frX + 1.0) continue;
-    if (occ.outerBBox.maxX < frX - Math.max(tpl.h * 1.5, 160)) continue;
-    if (!leftNeighbor || occ.outerBBox.maxX > leftNeighbor.outerBBox.maxX) {
-      leftNeighbor = occ;
-    }
-  }
-  if (!leftNeighbor) return frX;
-
-  const occW = leftNeighbor.outerBBox.maxX - leftNeighbor.outerBBox.minX;
-  const occH = leftNeighbor.outerBBox.maxY - leftNeighbor.outerBBox.minY;
-  if (leftNeighbor.polyAreaMm2 >= occW * occH - 200) return frX;
-
-  const candPtsAtY = translatePts(tpl.outerPts, 0, by);
-  const candBBoxAtY = translateBBox(tpl.outerBBox, 0, by);
-  const maxSlide = Math.min(occW * 0.5, tpl.w * 0.5, Math.max(tpl.h, occH) * 1.5);
-  let lo = Math.max(margin, leftNeighbor.outerBBox.minX, leftNeighbor.outerBBox.maxX - maxSlide);
-  let hi = Math.min(frX, leftNeighbor.outerBBox.maxX + effGap + 1);
-  if (lo >= hi - 0.5) return frX;
-
-  // Kiểm tra nhanh tại hi - 1.5: nếu đã va chạm sát mép thì không thể trượt lồng đáng kể -> thoát O(1)!
-  const probeX = Math.max(lo, hi - 1.5);
-  if (
-    polygonsIntersectOrCloserThan(
-      leftNeighbor.outerPts,
-      translatePts(candPtsAtY, probeX, 0),
-      effGap,
-      leftNeighbor.outerBBox,
-      translateBBox(candBBoxAtY, probeX, 0),
-    )
-  ) {
-    return frX;
-  }
-
-  for (let iter = 0; iter < 11; iter++) {
-    const mid = (lo + hi) / 2;
-    const shifted = translatePts(candPtsAtY, mid, 0);
-    const shiftedBB = translateBBox(candBBoxAtY, mid, 0);
-    if (
-      polygonsIntersectOrCloserThan(
-        leftNeighbor.outerPts,
-        shifted,
-        effGap,
-        leftNeighbor.outerBBox,
-        shiftedBB,
-      )
-    ) {
-      lo = mid;
-    } else {
-      hi = mid;
-    }
-  }
-  const snapCandidates =
-    effGap <= 1e-4
-      ? [
-          cleanCoord(Math.floor(hi * 10) / 10),
-          cleanCoord(Math.round(hi * 10) / 10),
-          cleanCoord(Math.ceil(hi * 10) / 10),
-          cleanCoord(hi),
-        ]
-      : [
-          cleanCoord(Math.round(hi * 10) / 10),
-          cleanCoord(Math.ceil(hi * 10) / 10),
-          cleanCoord(hi + 0.05),
-        ];
-  for (const sx of snapCandidates) {
-    if (sx < margin || sx > frX) continue;
-    const shifted = translatePts(candPtsAtY, sx, 0);
-    const shiftedBB = translateBBox(candBBoxAtY, sx, 0);
-    if (
-      !polygonsIntersectOrCloserThan(
-        leftNeighbor.outerPts,
-        shifted,
-        effGap,
-        leftNeighbor.outerBBox,
-        shiftedBB,
-      )
-    ) {
-      return sx;
-    }
-  }
-  return Math.min(frX, cleanCoord(hi + 0.05));
-}
-
-interface HorizontalInterlockRowState {
-  y: number;
-  bandH: number;
-  endX: number;
-  lastGeomKey: string | null;
-  lastTpl: RotatedTemplateCache | null;
-  lastX: number;
-  lastLocalY: number;
-}
-
-/**
- * Chiến lược xếp hàng ngang cân bằng tải (LPT) + lồng liên hoàn & lồng chéo khác mục cùng khổ `H`:
- * - Gom nhóm các thanh có cùng chiều cao dải `H` (VD V8 khổ 110 mm của nhiều mục L1, L2, L3 khác nhau)
- * - Trải đều lên các hàng bám đáy Y = 0, mỗi thanh mới gắn vào hàng ngắn nhất hiện tại và tự thử 0°/180°
- *   để trượt lồng trực tiếp vào ngàm thanh đứng trước, rút ngắn X_end tối đa.
- */
-function packCrossItemNotchedRowStrategy(args: {
-  thickness: number;
-  sheetL: number;
-  sheetW: number;
-  margin: number;
-  gap: number;
-  rectGap: number;
-  usableL: number;
-  usableW: number;
-  coEdge: boolean;
-  laserMarkEnabled: boolean;
-  rectParts: RawNestPart[];
-  tplCache: Map<string, RotatedTemplateCache>;
-  pitchCache: Map<string, number>;
-}): WorkingSheet[] {
-  const {
-    thickness,
-    sheetL,
-    sheetW,
-    margin,
-    gap,
-    rectGap,
-    usableL,
-    usableW,
-    coEdge,
-    laserMarkEnabled,
-    rectParts,
-    tplCache,
-    pitchCache,
-  } = args;
-
-  if (rectParts.length === 0) return [];
-  const effGap = coEdge ? 0 : gap;
-  const geomKeys = new Map<string, string>();
-  const getKey = (rp: RawNestPart): string => {
-    let k = geomKeys.get(rp.templateKey);
-    if (!k) {
-      k = getRectOuterGeomKey(rp);
-      geomKeys.set(rp.templateKey, k);
-    }
-    return k;
-  };
-
-  // Gom nhóm theo chiều cao khổ bản cánh H (làm tròn 0.5 mm) để lồng chéo tối đa các mục cùng khổ
-  const heightGroups = new Map<string, RawNestPart[]>();
-  for (const rp of rectParts) {
-    const hKey = (Math.round(rp.normH * 2) / 2).toFixed(1);
-    const list = heightGroups.get(hKey) ?? [];
-    list.push(rp);
-    heightGroups.set(hKey, list);
-  }
-
-  const orderedGroups = Array.from(heightGroups.values())
-    .map((list) => {
-      const sorted = [...list].sort((a, b) => b.normW - a.normW || b.areaMm2 - a.areaMm2);
-      const sampleNotched = sorted.find((p) => isNotchedRectTemplate(getRotatedTemplate(p, 0, tplCache))) ?? sorted[0];
-      const bandH = resolveNotchedRowBandHeight(sampleNotched, effGap, usableW, tplCache);
-      return { parts: sorted, bandH };
-    })
-    .sort((a, b) => b.bandH - a.bandH || b.parts.length - a.parts.length);
-
-  interface RowSheet {
-    ws: WorkingSheet;
-    rows: HorizontalInterlockRowState[];
-    usedY: number;
-  }
-
-  const sheets: RowSheet[] = [];
-  const openSheet = (): RowSheet => {
-    const rs: RowSheet = {
-      ws: createWorkingSheet(thickness, sheetL, sheetW, margin),
-      rows: [],
-      usedY: margin,
-    };
-    sheets.push(rs);
-    return rs;
-  };
-
-  const tryPlaceOnRow = (
-    ws: WorkingSheet,
-    row: HorizontalInterlockRowState,
-    rp: RawNestPart,
-    gKey: string,
-  ): { tpl: RotatedTemplateCache; x: number; y: number; localY: number; endX: number } | null => {
-    if (!row.lastTpl || !row.lastGeomKey) {
-      const tpl0 = getRotatedTemplate(rp, 0, tplCache);
-      const x = margin;
-      const y = row.y;
-      if (
-        x + tpl0.w <= sheetL - margin + SHEET_BOUND_EPS &&
-        y + tpl0.h <= sheetW - margin + SHEET_BOUND_EPS &&
-        canPlaceWithoutCollision(ws, tpl0, x, y, margin, gap, coEdge, true)
-      ) {
-        return { tpl: tpl0, x, y, localY: 0, endX: cleanCoord(x + tpl0.w) };
-      }
-      return null;
-    }
-    return findCrossRowInterlockPlacement({
-      ws,
-      prevGeomKey: row.lastGeomKey,
-      prevTpl: row.lastTpl,
-      prevX: row.lastX,
-      prevLocalY: row.lastLocalY,
-      nextPart: rp,
-      nextGeomKey: gKey,
-      rowY: row.y,
-      rowBandH: row.bandH,
-      effGap,
-      margin,
-      gap,
-      coEdge,
-      tplCache,
-      pitchCache,
-    });
-  };
-
-  const commitToRow = (
-    rs: RowSheet,
-    row: HorizontalInterlockRowState,
-    rp: RawNestPart,
-    gKey: string,
-    fit: { tpl: RotatedTemplateCache; x: number; y: number; localY: number; endX: number },
-  ): void => {
-    recordPlacement(rs.ws, rp, fit.tpl, fit.x, fit.y, laserMarkEnabled);
-    row.endX = fit.endX;
-    row.lastGeomKey = gKey;
-    row.lastTpl = fit.tpl;
-    row.lastX = fit.x;
-    row.lastLocalY = fit.localY;
-  };
-
-  for (const grp of orderedGroups) {
-    const queue = [...grp.parts];
-    const bandH = grp.bandH;
-    let qIdx = 0;
-
-    while (qIdx < queue.length) {
-      // Tìm tấm còn mở được hàng hoặc đặt nối vào hàng cùng bandH
-      let targetSheet: RowSheet | null = null;
-      for (const rs of sheets) {
-        const hasCompatibleRow = rs.rows.some((r) => Math.abs(r.bandH - bandH) <= 1.0);
-        const canAddRow = rs.usedY + bandH <= sheetW - margin + SHEET_BOUND_EPS;
-        if (hasCompatibleRow || canAddRow) {
-          targetSheet = rs;
-          break;
-        }
-      }
-      if (!targetSheet) {
-        targetSheet = openSheet();
-      }
-
-      // Mở tối đa số hàng song song cần thiết cho số thanh còn lại của nhóm trên tấm này (bám từ đáy Y = 0 lên)
-      const remInGrp = queue.length - qIdx;
-      const existingCompat = targetSheet.rows.filter((r) => Math.abs(r.bandH - bandH) <= 1.0);
-      while (
-        existingCompat.length < remInGrp &&
-        targetSheet.usedY + bandH <= sheetW - margin + SHEET_BOUND_EPS
-      ) {
-        const newRow: HorizontalInterlockRowState = {
-          y: targetSheet.usedY,
-          bandH,
-          endX: margin,
-          lastGeomKey: null,
-          lastTpl: null,
-          lastX: margin,
-          lastLocalY: 0,
-        };
-        targetSheet.rows.push(newRow);
-        existingCompat.push(newRow);
-        targetSheet.usedY = cleanCoord(targetSheet.usedY + bandH + rectGap);
-      }
-
-      // LPT: đặt từng thanh vào hàng ngắn nhất hiện tại (curEndX nhỏ nhất) có thể chứa vừa
-      let placedAnyOnSheet = false;
-      while (qIdx < queue.length) {
-        const rp = queue[qIdx];
-        const gKey = getKey(rp);
-
-        // Sắp các hàng tương thích theo endX tăng dần, sau đó y tăng dần (dồn TRÁI rồi DƯỚI)
-        const candRows = existingCompat.slice().sort((a, b) => a.endX - b.endX || a.y - b.y);
-        let bestMove: {
-          row: HorizontalInterlockRowState;
-          fit: { tpl: RotatedTemplateCache; x: number; y: number; localY: number; endX: number };
-        } | null = null;
-
-        for (const row of candRows) {
-          const fit = tryPlaceOnRow(targetSheet.ws, row, rp, gKey);
-          if (!fit) continue;
-          if (
-            !bestMove ||
-            fit.endX < bestMove.fit.endX - 1e-3 ||
-            (Math.abs(fit.endX - bestMove.fit.endX) <= 1e-3 && row.y < bestMove.row.y - 1e-3)
-          ) {
-            bestMove = { row, fit };
-          }
-          // Vì candRows đã sort theo endX tăng dần, nếu hàng hiện tại đã tốt hơn đáng kể các hàng sau thì dừng sớm
-          if (bestMove && row.endX > bestMove.fit.endX) break;
-        }
-
-        if (bestMove) {
-          commitToRow(targetSheet, bestMove.row, rp, gKey, bestMove.fit);
-          qIdx++;
-          placedAnyOnSheet = true;
-        } else {
-          break;
-        }
-      }
-
-      if (!placedAnyOnSheet) {
-        // Không còn vừa trên bất kỳ tấm đã mở -> mở tấm mới
-        const fresh = openSheet();
-        const rp = queue[qIdx];
-        const gKey = getKey(rp);
-        const tpl0 = getRotatedTemplate(rp, 0, tplCache);
-        if (tpl0.w > usableL + SHEET_BOUND_EPS || tpl0.h > usableW + SHEET_BOUND_EPS) {
-          qIdx++;
-          continue;
-        }
-        const newRow: HorizontalInterlockRowState = {
-          y: fresh.usedY,
-          bandH,
-          endX: margin,
-          lastGeomKey: null,
-          lastTpl: null,
-          lastX: margin,
-          lastLocalY: 0,
-        };
-        fresh.rows.push(newRow);
-        fresh.usedY = cleanCoord(fresh.usedY + bandH + rectGap);
-        commitToRow(fresh, newRow, rp, gKey, {
-          tpl: tpl0,
-          x: margin,
-          y: newRow.y,
-          localY: 0,
-          endX: cleanCoord(margin + tpl0.w),
-        });
-        qIdx++;
-      }
-    }
-  }
-
-  return sheets.map((s) => s.ws);
-}
-
-/**
- * Chiến lược Xếp dải đồng nhất (Band Packing) khi xoay 0°/90°:
- * - Dải Dưới (bám sát đáy Y = 0 từ X = 0 sang phải): xếp liền mạch toàn bộ cột thanh dọc (90°/270°).
- * - Dải Trên (ngay phía trên Dải Dưới): dồn toàn bộ các thanh ngang (cả thanh dài bắt buộc > sheetW
- *   lẫn số thanh tối ưu chuyển lên từ nhóm xoay được để giảm X_end), hỗ trợ lồng liên hoàn & lồng chéo khác mục.
- * - Tuyệt đối không để thanh ngang lẻ chui xuống đáy đầu tấm làm gãy dải cột dọc.
- */
-function packHomogeneousBandStrategy(args: {
-  thickness: number;
-  sheetL: number;
-  sheetW: number;
-  margin: number;
-  gap: number;
-  rectGap: number;
-  usableL: number;
-  usableW: number;
-  coEdge: boolean;
-  laserMarkEnabled: boolean;
-  rectParts: RawNestPart[];
-  tplCache: Map<string, RotatedTemplateCache>;
-  pitchCache: Map<string, number>;
-}): WorkingSheet[] {
-  const {
-    thickness,
-    sheetL,
-    sheetW,
-    margin,
-    gap,
-    rectGap,
-    usableL,
-    usableW,
-    coEdge,
-    laserMarkEnabled,
-    rectParts,
-    tplCache,
-    pitchCache,
-  } = args;
-
-  if (rectParts.length === 0) return [];
-  const effGap = coEdge ? 0 : gap;
-
-  const geomKeys = new Map<string, string>();
-  const getKey = (rp: RawNestPart): string => {
-    let k = geomKeys.get(rp.templateKey);
-    if (!k) {
-      k = getRectOuterGeomKey(rp);
-      geomKeys.set(rp.templateKey, k);
-    }
-    return k;
-  };
-
-  let remHorizOnly = rectParts
-    .filter((rp) => rp.normW > usableW + SHEET_BOUND_EPS)
-    .sort((a, b) => b.normH - a.normH || b.normW - a.normW);
-  let remRotatable = rectParts
-    .filter((rp) => rp.normW <= usableW + SHEET_BOUND_EPS && rp.normH <= usableL + SHEET_BOUND_EPS)
-    .sort((a, b) => b.normW - a.normW || b.normH - a.normH);
-
-  // Nếu không có thanh nào dựng dọc được, nhường cho chiến lược hàng ngang lồng chéo
-  if (remRotatable.length === 0) return [];
-
-  const resultSheets: WorkingSheet[] = [];
-
-  const placeHorizontalQueueInRegion = (
-    ws: WorkingSheet,
-    queue: RawNestPart[],
-    startX: number,
-    startY: number,
-    maxX: number,
-    maxY: number,
-  ): { placedIndices: Set<number>; maxUsedX: number } => {
-    const placedIndices = new Set<number>();
-    let maxUsedX = startX;
-    if (queue.length === 0 || maxX - startX < 5 || maxY - startY < 5) {
-      return { placedIndices, maxUsedX };
-    }
-
-    // Gom theo khổ chiều cao H để các mục cùng khổ lồng chéo trên cùng dải hàng
-    const groups = new Map<string, number[]>();
-    queue.forEach((rp, idx) => {
-      const hKey = (Math.round(rp.normH * 2) / 2).toFixed(1);
-      const list = groups.get(hKey) ?? [];
-      list.push(idx);
-      groups.set(hKey, list);
-    });
-
-    const ordered = Array.from(groups.values())
-      .map((idxs) => {
-        const sortedIdxs = [...idxs].sort((a, b) => queue[b].normW - queue[a].normW);
-        const sample =
-          sortedIdxs.map((i) => queue[i]).find((p) => isNotchedRectTemplate(getRotatedTemplate(p, 0, tplCache))) ??
-          queue[sortedIdxs[0]];
-        const bandH = resolveNotchedRowBandHeight(sample, effGap, usableW, tplCache);
-        return { idxs: sortedIdxs, bandH };
-      })
-      .sort((a, b) => b.bandH - a.bandH);
-
-    let curY = startY;
-    const rows: HorizontalInterlockRowState[] = [];
-
-    for (const grp of ordered) {
-      const compatRows = rows.filter((r) => Math.abs(r.bandH - grp.bandH) <= 1.0);
-      let cursor = 0;
-      while (cursor < grp.idxs.length) {
-        const availRows = Math.max(0, Math.floor((maxY - curY + rectGap + SHEET_BOUND_EPS) / (grp.bandH + rectGap)));
-        const remCount = grp.idxs.length - cursor;
-        while (compatRows.length < Math.min(remCount, compatRows.length + availRows) && curY + grp.bandH <= maxY + SHEET_BOUND_EPS) {
-          const newRow: HorizontalInterlockRowState = {
-            y: curY,
-            bandH: grp.bandH,
-            endX: startX,
-            lastGeomKey: null,
-            lastTpl: null,
-            lastX: startX,
-            lastLocalY: 0,
-          };
-          rows.push(newRow);
-          compatRows.push(newRow);
-          curY = cleanCoord(curY + grp.bandH + rectGap);
-        }
-
-        if (compatRows.length === 0) break;
-
-        let anyPlaced = false;
-        while (cursor < grp.idxs.length) {
-          const qIdx = grp.idxs[cursor];
-          const rp = queue[qIdx];
-          const gKey = getKey(rp);
-          const sortedRows = compatRows.slice().sort((a, b) => a.endX - b.endX || a.y - b.y);
-          let bestMove: {
-            row: HorizontalInterlockRowState;
-            fit: { tpl: RotatedTemplateCache; x: number; y: number; localY: number; endX: number };
-          } | null = null;
-
-          for (const row of sortedRows) {
-            let fit: { tpl: RotatedTemplateCache; x: number; y: number; localY: number; endX: number } | null = null;
-            if (!row.lastTpl || !row.lastGeomKey) {
-              const tpl0 = getRotatedTemplate(rp, 0, tplCache);
-              if (
-                startX + tpl0.w <= maxX + SHEET_BOUND_EPS &&
-                row.y + tpl0.h <= maxY + SHEET_BOUND_EPS &&
-                canPlaceWithoutCollision(ws, tpl0, startX, row.y, margin, gap, coEdge, true)
-              ) {
-                fit = { tpl: tpl0, x: startX, y: row.y, localY: 0, endX: cleanCoord(startX + tpl0.w) };
-              }
-            } else {
-              const cand = findCrossRowInterlockPlacement({
-                ws,
-                prevGeomKey: row.lastGeomKey,
-                prevTpl: row.lastTpl,
-                prevX: row.lastX,
-                prevLocalY: row.lastLocalY,
-                nextPart: rp,
-                nextGeomKey: gKey,
-                rowY: row.y,
-                rowBandH: row.bandH,
-                effGap,
-                margin,
-                gap,
-                coEdge,
-                tplCache,
-                pitchCache,
-              });
-              if (cand && cand.endX <= maxX + SHEET_BOUND_EPS && cand.y + cand.tpl.h <= maxY + SHEET_BOUND_EPS) {
-                fit = cand;
-              }
-            }
-
-            if (fit) {
-              if (
-                !bestMove ||
-                fit.endX < bestMove.fit.endX - 1e-3 ||
-                (Math.abs(fit.endX - bestMove.fit.endX) <= 1e-3 && row.y < bestMove.row.y - 1e-3)
-              ) {
-                bestMove = { row, fit };
-              }
-              if (row.endX > bestMove.fit.endX) break;
-            }
-          }
-
-          if (bestMove) {
-            recordPlacement(ws, rp, bestMove.fit.tpl, bestMove.fit.x, bestMove.fit.y, laserMarkEnabled);
-            bestMove.row.endX = bestMove.fit.endX;
-            bestMove.row.lastGeomKey = gKey;
-            bestMove.row.lastTpl = bestMove.fit.tpl;
-            bestMove.row.lastX = bestMove.fit.x;
-            bestMove.row.lastLocalY = bestMove.fit.localY;
-            if (bestMove.fit.endX > maxUsedX) maxUsedX = bestMove.fit.endX;
-            placedIndices.add(qIdx);
-            cursor++;
-            anyPlaced = true;
-          } else {
-            break;
-          }
-        }
-        if (!anyPlaced) break;
-      }
-    }
-
-    return { placedIndices, maxUsedX };
-  };
-
-  const safetyMaxSheets = rectParts.length + 2;
-  for (let sheetLoop = 0; sheetLoop < safetyMaxSheets && (remHorizOnly.length > 0 || remRotatable.length > 0); sheetLoop++) {
-    if (remRotatable.length === 0) {
-      // Còn toàn thanh dài bắt buộc ngang -> đóng nốt bằng chiến lược hàng ngang lồng chéo
-      const tailSheets = packCrossItemNotchedRowStrategy({
-        thickness,
-        sheetL,
-        sheetW,
-        margin,
-        gap,
-        rectGap,
-        usableL,
-        usableW,
-        coEdge,
-        laserMarkEnabled,
-        rectParts: remHorizOnly,
-        tplCache,
-        pitchCache,
-      });
-      resultSheets.push(...tailSheets);
-      break;
-    }
-
-    const ws = createWorkingSheet(thickness, sheetL, sheetW, margin);
-    const bandH = remRotatable[0].normW;
-    const topAvailH = cleanCoord(usableW - bandH - rectGap);
-
-    // Ưu tiên chọn thanh đẩy lên Dải Trên từ nhóm có chiều cao vừa topAvailH (ưu tiên thanh có ngàm để lồng ngang tốt hơn)
-    const eligibleForTopIdxs: number[] = [];
-    if (topAvailH >= 10) {
-      remRotatable.forEach((rp, idx) => {
-        if (rp.normH <= topAvailH + SHEET_BOUND_EPS) {
-          eligibleForTopIdxs.push(idx);
-        }
-      });
-      eligibleForTopIdxs.sort((a, b) => {
-        const pA = remRotatable[a];
-        const pB = remRotatable[b];
-        const nA = isNotchedRectTemplate(getRotatedTemplate(pA, 0, tplCache)) ? 1 : 0;
-        const nB = isNotchedRectTemplate(getRotatedTemplate(pB, 0, tplCache)) ? 1 : 0;
-        return nB - nA || pB.normW - pA.normW;
-      });
-    }
-
-    // Ước lượng nhanh số lượng thanh xoay được nên đẩy lên Dải Trên (m = 0 .. maxM) để đạt:
-    // (1) Nhiều chi tiết nhất trên tấm, (2) X_end nhỏ nhất, (3) Dồn nhiều thanh nhất xuống Dải Dưới bám Y = 0
-    const avgTopH = eligibleForTopIdxs.length > 0 ? remRotatable[eligibleForTopIdxs[0]].normH : 110;
-    const estTopRows =
-      topAvailH >= avgTopH - SHEET_BOUND_EPS
-        ? Math.max(1, Math.floor((topAvailH + rectGap + SHEET_BOUND_EPS) / (avgTopH + rectGap)))
-        : 0;
-    const maxTryM =
-      estTopRows > 0
-        ? Math.min(eligibleForTopIdxs.length, Math.max(1, estTopRows * Math.ceil(usableL / Math.max(200, bandH * 0.6))))
-        : 0;
-
-    let bestM = 0;
-    let bestEstPlaced = -1;
-    let bestEstXEnd = Infinity;
-    let bestEstVert = -1;
-
-    for (let m = 0; m <= maxTryM; m++) {
-      const moveSet = new Set<number>(eligibleForTopIdxs.slice(0, m));
-      let estXBot = margin;
-      let estVert = 0;
-      for (let i = 0; i < remRotatable.length; i++) {
-        if (moveSet.has(i)) continue;
-        const wCol = remRotatable[i].normH;
-        const nextX = estVert === 0 ? cleanCoord(margin + wCol) : cleanCoord(estXBot + rectGap + wCol);
-        if (nextX <= sheetL - margin + SHEET_BOUND_EPS) {
-          estXBot = nextX;
-          estVert++;
-        }
-      }
-
-      // Ước lượng Dải Trên (gồm remHorizOnly + m thanh chuyển lên)
-      const topList = [...remHorizOnly, ...eligibleForTopIdxs.slice(0, m).map((i) => remRotatable[i])];
-      let estTopPlaced = 0;
-      let estXTop = margin;
-      if (estTopRows > 0 && topList.length > 0) {
-        const rowEnds = new Array<number>(estTopRows).fill(margin);
-        for (const tp of topList) {
-          if (tp.normH > topAvailH + SHEET_BOUND_EPS) continue;
-          let minRowIdx = 0;
-          for (let r = 1; r < rowEnds.length; r++) {
-            if (rowEnds[r] < rowEnds[minRowIdx]) minRowIdx = r;
-          }
-          const curEnd = rowEnds[minRowIdx];
-          const isNotched = isNotchedRectTemplate(getRotatedTemplate(tp, 0, tplCache));
-          const approxInterlock = curEnd > margin + 1e-3 && isNotched ? Math.max(0, tp.normH * 0.45 - effGap) : 0;
-          const addLen = curEnd === margin ? tp.normW : Math.max(20, tp.normW - approxInterlock + (approxInterlock > 0 ? 0 : effGap));
-          if (curEnd + addLen <= sheetL - margin + SHEET_BOUND_EPS) {
-            rowEnds[minRowIdx] = cleanCoord(curEnd + addLen);
-            estTopPlaced++;
-          }
-        }
-        estXTop = Math.max(...rowEnds);
-      }
-
-      const estPlaced = estVert + estTopPlaced;
-      const estXEnd = Math.max(estXBot, estXTop);
-      if (
-        estPlaced > bestEstPlaced ||
-        (estPlaced === bestEstPlaced &&
-          (estXEnd < bestEstXEnd - 2 ||
-            (Math.abs(estXEnd - bestEstXEnd) <= 2 && estVert > bestEstVert)))
-      ) {
-        bestEstPlaced = estPlaced;
-        bestEstXEnd = estXEnd;
-        bestEstVert = estVert;
-        bestM = m;
-      }
-    }
-
-    const moveToTopSet = new Set<number>(eligibleForTopIdxs.slice(0, bestM));
-    const vertOrder = remRotatable.filter((_, idx) => !moveToTopSet.has(idx));
-    const topFromRot = eligibleForTopIdxs.slice(0, bestM).map((idx) => remRotatable[idx]);
-
-    // Bước 1: Xếp Dải Dưới liền mạch các cột thanh dọc 90° bám đáy Y = 0 từ X = 0 sang phải
-    const placedVertSet = new Set<number>();
-    let curColX = margin;
-    let actualBandH = 0;
-    for (let vi = 0; vi < vertOrder.length; vi++) {
-      if (placedVertSet.has(vi)) continue;
-      const rp = vertOrder[vi];
-      const tpl90 = getRotatedTemplate(rp, 90, tplCache);
-      if (curColX + tpl90.w > sheetL - margin + SHEET_BOUND_EPS) break;
-      if (!canPlaceWithoutCollision(ws, tpl90, curColX, margin, margin, gap, coEdge, true)) {
-        continue;
-      }
-      recordPlacement(ws, rp, tpl90, curColX, margin, laserMarkEnabled);
-      placedVertSet.add(vi);
-      let colTopY = cleanCoord(margin + tpl90.h);
-      if (colTopY > actualBandH) actualBandH = colTopY;
-
-      // Nếu còn thanh dọc ngắn cùng độ rộng cột đặt chồng vừa trên cùng cột X (trong phạm vi bandH) -> chồng gọn cột
-      for (let vj = vi + 1; vj < vertOrder.length; vj++) {
-        if (placedVertSet.has(vj)) continue;
-        const rp2 = vertOrder[vj];
-        if (Math.abs(rp2.normH - rp.normH) > 0.5) continue;
-        const tpl2 = getRotatedTemplate(rp2, 270, tplCache);
-        const candY = cleanCoord(colTopY + rectGap);
-        if (candY + tpl2.h > bandH + SHEET_BOUND_EPS) continue;
-        if (canPlaceWithoutCollision(ws, tpl2, curColX, candY, margin, gap, coEdge, true)) {
-          recordPlacement(ws, rp2, tpl2, curColX, candY, laserMarkEnabled);
-          placedVertSet.add(vj);
-          colTopY = cleanCoord(candY + tpl2.h);
-          if (colTopY > actualBandH) actualBandH = colTopY;
-        }
-      }
-
-      curColX = cleanCoord(curColX + tpl90.w + rectGap);
-    }
-
-    const bottomEndX = curColX > margin ? cleanCoord(curColX - rectGap) : margin;
-    const topStartY = actualBandH > 0 ? cleanCoord(actualBandH + rectGap) : margin;
-
-    // Bước 2: Dải Trên — dồn toàn bộ thanh ngang (remHorizOnly + topFromRot) lên trên Dải Dưới, có lồng liên hoàn & lồng chéo khác mục
-    const topQueue = [...remHorizOnly, ...topFromRot];
-    const topPlacedRes = placeHorizontalQueueInRegion(
-      ws,
-      topQueue,
-      margin,
-      topStartY,
-      sheetL - margin,
-      sheetW - margin,
-    );
-
-    const unplacedTopQueue = topQueue.filter((_, idx) => !topPlacedRes.placedIndices.has(idx));
-
-    // Nếu vẫn còn thanh ngang dài chưa vừa Dải Trên và bên phải khối cột dọc còn rộng (không chui dưới cột dọc!) -> đặt ở vùng phải X >= bottomEndX + rectGap
-    const stillUnplacedHoriz: RawNestPart[] = [];
-    if (unplacedTopQueue.length > 0 && bottomEndX + rectGap + 200 < sheetL - margin) {
-      const rightStartX = bottomEndX > margin ? cleanCoord(bottomEndX + rectGap) : margin;
-      const rightRes = placeHorizontalQueueInRegion(
-        ws,
-        unplacedTopQueue,
-        rightStartX,
-        margin,
-        sheetL - margin,
-        topStartY > margin ? cleanCoord(topStartY - rectGap) : sheetW - margin,
-      );
-      unplacedTopQueue.forEach((rp, idx) => {
-        if (!rightRes.placedIndices.has(idx)) {
-          stillUnplacedHoriz.push(rp);
-        }
-      });
-    } else {
-      stillUnplacedHoriz.push(...unplacedTopQueue);
-    }
-
-    const unplacedVert = vertOrder.filter((_, idx) => !placedVertSet.has(idx));
-    remHorizOnly = stillUnplacedHoriz.filter((rp) => rp.normW > usableW + SHEET_BOUND_EPS);
-    remRotatable = [
-      ...unplacedVert,
-      ...stillUnplacedHoriz.filter((rp) => rp.normW <= usableW + SHEET_BOUND_EPS),
-    ].sort((a, b) => b.normW - a.normW || b.normH - a.normH);
-
-    if (ws.placements.length === 0) break;
-    resultSheets.push(ws);
-  }
-
-  return resultSheets;
 }
 
 /**
@@ -1696,10 +618,11 @@ function findMinPairVerticalPitch(
   bboxB: PolygonBBox,
   pairH: number,
   gap: number,
+  iters = 9,
 ): number {
   let lo = 0;
   let hi = cleanCoord(pairH + gap + 2);
-  for (let iter = 0; iter < 10; iter++) {
+  for (let iter = 0; iter < iters; iter++) {
     const mid = (lo + hi) / 2;
     const a2 = translatePts(ptsA, 0, mid);
     const bbA2 = translateBBox(bboxA, 0, mid);
@@ -1719,7 +642,77 @@ function findMinPairVerticalPitch(
   return cleanCoord(hi + 0.2);
 }
 
-function packFixedOrientation(args: {
+type NestingPackDirectionType = 'left-to-right' | 'bottom-to-top';
+
+interface SmartPlanCache {
+  arcPlans: Map<string, ArcSinglePlan | ArcPairPlan | null>;
+  accPairs: Map<string, AccPairPlan | null>;
+  notchStepX: Map<string, number>;
+  notchStepY: Map<string, number>;
+}
+
+interface ArcSinglePlan {
+  mode: 'single';
+  angleDeg: number;
+  w: number;
+  h: number;
+  pitchY: number;
+  areaPerPart: number;
+}
+
+interface ArcPairPlan {
+  mode: 'pair180';
+  angleA: number;
+  angleB: number;
+  dxA: number;
+  dyA: number;
+  dxB: number;
+  dyB: number;
+  pairW: number;
+  pairH: number;
+  pairPitchY: number;
+  areaPerPart: number;
+}
+
+interface AccPairPlan {
+  tplA: RotatedTemplateCache;
+  tplB: RotatedTemplateCache;
+  dxB: number;
+  dyB: number;
+  pairW: number;
+  pairH: number;
+  area: number;
+}
+
+interface ColumnBlock {
+  x: number;
+  width: number;
+  topY: number;
+  baseKind: 'horiz' | 'vert' | 'arc' | 'acc' | 'other';
+  isRectBlock: boolean;
+  baseSourceItemIds: Set<string>;
+}
+
+interface SingleSheetBuilder {
+  ws: WorkingSheet;
+  blocks: ColumnBlock[];
+  placedUids: Set<string>;
+  curX: number;
+  lastBlockIsRect: boolean;
+}
+
+interface RectPartGroup {
+  templateKey: string;
+  sourceItemId: string;
+  parts: RawNestPart[];
+  sample: RawNestPart;
+  w0: number;
+  h0: number;
+  hasNotch: boolean;
+  totalArea: number;
+}
+
+interface SingleSheetBuildCtx {
   thickness: number;
   sheetL: number;
   sheetW: number;
@@ -1728,1554 +721,1238 @@ function packFixedOrientation(args: {
   rectGap: number;
   usableL: number;
   usableW: number;
-  packDir: NestingPackDirectionType;
-  fixedRot: 0 | 90 | '0-90';
   coEdge: boolean;
   laserMarkEnabled: boolean;
-  rectParts: RawNestPart[];
-  arcParts: RawNestPart[];
-  accessoryParts: RawNestPart[];
-  otherParts: RawNestPart[];
+  effectiveMode: NestingRotationMode;
   tplCache: Map<string, RotatedTemplateCache>;
-}): WorkingSheet[] {
-  const {
-    thickness,
-    sheetL,
-    sheetW,
-    margin,
-    gap,
-    rectGap,
-    usableL,
-    usableW,
-    packDir,
-    fixedRot,
-    coEdge,
-    laserMarkEnabled,
-    rectParts,
-    arcParts,
-    accessoryParts,
-    otherParts,
-    tplCache,
-  } = args;
-
-  const workingSheets: WorkingSheet[] = [];
-  const newSheet = (): WorkingSheet => {
-    const ws = createWorkingSheet(thickness, sheetL, sheetW, margin);
-    workingSheets.push(ws);
-    return ws;
-  };
-
-  const getCandidatesForPart = (
-    rp: RawNestPart,
-    preferRot: 0 | 90,
-  ): RotatedTemplateCache[] => {
-    const t0 = getRotatedTemplate(rp, 0, tplCache);
-    const t90 = getRotatedTemplate(rp, 90, tplCache);
-    const fits0 = t0.w <= usableL + SHEET_BOUND_EPS && t0.h <= usableW + SHEET_BOUND_EPS;
-    const fits90 = t90.w <= usableL + SHEET_BOUND_EPS && t90.h <= usableW + SHEET_BOUND_EPS;
-
-    if (fixedRot === 0) {
-      if (fits0) return [t0];
-      return fits90 && rp.part.nestingKind === 'accessory-rect' ? [t90] : [];
-    }
-    if (fixedRot === 90) {
-      if (fits90) return [t90];
-      return fits0 ? [t0] : [];
-    }
-    // '0-90'
-    if (preferRot === 90) {
-      return [
-        ...(fits90 ? [t90] : []),
-        ...(fits0 ? [t0] : []),
-      ];
-    }
-    return [
-      ...(fits0 ? [t0] : []),
-      ...(fits90 ? [t90] : []),
-    ];
-  };
-
-  if (packDir === 'bottom-to-top') {
-    const placeInColumns = (
-      rp: RawNestPart,
-      isRectCol: boolean,
-      colGap: number,
-      preferRot: 0 | 90,
-    ): void => {
-      const cands = getCandidatesForPart(rp, preferRot);
-      if (cands.length === 0) return;
-
-      for (const ws of workingSheets) {
-        const matches: Array<{ col: WorkingColumn; tpl: RotatedTemplateCache; yStart: number }> = [];
-        for (const col of ws.columns) {
-          if (isRectCol && !col.isRectCol) continue;
-          const gY = col.isRectCol && isRectCol ? rectGap : colGap;
-          const yStart = col.usedY > margin ? cleanCoord(col.usedY + gY) : margin;
-          for (const tpl of cands) {
-            if (
-              tpl.w <= col.width + SHEET_BOUND_EPS &&
-              yStart + tpl.h <= sheetW - margin + SHEET_BOUND_EPS &&
-              canPlaceWithoutCollision(ws, tpl, col.x, yStart, margin, gap, coEdge, isRectCol)
-            ) {
-              matches.push({ col, tpl, yStart });
-            }
-          }
-        }
-        if (matches.length > 0) {
-          matches.sort((a, b) => a.col.width - a.tpl.w - (b.col.width - b.tpl.w) || a.yStart - b.yStart);
-          const best = matches[0];
-          recordPlacement(ws, rp, best.tpl, best.col.x, best.yStart, laserMarkEnabled);
-          best.col.usedY = cleanCoord(best.yStart + best.tpl.h);
-          return;
-        }
-
-        const lastCol = ws.columns[ws.columns.length - 1];
-        const gX = lastCol ? (lastCol.isRectCol && isRectCol ? rectGap : colGap) : 0;
-        const nextX = lastCol ? cleanCoord(lastCol.x + lastCol.width + gX) : margin;
-        for (const tpl of cands) {
-          if (
-            nextX + tpl.w <= sheetL - margin + SHEET_BOUND_EPS &&
-            margin + tpl.h <= sheetW - margin + SHEET_BOUND_EPS &&
-            canPlaceWithoutCollision(ws, tpl, nextX, margin, margin, gap, coEdge, isRectCol)
-          ) {
-            ws.columns.push({
-              x: nextX,
-              width: tpl.w,
-              usedY: cleanCoord(margin + tpl.h),
-              isRectCol,
-            });
-            recordPlacement(ws, rp, tpl, nextX, margin, laserMarkEnabled);
-            return;
-          }
-        }
-      }
-
-      const ws = newSheet();
-      const first = cands[0];
-      ws.columns.push({
-        x: margin,
-        width: first.w,
-        usedY: cleanCoord(margin + first.h),
-        isRectCol,
-      });
-      recordPlacement(ws, rp, first, margin, margin, laserMarkEnabled);
-    };
-
-    const sortedRects = [...rectParts].sort((a, b) => b.normW - a.normW || b.normH - a.normH);
-    for (const rp of sortedRects) {
-      placeInColumns(rp, true, rectGap, fixedRot === 90 ? 90 : 0);
-    }
-
-    // Vành tròn chia mảnh
-    if (arcParts.length > 0) {
-      const arcAngle = fixedRot === 90 ? 90 : 0;
-      const arcBuckets = new Map<string, RawNestPart[]>();
-      for (const ap of arcParts) {
-        const bKey = `${ap.normW.toFixed(1)}x${ap.normH.toFixed(1)}`;
-        const list = arcBuckets.get(bKey) ?? [];
-        list.push(ap);
-        arcBuckets.set(bKey, list);
-      }
-      for (const bucket of arcBuckets.values()) {
-        const sample = bucket[0];
-        const tpl = getRotatedTemplate(sample, arcAngle, tplCache);
-        const fits = tpl.w <= usableL + SHEET_BOUND_EPS && tpl.h <= usableW + SHEET_BOUND_EPS;
-        const effTpl = fits ? tpl : getRotatedTemplate(sample, 0, tplCache);
-        const pitchY =
-          effTpl.angleDeg === 0
-            ? computeArcStackPitchY(sample.normContours[0], gap)
-            : findMinVerticalPitch(effTpl.outerPts, effTpl.outerBBox, effTpl.outerPts, effTpl.outerBBox, 0, gap);
-
-        let idx = 0;
-        while (idx < bucket.length) {
-          let targetSheet: WorkingSheet | null = null;
-          let colX = margin;
-          for (const ws of workingSheets) {
-            const lastCol = ws.columns[ws.columns.length - 1];
-            const nextX = lastCol ? cleanCoord(lastCol.x + lastCol.width + gap) : margin;
-            if (nextX + effTpl.w <= sheetL - margin + SHEET_BOUND_EPS && effTpl.h <= usableW + SHEET_BOUND_EPS) {
-              targetSheet = ws;
-              colX = nextX;
-              break;
-            }
-          }
-          if (!targetSheet) {
-            targetSheet = newSheet();
-            colX = margin;
-          }
-
-          let curY = margin;
-          let topY = margin;
-          let countInCol = 0;
-          while (idx < bucket.length && curY + effTpl.h <= sheetW - margin + SHEET_BOUND_EPS) {
-            const ap = bucket[idx++];
-            recordPlacement(targetSheet, ap, effTpl, colX, curY, laserMarkEnabled);
-            topY = Math.max(topY, cleanCoord(curY + effTpl.h));
-            curY = cleanCoord(curY + pitchY);
-            countInCol++;
-          }
-          if (countInCol > 0) {
-            targetSheet.columns.push({
-              x: colX,
-              width: effTpl.w,
-              usedY: topY,
-              isRectCol: false,
-            });
-          } else {
-            break;
-          }
-        }
-      }
-    }
-
-    const sortedAcc = [...accessoryParts].sort((a, b) => b.normW - a.normW || b.normH - a.normH);
-    for (const acc of sortedAcc) {
-      const pref: 0 | 90 = fixedRot === 90 ? 90 : fixedRot === 0 ? 0 : acc.normH > acc.normW ? 90 : 0;
-      placeInColumns(acc, false, gap, pref);
-    }
-
-    const sortedOther = [...otherParts].sort((a, b) => b.normW - a.normW || b.normH - a.normH);
-    for (const op of sortedOther) {
-      placeInColumns(op, false, gap, fixedRot === 90 ? 90 : 0);
-    }
-
-    return workingSheets;
-  }
-
-  // --- LEFT -> RIGHT ---
-  const sortedRects = [...rectParts].sort((a, b) => b.normH - a.normH || b.normW - a.normW);
-  for (const rp of sortedRects) {
-    const prefRot: 0 | 90 = fixedRot === 90 ? 90 : 0;
-    const cands = getCandidatesForPart(rp, prefRot);
-    if (cands.length === 0) continue;
-
-    let placed = false;
-    for (const ws of workingSheets) {
-      for (const tpl of cands) {
-        const candidateShelves = ws.shelves
-          .filter((s) => s.isRectShelf && tpl.h <= s.height + SHEET_BOUND_EPS)
-          .sort((a, b) => a.height - b.height);
-        for (const shelf of candidateShelves) {
-          const xStart = shelf.usedX > margin ? shelf.usedX + rectGap : margin;
-          if (xStart + tpl.w <= ws.rightRotCursorX + SHEET_BOUND_EPS) {
-            recordPlacement(ws, rp, tpl, xStart, shelf.y, laserMarkEnabled);
-            shelf.usedX = cleanCoord(xStart + tpl.w);
-            placed = true;
-            break;
-          }
-        }
-        if (placed) break;
-      }
-      if (placed) break;
-
-      for (const tpl of cands) {
-        const lastShelf = ws.shelves[ws.shelves.length - 1];
-        const nextY = lastShelf
-          ? cleanCoord(lastShelf.y + lastShelf.height + (lastShelf.isRectShelf ? rectGap : gap))
-          : margin;
-        if (
-          nextY + tpl.h <= sheetW - margin + SHEET_BOUND_EPS &&
-          margin + tpl.w <= ws.rightRotCursorX + SHEET_BOUND_EPS
-        ) {
-          ws.shelves.push({
-            y: nextY,
-            height: tpl.h,
-            usedX: cleanCoord(margin + tpl.w),
-            isRectShelf: true,
-          });
-          recordPlacement(ws, rp, tpl, margin, nextY, laserMarkEnabled);
-          placed = true;
-          break;
-        }
-      }
-      if (placed) break;
-
-      // Dải cột phải khi được phép 0-90
-      if (fixedRot === '0-90') {
-        const t90 = getRotatedTemplate(rp, 90, tplCache);
-        if (t90.h <= usableW + SHEET_BOUND_EPS) {
-          const maxShelfX = ws.shelves.reduce((mx, s) => Math.max(mx, s.usedX), margin);
-          if (
-            ws.rightRotColW > 0 &&
-            t90.w <= ws.rightRotColW + SHEET_BOUND_EPS &&
-            ws.rightRotCursorY + t90.h <= sheetW - margin + SHEET_BOUND_EPS
-          ) {
-            const rx = cleanCoord(ws.rightRotCursorX);
-            const ry = cleanCoord(ws.rightRotCursorY);
-            recordPlacement(ws, rp, t90, rx, ry, laserMarkEnabled);
-            ws.rightRotCursorY = cleanCoord(ry + t90.h + rectGap);
-            placed = true;
-            break;
-          } else {
-            const newColX = cleanCoord(
-              ws.rightRotColW > 0 ? ws.rightRotCursorX - rectGap - t90.w : sheetL - margin - t90.w,
-            );
-            if (newColX >= maxShelfX + rectGap - SHEET_BOUND_EPS && margin + t90.h <= sheetW - margin + SHEET_BOUND_EPS) {
-              ws.rightRotCursorX = newColX;
-              ws.rightRotColW = t90.w;
-              recordPlacement(ws, rp, t90, newColX, margin, laserMarkEnabled);
-              ws.rightRotCursorY = cleanCoord(margin + t90.h + rectGap);
-              placed = true;
-              break;
-            }
-          }
-        }
-      }
-    }
-
-    if (!placed) {
-      const ws = newSheet();
-      const first = cands[0];
-      ws.shelves.push({
-        y: margin,
-        height: first.h,
-        usedX: cleanCoord(margin + first.w),
-        isRectShelf: true,
-      });
-      recordPlacement(ws, rp, first, margin, margin, laserMarkEnabled);
-    }
-  }
-
-  // Arc Nesting Left -> Right
-  if (arcParts.length > 0) {
-    const arcBuckets = new Map<string, RawNestPart[]>();
-    for (const ap of arcParts) {
-      const bKey = `${ap.normW.toFixed(1)}x${ap.normH.toFixed(1)}`;
-      const list = arcBuckets.get(bKey) ?? [];
-      list.push(ap);
-      arcBuckets.set(bKey, list);
-    }
-
-    for (const bucket of arcBuckets.values()) {
-      const sample = bucket[0];
-      const tpl90 = getRotatedTemplate(sample, 90, tplCache);
-      const tpl0 = getRotatedTemplate(sample, 0, tplCache);
-      const use90 = fixedRot === 90 && tpl90.w <= usableL + SHEET_BOUND_EPS && tpl90.h <= usableW + SHEET_BOUND_EPS;
-      const effTpl = use90 ? tpl90 : tpl0;
-      const dyPitch = use90
-        ? findMinVerticalPitch(effTpl.outerPts, effTpl.outerBBox, effTpl.outerPts, effTpl.outerBBox, 0, gap)
-        : computeArcStackPitchY(sample.normContours[0], gap);
-
-      let idx = 0;
-      while (idx < bucket.length) {
-        let targetSheet: WorkingSheet | null = null;
-        let colX = margin;
-        let colStartY = margin;
-        let maxColH = usableW;
-
-        for (const ws of workingSheets) {
-          const lastShelf = ws.shelves[ws.shelves.length - 1];
-          const freeY = lastShelf ? cleanCoord(lastShelf.y + lastShelf.height + gap) : margin;
-          const remainH = sheetW - margin - freeY;
-          if (remainH >= effTpl.h - SHEET_BOUND_EPS && margin + effTpl.w <= ws.rightRotCursorX + SHEET_BOUND_EPS) {
-            targetSheet = ws;
-            colX = margin;
-            colStartY = freeY;
-            maxColH = remainH;
-            break;
-          }
-        }
-
-        if (!targetSheet) {
-          targetSheet = newSheet();
-          colX = margin;
-          colStartY = margin;
-          maxColH = usableW;
-        }
-
-        let bandMaxTopY = colStartY;
-        let bandMaxRightX = colX;
-        while (idx < bucket.length && colX + effTpl.w <= targetSheet.rightRotCursorX + SHEET_BOUND_EPS) {
-          let curY = colStartY;
-          let countInCol = 0;
-          while (idx < bucket.length && curY + effTpl.h <= colStartY + maxColH + SHEET_BOUND_EPS) {
-            const ap = bucket[idx++];
-            recordPlacement(targetSheet, ap, effTpl, colX, curY, laserMarkEnabled);
-            bandMaxTopY = Math.max(bandMaxTopY, curY + effTpl.h);
-            curY = cleanCoord(curY + dyPitch);
-            countInCol++;
-          }
-          if (countInCol === 0) break;
-          bandMaxRightX = Math.max(bandMaxRightX, colX + effTpl.w);
-          colX = cleanCoord(colX + effTpl.w + gap);
-        }
-
-        if (bandMaxTopY > colStartY) {
-          targetSheet.shelves.push({
-            y: colStartY,
-            height: cleanCoord(bandMaxTopY - colStartY),
-            usedX: bandMaxRightX,
-            isRectShelf: false,
-          });
-        } else {
-          break;
-        }
-      }
-    }
-  }
-
-  // Tai Treo
-  if (accessoryParts.length > 0) {
-    const sortedAcc = [...accessoryParts].sort((a, b) => b.normW - a.normW || b.normH - a.normH);
-    for (const acc of sortedAcc) {
-      const prefRot: 0 | 90 =
-        fixedRot === 90
-          ? 90
-          : fixedRot === 0
-            ? acc.normH > acc.normW && acc.normW <= usableW && acc.normH <= usableL
-              ? 90
-              : 0
-            : acc.normH > acc.normW
-              ? 90
-              : 0;
-      const tplPref = getRotatedTemplate(acc, prefRot, tplCache);
-      const tplAlt = getRotatedTemplate(acc, prefRot === 90 ? 0 : 90, tplCache);
-      const effTpl =
-        tplPref.w <= usableL + SHEET_BOUND_EPS && tplPref.h <= usableW + SHEET_BOUND_EPS
-          ? tplPref
-          : tplAlt;
-
-      let placed = false;
-      for (const ws of workingSheets) {
-        const candShelves = ws.shelves
-          .filter((s) => effTpl.h <= s.height + SHEET_BOUND_EPS)
-          .sort((a, b) => a.height - b.height);
-        for (const shelf of candShelves) {
-          const xStart = shelf.usedX > margin ? shelf.usedX + gap : margin;
-          if (
-            xStart + effTpl.w <= ws.rightRotCursorX + SHEET_BOUND_EPS &&
-            canPlaceWithoutCollision(ws, effTpl, xStart, shelf.y, margin, gap, coEdge, false)
-          ) {
-            recordPlacement(ws, acc, effTpl, xStart, shelf.y, laserMarkEnabled);
-            shelf.usedX = cleanCoord(xStart + effTpl.w);
-            placed = true;
-            break;
-          }
-        }
-        if (placed) break;
-
-        const lastShelf = ws.shelves[ws.shelves.length - 1];
-        const nextY = lastShelf ? cleanCoord(lastShelf.y + lastShelf.height + gap) : margin;
-        if (
-          nextY + effTpl.h <= sheetW - margin + SHEET_BOUND_EPS &&
-          margin + effTpl.w <= ws.rightRotCursorX + SHEET_BOUND_EPS &&
-          canPlaceWithoutCollision(ws, effTpl, margin, nextY, margin, gap, coEdge, false)
-        ) {
-          ws.shelves.push({
-            y: nextY,
-            height: effTpl.h,
-            usedX: cleanCoord(margin + effTpl.w),
-            isRectShelf: false,
-          });
-          recordPlacement(ws, acc, effTpl, margin, nextY, laserMarkEnabled);
-          placed = true;
-          break;
-        }
-      }
-
-      if (!placed) {
-        const ws = newSheet();
-        ws.shelves.push({
-          y: margin,
-          height: effTpl.h,
-          usedX: cleanCoord(margin + effTpl.w),
-          isRectShelf: false,
-        });
-        recordPlacement(ws, acc, effTpl, margin, margin, laserMarkEnabled);
-      }
-    }
-  }
-
-  // Phần còn lại
-  const sortedOther = [...otherParts].sort((a, b) => b.normH - a.normH || b.normW - a.normW);
-  for (const op of sortedOther) {
-    const effTpl = getRotatedTemplate(op, fixedRot === 90 ? 90 : 0, tplCache);
-    const effFallback =
-      effTpl.w <= usableL + SHEET_BOUND_EPS && effTpl.h <= usableW + SHEET_BOUND_EPS
-        ? effTpl
-        : getRotatedTemplate(op, 0, tplCache);
-    let placed = false;
-
-    for (const ws of workingSheets) {
-      for (const shelf of ws.shelves) {
-        if (effFallback.h <= shelf.height + SHEET_BOUND_EPS) {
-          const xStart = shelf.usedX > margin ? shelf.usedX + gap : margin;
-          if (
-            xStart + effFallback.w <= ws.rightRotCursorX + SHEET_BOUND_EPS &&
-            canPlaceWithoutCollision(ws, effFallback, xStart, shelf.y, margin, gap, coEdge, false)
-          ) {
-            recordPlacement(ws, op, effFallback, xStart, shelf.y, laserMarkEnabled);
-            shelf.usedX = cleanCoord(xStart + effFallback.w);
-            placed = true;
-            break;
-          }
-        }
-      }
-      if (placed) break;
-
-      const lastShelf = ws.shelves[ws.shelves.length - 1];
-      const nextY = lastShelf ? cleanCoord(lastShelf.y + lastShelf.height + gap) : margin;
-      if (
-        nextY + effFallback.h <= sheetW - margin + SHEET_BOUND_EPS &&
-        margin + effFallback.w <= ws.rightRotCursorX + SHEET_BOUND_EPS &&
-        canPlaceWithoutCollision(ws, effFallback, margin, nextY, margin, gap, coEdge, false)
-      ) {
-        ws.shelves.push({
-          y: nextY,
-          height: effFallback.h,
-          usedX: cleanCoord(margin + effFallback.w),
-          isRectShelf: false,
-        });
-        recordPlacement(ws, op, effFallback, margin, nextY, laserMarkEnabled);
-        placed = true;
-        break;
-      }
-    }
-
-    if (!placed) {
-      const ws = newSheet();
-      ws.shelves.push({
-        y: margin,
-        height: effFallback.h,
-        usedX: cleanCoord(margin + effFallback.w),
-        isRectShelf: false,
-      });
-      recordPlacement(ws, op, effFallback, margin, margin, laserMarkEnabled);
-    }
-  }
-
-  return workingSheets;
+  smartCache: SmartPlanCache;
 }
 
-type NestingPackDirectionType = 'left-to-right' | 'bottom-to-top';
-
-interface SmartSheetState {
-  ws: WorkingSheet;
-  freeRects: FreeRect[];
+interface SingleSheetScore {
+  fitsAllRemaining: boolean;
+  wasteAreaMm2: number;
+  xEndMm: number;
+  floorPenalty: number;
+  avgCenterYRatio: number;
+  bestRemnantShortSideMm: number;
+  remnantSquareQuality: number;
 }
 
-function packMaxRectsOrtho(args: {
-  thickness: number;
-  sheetL: number;
-  sheetW: number;
-  margin: number;
-  gap: number;
-  rectGap: number;
-  coEdge: boolean;
-  laserMarkEnabled: boolean;
-  parts: RawNestPart[];
-  allowedAngles: number[];
-  sortMode: 'area' | 'maxside' | 'height';
-  heuristic?: 'bssf' | 'bottom-left';
-  tplCache: Map<string, RotatedTemplateCache>;
-}): WorkingSheet[] {
-  const {
-    thickness,
-    sheetL,
-    sheetW,
-    margin,
-    gap,
-    rectGap,
-    coEdge,
-    laserMarkEnabled,
-    parts,
-    allowedAngles,
-    sortMode,
-    heuristic = 'bssf',
-    tplCache,
-  } = args;
-
-  const usableL = sheetL - 2 * margin;
-  const usableW = sheetW - 2 * margin;
-  const sorted = [...parts].sort((a, b) => {
-    if (sortMode === 'area') return b.normW * b.normH - a.normW * a.normH || b.normW - a.normW;
-    if (sortMode === 'height') return Math.max(b.normW, b.normH) - Math.max(a.normW, a.normH) || b.normH - a.normH;
-    return Math.max(b.normW, b.normH) - Math.max(a.normW, a.normH) || b.areaMm2 - a.areaMm2;
-  });
-
-  const sheets: SmartSheetState[] = [];
-  const openNewSheet = (): SmartSheetState => {
-    const st: SmartSheetState = {
-      ws: createWorkingSheet(thickness, sheetL, sheetW, margin),
-      freeRects: [{ x: margin, y: margin, w: usableL, h: usableW }],
-    };
-    sheets.push(st);
-    return st;
+function createSingleSheetBuilder(ctx: SingleSheetBuildCtx): SingleSheetBuilder {
+  return {
+    ws: createWorkingSheet(ctx.thickness, ctx.sheetL, ctx.sheetW),
+    blocks: [],
+    placedUids: new Set<string>(),
+    curX: ctx.margin,
+    lastBlockIsRect: true,
   };
+}
 
-  for (const part of sorted) {
-    const isRectBar = part.part.nestingKind === 'rect-bar';
-    const isAcc = part.part.nestingKind === 'accessory-rect';
-    const effGap = isRectBar ? rectGap : gap;
-    const baseAngles = allowedAngles.length > 0 ? allowedAngles : [0, 90];
-    const hasFitInBase = baseAngles.some((a) => {
-      const t = getRotatedTemplate(part, a, tplCache);
-      return t.w <= usableL + SHEET_BOUND_EPS && t.h <= usableW + SHEET_BOUND_EPS;
+function getNextBlockX(b: SingleSheetBuilder, ctx: SingleSheetBuildCtx, isRectBlock: boolean): number {
+  if (b.blocks.length === 0) return ctx.margin;
+  const gX = b.lastBlockIsRect && isRectBlock ? ctx.rectGap : ctx.gap;
+  return cleanCoord(b.curX + gX);
+}
+
+function commitBlock(b: SingleSheetBuilder, blk: ColumnBlock): void {
+  b.blocks.push(blk);
+  const rightX = cleanCoord(blk.x + blk.width);
+  if (rightX > b.curX) b.curX = rightX;
+  b.lastBlockIsRect = blk.isRectBlock;
+}
+
+function addPartToBuilder(
+  b: SingleSheetBuilder,
+  ctx: SingleSheetBuildCtx,
+  raw: RawNestPart,
+  tpl: RotatedTemplateCache,
+  x: number,
+  y: number,
+): void {
+  recordPlacement(b.ws, raw, tpl, x, y, ctx.laserMarkEnabled);
+  b.placedUids.add(raw.uid);
+}
+
+function getCachedNotchPitchX(
+  prevTpl: RotatedTemplateCache,
+  _prevKey: string,
+  nextTpl: RotatedTemplateCache,
+  _nextKey: string,
+  dy: number,
+  reqGap: number,
+  cache: SmartPlanCache,
+): number {
+  const sigA = `${prevTpl.w.toFixed(1)}x${prevTpl.h.toFixed(1)}:${prevTpl.outerPts.length}:${Math.round(prevTpl.polyAreaMm2)}:${prevTpl.angleDeg}`;
+  const sigB = `${nextTpl.w.toFixed(1)}x${nextTpl.h.toFixed(1)}:${nextTpl.outerPts.length}:${Math.round(nextTpl.polyAreaMm2)}:${nextTpl.angleDeg}`;
+  const k = `${sigA}|${sigB}|${dy.toFixed(2)}|${reqGap.toFixed(2)}`;
+  const hit = cache.notchStepX.get(k);
+  if (hit !== undefined) return hit;
+  const val = findMinHorizontalPitch(
+    prevTpl.outerPts,
+    prevTpl.outerBBox,
+    nextTpl.outerPts,
+    nextTpl.outerBBox,
+    dy,
+    reqGap,
+    12,
+  );
+  cache.notchStepX.set(k, val);
+  return val;
+}
+
+function getCachedNotchPitchY(
+  prevTpl: RotatedTemplateCache,
+  _prevKey: string,
+  nextTpl: RotatedTemplateCache,
+  _nextKey: string,
+  dx: number,
+  reqGap: number,
+  cache: SmartPlanCache,
+): number {
+  const sigA = `${prevTpl.w.toFixed(1)}x${prevTpl.h.toFixed(1)}:${prevTpl.outerPts.length}:${Math.round(prevTpl.polyAreaMm2)}:${prevTpl.angleDeg}`;
+  const sigB = `${nextTpl.w.toFixed(1)}x${nextTpl.h.toFixed(1)}:${nextTpl.outerPts.length}:${Math.round(nextTpl.polyAreaMm2)}:${nextTpl.angleDeg}`;
+  const k = `${sigA}|${sigB}|${dx.toFixed(2)}|${reqGap.toFixed(2)}`;
+  const hit = cache.notchStepY.get(k);
+  if (hit !== undefined) return hit;
+  const val = findMinVerticalPitch(
+    prevTpl.outerPts,
+    prevTpl.outerBBox,
+    nextTpl.outerPts,
+    nextTpl.outerBBox,
+    dx,
+    reqGap,
+    12,
+  );
+  cache.notchStepY.set(k, val);
+  return val;
+}
+
+function groupRectParts(
+  rectParts: RawNestPart[],
+  tplCache: Map<string, RotatedTemplateCache>,
+): RectPartGroup[] {
+  const map = new Map<string, RawNestPart[]>();
+  for (const rp of rectParts) {
+    const list = map.get(rp.templateKey);
+    if (list) list.push(rp);
+    else map.set(rp.templateKey, [rp]);
+  }
+  const groups: RectPartGroup[] = [];
+  for (const [templateKey, parts] of map.entries()) {
+    const sample = parts[0];
+    const t0 = getRotatedTemplate(sample, 0, tplCache);
+    groups.push({
+      templateKey,
+      sourceItemId: sample.sourceItemId,
+      parts: [...parts],
+      sample,
+      w0: t0.w,
+      h0: t0.h,
+      hasNotch: t0.polyAreaMm2 < t0.w * t0.h - 200,
+      totalArea: parts.reduce((s, p) => s + p.areaMm2, 0),
     });
-    const angles = hasFitInBase ? baseAngles : isAcc ? [90, 0] : baseAngles;
-
-    let bestChoice: {
-      sheetIdx: number;
-      tpl: RotatedTemplateCache;
-      x: number;
-      y: number;
-      score1: number;
-      score2: number;
-      score3: number;
-    } | null = null;
-
-    for (let si = 0; si < sheets.length; si++) {
-      const st = sheets[si];
-      for (const ang of angles) {
-        const tpl = getRotatedTemplate(part, ang, tplCache);
-        if (tpl.w > usableL + SHEET_BOUND_EPS || tpl.h > usableW + SHEET_BOUND_EPS) continue;
-
-        for (const fr of st.freeRects) {
-          if (tpl.w <= fr.w + SHEET_BOUND_EPS && tpl.h <= fr.h + SHEET_BOUND_EPS) {
-            const x = cleanCoord(fr.x);
-            const y = cleanCoord(fr.y);
-            const score1 =
-              heuristic === 'bottom-left'
-                ? cleanCoord(x + tpl.w)
-                : Math.min(fr.h - tpl.h, fr.w - tpl.w);
-            const score2 =
-              heuristic === 'bottom-left'
-                ? x
-                : Math.max(fr.h - tpl.h, fr.w - tpl.w);
-            const score3 = y;
-            if (
-              bestChoice &&
-              (si > bestChoice.sheetIdx ||
-                (si === bestChoice.sheetIdx &&
-                  (score1 > bestChoice.score1 + 1e-3 ||
-                    (Math.abs(score1 - bestChoice.score1) <= 1e-3 &&
-                      (score2 > bestChoice.score2 + 1e-3 ||
-                        (Math.abs(score2 - bestChoice.score2) <= 1e-3 &&
-                          score3 >= bestChoice.score3 - 1e-3))))))
-            ) {
-              continue;
-            }
-            if (
-              canPlaceWithoutCollision(
-                st.ws,
-                tpl,
-                x,
-                y,
-                margin,
-                gap,
-                coEdge,
-                isRectBar,
-              )
-            ) {
-              bestChoice = { sheetIdx: si, tpl, x, y, score1, score2, score3 };
-            }
-          }
-        }
-      }
-
-      // Thử nhét các phôi nhỏ / Tai Treo vào khoảng rỗng tâm Vành tròn nguyên trên tấm đang mở
-      if (!bestChoice && st.ws.occupied.some((o) => o.innerHolePts !== null)) {
-        for (const occ of st.ws.occupied) {
-          if (!occ.innerHolePts) continue;
-          const hb = computePolygonPointsBBox(occ.innerHolePts);
-          const cx = (hb.minX + hb.maxX) / 2;
-          const cy = (hb.minY + hb.maxY) / 2;
-          for (const ang of [0, 90, 45]) {
-            const tpl = getRotatedTemplate(part, ang, tplCache);
-            const px = cleanCoord(cx - tpl.w / 2);
-            const py = cleanCoord(cy - tpl.h / 2);
-            if (canPlaceWithoutCollision(st.ws, tpl, px, py, margin, gap, coEdge, isRectBar)) {
-              bestChoice = { sheetIdx: si, tpl, x: px, y: py, score1: 0, score2: 0, score3: 0 };
-              break;
-            }
-          }
-          if (bestChoice) break;
-        }
-      }
-      if (bestChoice) break;
-    }
-
-    if (!bestChoice) {
-      const st = openNewSheet();
-      let pickTpl = getRotatedTemplate(part, 0, tplCache);
-      for (const ang of angles) {
-        const t = getRotatedTemplate(part, ang, tplCache);
-        if (t.w <= usableL + SHEET_BOUND_EPS && t.h <= usableW + SHEET_BOUND_EPS) {
-          pickTpl = t;
-          break;
-        }
-      }
-      recordPlacement(st.ws, part, pickTpl, margin, margin, laserMarkEnabled);
-      st.freeRects = subtractFreeRects(st.freeRects, {
-        x: margin,
-        y: margin,
-        w: pickTpl.w + effGap,
-        h: pickTpl.h + effGap,
-      });
-    } else {
-      const st = sheets[bestChoice.sheetIdx];
-      recordPlacement(st.ws, part, bestChoice.tpl, bestChoice.x, bestChoice.y, laserMarkEnabled);
-      st.freeRects = subtractFreeRects(st.freeRects, {
-        x: bestChoice.x,
-        y: bestChoice.y,
-        w: bestChoice.tpl.w + effGap,
-        h: bestChoice.tpl.h + effGap,
-      });
-    }
   }
+  return groups;
+}
 
-  return sheets.map((s) => s.ws);
+function canFitAtAngle(
+  tpl: RotatedTemplateCache,
+  usableL: number,
+  usableW: number,
+): boolean {
+  return tpl.w <= usableL + SHEET_BOUND_EPS && tpl.h <= usableW + SHEET_BOUND_EPS;
 }
 
 /**
- * Chiến lược Trải tấm Thông minh Lát 2 (đa giác thật):
- * 1) Thanh chữ nhật: xoay 0°/90° độc lập + ghép cặp đảo đầu 0°+180° / 90°+270° (nối đầu-đuôi & áp lưng) cho thanh vát 45° / chữ T.
- * 2) Vành V tròn chia mảnh: đủ 12 góc 0°..165° (bước 15°) + so sánh lồng cùng chiều với ghép cặp đảo đầu 180° bằng đa giác thật.
- * 3) Tai Treo: lấp khe trống đa giác thật (lòng Vành tròn, bụng lõm cung tròn, góc vát 45°) + ghép cặp đảo đầu 180° + đủ góc 0°..165°.
+ * Đặt nhóm thanh chữ nhật theo hướng đứng `90°` thành các tầng đứng đều bám sát đáy `Y = 0`.
+ * Trả về số thanh đã đặt được từ đầu mảng `parts`.
  */
-interface SmartPlanCache {
-  arcPlans: Map<string, unknown>;
-  accPairs: Map<string, unknown>;
-}
+function placeRectPartsVerticalClean(
+  b: SingleSheetBuilder,
+  ctx: SingleSheetBuildCtx,
+  parts: RawNestPart[],
+  maxColsLimit?: number,
+): number {
+  if (parts.length === 0) return 0;
+  const sample = parts[0];
+  const tpl90 = getRotatedTemplate(sample, 90, ctx.tplCache);
+  if (!canFitAtAngle(tpl90, ctx.usableL, ctx.usableW)) return 0;
 
-function packSmartMultiAngleStrategy(args: {
-  thickness: number;
-  sheetL: number;
-  sheetW: number;
-  margin: number;
-  gap: number;
-  rectGap: number;
-  usableL: number;
-  usableW: number;
-  coEdge: boolean;
-  laserMarkEnabled: boolean;
-  rectParts: RawNestPart[];
-  arcParts: RawNestPart[];
-  accessoryParts: RawNestPart[];
-  otherParts: RawNestPart[];
-  rectPreferRot: 0 | 90;
-  tplCache: Map<string, RotatedTemplateCache>;
-  smartCache?: SmartPlanCache;
-}): WorkingSheet[] {
-  const {
-    thickness,
-    sheetL,
-    sheetW,
-    margin,
-    gap,
-    rectGap,
-    usableL,
-    usableW,
-    coEdge,
-    laserMarkEnabled,
-    rectParts,
-    arcParts,
-    accessoryParts,
-    otherParts,
-    rectPreferRot,
-    tplCache,
-    smartCache = { arcPlans: new Map(), accPairs: new Map() },
-  } = args;
+  const g = ctx.rectGap;
+  const startX = getNextBlockX(b, ctx, true);
+  const availW = cleanCoord(ctx.sheetL - ctx.margin - startX);
+  if (availW + SHEET_BOUND_EPS < tpl90.w) return 0;
 
-  const sheets: SmartSheetState[] = [];
-  const openNewSheet = (): SmartSheetState => {
-    const st: SmartSheetState = {
-      ws: createWorkingSheet(thickness, sheetL, sheetW, margin),
-      freeRects: [{ x: margin, y: margin, w: usableL, h: usableW }],
-    };
-    sheets.push(st);
-    return st;
-  };
+  const tiers = Math.max(1, Math.floor((ctx.usableW + g + SHEET_BOUND_EPS) / (tpl90.h + g)));
+  const maxColsFit = Math.floor((availW + g + SHEET_BOUND_EPS) / (tpl90.w + g));
+  const colsNeeded = Math.ceil(parts.length / tiers);
+  const colsToUse = Math.min(
+    colsNeeded,
+    maxColsFit,
+    maxColsLimit !== undefined ? Math.max(0, maxColsLimit) : Infinity,
+  );
+  if (colsToUse <= 0) return 0;
 
-  const reserveRectOnSheet = (st: SmartSheetState, rx: number, ry: number, rw: number, rh: number) => {
-    st.freeRects = subtractFreeRects(st.freeRects, { x: rx, y: ry, w: rw, h: rh });
-  };
+  const totalToPlace = Math.min(parts.length, colsToUse * tiers);
+  const fullColsCount = Math.floor(totalToPlace / tiers);
+  const remInLastCol = totalToPlace % tiers;
 
-  /** Chọn FreeRect theo Bottom-Left (ưu tiên x + w nhỏ nhất để gom X_max, sau đó x, rồi y) */
-  const findBestBottomLeftRect = (
-    st: SmartSheetState,
-    needW: number,
-    needH: number,
-    canPlaceFn: (bx: number, by: number) => boolean,
-  ): { x: number; y: number } | null => {
-    let best: { x: number; y: number; rightX: number } | null = null;
-    for (const fr of st.freeRects) {
-      if (needW > fr.w + SHEET_BOUND_EPS || needH > fr.h + SHEET_BOUND_EPS) continue;
-      const bx = cleanCoord(fr.x);
-      const by = cleanCoord(fr.y);
-      const rightX = cleanCoord(bx + needW);
-      if (
-        best &&
-        (rightX > best.rightX + 1e-3 ||
-          (Math.abs(rightX - best.rightX) <= 1e-3 &&
-            (bx > best.x + 1e-3 || (Math.abs(bx - best.x) <= 1e-3 && by >= best.y - 1e-3))))
-      ) {
-        continue;
+  let placed = 0;
+  let colX = startX;
+
+  // Khối các cột đầy tầng (đỉnh phẳng đồng nhất)
+  if (fullColsCount > 0) {
+    const blockStartX = colX;
+    let blockMaxX = blockStartX;
+    let blockTopY = ctx.margin;
+    const itemIds = new Set<string>();
+
+    for (let c = 0; c < fullColsCount; c++) {
+      let curY = ctx.margin;
+      for (let t = 0; t < tiers; t++) {
+        const rp = parts[placed];
+        addPartToBuilder(b, ctx, rp, tpl90, colX, curY);
+        itemIds.add(rp.sourceItemId);
+        placed++;
+        blockTopY = Math.max(blockTopY, cleanCoord(curY + tpl90.h));
+        curY = cleanCoord(curY + tpl90.h + g);
       }
-      if (canPlaceFn(bx, by)) {
-        best = { x: bx, y: by, rightX };
-      }
-    }
-    return best ? { x: best.x, y: best.y } : null;
-  };
-
-  // 1. Thanh chữ nhật có ngàm khuyết / vát 45°: ghép chuỗi liên hoàn luân phiên 0°→180°→0°→180°...
-  // (hoặc 90°→270°→90°→270°...) dọc cả hàng/cột để loại bỏ hoàn toàn khoảng hở chữ Z giữa các cặp.
-  // Gom nhóm theo chữ ký biên ngoài hình học (không phân biệt part.id / mục LSX) để Cạnh lọt #1 & #2
-  // và các thanh cùng biên dạng tự động nối thành 1 chuỗi liên hoàn duy nhất.
-  const usedRectIdx = new Set<number>();
-  const rectBuckets = new Map<string, number[]>();
-  rectParts.forEach((rp, idx) => {
-    const outerVerts = rp.normContours[0]?.vertices ?? [];
-    const geomSig = outerVerts
-      .map((v) => `${Math.round(v.x * 10)},${Math.round(v.y * 10)},${Math.round((v.bulge ?? 0) * 1000)}`)
-      .join(';');
-    const key = `${rp.normW.toFixed(1)}x${rp.normH.toFixed(1)}|${geomSig}`;
-    const list = rectBuckets.get(key) ?? [];
-    list.push(idx);
-    rectBuckets.set(key, list);
-  });
-
-  // Ưu tiên xếp nhóm thanh dài trước để hàng chuỗi ổn định và dồn chặt Dưới-Trái
-  const sortedRectBuckets = Array.from(rectBuckets.values()).sort((a, b) => {
-    const pA = rectParts[a[0]];
-    const pB = rectParts[b[0]];
-    return Math.max(pB.normW, pB.normH) - Math.max(pA.normW, pA.normH);
-  });
-
-  const effRectPairGap = coEdge ? 0 : gap;
-  for (const idxs of sortedRectBuckets) {
-    if (idxs.length < 2) continue;
-    const sample = rectParts[idxs[0]];
-    const angA = rectPreferRot;
-    const angB = (angA + 180) % 360;
-    const tplA = getRotatedTemplate(sample, angA, tplCache);
-    const tplB = getRotatedTemplate(sample, angB, tplCache);
-
-    // Nhận diện thanh có vát 45° hoặc ngàm chữ T bằng độ khuyết tuyệt đối >= 200 mm² (không phụ thuộc chiều dài L)
-    if (tplA.polyAreaMm2 >= tplA.w * tplA.h - 200) continue;
-
-    interface RectChainPlan {
-      axis: 'x' | 'y';
-      dxA: number;
-      dyA: number;
-      dxB: number;
-      dyB: number;
-      stepAB: number;
-      stepBA: number;
-      crossSize: number;
-      effAreaPerBar: number;
+      blockMaxX = Math.max(blockMaxX, cleanCoord(colX + tpl90.w));
+      colX = cleanCoord(colX + tpl90.w + g);
     }
 
-    const computeChainItemPos = (plan: RectChainPlan, i: number): { rx: number; ry: number } => {
-      const pairIdx = Math.floor(i / 2);
-      const period = plan.stepAB + plan.stepBA;
-      const along = i % 2 === 0 ? pairIdx * period : pairIdx * period + plan.stepAB;
-      if (plan.axis === 'x') {
-        return {
-          rx: cleanCoord(along),
-          ry: i % 2 === 0 ? plan.dyA : plan.dyB,
-        };
-      }
-      return {
-        rx: i % 2 === 0 ? plan.dxA : plan.dxB,
-        ry: cleanCoord(along),
-      };
-    };
-
-    const computeChainSpan = (plan: RectChainPlan, count: number): number => {
-      let maxEnd = 0;
-      const start = Math.max(0, count - 2);
-      for (let i = start; i < count; i++) {
-        const pos = computeChainItemPos(plan, i);
-        const tpl = i % 2 === 0 ? tplA : tplB;
-        const end = plan.axis === 'x' ? pos.rx + tpl.w : pos.ry + tpl.h;
-        if (end > maxEnd) maxEnd = end;
-      }
-      return cleanCoord(maxEnd);
-    };
-
-    let bestChain: RectChainPlan | null = null;
-    const baseRectArea = (tplA.w + effRectPairGap) * (tplA.h + effRectPairGap);
-    const crossOffsets: Array<[number, number]> =
-      effRectPairGap > 0
-        ? [
-            [0, 0],
-            [0, cleanCoord(effRectPairGap + 0.05)],
-            [cleanCoord(effRectPairGap + 0.05), 0],
-          ]
-        : [[0, 0]];
-
-    // 1a. Chuỗi ngang dọc trục X: A(0°) → B(180°) → A(0°) → B(180°) → ...
-    for (const [dyA, dyB] of crossOffsets) {
-      const chainH = cleanCoord(Math.max(dyA + tplA.h, dyB + tplB.h));
-      if (chainH > usableW + SHEET_BOUND_EPS) continue;
-
-      const ptsA = dyA === 0 ? tplA.outerPts : translatePts(tplA.outerPts, 0, dyA);
-      const bbA = dyA === 0 ? tplA.outerBBox : translateBBox(tplA.outerBBox, 0, dyA);
-      const ptsB = dyB === 0 ? tplB.outerPts : translatePts(tplB.outerPts, 0, dyB);
-      const bbB = dyB === 0 ? tplB.outerBBox : translateBBox(tplB.outerBBox, 0, dyB);
-
-      const stepAB = findExactHorizontalPitch(ptsA, bbA, ptsB, bbB, effRectPairGap);
-      let stepBA = findExactHorizontalPitch(ptsB, bbB, ptsA, bbA, effRectPairGap);
-
-      // Đảm bảo thanh A0 không va chạm A2 và B1 không va chạm B3 (đối với ngàm siêu sâu > 50% L)
-      let period = cleanCoord(stepAB + stepBA);
-      if (
-        polygonsIntersectOrCloserThan(
-          ptsA,
-          translatePts(ptsA, period, 0),
-          effRectPairGap,
-          bbA,
-          translateBBox(bbA, period, 0),
-        )
-      ) {
-        const minAA = findExactHorizontalPitch(ptsA, bbA, ptsA, bbA, effRectPairGap);
-        stepBA = Math.max(stepBA, cleanCoord(minAA - stepAB));
-        period = cleanCoord(stepAB + stepBA);
-      }
-      if (
-        polygonsIntersectOrCloserThan(
-          ptsB,
-          translatePts(ptsB, period, 0),
-          effRectPairGap,
-          bbB,
-          translateBBox(bbB, period, 0),
-        )
-      ) {
-        const minBB = findExactHorizontalPitch(ptsB, bbB, ptsB, bbB, effRectPairGap);
-        stepBA = Math.max(stepBA, cleanCoord(minBB - stepAB));
-        period = cleanCoord(stepAB + stepBA);
-      }
-
-      const cand: RectChainPlan = {
-        axis: 'x',
-        dxA: 0,
-        dyA,
-        dxB: 0,
-        dyB,
-        stepAB,
-        stepBA,
-        crossSize: chainH,
-        effAreaPerBar: (period * 0.5) * chainH,
-      };
-      const twoW = computeChainSpan(cand, 2);
-      if (
-        twoW <= usableL + SHEET_BOUND_EPS &&
-        (twoW < tplA.w * 2 + effRectPairGap - 3 || period * 0.5 < tplA.w + effRectPairGap - 2) &&
-        cand.effAreaPerBar < baseRectArea - 10 &&
-        (!bestChain || cand.effAreaPerBar < bestChain.effAreaPerBar - 1)
-      ) {
-        bestChain = cand;
-      }
+    if (placed > 0) {
+      commitBlock(b, {
+        x: blockStartX,
+        width: cleanCoord(blockMaxX - blockStartX),
+        topY: blockTopY,
+        baseKind: 'vert',
+        isRectBlock: true,
+        baseSourceItemIds: itemIds,
+      });
     }
+  }
 
-    // 1b. Chuỗi dọc theo trục Y: A(90°) → B(270°) → A(90°) → B(270°) → ... (hoặc áp lưng dọc)
-    for (const [dxA, dxB] of crossOffsets) {
-      const chainW = cleanCoord(Math.max(dxA + tplA.w, dxB + tplB.w));
-      if (chainW > usableL + SHEET_BOUND_EPS) continue;
+  // Cột cuối bán phần (vẫn bám đáy Y = 0)
+  if (remInLastCol > 0 && placed < totalToPlace) {
+    const partialX = getNextBlockX(b, ctx, true);
+    if (partialX + tpl90.w <= ctx.sheetL - ctx.margin + SHEET_BOUND_EPS) {
+      let curY = ctx.margin;
+      let partialTopY = ctx.margin;
+      let partialCount = 0;
+      const itemIds = new Set<string>();
 
-      const ptsA = dxA === 0 ? tplA.outerPts : translatePts(tplA.outerPts, dxA, 0);
-      const bbA = dxA === 0 ? tplA.outerBBox : translateBBox(tplA.outerBBox, dxA, 0);
-      const ptsB = dxB === 0 ? tplB.outerPts : translatePts(tplB.outerPts, dxB, 0);
-      const bbB = dxB === 0 ? tplB.outerBBox : translateBBox(tplB.outerBBox, dxB, 0);
-
-      const stepAB = findExactVerticalPitch(ptsA, bbA, ptsB, bbB, effRectPairGap);
-      let stepBA = findExactVerticalPitch(ptsB, bbB, ptsA, bbA, effRectPairGap);
-
-      let period = cleanCoord(stepAB + stepBA);
-      if (
-        polygonsIntersectOrCloserThan(
-          ptsA,
-          translatePts(ptsA, 0, period),
-          effRectPairGap,
-          bbA,
-          translateBBox(bbA, 0, period),
-        )
-      ) {
-        const minAA = findExactVerticalPitch(ptsA, bbA, ptsA, bbA, effRectPairGap);
-        stepBA = Math.max(stepBA, cleanCoord(minAA - stepAB));
-        period = cleanCoord(stepAB + stepBA);
-      }
-      if (
-        polygonsIntersectOrCloserThan(
-          ptsB,
-          translatePts(ptsB, 0, period),
-          effRectPairGap,
-          bbB,
-          translateBBox(bbB, 0, period),
-        )
-      ) {
-        const minBB = findExactVerticalPitch(ptsB, bbB, ptsB, bbB, effRectPairGap);
-        stepBA = Math.max(stepBA, cleanCoord(minBB - stepAB));
-        period = cleanCoord(stepAB + stepBA);
+      for (let t = 0; t < remInLastCol && placed < totalToPlace; t++) {
+        const rp = parts[placed];
+        addPartToBuilder(b, ctx, rp, tpl90, partialX, curY);
+        itemIds.add(rp.sourceItemId);
+        placed++;
+        partialCount++;
+        partialTopY = Math.max(partialTopY, cleanCoord(curY + tpl90.h));
+        curY = cleanCoord(curY + tpl90.h + g);
       }
 
-      const cand: RectChainPlan = {
-        axis: 'y',
-        dxA,
-        dyA: 0,
-        dxB,
-        dyB: 0,
-        stepAB,
-        stepBA,
-        crossSize: chainW,
-        effAreaPerBar: chainW * (period * 0.5),
-      };
-      const twoH = computeChainSpan(cand, 2);
-      if (
-        twoH <= usableW + SHEET_BOUND_EPS &&
-        (twoH < tplA.h * 2 + effRectPairGap - 3 || period * 0.5 < tplA.h + effRectPairGap - 2) &&
-        cand.effAreaPerBar < baseRectArea - 10 &&
-        (!bestChain || cand.effAreaPerBar < bestChain.effAreaPerBar - 1)
-      ) {
-        bestChain = cand;
-      }
-    }
-
-    if (bestChain) {
-      const plan = bestChain;
-      const period = Math.max(1e-3, plan.stepAB + plan.stepBA);
-      const minTwoSpan = computeChainSpan(plan, 2);
-
-      const calcMaxKFit = (availAlong: number, remCount: number): number => {
-        if (remCount < 2 || availAlong < minTwoSpan - SHEET_BOUND_EPS) return 0;
-        const barAlong = plan.axis === 'x' ? Math.max(tplA.w, tplB.w) : Math.max(tplA.h, tplB.h);
-        let k = Math.min(remCount, Math.max(2, Math.floor(((availAlong - barAlong) / period) * 2) + 2));
-        while (k < remCount && computeChainSpan(plan, k + 1) <= availAlong + SHEET_BOUND_EPS) {
-          k++;
-        }
-        while (k >= 2 && computeChainSpan(plan, k) > availAlong + SHEET_BOUND_EPS) {
-          k--;
-        }
-        return k >= 2 ? k : 0;
-      };
-
-      const canPlaceChainAt = (
-        ws: WorkingSheet,
-        bx: number,
-        by: number,
-        k: number,
-      ): boolean => {
-        for (let i = 0; i < k; i++) {
-          const pos = computeChainItemPos(plan, i);
-          const tpl = i % 2 === 0 ? tplA : tplB;
-          if (
-            !canPlaceWithoutCollision(
-              ws,
-              tpl,
-              cleanCoord(bx + pos.rx),
-              cleanCoord(by + pos.ry),
-              margin,
-              gap,
-              coEdge,
-              true,
-            )
-          ) {
-            return false;
-          }
-        }
-        return true;
-      };
-
-      const placeChainOnSheet = (
-        st: SmartSheetState,
-        bx: number,
-        by: number,
-        k: number,
-        startCursor: number,
-      ): void => {
-        const span = computeChainSpan(plan, k);
-        const placedW = plan.axis === 'x' ? span : plan.crossSize;
-        const placedH = plan.axis === 'x' ? plan.crossSize : span;
-        for (let i = 0; i < k; i++) {
-          const pos = computeChainItemPos(plan, i);
-          const partIdx = idxs[startCursor + i];
-          const part = rectParts[partIdx];
-          const partAng = i % 2 === 0 ? angA : angB;
-          const partTpl = getRotatedTemplate(part, partAng, tplCache);
-          recordPlacement(
-            st.ws,
-            part,
-            partTpl,
-            cleanCoord(bx + pos.rx),
-            cleanCoord(by + pos.ry),
-            laserMarkEnabled,
-          );
-          usedRectIdx.add(partIdx);
-        }
-        reserveRectOnSheet(
-          st,
-          bx,
-          by,
-          cleanCoord(placedW + rectGap),
-          cleanCoord(placedH + rectGap),
-        );
-      };
-
-      // Cân bằng chiều dài chuỗi giữa các hàng trên tấm để vừa tối đa bước lồng (k-1) vừa rút gọn X_end
-      const maxStripsPerSheet =
-        plan.axis === 'x'
-          ? Math.max(1, Math.floor((usableW + rectGap + SHEET_BOUND_EPS) / (plan.crossSize + rectGap)))
-          : Math.max(1, Math.floor((usableL + rectGap + SHEET_BOUND_EPS) / (plan.crossSize + rectGap)));
-      const fullAlong = plan.axis === 'x' ? usableL : usableW;
-      const maxBarsPerStrip = calcMaxKFit(fullAlong, idxs.length);
-      const balancedTargetPerStrip =
-        plan.axis === 'x' &&
-        maxBarsPerStrip >= 2 &&
-        idxs.length <= maxStripsPerSheet * maxBarsPerStrip
-          ? Math.min(maxBarsPerStrip, Math.max(2, Math.ceil(idxs.length / maxStripsPerSheet)))
-          : maxBarsPerStrip;
-
-      let cursor = 0;
-      while (cursor + 1 < idxs.length) {
-        const remCount = idxs.length - cursor;
-        const capForStrip = Math.min(remCount, balancedTargetPerStrip);
-        let placed = false;
-
-        for (const st of sheets) {
-          let bestSpot: {
-            x: number;
-            y: number;
-            k: number;
-            placedW: number;
-            placedH: number;
-            rightX: number;
-          } | null = null;
-
-          for (const fr of st.freeRects) {
-            const availCross = plan.axis === 'x' ? fr.h : fr.w;
-            const availAlong = plan.axis === 'x' ? fr.w : fr.h;
-            if (availCross < plan.crossSize - SHEET_BOUND_EPS) continue;
-            const kFit = calcMaxKFit(availAlong, capForStrip);
-            if (kFit < 2) continue;
-
-            const span = computeChainSpan(plan, kFit);
-            const placedW = plan.axis === 'x' ? span : plan.crossSize;
-            const placedH = plan.axis === 'x' ? plan.crossSize : span;
-            const bx = cleanCoord(fr.x);
-            const by = cleanCoord(fr.y);
-            const rightX = cleanCoord(bx + placedW);
-
-            // Ưu tiên chuỗi dài nhất (tối đa hóa số bước lồng (k - 1)), sau đó dồn Dưới-Trái
-            const isBetter =
-              !bestSpot ||
-              kFit > bestSpot.k ||
-              (kFit === bestSpot.k &&
-                (rightX < bestSpot.rightX - 1e-3 ||
-                  (Math.abs(rightX - bestSpot.rightX) <= 1e-3 &&
-                    (bx < bestSpot.x - 1e-3 ||
-                      (Math.abs(bx - bestSpot.x) <= 1e-3 && by < bestSpot.y - 1e-3)))));
-            if (!isBetter) continue;
-
-            if (canPlaceChainAt(st.ws, bx, by, kFit)) {
-              bestSpot = { x: bx, y: by, k: kFit, placedW, placedH, rightX };
-            }
-          }
-
-          if (bestSpot) {
-            placeChainOnSheet(st, bestSpot.x, bestSpot.y, bestSpot.k, cursor);
-            cursor += bestSpot.k;
-            placed = true;
-            break;
-          }
-        }
-
-        if (!placed) {
-          const st = openNewSheet();
-          const kFit = calcMaxKFit(fullAlong, capForStrip);
-          if (kFit < 2) break;
-          placeChainOnSheet(st, margin, margin, kFit, cursor);
-          cursor += kFit;
-        }
+      if (partialCount > 0) {
+        commitBlock(b, {
+          x: partialX,
+          width: tpl90.w,
+          topY: partialTopY,
+          baseKind: 'vert',
+          isRectBlock: true,
+          baseSourceItemIds: itemIds,
+        });
       }
     }
   }
 
-  // Đặt nốt các thanh Bích V/U còn lại bằng 0°/90° (+ thử 180° trượt lồng chéo vào ngàm thanh bên trái cùng hàng Y)
-  const remainingRects = rectParts
-    .filter((_, idx) => !usedRectIdx.has(idx))
-    .sort((a, b) => Math.max(b.normW, b.normH) - Math.max(a.normW, a.normH));
+  return placed;
+}
 
-  for (const rp of remainingRects) {
-    const tPref = getRotatedTemplate(rp, rectPreferRot, tplCache);
-    const tAlt = getRotatedTemplate(rp, rectPreferRot === 90 ? 0 : 90, tplCache);
-    const baseCands = [tPref, tAlt];
-    if (isNotchedRectTemplate(tPref)) {
-      const tFlip0 = getRotatedTemplate(rp, 180, tplCache);
-      if (!baseCands.some((c) => c.angleDeg === 180)) baseCands.push(tFlip0);
+/**
+ * Đặt nhóm thanh chữ nhật theo hướng ngang `0°` thành các khối cột sạch bám sát đáy `Y = 0`.
+ * Nếu `fullColsOnly = true`, chỉ đóng các cột đầy để phần dư xử lý gọn sau.
+ */
+function placeRectPartsHorizontalClean(
+  b: SingleSheetBuilder,
+  ctx: SingleSheetBuildCtx,
+  parts: RawNestPart[],
+  fullColsOnly = false,
+): number {
+  if (parts.length === 0) return 0;
+  const sample = parts[0];
+  const tpl0 = getRotatedTemplate(sample, 0, ctx.tplCache);
+  if (!canFitAtAngle(tpl0, ctx.usableL, ctx.usableW)) return 0;
+
+  const g = ctx.rectGap;
+  const perCol = Math.max(1, Math.floor((ctx.usableW + g + SHEET_BOUND_EPS) / (tpl0.h + g)));
+  const fullCols = Math.floor(parts.length / perCol);
+  const remCount = fullColsOnly ? 0 : parts.length % perCol;
+
+  let placed = 0;
+
+  for (let c = 0; c < fullCols; c++) {
+    const colX = getNextBlockX(b, ctx, true);
+    if (colX + tpl0.w > ctx.sheetL - ctx.margin + SHEET_BOUND_EPS) break;
+    let curY = ctx.margin;
+    let colTopY = ctx.margin;
+    let colCount = 0;
+    const itemIds = new Set<string>();
+
+    for (let r = 0; r < perCol && placed < parts.length; r++) {
+      const rp = parts[placed];
+      addPartToBuilder(b, ctx, rp, tpl0, colX, curY);
+      itemIds.add(rp.sourceItemId);
+      placed++;
+      colCount++;
+      colTopY = Math.max(colTopY, cleanCoord(curY + tpl0.h));
+      curY = cleanCoord(curY + tpl0.h + g);
     }
-    const candidates = baseCands.filter(
-      (t) => t.w <= usableL + SHEET_BOUND_EPS && t.h <= usableW + SHEET_BOUND_EPS,
-    );
-    if (candidates.length === 0) continue;
 
-    let placed = false;
-    for (const st of sheets) {
-      let best: { tpl: RotatedTemplateCache; x: number; y: number; rightX: number } | null = null;
-      for (const tpl of candidates) {
-        const isHorizNotched = (tpl.angleDeg === 0 || tpl.angleDeg === 180) && isNotchedRectTemplate(tpl);
-        const maxPossibleSlide = isHorizNotched ? Math.min(tpl.w * 0.4, tpl.h * 1.5) : 0;
-        for (const fr of st.freeRects) {
-          if (tpl.h > fr.h + SHEET_BOUND_EPS) continue;
-          const by = cleanCoord(fr.y);
-          const rawX = cleanCoord(fr.x);
-          // Cắt tỉa nhánh sớm: nếu ngay cả khi trượt tối đa vào ngàm vẫn không vượt qua best.rightX hoặc vượt khổ tấm -> bỏ qua O(1)
-          if (rawX - maxPossibleSlide + tpl.w > sheetL - margin + SHEET_BOUND_EPS) continue;
-          if (!isHorizNotched && tpl.w > fr.w + SHEET_BOUND_EPS) continue;
-          if (best && rawX - maxPossibleSlide + tpl.w > best.rightX + 1e-3) continue;
-          const bx =
-            isHorizNotched && rawX > margin + 1e-3
-              ? findLeftInterlockXOnSheet({
-                  ws: st.ws,
-                  tpl,
-                  by,
-                  frX: rawX,
-                  effGap: effRectPairGap,
-                  margin,
-                })
-              : rawX;
-          if (bx + tpl.w > sheetL - margin + SHEET_BOUND_EPS) continue;
-          if (bx === rawX && tpl.w > fr.w + SHEET_BOUND_EPS) continue;
-          const rightX = cleanCoord(bx + tpl.w);
-          if (
-            best &&
-            (rightX > best.rightX + 1e-3 ||
-              (Math.abs(rightX - best.rightX) <= 1e-3 &&
-                (bx > best.x + 1e-3 || (Math.abs(bx - best.x) <= 1e-3 && by >= best.y - 1e-3))))
-          ) {
-            continue;
-          }
-          if (canPlaceWithoutCollision(st.ws, tpl, bx, by, margin, gap, coEdge, true)) {
-            best = { tpl, x: bx, y: by, rightX };
-          }
+    if (colCount > 0) {
+      commitBlock(b, {
+        x: colX,
+        width: tpl0.w,
+        topY: colTopY,
+        baseKind: 'horiz',
+        isRectBlock: true,
+        baseSourceItemIds: itemIds,
+      });
+    } else {
+      break;
+    }
+  }
+
+  if (remCount > 0 && placed < parts.length) {
+    const colX = getNextBlockX(b, ctx, true);
+    if (colX + tpl0.w <= ctx.sheetL - ctx.margin + SHEET_BOUND_EPS) {
+      let curY = ctx.margin;
+      let colTopY = ctx.margin;
+      let colCount = 0;
+      const itemIds = new Set<string>();
+
+      for (let r = 0; r < remCount && placed < parts.length; r++) {
+        const rp = parts[placed];
+        addPartToBuilder(b, ctx, rp, tpl0, colX, curY);
+        itemIds.add(rp.sourceItemId);
+        placed++;
+        colCount++;
+        colTopY = Math.max(colTopY, cleanCoord(curY + tpl0.h));
+        curY = cleanCoord(curY + tpl0.h + g);
+      }
+
+      if (colCount > 0) {
+        commitBlock(b, {
+          x: colX,
+          width: tpl0.w,
+          topY: colTopY,
+          baseKind: 'horiz',
+          isRectBlock: true,
+          baseSourceItemIds: itemIds,
+        });
+      }
+    }
+  }
+
+  return placed;
+}
+
+/**
+ * Thử đặt nhóm thanh ngang `0°` lên dải trống phẳng phía trên các khối cột đã đóng.
+ * Khóa cứng 3 rào chắn:
+ *  1) Chỉ đặt ngang `0°` lên đỉnh (cấm tuyệt đối đặt đứng lên lưng ngang).
+ *  2) Không thò đuôi vượt quá vách phải khối cột (`x + w <= blk.x + blk.width`).
+ *  3) Không xé đôi mục tụt tầng giữa tấm: chỉ nhận nếu cùng bề rộng khối (`|w - blk.width| <= 10`),
+ *     HOẶC 100% số thanh còn lại của nhóm lọt trọn vào dải trống trên đỉnh khối,
+ *     HOẶC cuối tấm không còn chỗ mở cột mới cho nhóm đó.
+ */
+function tryFillTopStripHorizClean(
+  b: SingleSheetBuilder,
+  ctx: SingleSheetBuildCtx,
+  parts: RawNestPart[],
+  allowStandFallbackOnSheet: boolean,
+): number {
+  if (parts.length === 0) return 0;
+  const sample = parts[0];
+  const tpl0 = getRotatedTemplate(sample, 0, ctx.tplCache);
+  if (!canFitAtAngle(tpl0, ctx.usableL, ctx.usableW)) return 0;
+
+  const g = ctx.rectGap;
+  const nextX = getNextBlockX(b, ctx, true);
+  const canOpenHorizCol = nextX + tpl0.w <= ctx.sheetL - ctx.margin + SHEET_BOUND_EPS;
+  const tpl90 = getRotatedTemplate(sample, 90, ctx.tplCache);
+  const canOpenVertCol =
+    allowStandFallbackOnSheet &&
+    canFitAtAngle(tpl90, ctx.usableL, ctx.usableW) &&
+    nextX + tpl90.w <= ctx.sheetL - ctx.margin + SHEET_BOUND_EPS;
+  const isAtSheetEnd = !canOpenHorizCol && !canOpenVertCol;
+
+  let placed = 0;
+
+  // Thử đặt lên các khối cột có sẵn (ưu tiên khối cùng bề rộng / khối đứng bám đáy có dải đỉnh rộng)
+  // Đồng thời hỗ trợ gộp dải đỉnh phẳng liên tiếp của các khối đứng cùng cao độ topY!
+  interface TopStripSpan {
+    x: number;
+    width: number;
+    topY: number;
+    baseKind: ColumnBlock['baseKind'];
+    blocksRef: ColumnBlock[];
+  }
+
+  const spans: TopStripSpan[] = [];
+  for (let i = 0; i < b.blocks.length; i++) {
+    const blk = b.blocks[i];
+    if (blk.baseKind !== 'horiz' && blk.baseKind !== 'vert') continue;
+    // Nếu nhiều khối đứng liên tiếp có cùng topY (sai số <= 0.5 mm), gộp mặt phẳng đỉnh liền mạch
+    const prev = spans[spans.length - 1];
+    if (
+      prev &&
+      prev.baseKind === 'vert' &&
+      blk.baseKind === 'vert' &&
+      Math.abs(prev.topY - blk.topY) <= 0.5 &&
+      Math.abs(blk.x - (prev.x + prev.width) - g) <= 0.5
+    ) {
+      prev.width = cleanCoord(blk.x + blk.width - prev.x);
+      prev.blocksRef.push(blk);
+    } else {
+      spans.push({
+        x: blk.x,
+        width: blk.width,
+        topY: blk.topY,
+        baseKind: blk.baseKind,
+        blocksRef: [blk],
+      });
+    }
+  }
+
+  // Sắp xếp ưu tiên khối đứng bám đáy có đỉnh phẳng rộng, sau đó khối có bề rộng khớp sát nhất
+  spans.sort((a, bSpan) => {
+    const aVert = a.baseKind === 'vert' ? 0 : 1;
+    const bVert = bSpan.baseKind === 'vert' ? 0 : 1;
+    if (aVert !== bVert) return aVert - bVert;
+    return Math.abs(a.width - tpl0.w) - Math.abs(bSpan.width - tpl0.w) || a.x - bSpan.x;
+  });
+
+  for (const sp of spans) {
+    const remain = parts.length - placed;
+    if (remain <= 0) break;
+    if (tpl0.w > sp.width + SHEET_BOUND_EPS) continue;
+
+    const startY = cleanCoord(sp.topY + g);
+    const availH = cleanCoord(ctx.sheetW - ctx.margin - startY);
+    if (availH + SHEET_BOUND_EPS < tpl0.h) continue;
+
+    // Khối cột ngang: khóa perRow = 1 (bám sát mép trái sp.x) để giữ 1 trục minX đồng bộ Cắt Trùng Đường & gom tôn thừa vuông vắn góc Trên-Phải
+    const perRow =
+      sp.baseKind === 'horiz'
+        ? 1
+        : Math.max(1, Math.floor((sp.width + g + SHEET_BOUND_EPS) / (tpl0.w + g)));
+    const rowsFit = Math.max(0, Math.floor((availH + g + SHEET_BOUND_EPS) / (tpl0.h + g)));
+    const capacity = perRow * rowsFit;
+    if (capacity <= 0) continue;
+
+    const sameWidth = sp.baseKind === 'horiz' && Math.abs(sp.width - tpl0.w) <= 10;
+    const fitsAllRemaining = remain <= capacity;
+    const onFlatVertRoof = sp.baseKind === 'vert' && fitsAllRemaining;
+
+    if (!sameWidth && !fitsAllRemaining && !onFlatVertRoof && !isAtSheetEnd) {
+      continue;
+    }
+
+    let curY = startY;
+    let newTopY = sp.topY;
+    for (let r = 0; r < rowsFit && placed < parts.length; r++) {
+      let curX = sp.x;
+      let rowPlaced = 0;
+      for (let c = 0; c < perRow && placed < parts.length; c++) {
+        const rp = parts[placed];
+        if (!canPlaceWithoutCollision(b.ws, tpl0, curX, curY, ctx.margin, ctx.gap, ctx.coEdge, true)) {
+          break;
+        }
+        addPartToBuilder(b, ctx, rp, tpl0, curX, curY);
+        placed++;
+        rowPlaced++;
+        newTopY = Math.max(newTopY, cleanCoord(curY + tpl0.h));
+        curX = cleanCoord(curX + tpl0.w + g);
+      }
+      if (rowPlaced === 0) break;
+      curY = cleanCoord(curY + tpl0.h + g);
+    }
+
+    for (const blk of sp.blocksRef) {
+      blk.topY = Math.max(blk.topY, newTopY);
+    }
+  }
+
+  return placed;
+}
+
+/**
+ * [KHÓA CHỐNG HỒI QUY LỒNG NGÀM — TRỤC NGANG]:
+ * Ghép chuỗi liên hoàn cả hàng (`0° → 180° → 0° → 180° → ...`) cho các thanh có ngàm khuyết
+ * (Bích V trong chữ T, vát 45° Bích V ngoài, V8, V5 EI...) VÀ cho phép lồng chéo giữa 2 mục khác nhau
+ * khi CÙNG BỀ RỘNG (`|normH_1 - normH_2| <= 0.5 mm`) trên cùng hàng Y bằng đa giác thật.
+ * Tuyệt đối KHÔNG đóng hộp cặp rời `[0°+180°]` gây khe hở chữ Z giữa các cặp!
+ */
+function placeNotchChainHorizBlocks(
+  b: SingleSheetBuilder,
+  ctx: SingleSheetBuildCtx,
+  notchParts: RawNestPart[],
+  maxBarsPerRow = Infinity,
+): Set<string> {
+  const placedUids = new Set<string>();
+  if (notchParts.length === 0) return placedUids;
+
+  const effGap = ctx.rectGap;
+
+  // Gom các thanh khuyết ngàm theo CÙNG BỀ RỘNG cánh `normH` (sai số <= 0.5 mm)
+  const stripBuckets = new Map<number, RawNestPart[]>();
+  for (const rp of notchParts) {
+    const hKey = Math.round(rp.normH * 2) / 2;
+    const list = stripBuckets.get(hKey);
+    if (list) list.push(rp);
+    else stripBuckets.set(hKey, [rp]);
+  }
+
+  // Xếp băng rộng lớn trước
+  const sortedStrips = Array.from(stripBuckets.entries()).sort((a, bS) => bS[0] - a[0]);
+
+  for (const [, stripParts] of sortedStrips) {
+    // Nhóm theo templateKey bên trong băng cùng bề rộng (sắp dài nhất trước để các hàng đầy đều nhau)
+    const pool = [...stripParts].sort(
+      (a, bP) => bP.normW - a.normW || a.templateKey.localeCompare(bP.templateKey),
+    );
+    const used = new Set<string>();
+
+    const sample0 = getRotatedTemplate(pool[0], 0, ctx.tplCache);
+    const sample180 = getRotatedTemplate(pool[0], 180, ctx.tplCache);
+    if (!canFitAtAngle(sample0, ctx.usableL, ctx.usableW)) continue;
+
+    // Chọn độ lệch dọc stagger tối ưu (0 khi coEdge/gap=0; khi gap>0 thử cả 2 chiều: 180° dịch lên +stag HOẶC 0° dịch lên +stag)
+    let yOff0 = 0;
+    let yOff180 = 0;
+    const baseDx = getCachedNotchPitchX(
+      sample0,
+      pool[0].templateKey,
+      sample180,
+      pool[0].templateKey,
+      0,
+      effGap,
+      ctx.smartCache,
+    );
+    if (effGap > 0 && sample0.h + effGap + 0.05 <= ctx.usableW + SHEET_BOUND_EPS) {
+      const candStagger = cleanCoord(effGap + 0.05);
+      const stagPosDx = getCachedNotchPitchX(
+        sample0,
+        pool[0].templateKey,
+        sample180,
+        pool[0].templateKey,
+        candStagger,
+        effGap,
+        ctx.smartCache,
+      );
+      const stagNegDx = getCachedNotchPitchX(
+        sample0,
+        pool[0].templateKey,
+        sample180,
+        pool[0].templateKey,
+        -candStagger,
+        effGap,
+        ctx.smartCache,
+      );
+      if (stagPosDx <= stagNegDx && stagPosDx < baseDx - 3) {
+        yOff180 = candStagger;
+      } else if (stagNegDx < baseDx - 3) {
+        yOff0 = candStagger;
+      }
+    }
+
+    const rowHeight = cleanCoord(sample0.h + Math.max(yOff0, yOff180));
+    const partGeomKey = (p: RawNestPart) => `${Math.round(p.normW * 2)}x${Math.round(p.normH * 2)}`;
+
+    // Đóng từng Khối cột chuỗi liên hoàn bám đáy Y = 0
+    while (used.size < pool.length) {
+      const startX = getNextBlockX(b, ctx, true);
+      const maxRowX = cleanCoord(ctx.sheetL - ctx.margin);
+      if (maxRowX - startX + SHEET_BOUND_EPS < Math.min(...pool.filter((p) => !used.has(p.uid)).map((p) => p.normW))) {
+        break;
+      }
+
+      let curY = ctx.margin;
+      let blockMaxRightX = startX;
+      let blockTopY = ctx.margin;
+      let blockCount = 0;
+      const itemIds = new Set<string>();
+
+      const rowsAvail = Math.max(
+        1,
+        Math.floor((ctx.usableW + effGap + SHEET_BOUND_EPS) / (rowHeight + effGap)),
+      );
+      const countByGeom = new Map<string, number>();
+      for (const p of pool) {
+        if (!used.has(p.uid)) {
+          const gk = partGeomKey(p);
+          countByGeom.set(gk, (countByGeom.get(gk) ?? 0) + 1);
         }
       }
-      if (best) {
-        recordPlacement(st.ws, rp, best.tpl, best.x, best.y, laserMarkEnabled);
-        reserveRectOnSheet(st, best.x, best.y, best.tpl.w + rectGap, best.tpl.h + rectGap);
-        placed = true;
+      const multiKeyStrip = countByGeom.size > 1;
+      const quotaByGeom = new Map<string, number>();
+      if (multiKeyStrip) {
+        for (const [k, cnt] of countByGeom.entries()) {
+          quotaByGeom.set(k, Math.max(1, Math.ceil(cnt / rowsAvail)));
+        }
+      }
+
+      while (used.size < pool.length && curY + rowHeight <= ctx.sheetW - ctx.margin + SHEET_BOUND_EPS) {
+        // Chọn thanh mở đầu hàng: ưu tiên thanh dài nhất còn lại vừa với [startX..maxRowX]
+        const firstPart = pool.find(
+          (p) => !used.has(p.uid) && startX + p.normW <= maxRowX + SHEET_BOUND_EPS,
+        );
+        if (!firstPart) break;
+
+        const firstTpl = getRotatedTemplate(firstPart, 0, ctx.tplCache);
+        const firstY = cleanCoord(curY + yOff0);
+        if (!canPlaceWithoutCollision(b.ws, firstTpl, startX, firstY, ctx.margin, ctx.gap, ctx.coEdge, true)) {
+          break;
+        }
+
+        addPartToBuilder(b, ctx, firstPart, firstTpl, startX, firstY);
+        used.add(firstPart.uid);
+        placedUids.add(firstPart.uid);
+        itemIds.add(firstPart.sourceItemId);
+        blockCount++;
+
+        const firstGeom = partGeomKey(firstPart);
+        const usedInRowByGeom = new Map<string, number>();
+        usedInRowByGeom.set(firstGeom, 1);
+
+        let prevPart = firstPart;
+        let prevGeom = firstGeom;
+        let prevTpl = firstTpl;
+        let prevX = startX;
+        let prevY = firstY;
+        let prevAng: 0 | 180 = 0;
+        let rowRightX = cleanCoord(startX + firstTpl.w);
+        let rowTopY = cleanCoord(firstY + firstTpl.h);
+        let barsInRow = 1;
+
+        // Nối chuỗi liên hoàn cả hàng: 0° → 180° → 0° → 180° → ... (cho phép lồng chéo mục khác cùng bề rộng!)
+        while (barsInRow < maxBarsPerRow && used.size < pool.length) {
+          const nextAng: 0 | 180 = prevAng === 0 ? 180 : 0;
+          const nextY: number = cleanCoord(curY + (nextAng === 180 ? yOff180 : yOff0));
+          const dyRel = cleanCoord(nextY - prevY);
+
+          const seenGeoms = new Set<string>();
+          let bestNext: {
+            part: RawNestPart;
+            geomKey: string;
+            tpl: RotatedTemplateCache;
+            x: number;
+            y: number;
+            ang: 0 | 180;
+            savingMm: number;
+            sameKey: boolean;
+            withinQuota: boolean;
+          } | null = null;
+
+          for (const cand of pool) {
+            if (used.has(cand.uid)) continue;
+            const candGeom = partGeomKey(cand);
+            if (seenGeoms.has(candGeom)) continue;
+            seenGeoms.add(candGeom);
+
+            const sameKey = candGeom === prevGeom;
+            const quota = quotaByGeom.get(candGeom) ?? Infinity;
+            const usedThisRow = usedInRowByGeom.get(candGeom) ?? 0;
+            const withinQuota = !multiKeyStrip || usedThisRow < quota;
+
+            const candTpl = getRotatedTemplate(cand, nextAng, ctx.tplCache);
+            const pitchX = getCachedNotchPitchX(
+              prevTpl,
+              prevPart.templateKey,
+              candTpl,
+              cand.templateKey,
+              dyRel,
+              effGap,
+              ctx.smartCache,
+            );
+            const candX = cleanCoord(prevX + pitchX);
+            if (candX + candTpl.w > maxRowX + SHEET_BOUND_EPS) continue;
+
+            const savingMm = cleanCoord(prevTpl.w + effGap - pitchX);
+            if (
+              !sameKey &&
+              savingMm <= 2 &&
+              !(blockMaxRightX > startX && candX + candTpl.w <= blockMaxRightX + SHEET_BOUND_EPS)
+            ) {
+              continue;
+            }
+
+            if (
+              canPlaceWithoutCollision(
+                b.ws,
+                candTpl,
+                candX,
+                nextY,
+                ctx.margin,
+                ctx.gap,
+                ctx.coEdge,
+                true,
+              )
+            ) {
+              const isBetter =
+                !bestNext ||
+                (withinQuota && !bestNext.withinQuota) ||
+                (withinQuota === bestNext.withinQuota &&
+                  ((sameKey && !bestNext.sameKey) ||
+                    (sameKey === bestNext.sameKey &&
+                      (savingMm > bestNext.savingMm + 0.5 ||
+                        (Math.abs(savingMm - bestNext.savingMm) <= 0.5 && candTpl.w > bestNext.tpl.w)))));
+              if (isBetter) {
+                bestNext = {
+                  part: cand,
+                  geomKey: candGeom,
+                  tpl: candTpl,
+                  x: candX,
+                  y: nextY,
+                  ang: nextAng,
+                  savingMm,
+                  sameKey,
+                  withinQuota,
+                };
+              }
+            }
+          }
+
+          if (!bestNext) break;
+          // Khi đang chia đều nhiều mục trên hàng và không còn ứng viên trong quota, dừng hàng để sang hàng kế tiếp cân bằng đều!
+          if (multiKeyStrip && !bestNext.withinQuota) break;
+
+          addPartToBuilder(b, ctx, bestNext.part, bestNext.tpl, bestNext.x, bestNext.y);
+          used.add(bestNext.part.uid);
+          placedUids.add(bestNext.part.uid);
+          itemIds.add(bestNext.part.sourceItemId);
+          usedInRowByGeom.set(
+            bestNext.geomKey,
+            (usedInRowByGeom.get(bestNext.geomKey) ?? 0) + 1,
+          );
+          blockCount++;
+          barsInRow++;
+
+          prevPart = bestNext.part;
+          prevGeom = bestNext.geomKey;
+          prevTpl = bestNext.tpl;
+          prevX = bestNext.x;
+          prevY = bestNext.y;
+          prevAng = bestNext.ang;
+          rowRightX = Math.max(rowRightX, cleanCoord(bestNext.x + bestNext.tpl.w));
+          rowTopY = Math.max(rowTopY, cleanCoord(bestNext.y + bestNext.tpl.h));
+        }
+
+        blockMaxRightX = Math.max(blockMaxRightX, rowRightX);
+        blockTopY = Math.max(blockTopY, rowTopY);
+        curY = cleanCoord(rowTopY + effGap);
+      }
+
+      if (blockCount > 0) {
+        commitBlock(b, {
+          x: startX,
+          width: cleanCoord(blockMaxRightX - startX),
+          topY: blockTopY,
+          baseKind: 'horiz',
+          isRectBlock: true,
+          baseSourceItemIds: itemIds,
+        });
+      } else {
         break;
       }
     }
-    if (!placed) {
-      const st = openNewSheet();
-      const chosen = candidates[0];
-      recordPlacement(st.ws, rp, chosen, margin, margin, laserMarkEnabled);
-      reserveRectOnSheet(st, margin, margin, chosen.w + rectGap, chosen.h + rectGap);
-    }
   }
 
-  // 2. Vành V tròn chia mảnh: gom theo hình học biên ngoài (Mảnh #1/#2/#3 lồng chung 1 cột),
-  // đủ 12 góc 0°..165° bước 15° + 2-pass lọc nhanh so sánh lồng cùng chiều vs ghép cặp đảo đầu 180°
-  if (arcParts.length > 0) {
-    const arcBuckets = new Map<string, RawNestPart[]>();
-    for (const ap of arcParts) {
-      const geomKey = `${ap.normW.toFixed(1)}x${ap.normH.toFixed(1)}:${ap.normContours[0]?.vertices.length ?? 0}`;
-      const list = arcBuckets.get(geomKey) ?? [];
-      list.push(ap);
-      arcBuckets.set(geomKey, list);
+  return placedUids;
+}
+
+/**
+ * [KHÓA CHỐNG HỒI QUY LỒNG NGÀM — TRỤC ĐỨNG]:
+ * Ghép chuỗi liên hoàn cả cột đứng (`90° → 270° → 90° → 270° → ...`) bám sát đáy `Y = 0`
+ * (cho phép lồng chéo giữa 2 mục khác nhau khi CÙNG BỀ RỘNG `normH` trên cùng cột đứng).
+ */
+function placeNotchChainVertBlocks(
+  b: SingleSheetBuilder,
+  ctx: SingleSheetBuildCtx,
+  notchParts: RawNestPart[],
+): Set<string> {
+  const placedUids = new Set<string>();
+  const standable = notchParts.filter((p) => {
+    const t90 = getRotatedTemplate(p, 90, ctx.tplCache);
+    return canFitAtAngle(t90, ctx.usableL, ctx.usableW);
+  });
+  if (standable.length === 0) return placedUids;
+
+  const effGap = ctx.rectGap;
+  const stripBuckets = new Map<number, RawNestPart[]>();
+  for (const rp of standable) {
+    const hKey = Math.round(rp.normH * 2) / 2;
+    const list = stripBuckets.get(hKey);
+    if (list) list.push(rp);
+    else stripBuckets.set(hKey, [rp]);
+  }
+
+  const sortedStrips = Array.from(stripBuckets.entries()).sort((a, bS) => bS[0] - a[0]);
+
+  for (const [, stripParts] of sortedStrips) {
+    const pool = [...stripParts].sort(
+      (a, bP) => bP.normW - a.normW || a.templateKey.localeCompare(bP.templateKey),
+    );
+    const used = new Set<string>();
+
+    const sample90 = getRotatedTemplate(pool[0], 90, ctx.tplCache);
+    const sample270 = getRotatedTemplate(pool[0], 270, ctx.tplCache);
+
+    let dxStagger = 0;
+    const baseDy = getCachedNotchPitchY(
+      sample90,
+      pool[0].templateKey,
+      sample270,
+      pool[0].templateKey,
+      0,
+      effGap,
+      ctx.smartCache,
+    );
+    if (effGap > 0) {
+      const candStagger = cleanCoord(effGap + 0.2);
+      const stagDy = getCachedNotchPitchY(
+        sample90,
+        pool[0].templateKey,
+        sample270,
+        pool[0].templateKey,
+        candStagger,
+        effGap,
+        ctx.smartCache,
+      );
+      if (stagDy < baseDy - 3) {
+        dxStagger = candStagger;
+      }
     }
 
-    for (const [geomKey, bucket] of arcBuckets.entries()) {
-      const sample = bucket[0];
+    const colWidth = cleanCoord(sample90.w + dxStagger);
 
-      interface ArcSinglePlan {
-        mode: 'single';
-        angleDeg: number;
-        w: number;
-        h: number;
-        pitchY: number;
-        areaPerPart: number;
+    while (used.size < pool.length) {
+      const colX = getNextBlockX(b, ctx, true);
+      if (colX + colWidth > ctx.sheetL - ctx.margin + SHEET_BOUND_EPS) break;
+
+      const firstPart = pool.find((p) => !used.has(p.uid));
+      if (!firstPart) break;
+
+      const firstTpl = getRotatedTemplate(firstPart, 90, ctx.tplCache);
+      if (!canPlaceWithoutCollision(b.ws, firstTpl, colX, ctx.margin, ctx.margin, ctx.gap, ctx.coEdge, true)) {
+        break;
       }
-      interface ArcPairPlan {
-        mode: 'pair180';
-        angleA: number;
-        angleB: number;
-        dxA: number;
-        dyA: number;
-        dxB: number;
-        dyB: number;
-        pairW: number;
-        pairH: number;
-        pairPitchY: number;
-        areaPerPart: number;
-      }
-      const cacheKey = `${geomKey}|${bucket.length >= 2 ? 'pair' : 'one'}|${gap}|${usableL}x${usableW}`;
-      let bestPlan = smartCache.arcPlans.get(cacheKey) as ArcSinglePlan | ArcPairPlan | null | undefined;
 
-      if (bestPlan === undefined) {
-        bestPlan = null;
-        const singleAngleScores: Array<{
-          ang: number;
-          tplA: RotatedTemplateCache;
-          roughArea: number;
-        }> = [];
-        const pairAngleScores: Array<{
-          ang: number;
-          tplA: RotatedTemplateCache;
-          tplB: RotatedTemplateCache;
-          roughArea: number;
-        }> = [];
+      const itemIds = new Set<string>();
+      addPartToBuilder(b, ctx, firstPart, firstTpl, colX, ctx.margin);
+      used.add(firstPart.uid);
+      placedUids.add(firstPart.uid);
+      itemIds.add(firstPart.sourceItemId);
 
-        // Vòng 1: lọc thô đủ 12 góc 0°..165° (bước 15°) bằng đa giác 6 đoạn cung (tăng tốc ~5x)
-        for (const ang of SMART_ANGLES_15) {
-          const tplA = getRotatedTemplate(sample, ang, tplCache);
-          const cA = getCoarseOuterPoly(tplA);
-          if (tplA.w <= usableL + SHEET_BOUND_EPS && tplA.h <= usableW + SHEET_BOUND_EPS) {
-            const coarsePitchY = findMinVerticalPitch(cA.pts, cA.bbox, cA.pts, cA.bbox, 0, gap);
-            singleAngleScores.push({
-              ang,
-              tplA,
-              roughArea: (tplA.w + gap) * Math.max(1, coarsePitchY),
-            });
-          }
+      let prevPart = firstPart;
+      let prevTpl = firstTpl;
+      let prevX = colX;
+      let prevY = ctx.margin;
+      let prevAng: 90 | 270 = 90;
+      let colRightX = cleanCoord(colX + firstTpl.w);
+      let colTopY = cleanCoord(ctx.margin + firstTpl.h);
 
-          if (bucket.length >= 2) {
-            const tplB = getRotatedTemplate(sample, (ang + 180) % 360, tplCache);
-            const cB = getCoarseOuterPoly(tplB);
-            const dx0 = findMinHorizontalPitch(cA.pts, cA.bbox, cB.pts, cB.bbox, 0, gap);
-            const dy0 = findMinVerticalPitch(cA.pts, cA.bbox, cB.pts, cB.bbox, 0, gap);
-            const aH = Math.max(tplA.w, dx0 + tplB.w) * Math.max(tplA.h, tplB.h);
-            const aV = Math.max(tplA.w, tplB.w) * Math.max(tplA.h, dy0 + tplB.h);
-            pairAngleScores.push({ ang, tplA, tplB, roughArea: Math.min(aH, aV) });
-          }
-        }
+      while (used.size < pool.length) {
+        const nextAng: 90 | 270 = prevAng === 90 ? 270 : 90;
+        const nextX: number = nextAng === 270 ? cleanCoord(colX + dxStagger) : colX;
+        const dxRel = cleanCoord(nextX - prevX);
 
-        // Vòng 2a: tính chính xác bằng đa giác 10 đoạn cung cho top 2 góc lồng cùng chiều
-        singleAngleScores.sort((a, b) => a.roughArea - b.roughArea);
-        for (const cand of singleAngleScores.slice(0, 2)) {
-          const { ang, tplA } = cand;
-          const pitchY = findMinVerticalPitch(
-            tplA.outerPts,
-            tplA.outerBBox,
-            tplA.outerPts,
-            tplA.outerBBox,
-            0,
-            gap,
+        const seenKeys = new Set<string>();
+        let bestNext: {
+          part: RawNestPart;
+          tpl: RotatedTemplateCache;
+          x: number;
+          y: number;
+          ang: 90 | 270;
+          savingMm: number;
+          sameKey: boolean;
+        } | null = null;
+
+        for (const cand of pool) {
+          if (used.has(cand.uid) || seenKeys.has(cand.templateKey)) continue;
+          seenKeys.add(cand.templateKey);
+
+          const sameKey = cand.templateKey === prevPart.templateKey;
+          const candTpl = getRotatedTemplate(cand, nextAng, ctx.tplCache);
+          const pitchY = getCachedNotchPitchY(
+            prevTpl,
+            prevPart.templateKey,
+            candTpl,
+            cand.templateKey,
+            dxRel,
+            effGap,
+            ctx.smartCache,
           );
-          const effArea = (tplA.w + gap) * Math.max(1, pitchY);
-          if (!bestPlan || effArea < bestPlan.areaPerPart - 1e-2) {
-            bestPlan = {
-              mode: 'single',
-              angleDeg: ang,
-              w: tplA.w,
-              h: tplA.h,
-              pitchY,
-              areaPerPart: effArea,
-            };
-          }
-        }
+          const candY = cleanCoord(prevY + pitchY);
+          if (candY + candTpl.h > ctx.sheetW - ctx.margin + SHEET_BOUND_EPS) continue;
+          if (nextX + candTpl.w > ctx.sheetL - ctx.margin + SHEET_BOUND_EPS) continue;
 
-        // Vòng 2b: tinh chỉnh ±0.25 & tính pairPitchY bằng đa giác 10 đoạn chuẩn xác cho top 2 góc ghép cặp 180°
-        pairAngleScores.sort((a, b) => a.roughArea - b.roughArea);
-        for (const cand of pairAngleScores.slice(0, 2)) {
-          const { ang, tplA, tplB } = cand;
-          let bestLocalPair: {
-            dxA: number;
-            dyA: number;
-            dxB: number;
-            dyB: number;
-            pairW: number;
-            pairH: number;
-            area: number;
-          } | null = null;
+          const savingMm = cleanCoord(prevTpl.h + effGap - pitchY);
+          if (!sameKey && savingMm <= 2) continue;
 
-          for (const dyRatio of [0, 0.25, -0.25]) {
-            const dy = cleanCoord(tplA.h * dyRatio);
-            const dx = findMinHorizontalPitch(
-              tplA.outerPts,
-              tplA.outerBBox,
-              tplB.outerPts,
-              tplB.outerBBox,
-              dy,
-              gap,
-            );
-            const minY = Math.min(0, dy);
-            const dyA = cleanCoord(-minY);
-            const dxB = cleanCoord(dx);
-            const dyB = cleanCoord(dy - minY);
-            const pairW = cleanCoord(Math.max(tplA.w, dxB + tplB.w));
-            const pairH = cleanCoord(Math.max(dyA + tplA.h, dyB + tplB.h));
-            if (pairW <= usableL + SHEET_BOUND_EPS && pairH <= usableW + SHEET_BOUND_EPS) {
-              const area = pairW * pairH;
-              if (!bestLocalPair || area < bestLocalPair.area - 1) {
-                bestLocalPair = { dxA: 0, dyA, dxB, dyB, pairW, pairH, area };
-              }
-            }
-          }
-
-          for (const dxRatio of [0, 0.25, -0.25]) {
-            const dx = cleanCoord(tplA.w * dxRatio);
-            const dy = findMinVerticalPitch(
-              tplA.outerPts,
-              tplA.outerBBox,
-              tplB.outerPts,
-              tplB.outerBBox,
-              dx,
-              gap,
-            );
-            const minX = Math.min(0, dx);
-            const dxA = cleanCoord(-minX);
-            const dxB = cleanCoord(dx - minX);
-            const dyB = cleanCoord(dy);
-            const pairW = cleanCoord(Math.max(dxA + tplA.w, dxB + tplB.w));
-            const pairH = cleanCoord(Math.max(tplA.h, dyB + tplB.h));
-            if (pairW <= usableL + SHEET_BOUND_EPS && pairH <= usableW + SHEET_BOUND_EPS) {
-              const area = pairW * pairH;
-              if (!bestLocalPair || area < bestLocalPair.area - 1) {
-                bestLocalPair = { dxA, dyA: 0, dxB, dyB, pairW, pairH, area };
-              }
-            }
-          }
-
-          if (bestLocalPair) {
-            const ptsA = translatePts(tplA.outerPts, bestLocalPair.dxA, bestLocalPair.dyA);
-            const bbA = translateBBox(tplA.outerBBox, bestLocalPair.dxA, bestLocalPair.dyA);
-            const ptsB = translatePts(tplB.outerPts, bestLocalPair.dxB, bestLocalPair.dyB);
-            const bbB = translateBBox(tplB.outerBBox, bestLocalPair.dxB, bestLocalPair.dyB);
-            const pairPitchY = findMinPairVerticalPitch(
-              ptsA,
-              bbA,
-              ptsB,
-              bbB,
-              bestLocalPair.pairH,
-              gap,
-            );
-            const effAreaPerPart = ((bestLocalPair.pairW + gap) * Math.max(1, pairPitchY)) / 2;
-            if (!bestPlan || effAreaPerPart < bestPlan.areaPerPart - 1e-2) {
-              bestPlan = {
-                mode: 'pair180',
-                angleA: ang,
-                angleB: (ang + 180) % 360,
-                dxA: bestLocalPair.dxA,
-                dyA: bestLocalPair.dyA,
-                dxB: bestLocalPair.dxB,
-                dyB: bestLocalPair.dyB,
-                pairW: bestLocalPair.pairW,
-                pairH: bestLocalPair.pairH,
-                pairPitchY,
-                areaPerPart: effAreaPerPart,
+          if (
+            canPlaceWithoutCollision(
+              b.ws,
+              candTpl,
+              nextX,
+              candY,
+              ctx.margin,
+              ctx.gap,
+              ctx.coEdge,
+              true,
+            )
+          ) {
+            const isBetter =
+              !bestNext ||
+              (sameKey && !bestNext.sameKey) ||
+              (sameKey === bestNext.sameKey && savingMm > bestNext.savingMm + 0.5);
+            if (isBetter) {
+              bestNext = {
+                part: cand,
+                tpl: candTpl,
+                x: nextX,
+                y: candY,
+                ang: nextAng,
+                savingMm,
+                sameKey,
               };
             }
           }
         }
-        smartCache.arcPlans.set(cacheKey, bestPlan);
+
+        if (!bestNext) break;
+
+        addPartToBuilder(b, ctx, bestNext.part, bestNext.tpl, bestNext.x, bestNext.y);
+        used.add(bestNext.part.uid);
+        placedUids.add(bestNext.part.uid);
+        itemIds.add(bestNext.part.sourceItemId);
+
+        prevPart = bestNext.part;
+        prevTpl = bestNext.tpl;
+        prevX = bestNext.x;
+        prevY = bestNext.y;
+        prevAng = bestNext.ang;
+        colRightX = Math.max(colRightX, cleanCoord(bestNext.x + bestNext.tpl.w));
+        colTopY = Math.max(colTopY, cleanCoord(bestNext.y + bestNext.tpl.h));
       }
 
-      if (bestPlan && bestPlan.mode === 'pair180') {
-        const plan = bestPlan;
-        let idx = 0;
-        while (idx + 1 < bucket.length) {
-          const apA = bucket[idx];
-          const apB = bucket[idx + 1];
-          const tplA = getRotatedTemplate(apA, plan.angleA, tplCache);
-          const tplB = getRotatedTemplate(apB, plan.angleB, tplCache);
-          let targetSt: SmartSheetState | null = null;
-          let box: FreeRect | null = null;
-          let bestRightX = Infinity;
+      commitBlock(b, {
+        x: colX,
+        width: cleanCoord(colRightX - colX),
+        topY: colTopY,
+        baseKind: 'vert',
+        isRectBlock: true,
+        baseSourceItemIds: itemIds,
+      });
+    }
+  }
 
-          for (const st of sheets) {
-            for (const fr of st.freeRects) {
-              if (plan.pairW <= fr.w + SHEET_BOUND_EPS && plan.pairH <= fr.h + SHEET_BOUND_EPS) {
-                const rightX = fr.x + plan.pairW;
-                if (rightX >= bestRightX - 1e-3) continue;
-                const ax = cleanCoord(fr.x + plan.dxA);
-                const ay = cleanCoord(fr.y + plan.dyA);
-                const bx = cleanCoord(fr.x + plan.dxB);
-                const by = cleanCoord(fr.y + plan.dyB);
-                if (
-                  canPlaceWithoutCollision(st.ws, tplA, ax, ay, margin, gap, coEdge, false) &&
-                  canPlaceWithoutCollision(st.ws, tplB, bx, by, margin, gap, coEdge, false)
-                ) {
-                  targetSt = st;
-                  box = fr;
-                  bestRightX = rightX;
-                }
-              }
-            }
-            if (targetSt) break;
+  return placedUids;
+}
+
+/**
+ * Tìm kế hoạch xoay tối ưu cho 1 nhóm mảnh cung tròn (Vành V tròn chia mảnh) ở chế độ `smart`.
+ */
+function resolveSmartArcPlan(
+  sample: RawNestPart,
+  geomKey: string,
+  bucketCount: number,
+  ctx: SingleSheetBuildCtx,
+): ArcSinglePlan | ArcPairPlan | null {
+  const cacheKey = `${geomKey}|${bucketCount >= 2 ? 'pair' : 'one'}|${ctx.gap}|${ctx.usableL}x${ctx.usableW}`;
+  const cached = ctx.smartCache.arcPlans.get(cacheKey);
+  if (cached !== undefined) return cached;
+
+  let bestPlan: ArcSinglePlan | ArcPairPlan | null = null;
+  const singleAngleScores: Array<{ ang: number; tplA: RotatedTemplateCache; roughArea: number }> = [];
+  const pairAngleScores: Array<{
+    ang: number;
+    tplA: RotatedTemplateCache;
+    tplB: RotatedTemplateCache;
+    roughArea: number;
+  }> = [];
+
+  for (const ang of SMART_ANGLES_15) {
+    const tplA = getRotatedTemplate(sample, ang, ctx.tplCache);
+    const cA = getCoarseOuterPoly(tplA);
+    if (canFitAtAngle(tplA, ctx.usableL, ctx.usableW)) {
+      const coarsePitchY = findMinVerticalPitch(cA.pts, cA.bbox, cA.pts, cA.bbox, 0, ctx.gap, 4);
+      singleAngleScores.push({
+        ang,
+        tplA,
+        roughArea: (tplA.w + ctx.gap) * Math.max(1, coarsePitchY),
+      });
+    }
+
+    if (bucketCount >= 2) {
+      const tplB = getRotatedTemplate(sample, (ang + 180) % 360, ctx.tplCache);
+      const cB = getCoarseOuterPoly(tplB);
+      const dx0 = findMinHorizontalPitch(cA.pts, cA.bbox, cB.pts, cB.bbox, 0, ctx.gap, 4);
+      const dy0 = findMinVerticalPitch(cA.pts, cA.bbox, cB.pts, cB.bbox, 0, ctx.gap, 4);
+      const aH = Math.max(tplA.w, dx0 + tplB.w) * Math.max(tplA.h, tplB.h);
+      const aV = Math.max(tplA.w, tplB.w) * Math.max(tplA.h, dy0 + tplB.h);
+      pairAngleScores.push({ ang, tplA, tplB, roughArea: Math.min(aH, aV) });
+    }
+  }
+
+  singleAngleScores.sort((a, b) => a.roughArea - b.roughArea);
+  for (const cand of singleAngleScores.slice(0, 1)) {
+    const { ang, tplA } = cand;
+    const pitchY = findMinVerticalPitch(
+      tplA.outerPts,
+      tplA.outerBBox,
+      tplA.outerPts,
+      tplA.outerBBox,
+      0,
+      ctx.gap,
+      8,
+    );
+    const effArea = (tplA.w + ctx.gap) * Math.max(1, pitchY);
+    if (!bestPlan || effArea < bestPlan.areaPerPart - 1e-2) {
+      bestPlan = {
+        mode: 'single',
+        angleDeg: ang,
+        w: tplA.w,
+        h: tplA.h,
+        pitchY,
+        areaPerPart: effArea,
+      };
+    }
+  }
+
+  pairAngleScores.sort((a, b) => a.roughArea - b.roughArea);
+  for (const cand of pairAngleScores.slice(0, 1)) {
+    const { ang, tplA, tplB } = cand;
+    let bestLocalPair: {
+      dxA: number;
+      dyA: number;
+      dxB: number;
+      dyB: number;
+      pairW: number;
+      pairH: number;
+      area: number;
+    } | null = null;
+
+    for (const dyRatio of [0, 0.25]) {
+      const dy = cleanCoord(tplA.h * dyRatio);
+      const dx = findMinHorizontalPitch(
+        tplA.outerPts,
+        tplA.outerBBox,
+        tplB.outerPts,
+        tplB.outerBBox,
+        dy,
+        ctx.gap,
+        8,
+      );
+      const minY = Math.min(0, dy);
+      const dyA = cleanCoord(-minY);
+      const dxB = cleanCoord(dx);
+      const dyB = cleanCoord(dy - minY);
+      const pairW = cleanCoord(Math.max(tplA.w, dxB + tplB.w));
+      const pairH = cleanCoord(Math.max(dyA + tplA.h, dyB + tplB.h));
+      if (pairW <= ctx.usableL + SHEET_BOUND_EPS && pairH <= ctx.usableW + SHEET_BOUND_EPS) {
+        const area = pairW * pairH;
+        if (!bestLocalPair || area < bestLocalPair.area - 1) {
+          bestLocalPair = { dxA: 0, dyA, dxB, dyB, pairW, pairH, area };
+        }
+      }
+    }
+
+    for (const dxRatio of [0, 0.25]) {
+      const dx = cleanCoord(tplA.w * dxRatio);
+      const dy = findMinVerticalPitch(
+        tplA.outerPts,
+        tplA.outerBBox,
+        tplB.outerPts,
+        tplB.outerBBox,
+        dx,
+        ctx.gap,
+        8,
+      );
+      const minX = Math.min(0, dx);
+      const dxA = cleanCoord(-minX);
+      const dxB = cleanCoord(dx - minX);
+      const dyB = cleanCoord(dy);
+      const pairW = cleanCoord(Math.max(dxA + tplA.w, dxB + tplB.w));
+      const pairH = cleanCoord(Math.max(tplA.h, dyB + tplB.h));
+      if (pairW <= ctx.usableL + SHEET_BOUND_EPS && pairH <= ctx.usableW + SHEET_BOUND_EPS) {
+        const area = pairW * pairH;
+        if (!bestLocalPair || area < bestLocalPair.area - 1) {
+          bestLocalPair = { dxA, dyA: 0, dxB, dyB, pairW, pairH, area };
+        }
+      }
+    }
+
+    if (bestLocalPair) {
+      const ptsA = translatePts(tplA.outerPts, bestLocalPair.dxA, bestLocalPair.dyA);
+      const bbA = translateBBox(tplA.outerBBox, bestLocalPair.dxA, bestLocalPair.dyA);
+      const ptsB = translatePts(tplB.outerPts, bestLocalPair.dxB, bestLocalPair.dyB);
+      const bbB = translateBBox(tplB.outerBBox, bestLocalPair.dxB, bestLocalPair.dyB);
+      const pairPitchY = findMinPairVerticalPitch(
+        ptsA,
+        bbA,
+        ptsB,
+        bbB,
+        bestLocalPair.pairH,
+        ctx.gap,
+        8,
+      );
+      const effAreaPerPart = ((bestLocalPair.pairW + ctx.gap) * Math.max(1, pairPitchY)) / 2;
+      if (!bestPlan || effAreaPerPart < bestPlan.areaPerPart - 1e-2) {
+        bestPlan = {
+          mode: 'pair180',
+          angleA: ang,
+          angleB: (ang + 180) % 360,
+          dxA: bestLocalPair.dxA,
+          dyA: bestLocalPair.dyA,
+          dxB: bestLocalPair.dxB,
+          dyB: bestLocalPair.dyB,
+          pairW: bestLocalPair.pairW,
+          pairH: bestLocalPair.pairH,
+          pairPitchY,
+          areaPerPart: effAreaPerPart,
+        };
+      }
+    }
+  }
+
+  ctx.smartCache.arcPlans.set(cacheKey, bestPlan);
+  return bestPlan;
+}
+
+/**
+ * Đặt các nhóm Vành tròn chia mảnh (`circular-arc`) lên tấm hiện tại (dải trống đỉnh khối cột hoặc mở khối cột sạch bám đáy Y=0).
+ */
+function placeArcPartsOnSheet(
+  b: SingleSheetBuilder,
+  ctx: SingleSheetBuildCtx,
+  arcParts: RawNestPart[],
+): void {
+  if (arcParts.length === 0) return;
+
+  const arcBuckets = new Map<string, RawNestPart[]>();
+  for (const ap of arcParts) {
+    const geomKey = `${ap.normW.toFixed(1)}x${ap.normH.toFixed(1)}:${ap.normContours[0]?.vertices.length ?? 0}`;
+    const list = arcBuckets.get(geomKey);
+    if (list) list.push(ap);
+    else arcBuckets.set(geomKey, [ap]);
+  }
+
+  for (const [geomKey, bucket] of arcBuckets.entries()) {
+    const sample = bucket[0];
+    let idx = 0;
+
+    if (ctx.effectiveMode === 'smart') {
+      const plan = resolveSmartArcPlan(sample, geomKey, bucket.length, ctx);
+      if (plan && plan.mode === 'pair180') {
+        // Thử đặt các cặp vào dải trống trên đỉnh khối cột hiện có trước (nếu vừa)
+        for (const blk of b.blocks) {
+          if (idx + 1 >= bucket.length) break;
+          const startY = cleanCoord(blk.topY + ctx.gap);
+          const availH = cleanCoord(ctx.sheetW - ctx.margin - startY);
+          if (plan.pairW > blk.width + SHEET_BOUND_EPS || plan.pairH > availH + SHEET_BOUND_EPS) {
+            continue;
           }
-
-          if (!targetSt || !box) {
-            targetSt = openNewSheet();
-            box = { x: margin, y: margin, w: usableL, h: usableW };
-          }
-
-          const startX = cleanCoord(box.x);
-          const startY = cleanCoord(box.y);
-          let curX = startX;
-          let bandMaxY = startY;
-          let bandMaxX = startX;
-
-          while (idx + 1 < bucket.length && curX + plan.pairW <= box.x + box.w + SHEET_BOUND_EPS) {
+          let curX = blk.x;
+          let maxTop = blk.topY;
+          while (idx + 1 < bucket.length && curX + plan.pairW <= blk.x + blk.width + SHEET_BOUND_EPS) {
             let curY = startY;
-            let colPairs = 0;
-            while (idx + 1 < bucket.length && curY + plan.pairH <= box.y + box.h + SHEET_BOUND_EPS) {
+            let placedCol = 0;
+            while (idx + 1 < bucket.length && curY + plan.pairH <= ctx.sheetW - ctx.margin + SHEET_BOUND_EPS) {
               const pA = bucket[idx];
               const pB = bucket[idx + 1];
-              const tA = getRotatedTemplate(pA, plan.angleA, tplCache);
-              const tB = getRotatedTemplate(pB, plan.angleB, tplCache);
+              const tA = getRotatedTemplate(pA, plan.angleA, ctx.tplCache);
+              const tB = getRotatedTemplate(pB, plan.angleB, ctx.tplCache);
               const ax = cleanCoord(curX + plan.dxA);
               const ay = cleanCoord(curY + plan.dyA);
               const bx = cleanCoord(curX + plan.dxB);
               const by = cleanCoord(curY + plan.dyB);
               if (
-                !canPlaceWithoutCollision(targetSt.ws, tA, ax, ay, margin, gap, coEdge, false) ||
-                !canPlaceWithoutCollision(targetSt.ws, tB, bx, by, margin, gap, coEdge, false)
+                !canPlaceWithoutCollision(b.ws, tA, ax, ay, ctx.margin, ctx.gap, ctx.coEdge, false) ||
+                !canPlaceWithoutCollision(b.ws, tB, bx, by, ctx.margin, ctx.gap, ctx.coEdge, false)
               ) {
                 break;
               }
-              recordPlacement(targetSt.ws, pA, tA, ax, ay, laserMarkEnabled);
-              recordPlacement(targetSt.ws, pB, tB, bx, by, laserMarkEnabled);
+              addPartToBuilder(b, ctx, pA, tA, ax, ay);
+              addPartToBuilder(b, ctx, pB, tB, bx, by);
               idx += 2;
-              bandMaxY = Math.max(bandMaxY, curY + plan.pairH);
+              placedCol++;
+              maxTop = Math.max(maxTop, cleanCoord(curY + plan.pairH));
               curY = cleanCoord(curY + plan.pairPitchY);
-              colPairs++;
             }
-            if (colPairs === 0) break;
-            bandMaxX = Math.max(bandMaxX, curX + plan.pairW);
-            curX = cleanCoord(curX + plan.pairW + gap);
+            if (placedCol === 0) break;
+            curX = cleanCoord(curX + plan.pairW + ctx.gap);
           }
+          blk.topY = maxTop;
+        }
 
-          if (bandMaxY > startY && bandMaxX > startX) {
-            reserveRectOnSheet(
-              targetSt,
-              startX,
-              startY,
-              bandMaxX - startX + gap,
-              bandMaxY - startY + gap,
-            );
-          } else {
-            const stFb = openNewSheet();
+        // Mở Khối cột sạch bám đáy Y = 0 cho các cặp còn lại (colX >= curX + gap & pairPitchY đã tính đa giác 10 đoạn thật; validateWorkingSheets kiểm định 100%)
+        while (idx + 1 < bucket.length) {
+          const colX = getNextBlockX(b, ctx, false);
+          if (colX + plan.pairW > ctx.sheetL - ctx.margin + SHEET_BOUND_EPS) break;
+          let curY = ctx.margin;
+          let topY = ctx.margin;
+          let placedPairs = 0;
+          const itemIds = new Set<string>();
+          while (idx + 1 < bucket.length && curY + plan.pairH <= ctx.sheetW - ctx.margin + SHEET_BOUND_EPS) {
             const pA = bucket[idx];
             const pB = bucket[idx + 1];
-            const tA = getRotatedTemplate(pA, plan.angleA, tplCache);
-            const tB = getRotatedTemplate(pB, plan.angleB, tplCache);
-            const ax = cleanCoord(margin + plan.dxA);
-            const ay = cleanCoord(margin + plan.dyA);
-            const bx = cleanCoord(margin + plan.dxB);
-            const by = cleanCoord(margin + plan.dyB);
-            recordPlacement(stFb.ws, pA, tA, ax, ay, laserMarkEnabled);
-            recordPlacement(stFb.ws, pB, tB, bx, by, laserMarkEnabled);
+            const tA = getRotatedTemplate(pA, plan.angleA, ctx.tplCache);
+            const tB = getRotatedTemplate(pB, plan.angleB, ctx.tplCache);
+            const ax = cleanCoord(colX + plan.dxA);
+            const ay = cleanCoord(curY + plan.dyA);
+            const bx = cleanCoord(colX + plan.dxB);
+            const by = cleanCoord(curY + plan.dyB);
+            addPartToBuilder(b, ctx, pA, tA, ax, ay);
+            addPartToBuilder(b, ctx, pB, tB, bx, by);
+            itemIds.add(pA.sourceItemId);
+            itemIds.add(pB.sourceItemId);
             idx += 2;
-            reserveRectOnSheet(stFb, margin, margin, plan.pairW + gap, plan.pairH + gap);
+            placedPairs++;
+            topY = Math.max(topY, cleanCoord(curY + plan.pairH));
+            curY = cleanCoord(curY + plan.pairPitchY);
+          }
+          if (placedPairs > 0) {
+            commitBlock(b, {
+              x: colX,
+              width: plan.pairW,
+              topY,
+              baseKind: 'arc',
+              isRectBlock: false,
+              baseSourceItemIds: itemIds,
+            });
+          } else {
+            break;
           }
         }
 
-        // Nếu còn dư 1 mảnh lẻ: đặt bằng angleA hoặc góc gọn nhất
+        // Mảnh lẻ cuối (nếu số lượng lẻ)
         if (idx < bucket.length) {
           const remPart = bucket[idx];
+          const tryAngles = [plan.angleA, 0, 90];
           let placedRem = false;
-          for (const st of sheets) {
-            for (const ang of [plan.angleA, 0, 90]) {
-              const t = getRotatedTemplate(remPart, ang, tplCache);
-              const spot = findBestBottomLeftRect(st, t.w, t.h, (bx, by) =>
-                canPlaceWithoutCollision(st.ws, t, bx, by, margin, gap, coEdge, false),
-              );
-              if (spot) {
-                recordPlacement(st.ws, remPart, t, spot.x, spot.y, laserMarkEnabled);
-                reserveRectOnSheet(st, spot.x, spot.y, t.w + gap, t.h + gap);
+          for (const blk of b.blocks) {
+            for (const ang of tryAngles) {
+              const t = getRotatedTemplate(remPart, ang, ctx.tplCache);
+              const sy = cleanCoord(blk.topY + ctx.gap);
+              if (
+                t.w <= blk.width + SHEET_BOUND_EPS &&
+                sy + t.h <= ctx.sheetW - ctx.margin + SHEET_BOUND_EPS &&
+                canPlaceWithoutCollision(b.ws, t, blk.x, sy, ctx.margin, ctx.gap, ctx.coEdge, false)
+              ) {
+                addPartToBuilder(b, ctx, remPart, t, blk.x, sy);
+                blk.topY = cleanCoord(sy + t.h);
+                idx++;
                 placedRem = true;
                 break;
               }
@@ -3283,109 +1960,220 @@ function packSmartMultiAngleStrategy(args: {
             if (placedRem) break;
           }
           if (!placedRem) {
-            const st = openNewSheet();
-            const t = getRotatedTemplate(remPart, plan.angleA, tplCache);
-            recordPlacement(st.ws, remPart, t, margin, margin, laserMarkEnabled);
-            reserveRectOnSheet(st, margin, margin, t.w + gap, t.h + gap);
-          }
-        }
-      } else {
-        const chosenAng = bestPlan && bestPlan.mode === 'single' ? bestPlan.angleDeg : 0;
-        const chosenSampleTpl = getRotatedTemplate(sample, chosenAng, tplCache);
-        const chosenPitchY =
-          bestPlan && bestPlan.mode === 'single'
-            ? bestPlan.pitchY
-            : computeArcStackPitchY(sample.normContours[0], gap);
-
-        let idx = 0;
-        while (idx < bucket.length) {
-          const firstTpl = getRotatedTemplate(bucket[idx], chosenAng, tplCache);
-          let targetSt: SmartSheetState | null = null;
-          let box: FreeRect | null = null;
-          let bestRightX = Infinity;
-
-          for (const st of sheets) {
-            for (const fr of st.freeRects) {
-              if (chosenSampleTpl.w <= fr.w + SHEET_BOUND_EPS && chosenSampleTpl.h <= fr.h + SHEET_BOUND_EPS) {
-                const rightX = fr.x + chosenSampleTpl.w;
-                if (rightX >= bestRightX - 1e-3) continue;
-                if (canPlaceWithoutCollision(st.ws, firstTpl, fr.x, fr.y, margin, gap, coEdge, false)) {
-                  targetSt = st;
-                  box = fr;
-                  bestRightX = rightX;
-                }
-              }
-            }
-            if (targetSt) break;
-          }
-
-          if (!targetSt || !box) {
-            targetSt = openNewSheet();
-            box = { x: margin, y: margin, w: usableL, h: usableW };
-          }
-
-          const startX = cleanCoord(box.x);
-          const startY = cleanCoord(box.y);
-          let curX = startX;
-          let bandMaxY = startY;
-          let bandMaxX = startX;
-
-          while (idx < bucket.length && curX + chosenSampleTpl.w <= box.x + box.w + SHEET_BOUND_EPS) {
-            let curY = startY;
-            let colPlaced = 0;
-            while (idx < bucket.length && curY + chosenSampleTpl.h <= box.y + box.h + SHEET_BOUND_EPS) {
-              const ap = bucket[idx];
-              const apTpl = getRotatedTemplate(ap, chosenAng, tplCache);
-              if (!canPlaceWithoutCollision(targetSt.ws, apTpl, curX, curY, margin, gap, coEdge, false)) {
+            const colX = getNextBlockX(b, ctx, false);
+            for (const ang of tryAngles) {
+              const t = getRotatedTemplate(remPart, ang, ctx.tplCache);
+              if (
+                colX + t.w <= ctx.sheetL - ctx.margin + SHEET_BOUND_EPS &&
+                ctx.margin + t.h <= ctx.sheetW - ctx.margin + SHEET_BOUND_EPS &&
+                canPlaceWithoutCollision(b.ws, t, colX, ctx.margin, ctx.margin, ctx.gap, ctx.coEdge, false)
+              ) {
+                addPartToBuilder(b, ctx, remPart, t, colX, ctx.margin);
+                commitBlock(b, {
+                  x: colX,
+                  width: t.w,
+                  topY: cleanCoord(ctx.margin + t.h),
+                  baseKind: 'arc',
+                  isRectBlock: false,
+                  baseSourceItemIds: new Set([remPart.sourceItemId]),
+                });
+                idx++;
                 break;
               }
-              idx++;
-              recordPlacement(targetSt.ws, ap, apTpl, curX, curY, laserMarkEnabled);
-              bandMaxY = Math.max(bandMaxY, curY + apTpl.h);
-              curY = cleanCoord(curY + chosenPitchY);
-              colPlaced++;
             }
-            if (colPlaced === 0) break;
-            bandMaxX = Math.max(bandMaxX, curX + chosenSampleTpl.w);
-            curX = cleanCoord(curX + chosenSampleTpl.w + gap);
-          }
-
-          if (bandMaxY > startY && bandMaxX > startX) {
-            reserveRectOnSheet(
-              targetSt,
-              startX,
-              startY,
-              bandMaxX - startX + gap,
-              bandMaxY - startY + gap,
-            );
-          } else {
-            const ap = bucket[idx++];
-            const apTpl = getRotatedTemplate(ap, chosenAng, tplCache);
-            const stFallback = openNewSheet();
-            recordPlacement(stFallback.ws, ap, apTpl, margin, margin, laserMarkEnabled);
-            reserveRectOnSheet(stFallback, margin, margin, apTpl.w + gap, apTpl.h + gap);
           }
         }
+        continue;
+      }
+
+      // Chế độ smart - lồng cùng chiều ở góc tối ưu
+      const chosenAng = plan && plan.mode === 'single' ? plan.angleDeg : 0;
+      const sampleTpl = getRotatedTemplate(sample, chosenAng, ctx.tplCache);
+      const pitchY =
+        plan && plan.mode === 'single'
+          ? plan.pitchY
+          : computeArcStackPitchY(sample.normContours[0], ctx.gap);
+
+      for (const blk of b.blocks) {
+        if (idx >= bucket.length) break;
+        const startY = cleanCoord(blk.topY + ctx.gap);
+        if (
+          sampleTpl.w > blk.width + SHEET_BOUND_EPS ||
+          startY + sampleTpl.h > ctx.sheetW - ctx.margin + SHEET_BOUND_EPS
+        ) {
+          continue;
+        }
+        let curX = blk.x;
+        let maxTop = blk.topY;
+        while (idx < bucket.length && curX + sampleTpl.w <= blk.x + blk.width + SHEET_BOUND_EPS) {
+          let curY = startY;
+          let colPlaced = 0;
+          while (idx < bucket.length && curY + sampleTpl.h <= ctx.sheetW - ctx.margin + SHEET_BOUND_EPS) {
+            const ap = bucket[idx];
+            const t = getRotatedTemplate(ap, chosenAng, ctx.tplCache);
+            if (!canPlaceWithoutCollision(b.ws, t, curX, curY, ctx.margin, ctx.gap, ctx.coEdge, false)) {
+              break;
+            }
+            addPartToBuilder(b, ctx, ap, t, curX, curY);
+            idx++;
+            colPlaced++;
+            maxTop = Math.max(maxTop, cleanCoord(curY + t.h));
+            curY = cleanCoord(curY + pitchY);
+          }
+          if (colPlaced === 0) break;
+          curX = cleanCoord(curX + sampleTpl.w + ctx.gap);
+        }
+        blk.topY = maxTop;
+      }
+
+      while (idx < bucket.length) {
+        const colX = getNextBlockX(b, ctx, false);
+        if (colX + sampleTpl.w > ctx.sheetL - ctx.margin + SHEET_BOUND_EPS) break;
+        let curY = ctx.margin;
+        let topY = ctx.margin;
+        let colCount = 0;
+        const itemIds = new Set<string>();
+        while (idx < bucket.length && curY + sampleTpl.h <= ctx.sheetW - ctx.margin + SHEET_BOUND_EPS) {
+          const ap = bucket[idx];
+          const t = getRotatedTemplate(ap, chosenAng, ctx.tplCache);
+          addPartToBuilder(b, ctx, ap, t, colX, curY);
+          itemIds.add(ap.sourceItemId);
+          idx++;
+          colCount++;
+          topY = Math.max(topY, cleanCoord(curY + t.h));
+          curY = cleanCoord(curY + pitchY);
+        }
+        if (colCount > 0) {
+          commitBlock(b, {
+            x: colX,
+            width: sampleTpl.w,
+            topY,
+            baseKind: 'arc',
+            isRectBlock: false,
+            baseSourceItemIds: itemIds,
+          });
+        } else {
+          break;
+        }
+      }
+      continue;
+    }
+
+    // Các chế độ 0° / 90° / 0°-90°
+    const t0 = getRotatedTemplate(sample, 0, ctx.tplCache);
+    const t90 = getRotatedTemplate(sample, 90, ctx.tplCache);
+    const use90 = ctx.effectiveMode === '90' && canFitAtAngle(t90, ctx.usableL, ctx.usableW);
+    const effTpl = use90 ? t90 : t0;
+    if (!canFitAtAngle(effTpl, ctx.usableL, ctx.usableW)) continue;
+    const pitchY = use90
+      ? findMinVerticalPitch(effTpl.outerPts, effTpl.outerBBox, effTpl.outerPts, effTpl.outerBBox, 0, ctx.gap)
+      : computeArcStackPitchY(sample.normContours[0], ctx.gap);
+
+    // Thử dải trống đỉnh khối cột hiện có trước
+    for (const blk of b.blocks) {
+      if (idx >= bucket.length) break;
+      const startY = cleanCoord(blk.topY + ctx.gap);
+      if (
+        effTpl.w > blk.width + SHEET_BOUND_EPS ||
+        startY + effTpl.h > ctx.sheetW - ctx.margin + SHEET_BOUND_EPS
+      ) {
+        continue;
+      }
+      let curX = blk.x;
+      let maxTop = blk.topY;
+      while (idx < bucket.length && curX + effTpl.w <= blk.x + blk.width + SHEET_BOUND_EPS) {
+        let curY = startY;
+        let placedCol = 0;
+        while (idx < bucket.length && curY + effTpl.h <= ctx.sheetW - ctx.margin + SHEET_BOUND_EPS) {
+          const ap = bucket[idx];
+          const t = getRotatedTemplate(ap, effTpl.angleDeg, ctx.tplCache);
+          if (!canPlaceWithoutCollision(b.ws, t, curX, curY, ctx.margin, ctx.gap, ctx.coEdge, false)) {
+            break;
+          }
+          addPartToBuilder(b, ctx, ap, t, curX, curY);
+          idx++;
+          placedCol++;
+          maxTop = Math.max(maxTop, cleanCoord(curY + t.h));
+          curY = cleanCoord(curY + pitchY);
+        }
+        if (placedCol === 0) break;
+        curX = cleanCoord(curX + effTpl.w + ctx.gap);
+      }
+      blk.topY = maxTop;
+    }
+
+    // Mở Khối cột sạch bám đáy Y = 0
+    while (idx < bucket.length) {
+      const colX = getNextBlockX(b, ctx, false);
+      if (colX + effTpl.w > ctx.sheetL - ctx.margin + SHEET_BOUND_EPS) break;
+      let curY = ctx.margin;
+      let topY = ctx.margin;
+      let countInCol = 0;
+      const itemIds = new Set<string>();
+      while (idx < bucket.length && curY + effTpl.h <= ctx.sheetW - ctx.margin + SHEET_BOUND_EPS) {
+        const ap = bucket[idx];
+        const t = getRotatedTemplate(ap, effTpl.angleDeg, ctx.tplCache);
+        if (!canPlaceWithoutCollision(b.ws, t, colX, curY, ctx.margin, ctx.gap, ctx.coEdge, false)) {
+          break;
+        }
+        addPartToBuilder(b, ctx, ap, t, colX, curY);
+        itemIds.add(ap.sourceItemId);
+        idx++;
+        countInCol++;
+        topY = Math.max(topY, cleanCoord(curY + t.h));
+        curY = cleanCoord(curY + pitchY);
+      }
+      if (countInCol > 0) {
+        commitBlock(b, {
+          x: colX,
+          width: effTpl.w,
+          topY,
+          baseKind: 'arc',
+          isRectBlock: false,
+          baseSourceItemIds: itemIds,
+        });
+      } else {
+        break;
       }
     }
   }
+}
 
-  // 3. Đặt Vành tròn nguyên & các phần khác
-  const sortedOther = [...otherParts].sort((a, b) => b.areaMm2 - a.areaMm2);
-  for (const op of sortedOther) {
-    const t0 = getRotatedTemplate(op, 0, tplCache);
-    const t90 = getRotatedTemplate(op, 90, tplCache);
+/**
+ * Đặt Vành tròn nguyên (`circular-full`) & các phần còn lại vào dải trống đỉnh khối cột hoặc mở Khối cột sạch bám đáy Y=0.
+ */
+function placeOtherPartsOnSheet(
+  b: SingleSheetBuilder,
+  ctx: SingleSheetBuildCtx,
+  otherParts: RawNestPart[],
+): void {
+  if (otherParts.length === 0) return;
+  const sorted = [...otherParts].sort((a, bP) => bP.areaMm2 - a.areaMm2 || bP.normW - a.normW);
+
+  for (const op of sorted) {
+    const t0 = getRotatedTemplate(op, 0, ctx.tplCache);
+    const t90 = getRotatedTemplate(op, 90, ctx.tplCache);
+    const tryTpls: RotatedTemplateCache[] =
+      ctx.effectiveMode === '90'
+        ? [t90, t0]
+        : ctx.effectiveMode === '0'
+          ? [t0]
+          : [t0, t90];
+    const validTpls = tryTpls.filter((t) => canFitAtAngle(t, ctx.usableL, ctx.usableW));
+    if (validTpls.length === 0) continue;
+
     let placed = false;
-
-    for (const st of sheets) {
-      for (const tpl of [t0, t90]) {
-        if (tpl.w > usableL + SHEET_BOUND_EPS || tpl.h > usableW + SHEET_BOUND_EPS) continue;
-        const spot = findBestBottomLeftRect(st, tpl.w, tpl.h, (bx, by) =>
-          canPlaceWithoutCollision(st.ws, tpl, bx, by, margin, gap, coEdge, false),
-        );
-        if (spot) {
-          recordPlacement(st.ws, op, tpl, spot.x, spot.y, laserMarkEnabled);
-          reserveRectOnSheet(st, spot.x, spot.y, tpl.w + gap, tpl.h + gap);
+    // 1) Thử đặt lên dải trống đỉnh các khối cột hiện có
+    for (const blk of b.blocks) {
+      const startY = cleanCoord(blk.topY + ctx.gap);
+      for (const tpl of validTpls) {
+        if (
+          tpl.w <= blk.width + SHEET_BOUND_EPS &&
+          startY + tpl.h <= ctx.sheetW - ctx.margin + SHEET_BOUND_EPS &&
+          canPlaceWithoutCollision(b.ws, tpl, blk.x, startY, ctx.margin, ctx.gap, ctx.coEdge, false)
+        ) {
+          addPartToBuilder(b, ctx, op, tpl, blk.x, startY);
+          blk.topY = cleanCoord(startY + tpl.h);
           placed = true;
           break;
         }
@@ -3393,112 +2181,150 @@ function packSmartMultiAngleStrategy(args: {
       if (placed) break;
     }
 
-    if (!placed) {
-      const st = openNewSheet();
-      const tpl = t0.w <= usableL + SHEET_BOUND_EPS && t0.h <= usableW + SHEET_BOUND_EPS ? t0 : t90;
-      recordPlacement(st.ws, op, tpl, margin, margin, laserMarkEnabled);
-      reserveRectOnSheet(st, margin, margin, tpl.w + gap, tpl.h + gap);
+    if (placed) continue;
+
+    // 2) Mở Khối cột sạch bám đáy Y = 0
+    const colX = getNextBlockX(b, ctx, false);
+    for (const tpl of validTpls) {
+      if (
+        colX + tpl.w <= ctx.sheetL - ctx.margin + SHEET_BOUND_EPS &&
+        ctx.margin + tpl.h <= ctx.sheetW - ctx.margin + SHEET_BOUND_EPS &&
+        canPlaceWithoutCollision(b.ws, tpl, colX, ctx.margin, ctx.margin, ctx.gap, ctx.coEdge, false)
+      ) {
+        addPartToBuilder(b, ctx, op, tpl, colX, ctx.margin);
+        commitBlock(b, {
+          x: colX,
+          width: tpl.w,
+          topY: cleanCoord(ctx.margin + tpl.h),
+          baseKind: 'other',
+          isRectBlock: false,
+          baseSourceItemIds: new Set([op.sourceItemId]),
+        });
+        break;
+      }
     }
   }
+}
 
-  // 4. Tai Treo: Pha 1 lấp khe đa giác thật (lòng Vành tròn + bụng lõm cung tròn / vát 45°),
-  // Pha 2 ghép cặp đảo đầu 180° + đủ 12 góc 0°..165° bước 15° theo Bottom-Left!
-  if (accessoryParts.length > 0) {
-    const accTryAngles = [...SMART_ANGLES_15, 180, 270];
-    const gapFillAngles = [0, 90, 180, 270, 45, 135, 30, 60, 120, 150, 15, 75, 105, 165];
-    const remainingAcc: RawNestPart[] = [];
+/**
+ * Đặt Tai Treo (`accessory-rect`):
+ * - Chế độ `smart`:
+ *   (a) Lấp khe đa giác thật bên trong `curX` hiện tại (lòng Vành tròn nguyên, bụng lõm cung tròn / góc vát 45° — 0 tăng X_end).
+ *   (b) Ghép cặp đảo đầu 180° đặt gọn lên dải trống đỉnh khối cột hiện có rồi mở Khối cột sạch bám đáy Y = 0.
+ *   (c) Đặt nốt Tai Treo lẻ lên dải trống đỉnh khối cột hoặc mở Khối cột sạch bám đáy Y = 0.
+ * - Chế độ `0°` / `90°` / `0-90`: đặt sạch lên dải trống đỉnh khối cột rồi mở Khối cột sạch bám đáy Y = 0.
+ */
+function placeAccessoryPartsOnSheet(
+  b: SingleSheetBuilder,
+  ctx: SingleSheetBuildCtx,
+  accessoryParts: RawNestPart[],
+): void {
+  if (accessoryParts.length === 0) return;
 
-    // Pha 4a: Thử nhét từng Tai Treo vào lòng trống Vành tròn nguyên hoặc bụng lõm đa giác thật bên trong X_max hiện tại
-    for (const acc of [...accessoryParts].sort((a, b) => b.areaMm2 - a.areaMm2)) {
+  const remaining: RawNestPart[] = [];
+
+  if (ctx.effectiveMode === 'smart') {
+    const gapFillAngles = [0, 90, 45, 135];
+    const hasConcaveOcc = b.ws.occupied.some((occ) => {
+      if (occ.innerHolePts) return true;
+      const bb = occ.outerBBox;
+      const bbArea = (bb.maxX - bb.minX) * (bb.maxY - bb.minY);
+      return bbArea >= 100 && occ.polyAreaMm2 < bbArea * 0.85;
+    });
+
+    // Pha A: Lấp khe đa giác thật bên trong X_end hiện tại (không làm phình X_end)
+    const failedConcaveKeys = new Set<string>();
+    for (const acc of [...accessoryParts].sort((a, bP) => bP.areaMm2 - a.areaMm2)) {
       let placed = false;
 
-      for (const st of sheets) {
-        if (st.ws.occupied.length === 0) continue;
+      if (hasConcaveOcc && b.ws.occupied.length > 0 && !failedConcaveKeys.has(acc.templateKey)) {
         let sheetMaxX = 0;
-        for (const occ of st.ws.occupied) {
+        for (const occ of b.ws.occupied) {
           if (occ.outerBBox.maxX > sheetMaxX) sheetMaxX = occ.outerBBox.maxX;
         }
 
         // (i) Lòng trống Vành tròn nguyên
-        for (const occ of st.ws.occupied) {
+        for (const occ of b.ws.occupied) {
           if (!occ.innerHolePts) continue;
           const hb = computePolygonPointsBBox(occ.innerHolePts);
-          const cx = (hb.minX + hb.maxX) / 2;
-          const cy = (hb.minY + hb.maxY) / 2;
+          const cx = (hb.minX + hb.maxX) * 0.5;
+          const cy = (hb.minY + hb.maxY) * 0.5;
           for (const ang of [0, 90, 45, 135]) {
-            const tpl = getRotatedTemplate(acc, ang, tplCache);
-            const px = cleanCoord(cx - tpl.w / 2);
-            const py = cleanCoord(cy - tpl.h / 2);
-            if (canPlaceWithoutCollision(st.ws, tpl, px, py, margin, gap, coEdge, false)) {
-              recordPlacement(st.ws, acc, tpl, px, py, laserMarkEnabled);
+            const tpl = getRotatedTemplate(acc, ang, ctx.tplCache);
+            const px = cleanCoord(cx - tpl.w * 0.5);
+            const py = cleanCoord(cy - tpl.h * 0.5);
+            if (canPlaceWithoutCollision(b.ws, tpl, px, py, ctx.margin, ctx.gap, ctx.coEdge, false)) {
+              addPartToBuilder(b, ctx, acc, tpl, px, py);
               placed = true;
               break;
             }
           }
           if (placed) break;
         }
-        if (placed) break;
 
-        // (ii) Bụng lõm cung tròn / khoảng trống góc vát 45° (chỉ xét occ có diện tích thực < 88% hộp bao)
-        let checks = 0;
-        const MAX_CHECKS = 48;
-        for (const occ of st.ws.occupied) {
-          if (checks >= MAX_CHECKS) break;
-          const bb = occ.outerBBox;
-          const bbArea = (bb.maxX - bb.minX) * (bb.maxY - bb.minY);
-          if (bbArea < 100 || occ.polyAreaMm2 >= bbArea * 0.88) continue;
-
-          // Các điểm ứng viên nằm bên trong hộp bao lõm (góc + trung điểm)
-          const candAnchors: Array<{ ax: number; ay: number; mode: 'tl' | 'tr' | 'bl' | 'br' | 'c' }> = [
-            { ax: (bb.minX + bb.maxX) * 0.5, ay: (bb.minY + bb.maxY) * 0.5, mode: 'c' },
-            { ax: bb.minX, ay: bb.minY, mode: 'bl' },
-            { ax: bb.maxX, ay: bb.minY, mode: 'br' },
-            { ax: bb.minX, ay: bb.maxY, mode: 'tl' },
-            { ax: bb.maxX, ay: bb.maxY, mode: 'tr' },
-          ];
-
-          for (const anc of candAnchors) {
+        // (ii) Bụng lõm cung tròn / khoảng trống góc vát 45° bên trong sheetMaxX
+        if (!placed) {
+          let checks = 0;
+          const MAX_CHECKS = 10;
+          for (const occ of b.ws.occupied) {
             if (checks >= MAX_CHECKS) break;
-            for (const ang of gapFillAngles) {
+            const bb = occ.outerBBox;
+            const bbArea = (bb.maxX - bb.minX) * (bb.maxY - bb.minY);
+            if (bbArea < 100 || occ.polyAreaMm2 >= bbArea * 0.85) continue;
+
+            const candAnchors: Array<{ ax: number; ay: number; mode: 'tl' | 'tr' | 'bl' | 'br' | 'c' }> = [
+              { ax: (bb.minX + bb.maxX) * 0.5, ay: (bb.minY + bb.maxY) * 0.5, mode: 'c' },
+              { ax: bb.minX, ay: bb.minY, mode: 'bl' },
+              { ax: bb.maxX, ay: bb.minY, mode: 'br' },
+              { ax: bb.minX, ay: bb.maxY, mode: 'tl' },
+              { ax: bb.maxX, ay: bb.maxY, mode: 'tr' },
+            ];
+
+            for (const anc of candAnchors) {
               if (checks >= MAX_CHECKS) break;
-              const tpl = getRotatedTemplate(acc, ang, tplCache);
-              const px = cleanCoord(
-                anc.mode === 'c'
-                  ? anc.ax - tpl.w * 0.5
-                  : anc.mode === 'br' || anc.mode === 'tr'
-                    ? anc.ax - tpl.w
-                    : anc.ax,
-              );
-              const py = cleanCoord(
-                anc.mode === 'c'
-                  ? anc.ay - tpl.h * 0.5
-                  : anc.mode === 'tl' || anc.mode === 'tr'
-                    ? anc.ay - tpl.h
-                    : anc.ay,
-              );
-              if (px < margin - 1e-3 || py < margin - 1e-3) continue;
-              if (px + tpl.w > sheetMaxX + 1) continue; // Chỉ nhận khi KHÔNG làm phình X_max tấm!
-              checks++;
-              if (canPlaceWithoutCollision(st.ws, tpl, px, py, margin, gap, coEdge, false)) {
-                recordPlacement(st.ws, acc, tpl, px, py, laserMarkEnabled);
-                placed = true;
-                break;
+              for (const ang of gapFillAngles) {
+                if (checks >= MAX_CHECKS) break;
+                const tpl = getRotatedTemplate(acc, ang, ctx.tplCache);
+                const px = cleanCoord(
+                  anc.mode === 'c'
+                    ? anc.ax - tpl.w * 0.5
+                    : anc.mode === 'br' || anc.mode === 'tr'
+                      ? anc.ax - tpl.w
+                      : anc.ax,
+                );
+                const py = cleanCoord(
+                  anc.mode === 'c'
+                    ? anc.ay - tpl.h * 0.5
+                    : anc.mode === 'tl' || anc.mode === 'tr'
+                      ? anc.ay - tpl.h
+                      : anc.ay,
+                );
+                if (px < ctx.margin - 1e-3 || py < ctx.margin - 1e-3) continue;
+                if (px + tpl.w > sheetMaxX + 1) continue;
+                checks++;
+                if (canPlaceWithoutCollision(b.ws, tpl, px, py, ctx.margin, ctx.gap, ctx.coEdge, false)) {
+                  addPartToBuilder(b, ctx, acc, tpl, px, py);
+                  placed = true;
+                  break;
+                }
               }
+              if (placed) break;
             }
             if (placed) break;
           }
-          if (placed) break;
         }
-        if (placed) break;
       }
 
-      if (!placed) remainingAcc.push(acc);
+      if (!placed) {
+        failedConcaveKeys.add(acc.templateKey);
+        remaining.push(acc);
+      }
     }
 
-    // Pha 4b: Ghép cặp đảo đầu 180° cho nhóm Tai Treo không đặc (chữ L / chữ U) còn lại
+    // Pha B: Ghép cặp đảo đầu 180° cho Tai Treo còn lại
     const usedAccIdx = new Set<number>();
     const accBuckets = new Map<string, number[]>();
-    remainingAcc.forEach((acc, i) => {
+    remaining.forEach((acc, i) => {
       const list = accBuckets.get(acc.templateKey) ?? [];
       list.push(i);
       accBuckets.set(acc.templateKey, list);
@@ -3506,40 +2332,32 @@ function packSmartMultiAngleStrategy(args: {
 
     for (const idxs of accBuckets.values()) {
       if (idxs.length < 2) continue;
-      const sample = remainingAcc[idxs[0]];
-      const t0 = getRotatedTemplate(sample, 0, tplCache);
+      const sample = remaining[idxs[0]];
+      const t0 = getRotatedTemplate(sample, 0, ctx.tplCache);
       if (t0.polyAreaMm2 >= t0.w * t0.h * 0.94) continue;
 
-      interface AccPairPlan {
-        tplA: RotatedTemplateCache;
-        tplB: RotatedTemplateCache;
-        dxB: number;
-        dyB: number;
-        pairW: number;
-        pairH: number;
-        area: number;
-      }
-      const accCacheKey = `${sample.templateKey}|${gap}|${usableL}x${usableW}`;
-      let bestPair = smartCache.accPairs.get(accCacheKey) as AccPairPlan | null | undefined;
+      const accCacheKey = `${sample.templateKey}|${ctx.gap}|${ctx.usableL}x${ctx.usableW}`;
+      let bestPair = ctx.smartCache.accPairs.get(accCacheKey);
       if (bestPair === undefined) {
         bestPair = null;
         const baseArea = t0.w * t0.h * 2;
-        for (const ang of [0, 30, 45, 60, 90, 120, 135, 150, 165]) {
-          const tplA = getRotatedTemplate(sample, ang, tplCache);
-          const tplB = getRotatedTemplate(sample, (ang + 180) % 360, tplCache);
+        for (const ang of [0, 30, 45, 60, 90, 135]) {
+          const tplA = getRotatedTemplate(sample, ang, ctx.tplCache);
+          const tplB = getRotatedTemplate(sample, (ang + 180) % 360, ctx.tplCache);
           const minDx = findMinHorizontalPitch(
             tplA.outerPts,
             tplA.outerBBox,
             tplB.outerPts,
             tplB.outerBBox,
             0,
-            gap,
+            ctx.gap,
+            8,
           );
           const pwH = cleanCoord(Math.max(tplA.w, minDx + tplB.w));
           const phH = cleanCoord(Math.max(tplA.h, tplB.h));
           if (
-            pwH <= usableL + SHEET_BOUND_EPS &&
-            phH <= usableW + SHEET_BOUND_EPS &&
+            pwH <= ctx.usableL + SHEET_BOUND_EPS &&
+            phH <= ctx.usableW + SHEET_BOUND_EPS &&
             pwH * phH < baseArea * 0.92 &&
             (!bestPair || pwH * phH < bestPair.area - 1)
           ) {
@@ -3551,117 +2369,837 @@ function packSmartMultiAngleStrategy(args: {
             tplB.outerPts,
             tplB.outerBBox,
             0,
-            gap,
+            ctx.gap,
+            8,
           );
           const pwV = cleanCoord(Math.max(tplA.w, tplB.w));
           const phV = cleanCoord(Math.max(tplA.h, minDy + tplB.h));
           if (
-            pwV <= usableL + SHEET_BOUND_EPS &&
-            phV <= usableW + SHEET_BOUND_EPS &&
+            pwV <= ctx.usableL + SHEET_BOUND_EPS &&
+            phV <= ctx.usableW + SHEET_BOUND_EPS &&
             pwV * phV < baseArea * 0.92 &&
             (!bestPair || pwV * phV < bestPair.area - 1)
           ) {
             bestPair = { tplA, tplB, dxB: 0, dyB: minDy, pairW: pwV, pairH: phV, area: pwV * phV };
           }
         }
-        smartCache.accPairs.set(accCacheKey, bestPair);
+        ctx.smartCache.accPairs.set(accCacheKey, bestPair);
       }
 
       if (bestPair) {
-        for (let k = 0; k + 1 < idxs.length; k += 2) {
-          const aPart = remainingAcc[idxs[k]];
-          const bPart = remainingAcc[idxs[k + 1]];
-          let placed = false;
-          for (const st of sheets) {
-            const spot = findBestBottomLeftRect(st, bestPair.pairW, bestPair.pairH, (bx, by) => {
-              const xB = cleanCoord(bx + bestPair!.dxB);
-              const yB = cleanCoord(by + bestPair!.dyB);
-              return (
-                canPlaceWithoutCollision(st.ws, bestPair!.tplA, bx, by, margin, gap, coEdge, false) &&
-                canPlaceWithoutCollision(st.ws, bestPair!.tplB, xB, yB, margin, gap, coEdge, false)
-              );
-            });
-            if (spot) {
-              recordPlacement(st.ws, aPart, bestPair.tplA, spot.x, spot.y, laserMarkEnabled);
-              recordPlacement(
-                st.ws,
-                bPart,
-                bestPair.tplB,
-                cleanCoord(spot.x + bestPair.dxB),
-                cleanCoord(spot.y + bestPair.dyB),
-                laserMarkEnabled,
-              );
-              reserveRectOnSheet(st, spot.x, spot.y, bestPair.pairW + gap, bestPair.pairH + gap);
-              placed = true;
+        let pairCursor = 0;
+        // (i) Đặt cặp lên dải trống đỉnh khối cột hiện có trước
+        for (const blk of b.blocks) {
+          if (pairCursor + 1 >= idxs.length) break;
+          const startY = cleanCoord(blk.topY + ctx.gap);
+          const availH = cleanCoord(ctx.sheetW - ctx.margin - startY);
+          if (bestPair.pairW > blk.width + SHEET_BOUND_EPS || bestPair.pairH > availH + SHEET_BOUND_EPS) {
+            continue;
+          }
+          let curY = startY;
+          let maxTop = blk.topY;
+          while (
+            pairCursor + 1 < idxs.length &&
+            curY + bestPair.pairH <= ctx.sheetW - ctx.margin + SHEET_BOUND_EPS
+          ) {
+            let curX = blk.x;
+            let rowCount = 0;
+            while (
+              pairCursor + 1 < idxs.length &&
+              curX + bestPair.pairW <= blk.x + blk.width + SHEET_BOUND_EPS
+            ) {
+              const aPart = remaining[idxs[pairCursor]];
+              const bPart = remaining[idxs[pairCursor + 1]];
+              const xB = cleanCoord(curX + bestPair.dxB);
+              const yB = cleanCoord(curY + bestPair.dyB);
+              if (
+                canPlaceWithoutCollision(b.ws, bestPair.tplA, curX, curY, ctx.margin, ctx.gap, ctx.coEdge, false) &&
+                canPlaceWithoutCollision(b.ws, bestPair.tplB, xB, yB, ctx.margin, ctx.gap, ctx.coEdge, false)
+              ) {
+                addPartToBuilder(b, ctx, aPart, bestPair.tplA, curX, curY);
+                addPartToBuilder(b, ctx, bPart, bestPair.tplB, xB, yB);
+                usedAccIdx.add(idxs[pairCursor]);
+                usedAccIdx.add(idxs[pairCursor + 1]);
+                pairCursor += 2;
+                rowCount++;
+                maxTop = Math.max(maxTop, cleanCoord(curY + bestPair.pairH));
+              }
+              curX = cleanCoord(curX + bestPair.pairW + ctx.gap);
+            }
+            if (rowCount === 0) break;
+            curY = cleanCoord(curY + bestPair.pairH + ctx.gap);
+          }
+          blk.topY = maxTop;
+        }
+
+        // (ii) Mở Khối cột sạch bám đáy Y = 0 cho các cặp còn lại
+        while (pairCursor + 1 < idxs.length) {
+          const colX = getNextBlockX(b, ctx, false);
+          if (colX + bestPair.pairW > ctx.sheetL - ctx.margin + SHEET_BOUND_EPS) break;
+          let curY = ctx.margin;
+          let topY = ctx.margin;
+          let colCount = 0;
+          const itemIds = new Set<string>();
+          while (
+            pairCursor + 1 < idxs.length &&
+            curY + bestPair.pairH <= ctx.sheetW - ctx.margin + SHEET_BOUND_EPS
+          ) {
+            const aPart = remaining[idxs[pairCursor]];
+            const bPart = remaining[idxs[pairCursor + 1]];
+            const xB = cleanCoord(colX + bestPair.dxB);
+            const yB = cleanCoord(curY + bestPair.dyB);
+            if (
+              !canPlaceWithoutCollision(b.ws, bestPair.tplA, colX, curY, ctx.margin, ctx.gap, ctx.coEdge, false) ||
+              !canPlaceWithoutCollision(b.ws, bestPair.tplB, xB, yB, ctx.margin, ctx.gap, ctx.coEdge, false)
+            ) {
               break;
             }
+            addPartToBuilder(b, ctx, aPart, bestPair.tplA, colX, curY);
+            addPartToBuilder(b, ctx, bPart, bestPair.tplB, xB, yB);
+            itemIds.add(aPart.sourceItemId);
+            itemIds.add(bPart.sourceItemId);
+            usedAccIdx.add(idxs[pairCursor]);
+            usedAccIdx.add(idxs[pairCursor + 1]);
+            pairCursor += 2;
+            colCount++;
+            topY = Math.max(topY, cleanCoord(curY + bestPair.pairH));
+            curY = cleanCoord(curY + bestPair.pairH + ctx.gap);
           }
-          if (!placed) {
-            const st = openNewSheet();
-            recordPlacement(st.ws, aPart, bestPair.tplA, margin, margin, laserMarkEnabled);
-            recordPlacement(
-              st.ws,
-              bPart,
-              bestPair.tplB,
-              cleanCoord(margin + bestPair.dxB),
-              cleanCoord(margin + bestPair.dyB),
-              laserMarkEnabled,
-            );
-            reserveRectOnSheet(st, margin, margin, bestPair.pairW + gap, bestPair.pairH + gap);
+          if (colCount > 0) {
+            commitBlock(b, {
+              x: colX,
+              width: bestPair.pairW,
+              topY,
+              baseKind: 'acc',
+              isRectBlock: false,
+              baseSourceItemIds: itemIds,
+            });
+          } else {
+            break;
           }
-          usedAccIdx.add(idxs[k]);
-          usedAccIdx.add(idxs[k + 1]);
         }
       }
     }
 
-    // Pha 4c: Đặt nốt Tai Treo lẻ vào FreeRect với đủ 12 góc 0°..165° (+ 180°, 270°) theo Bottom-Left
-    for (let i = 0; i < remainingAcc.length; i++) {
-      if (usedAccIdx.has(i)) continue;
-      const acc = remainingAcc[i];
-      let placed = false;
+    const leftovers = remaining.filter((_, i) => !usedAccIdx.has(i));
+    remaining.length = 0;
+    remaining.push(...leftovers);
+  } else {
+    remaining.push(...accessoryParts);
+  }
 
-      for (const st of sheets) {
-        let best: { tpl: RotatedTemplateCache; x: number; y: number; rightX: number } | null = null;
-        for (const ang of accTryAngles) {
-          const tpl = getRotatedTemplate(acc, ang, tplCache);
-          if (tpl.w > usableL + SHEET_BOUND_EPS || tpl.h > usableW + SHEET_BOUND_EPS) continue;
-          const spot = findBestBottomLeftRect(st, tpl.w, tpl.h, (bx, by) =>
-            canPlaceWithoutCollision(st.ws, tpl, bx, by, margin, gap, coEdge, false),
-          );
-          if (spot) {
-            const rightX = cleanCoord(spot.x + tpl.w);
-            if (
-              !best ||
-              rightX < best.rightX - 1e-3 ||
-              (Math.abs(rightX - best.rightX) <= 1e-3 && spot.y < best.y - 1e-3)
-            ) {
-              best = { tpl, x: spot.x, y: spot.y, rightX };
-            }
+  if (remaining.length === 0) return;
+
+  // Nhóm Tai Treo còn lại theo templateKey và xếp gọn lên đỉnh khối cột hiện có -> mở Khối cột sạch bám đáy Y = 0
+  const accGroups = new Map<string, RawNestPart[]>();
+  for (const acc of remaining) {
+    const list = accGroups.get(acc.templateKey);
+    if (list) list.push(acc);
+    else accGroups.set(acc.templateKey, [acc]);
+  }
+
+  for (const groupParts of accGroups.values()) {
+    const sample = groupParts[0];
+    const t0 = getRotatedTemplate(sample, 0, ctx.tplCache);
+    const t90 = getRotatedTemplate(sample, 90, ctx.tplCache);
+    const prefRot: 0 | 90 =
+      ctx.effectiveMode === '90'
+        ? 90
+        : ctx.effectiveMode === '0'
+          ? sample.normH > sample.normW && canFitAtAngle(t90, ctx.usableL, ctx.usableW)
+            ? 90
+            : 0
+          : t90.w < t0.w
+            ? 90
+            : 0;
+    const tplPref = prefRot === 90 ? t90 : t0;
+    const tplAlt = prefRot === 90 ? t0 : t90;
+    const tryTpls = [tplPref, tplAlt].filter((t) => canFitAtAngle(t, ctx.usableL, ctx.usableW));
+    if (tryTpls.length === 0) continue;
+
+    let idx = 0;
+
+    // 1) Lấp dải trống phẳng trên đỉnh khối cột hiện có (ưu tiên không tăng X_end)
+    for (const blk of b.blocks) {
+      if (idx >= groupParts.length) break;
+      const startY = cleanCoord(blk.topY + ctx.gap);
+      const availH = cleanCoord(ctx.sheetW - ctx.margin - startY);
+      if (availH <= 1) continue;
+
+      let chosenTpl: RotatedTemplateCache | null = null;
+      let bestCap = 0;
+      for (const t of tryTpls) {
+        if (t.w <= blk.width + SHEET_BOUND_EPS && t.h <= availH + SHEET_BOUND_EPS) {
+          const cap =
+            Math.floor((blk.width + ctx.gap + SHEET_BOUND_EPS) / (t.w + ctx.gap)) *
+            Math.floor((availH + ctx.gap + SHEET_BOUND_EPS) / (t.h + ctx.gap));
+          if (cap > bestCap) {
+            bestCap = cap;
+            chosenTpl = t;
           }
         }
-        if (best) {
-          recordPlacement(st.ws, acc, best.tpl, best.x, best.y, laserMarkEnabled);
-          reserveRectOnSheet(st, best.x, best.y, best.tpl.w + gap, best.tpl.h + gap);
-          placed = true;
+      }
+      if (!chosenTpl) continue;
+
+      let curY = startY;
+      let maxTop = blk.topY;
+      while (idx < groupParts.length && curY + chosenTpl.h <= ctx.sheetW - ctx.margin + SHEET_BOUND_EPS) {
+        let curX = blk.x;
+        let rowPlaced = 0;
+        while (idx < groupParts.length && curX + chosenTpl.w <= blk.x + blk.width + SHEET_BOUND_EPS) {
+          const acc = groupParts[idx];
+          if (canPlaceWithoutCollision(b.ws, chosenTpl, curX, curY, ctx.margin, ctx.gap, ctx.coEdge, false)) {
+            addPartToBuilder(b, ctx, acc, chosenTpl, curX, curY);
+            idx++;
+            rowPlaced++;
+            maxTop = Math.max(maxTop, cleanCoord(curY + chosenTpl.h));
+          }
+          curX = cleanCoord(curX + chosenTpl.w + ctx.gap);
+        }
+        if (rowPlaced === 0) break;
+        curY = cleanCoord(curY + chosenTpl.h + ctx.gap);
+      }
+      blk.topY = maxTop;
+    }
+
+    // 2) Mở Khối cột sạch bám đáy Y = 0 cho phần Tai Treo còn lại
+    const colTpl = tryTpls[0];
+    while (idx < groupParts.length) {
+      const colX = getNextBlockX(b, ctx, false);
+      if (colX + colTpl.w > ctx.sheetL - ctx.margin + SHEET_BOUND_EPS) break;
+      let curY = ctx.margin;
+      let topY = ctx.margin;
+      let colCount = 0;
+      const itemIds = new Set<string>();
+      while (idx < groupParts.length && curY + colTpl.h <= ctx.sheetW - ctx.margin + SHEET_BOUND_EPS) {
+        const acc = groupParts[idx];
+        if (!canPlaceWithoutCollision(b.ws, colTpl, colX, curY, ctx.margin, ctx.gap, ctx.coEdge, false)) {
+          break;
+        }
+        addPartToBuilder(b, ctx, acc, colTpl, colX, curY);
+        itemIds.add(acc.sourceItemId);
+        idx++;
+        colCount++;
+        topY = Math.max(topY, cleanCoord(curY + colTpl.h));
+        curY = cleanCoord(curY + colTpl.h + ctx.gap);
+      }
+      if (colCount > 0) {
+        commitBlock(b, {
+          x: colX,
+          width: colTpl.w,
+          topY,
+          baseKind: 'acc',
+          isRectBlock: false,
+          baseSourceItemIds: itemIds,
+        });
+      } else {
+        break;
+      }
+    }
+  }
+}
+
+/**
+ * Hoàn thiện phần phôi phi chữ nhật (Vành tròn chia mảnh → Vành tròn nguyên → Tai Treo) lên 1 tấm ứng viên.
+ */
+function placeNonRectPartsOnSheet(
+  b: SingleSheetBuilder,
+  ctx: SingleSheetBuildCtx,
+  arcParts: RawNestPart[],
+  otherParts: RawNestPart[],
+  accessoryParts: RawNestPart[],
+): void {
+  placeArcPartsOnSheet(b, ctx, arcParts);
+  placeOtherPartsOnSheet(b, ctx, otherParts);
+  placeAccessoryPartsOnSheet(b, ctx, accessoryParts);
+}
+
+/**
+ * Sinh các tấm ứng viên Khối Cột / Dải Sạch cho 1 tấm tôn từ rổ phôi còn lại `remaining`
+ * theo đúng chế độ xoay hiệu lực `effectiveMode`.
+ */
+function buildSingleSheetCleanCandidates(
+  remaining: RawNestPart[],
+  ctx: SingleSheetBuildCtx,
+): SingleSheetBuilder[] {
+  const rectParts = remaining.filter((p) => p.part.nestingKind === 'rect-bar');
+  const arcParts = remaining.filter((p) => p.part.nestingKind === 'circular-arc');
+  const accessoryParts = remaining.filter((p) => p.part.nestingKind === 'accessory-rect');
+  const otherParts = remaining.filter(
+    (p) =>
+      p.part.nestingKind !== 'rect-bar' &&
+      p.part.nestingKind !== 'circular-arc' &&
+      p.part.nestingKind !== 'accessory-rect',
+  );
+
+  const groups = groupRectParts(rectParts, ctx.tplCache);
+  const candidates: SingleSheetBuilder[] = [];
+  const mode = ctx.effectiveMode;
+
+  const runPure0 = (sortBy: 'width' | 'area' | 'item'): SingleSheetBuilder => {
+    const b = createSingleSheetBuilder(ctx);
+    const ordered = [...groups].sort((a, gB) => {
+      if (sortBy === 'area') return gB.totalArea - a.totalArea || gB.w0 - a.w0;
+      if (sortBy === 'item') {
+        return a.sourceItemId.localeCompare(gB.sourceItemId) || gB.w0 - a.w0 || gB.h0 - a.h0;
+      }
+      return gB.w0 - a.w0 || gB.h0 - a.h0;
+    });
+
+    const leftovers: RectPartGroup[] = [];
+    // Pha 1: Đóng các cột đầy trước bám đáy Y = 0
+    for (const g of ordered) {
+      const placed = placeRectPartsHorizontalClean(b, ctx, g.parts, true);
+      if (placed < g.parts.length) {
+        leftovers.push({ ...g, parts: g.parts.slice(placed) });
+      }
+    }
+    // Pha 2: Phần dư — xếp các nhóm cao nhiều trước, ưu tiên lấp dải trống đỉnh phẳng thỏa 3 rào chắn rồi mở khối cột sạch bám đáy Y = 0
+    leftovers.sort((a, gB) => gB.parts.length * gB.h0 - a.parts.length * a.h0 || gB.w0 - a.w0);
+    for (const g of leftovers) {
+      let rem = g.parts;
+      const onTop = tryFillTopStripHorizClean(b, ctx, rem, false);
+      if (onTop > 0) rem = rem.slice(onTop);
+      if (rem.length > 0) {
+        placeRectPartsHorizontalClean(b, ctx, rem, false);
+      }
+    }
+
+    placeNonRectPartsOnSheet(b, ctx, arcParts, otherParts, accessoryParts);
+    return b;
+  };
+
+  const runPure90 = (sortBy: 'height' | 'area'): SingleSheetBuilder => {
+    const b = createSingleSheetBuilder(ctx);
+    const standable: RectPartGroup[] = [];
+    const mustHoriz: RectPartGroup[] = [];
+
+    for (const g of groups) {
+      const t90 = getRotatedTemplate(g.sample, 90, ctx.tplCache);
+      if (canFitAtAngle(t90, ctx.usableL, ctx.usableW)) standable.push(g);
+      else mustHoriz.push(g);
+    }
+
+    const cmp = (a: RectPartGroup, gB: RectPartGroup) =>
+      sortBy === 'area'
+        ? gB.totalArea - a.totalArea || gB.w0 - a.w0
+        : gB.w0 - a.w0 || gB.totalArea - a.totalArea;
+
+    standable.sort(cmp);
+    mustHoriz.sort(cmp);
+
+    // Đứng 90° luôn bám đáy Y = 0 trước
+    for (const g of standable) {
+      placeRectPartsVerticalClean(b, ctx, g.parts);
+    }
+    // Các thanh quá dài không đứng được (> sheetW): thử đặt lên đỉnh phẳng khối đứng nếu lọt gọn, còn lại đóng khối cột ngang sạch bên phải bám đáy Y = 0
+    for (const g of mustHoriz) {
+      let rem = g.parts;
+      const onTop = tryFillTopStripHorizClean(b, ctx, rem, false);
+      if (onTop > 0) rem = rem.slice(onTop);
+      if (rem.length > 0) {
+        placeRectPartsHorizontalClean(b, ctx, rem, false);
+      }
+    }
+
+    placeNonRectPartsOnSheet(b, ctx, arcParts, otherParts, accessoryParts);
+    return b;
+  };
+
+  // Chiến lược hỗn hợp sạch (0-90 & smart): Đóng cột đầy theo hướng gọn X nhất từng nhóm, rồi xử lý đuôi sạch (ưu tiên đứng 90° bám đáy Y = 0 hoặc lấp đỉnh phẳng)
+  const runFullBlocksThenCleanTail = (horizFirstForLong: boolean): SingleSheetBuilder => {
+    const b = createSingleSheetBuilder(ctx);
+    const mustHoriz: RectPartGroup[] = [];
+    const flexible: RectPartGroup[] = [];
+
+    for (const g of groups) {
+      const t90 = getRotatedTemplate(g.sample, 90, ctx.tplCache);
+      if (canFitAtAngle(t90, ctx.usableL, ctx.usableW)) flexible.push(g);
+      else mustHoriz.push(g);
+    }
+
+    mustHoriz.sort((a, gB) => gB.w0 - a.w0 || gB.totalArea - a.totalArea);
+    flexible.sort((a, gB) => gB.totalArea - a.totalArea || gB.w0 - a.w0);
+
+    const remMustHoriz: RectPartGroup[] = [];
+    const remFlexible: RectPartGroup[] = [];
+
+    if (horizFirstForLong) {
+      // Đóng cột ngang đầy cho nhóm bắt buộc ngang trước (VD 12×2300×100)
+      for (const g of mustHoriz) {
+        const placed = placeRectPartsHorizontalClean(b, ctx, g.parts, true);
+        if (placed < g.parts.length) {
+          remMustHoriz.push({ ...g, parts: g.parts.slice(placed) });
+        }
+      }
+    }
+
+    // Với mỗi nhóm linh hoạt (đứng được <= sheetW): so sánh độ gọn X giữa cột đứng 90° vs cột ngang 0°
+    for (const g of flexible) {
+      const gGap = ctx.rectGap;
+      const t0 = getRotatedTemplate(g.sample, 0, ctx.tplCache);
+      const t90 = getRotatedTemplate(g.sample, 90, ctx.tplCache);
+      const perHorizCol = Math.max(1, Math.floor((ctx.usableW + gGap + SHEET_BOUND_EPS) / (t0.h + gGap)));
+      const vertTiers = Math.max(1, Math.floor((ctx.usableW + gGap + SHEET_BOUND_EPS) / (t90.h + gGap)));
+
+      const horizColsAll = Math.ceil(g.parts.length / perHorizCol);
+      const horizNeedXAll = horizColsAll * t0.w + Math.max(0, horizColsAll - 1) * gGap;
+      const vertColsAll = Math.ceil(g.parts.length / vertTiers);
+      const vertNeedXAll = vertColsAll * t90.w + Math.max(0, vertColsAll - 1) * gGap;
+
+      if (vertNeedXAll <= horizNeedXAll + 0.5) {
+        // Đứng 90° thuần gọn X nhất -> xếp đứng bám đáy Y = 0
+        const placed = placeRectPartsVerticalClean(b, ctx, g.parts);
+        if (placed < g.parts.length) {
+          remFlexible.push({ ...g, parts: g.parts.slice(placed) });
+        }
+      } else {
+        // Cột ngang 0° thuần gọn X nhất -> đóng trọn nhóm theo ngang bám đáy Y = 0 (không trộn ngang + đứng trên cùng đáy Y = 0)
+        const placed = placeRectPartsHorizontalClean(b, ctx, g.parts, false);
+        if (placed < g.parts.length) {
+          remFlexible.push({ ...g, parts: g.parts.slice(placed) });
+        }
+      }
+    }
+
+    if (!horizFirstForLong) {
+      for (const g of mustHoriz) {
+        const placed = placeRectPartsHorizontalClean(b, ctx, g.parts, true);
+        if (placed < g.parts.length) {
+          remMustHoriz.push({ ...g, parts: g.parts.slice(placed) });
+        }
+      }
+    }
+
+    // Xử lý phần dư nhóm linh hoạt: chọn hướng gọn X nhất giữa đứng 90° bám đáy vs ngang 0° (hoặc lấp đỉnh phẳng thỏa 3 rào chắn)
+    for (const g of remFlexible) {
+      let rem = g.parts;
+      const onTop = tryFillTopStripHorizClean(b, ctx, rem, true);
+      if (onTop > 0) rem = rem.slice(onTop);
+      if (rem.length === 0) continue;
+
+      const gGap = ctx.rectGap;
+      const t0 = getRotatedTemplate(g.sample, 0, ctx.tplCache);
+      const t90 = getRotatedTemplate(g.sample, 90, ctx.tplCache);
+      const vertTiers = Math.max(1, Math.floor((ctx.usableW + gGap + SHEET_BOUND_EPS) / (t90.h + gGap)));
+      const vertCols = Math.ceil(rem.length / vertTiers);
+      const vertNeedX = vertCols * t90.w + Math.max(0, vertCols - 1) * gGap;
+      const perHorizCol = Math.max(1, Math.floor((ctx.usableW + gGap + SHEET_BOUND_EPS) / (t0.h + gGap)));
+      const horizCols = Math.ceil(rem.length / perHorizCol);
+      const horizNeedX = horizCols * t0.w + Math.max(0, horizCols - 1) * gGap;
+
+      const nextX = getNextBlockX(b, ctx, true);
+      const availX = cleanCoord(ctx.sheetL - ctx.margin - nextX);
+
+      if (vertNeedX <= horizNeedX + 0.5 || horizNeedX > availX + SHEET_BOUND_EPS) {
+        const placedV = placeRectPartsVerticalClean(b, ctx, rem);
+        if (placedV < rem.length) {
+          placeRectPartsHorizontalClean(b, ctx, rem.slice(placedV), false);
+        }
+      } else {
+        const placedH = placeRectPartsHorizontalClean(b, ctx, rem, false);
+        if (placedH < rem.length) {
+          placeRectPartsVerticalClean(b, ctx, rem.slice(placedH));
+        }
+      }
+    }
+
+    // Xử lý phần dư nhóm bắt buộc ngang: thử lấp đỉnh phẳng khối đứng / khối cùng rộng trước, còn lại mở khối cột ngang bám đáy Y = 0
+    for (const g of remMustHoriz) {
+      let rem = g.parts;
+      const onTop = tryFillTopStripHorizClean(b, ctx, rem, false);
+      if (onTop > 0) rem = rem.slice(onTop);
+      if (rem.length > 0) {
+        placeRectPartsHorizontalClean(b, ctx, rem, false);
+      }
+    }
+
+    placeNonRectPartsOnSheet(b, ctx, arcParts, otherParts, accessoryParts);
+    return b;
+  };
+
+  // Chiến lược Đáy Đứng + Đỉnh Ngang (khóa cứng đáy Y = 0 phẳng cho mọi dải đứng, thanh ngang đặt gọn trên dải trên y >= maxVertTopY + g)
+  const runVertBaseHorizTop = (): SingleSheetBuilder => {
+    const b = createSingleSheetBuilder(ctx);
+    const standable: RectPartGroup[] = [];
+    const mustHoriz: RectPartGroup[] = [];
+
+    for (const g of groups) {
+      const t90 = getRotatedTemplate(g.sample, 90, ctx.tplCache);
+      if (canFitAtAngle(t90, ctx.usableL, ctx.usableW)) standable.push(g);
+      else mustHoriz.push(g);
+    }
+
+    standable.sort((a, gB) => gB.w0 - a.w0 || gB.totalArea - a.totalArea);
+    mustHoriz.sort((a, gB) => gB.w0 - a.w0 || gB.totalArea - a.totalArea);
+
+    for (const g of standable) {
+      placeRectPartsVerticalClean(b, ctx, g.parts);
+    }
+
+    // Dải trống trên đỉnh toàn bộ dải đứng (y >= vertCeiling + rectGap, chạy từ x = margin sang phải)
+    const gRect = ctx.rectGap;
+    const vertCeiling = b.blocks.reduce((mx, blk) => Math.max(mx, blk.topY), ctx.margin);
+    let topBandY = vertCeiling > ctx.margin ? cleanCoord(vertCeiling + gRect) : ctx.margin;
+
+    for (const g of mustHoriz) {
+      let rem = g.parts;
+      if (vertCeiling > ctx.margin) {
+        const tpl0 = getRotatedTemplate(g.sample, 0, ctx.tplCache);
+        let idx = 0;
+        while (idx < rem.length && topBandY + tpl0.h <= ctx.sheetW - ctx.margin + SHEET_BOUND_EPS) {
+          let curX = ctx.margin;
+          let rowPlaced = 0;
+          while (idx < rem.length && curX + tpl0.w <= ctx.sheetL - ctx.margin + SHEET_BOUND_EPS) {
+            const rp = rem[idx];
+            if (canPlaceWithoutCollision(b.ws, tpl0, curX, topBandY, ctx.margin, ctx.gap, ctx.coEdge, true)) {
+              addPartToBuilder(b, ctx, rp, tpl0, curX, topBandY);
+              idx++;
+              rowPlaced++;
+              const rightX = cleanCoord(curX + tpl0.w);
+              if (rightX > b.curX) b.curX = rightX;
+            }
+            curX = cleanCoord(curX + tpl0.w + gRect);
+          }
+          if (rowPlaced === 0) break;
+          topBandY = cleanCoord(topBandY + tpl0.h + gRect);
+        }
+        rem = rem.slice(idx);
+      }
+      if (rem.length > 0) {
+        placeRectPartsHorizontalClean(b, ctx, rem, false);
+      }
+    }
+
+    placeNonRectPartsOnSheet(b, ctx, arcParts, otherParts, accessoryParts);
+    return b;
+  };
+
+  // Chiến lược Đáy Đứng + Đỉnh Ngang đồng nhất cho cụm thanh đứng 1 tầng cùng bề rộng & chiều dài gần nhau (dư đỉnh đủ chứa thanh ngang -> rút gọn tối đa X_end)
+  const runHomogeneousBandPacking = (): SingleSheetBuilder | null => {
+    const gRect = ctx.rectGap;
+    const singleTierGroups = groups.filter((g) => {
+      const t90 = getRotatedTemplate(g.sample, 90, ctx.tplCache);
+      if (!canFitAtAngle(t90, ctx.usableL, ctx.usableW)) return false;
+      const tiers = Math.floor((ctx.usableW + gRect + SHEET_BOUND_EPS) / (t90.h + gRect));
+      return tiers === 1 && ctx.usableW - t90.h - gRect >= t90.w - SHEET_BOUND_EPS;
+    });
+    if (singleTierGroups.length === 0) return null;
+
+    // Gom các nhóm cùng bề rộng (|h - h0| <= 1 mm) và chiều dài xấp xỉ nhau (|w - w0| <= 10 mm) thành 1 cụm dải đồng nhất (VD: outer-1/2 + inner-1/2 của bộ Bích V8 1000×1000)
+    const clusters: Array<{
+      groups: RectPartGroup[];
+      parts: RawNestPart[];
+      maxW0: number;
+      h0: number;
+      totalArea: number;
+    }> = [];
+    for (const g of [...singleTierGroups].sort((a, gB) => gB.w0 - a.w0 || gB.totalArea - a.totalArea)) {
+      const existing = clusters.find(
+        (c) => Math.abs(c.h0 - g.h0) <= 1 && Math.abs(c.maxW0 - g.w0) <= 10,
+      );
+      if (existing) {
+        existing.groups.push(g);
+        existing.parts.push(...g.parts);
+        existing.maxW0 = Math.max(existing.maxW0, g.w0);
+        existing.totalArea += g.totalArea;
+      } else {
+        clusters.push({
+          groups: [g],
+          parts: [...g.parts],
+          maxW0: g.w0,
+          h0: g.h0,
+          totalArea: g.totalArea,
+        });
+      }
+    }
+
+    const validClusters = clusters.filter((c) => c.parts.length >= 4);
+    if (validClusters.length === 0) return null;
+
+    const b = createSingleSheetBuilder(ctx);
+    const handledKeys = new Set<string>();
+
+    for (const cl of validClusters.sort((a, cB) => cB.totalArea - a.totalArea)) {
+      const topAvailH = cleanCoord(ctx.usableW - cl.maxW0 - gRect);
+      const topRows = Math.floor((topAvailH + gRect + SHEET_BOUND_EPS) / (cl.h0 + gRect));
+      if (topRows <= 0) continue;
+
+      const startX = getNextBlockX(b, ctx, true);
+      const availX = cleanCoord(ctx.sheetL - ctx.margin - startX);
+      const maxVertCols = Math.floor((availX + gRect + SHEET_BOUND_EPS) / (cl.h0 + gRect));
+      if (maxVertCols <= 0) continue;
+
+      // Tìm số cột đứng tối thiểu `bestK` sao cho `bestK` đứng + `(n - bestK)` ngang lọt gọn trên dải đỉnh trong bề rộng `bestK` cột đứng!
+      const totalN = cl.parts.length;
+      let bestK = Math.min(totalN, maxVertCols);
+      let bestSpanX = bestK * cl.h0 + Math.max(0, bestK - 1) * gRect;
+      let foundBand = false;
+
+      for (let k = 1; k <= Math.min(totalN, maxVertCols); k++) {
+        const bandW = cleanCoord(k * cl.h0 + (k - 1) * gRect);
+        const perTopRow = Math.floor((bandW + gRect + SHEET_BOUND_EPS) / (cl.maxW0 + gRect));
+        const topCap = perTopRow * topRows;
+        if (k + topCap >= totalN && bandW < bestSpanX - 0.5) {
+          bestK = k;
+          bestSpanX = bandW;
+          foundBand = true;
           break;
         }
       }
 
-      if (!placed) {
-        const st = openNewSheet();
-        const tpl = getRotatedTemplate(acc, acc.normH > acc.normW ? 90 : 0, tplCache);
-        const safeTpl =
-          tpl.w <= usableL + SHEET_BOUND_EPS && tpl.h <= usableW + SHEET_BOUND_EPS
-            ? tpl
-            : getRotatedTemplate(acc, 0, tplCache);
-        recordPlacement(st.ws, acc, safeTpl, margin, margin, laserMarkEnabled);
-        reserveRectOnSheet(st, margin, margin, safeTpl.w + gap, safeTpl.h + gap);
+      if (!foundBand) continue;
+
+      // Đặt `bestK` thanh đứng bám đáy Y = 0 (thanh dài nhất trước để tạo dải đứng đồng đều), còn lại đặt ngang lên dải đỉnh `y = maxVertTopY + gRect`
+      const orderedParts = [...cl.parts].sort(
+        (a, pB) => pB.normW - a.normW || a.templateKey.localeCompare(pB.templateKey),
+      );
+      const vertParts = orderedParts.slice(0, bestK);
+      const topHorizParts = orderedParts.slice(bestK);
+
+      let colX = startX;
+      let bandMaxRight = startX;
+      let bandMaxTopY = ctx.margin;
+      const itemIds = new Set<string>();
+
+      for (const rp of vertParts) {
+        const t90 = getRotatedTemplate(rp, 90, ctx.tplCache);
+        addPartToBuilder(b, ctx, rp, t90, colX, ctx.margin);
+        itemIds.add(rp.sourceItemId);
+        bandMaxRight = Math.max(bandMaxRight, cleanCoord(colX + t90.w));
+        bandMaxTopY = Math.max(bandMaxTopY, cleanCoord(ctx.margin + t90.h));
+        colX = cleanCoord(colX + t90.w + gRect);
+      }
+
+      const bandWidth = cleanCoord(bandMaxRight - startX);
+      let topYCursor = cleanCoord(bandMaxTopY + gRect);
+      let finalTopY = bandMaxTopY;
+      let hIdx = 0;
+
+      while (
+        hIdx < topHorizParts.length &&
+        topYCursor + cl.h0 <= ctx.sheetW - ctx.margin + SHEET_BOUND_EPS
+      ) {
+        let curX = startX;
+        let rowPlaced = 0;
+        while (hIdx < topHorizParts.length) {
+          const rp = topHorizParts[hIdx];
+          const t0 = getRotatedTemplate(rp, 0, ctx.tplCache);
+          if (curX + t0.w > startX + bandWidth + SHEET_BOUND_EPS) break;
+          if (!canPlaceWithoutCollision(b.ws, t0, curX, topYCursor, ctx.margin, ctx.gap, ctx.coEdge, true)) {
+            break;
+          }
+          addPartToBuilder(b, ctx, rp, t0, curX, topYCursor);
+          itemIds.add(rp.sourceItemId);
+          hIdx++;
+          rowPlaced++;
+          finalTopY = Math.max(finalTopY, cleanCoord(topYCursor + t0.h));
+          curX = cleanCoord(curX + t0.w + gRect);
+        }
+        if (rowPlaced === 0) break;
+        topYCursor = cleanCoord(topYCursor + cl.h0 + gRect);
+      }
+
+      commitBlock(b, {
+        x: startX,
+        width: bandWidth,
+        topY: finalTopY,
+        baseKind: 'vert',
+        isRectBlock: true,
+        baseSourceItemIds: itemIds,
+      });
+
+      if (hIdx < topHorizParts.length) {
+        for (const remPart of topHorizParts.slice(hIdx)) {
+          placeRectPartsVerticalClean(b, ctx, [remPart]);
+        }
+      }
+
+      for (const g of cl.groups) handledKeys.add(g.templateKey);
+    }
+
+    if (handledKeys.size === 0) return null;
+
+    for (const g of groups) {
+      if (handledKeys.has(g.templateKey)) continue;
+      const t90 = getRotatedTemplate(g.sample, 90, ctx.tplCache);
+      if (canFitAtAngle(t90, ctx.usableL, ctx.usableW)) {
+        placeRectPartsVerticalClean(b, ctx, g.parts);
+      } else {
+        const onTop = tryFillTopStripHorizClean(b, ctx, g.parts, false);
+        const rem = g.parts.slice(onTop);
+        if (rem.length > 0) placeRectPartsHorizontalClean(b, ctx, rem, false);
+      }
+    }
+
+    placeNonRectPartsOnSheet(b, ctx, arcParts, otherParts, accessoryParts);
+    return b;
+  };
+
+  // Chiến lược chuỗi liên hoàn lồng ngàm (chỉ dùng cho chế độ `smart` khi có thanh khuyết ngàm)
+  const runSmartNotchChain = (axis: 'horiz-full' | 'horiz-pair' | 'vert'): SingleSheetBuilder => {
+    const b = createSingleSheetBuilder(ctx);
+    const notchParts: RawNestPart[] = [];
+    const plainGroups: RectPartGroup[] = [];
+
+    for (const g of groups) {
+      if (g.hasNotch) notchParts.push(...g.parts);
+      else plainGroups.push(g);
+    }
+
+    let placedNotch = new Set<string>();
+    if (axis === 'horiz-full') {
+      placedNotch = placeNotchChainHorizBlocks(b, ctx, notchParts, Infinity);
+    } else if (axis === 'horiz-pair') {
+      placedNotch = placeNotchChainHorizBlocks(b, ctx, notchParts, 2);
+    } else {
+      placedNotch = placeNotchChainVertBlocks(b, ctx, notchParts);
+    }
+
+    // Các thanh khuyết chưa đặt được (VD thanh quá dài không đứng được trong nhánh `vert`)
+    const remNotchParts = notchParts.filter((p) => !placedNotch.has(p.uid));
+    const remGroups = [...plainGroups, ...groupRectParts(remNotchParts, ctx.tplCache)].sort(
+      (a, gB) => gB.totalArea - a.totalArea || gB.w0 - a.w0,
+    );
+
+    for (const g of remGroups) {
+      let rem = g.parts;
+      const onTop = tryFillTopStripHorizClean(b, ctx, rem, true);
+      if (onTop > 0) rem = rem.slice(onTop);
+      if (rem.length === 0) continue;
+
+      const t0 = getRotatedTemplate(g.sample, 0, ctx.tplCache);
+      const t90 = getRotatedTemplate(g.sample, 90, ctx.tplCache);
+      const canStand = canFitAtAngle(t90, ctx.usableL, ctx.usableW);
+      if (canStand) {
+        const gGap = ctx.rectGap;
+        const vertTiers = Math.max(1, Math.floor((ctx.usableW + gGap + SHEET_BOUND_EPS) / (t90.h + gGap)));
+        const vertNeedX =
+          Math.ceil(rem.length / vertTiers) * t90.w +
+          Math.max(0, Math.ceil(rem.length / vertTiers) - 1) * gGap;
+        const perHoriz = Math.max(1, Math.floor((ctx.usableW + gGap + SHEET_BOUND_EPS) / (t0.h + gGap)));
+        const horizNeedX =
+          Math.ceil(rem.length / perHoriz) * t0.w +
+          Math.max(0, Math.ceil(rem.length / perHoriz) - 1) * gGap;
+        if (vertNeedX <= horizNeedX + 0.5) {
+          const pv = placeRectPartsVerticalClean(b, ctx, rem);
+          if (pv < rem.length) placeRectPartsHorizontalClean(b, ctx, rem.slice(pv), false);
+          continue;
+        }
+      }
+      const ph = placeRectPartsHorizontalClean(b, ctx, rem, false);
+      if (ph < rem.length && canStand) {
+        placeRectPartsVerticalClean(b, ctx, rem.slice(ph));
+      }
+    }
+
+    placeNonRectPartsOnSheet(b, ctx, arcParts, otherParts, accessoryParts);
+    return b;
+  };
+
+  // Khi rổ còn lại không có thanh chữ nhật (chỉ có Vành tròn / Tai Treo), chỉ cần sinh đúng 1 tấm sạch
+  if (groups.length === 0) {
+    const b = createSingleSheetBuilder(ctx);
+    placeNonRectPartsOnSheet(b, ctx, arcParts, otherParts, accessoryParts);
+    candidates.push(b);
+    return candidates;
+  }
+
+  const hasMustHoriz = groups.some((g) => {
+    const t90 = getRotatedTemplate(g.sample, 90, ctx.tplCache);
+    return !canFitAtAngle(t90, ctx.usableL, ctx.usableW);
+  });
+  const hasStandable = groups.some((g) => {
+    const t90 = getRotatedTemplate(g.sample, 90, ctx.tplCache);
+    return canFitAtAngle(t90, ctx.usableL, ctx.usableW);
+  });
+
+  if (mode === '0') {
+    candidates.push(runPure0('width'));
+    if (groups.length > 1) {
+      candidates.push(runPure0('area'), runPure0('item'));
+    }
+  } else if (mode === '90') {
+    candidates.push(runPure90('height'));
+    if (groups.length > 1) {
+      candidates.push(runPure90('area'));
+    }
+  } else if (mode === '0-90') {
+    candidates.push(runPure0('width'));
+    if (hasStandable) {
+      candidates.push(runPure90('height'));
+      candidates.push(runFullBlocksThenCleanTail(true));
+      const bandCand = runHomogeneousBandPacking();
+      if (bandCand) candidates.push(bandCand);
+      if (hasMustHoriz) {
+        candidates.push(runFullBlocksThenCleanTail(false), runVertBaseHorizTop());
+      }
+    }
+  } else {
+    // 'smart'
+    const hasAnyNotch = groups.some((g) => g.hasNotch);
+    if (!hasAnyNotch) {
+      candidates.push(runPure0('width'));
+    }
+    if (hasStandable) {
+      candidates.push(runPure90('height'));
+      candidates.push(runFullBlocksThenCleanTail(true));
+      const bandCand = runHomogeneousBandPacking();
+      if (bandCand) candidates.push(bandCand);
+      if (hasMustHoriz) {
+        candidates.push(runVertBaseHorizTop());
+      }
+    }
+    if (hasAnyNotch) {
+      candidates.push(runSmartNotchChain('horiz-full'));
+      if (hasStandable) {
+        candidates.push(runSmartNotchChain('vert'));
       }
     }
   }
 
-  return sheets.map((s) => s.ws);
+  return candidates;
+}
+
+/**
+ * Fallback an toàn đảm bảo luôn đặt được ít nhất 1 phôi hợp lệ lên tấm mới để vòng lặp tuần tự luôn kết thúc.
+ */
+function buildSinglePartFallback(
+  remaining: RawNestPart[],
+  ctx: SingleSheetBuildCtx,
+): SingleSheetBuilder {
+  const b = createSingleSheetBuilder(ctx);
+  const angles =
+    ctx.effectiveMode === '0'
+      ? [0, 90]
+      : ctx.effectiveMode === '90'
+        ? [90, 0]
+        : ctx.effectiveMode === 'smart'
+          ? [0, 90, 15, 30, 45, 60, 75]
+          : [0, 90];
+
+  for (const rp of remaining) {
+    for (const ang of angles) {
+      const tpl = getRotatedTemplate(rp, ang, ctx.tplCache);
+      if (
+        canFitAtAngle(tpl, ctx.usableL, ctx.usableW) &&
+        canPlaceWithoutCollision(
+          b.ws,
+          tpl,
+          ctx.margin,
+          ctx.margin,
+          ctx.margin,
+          ctx.gap,
+          ctx.coEdge,
+          rp.part.nestingKind === 'rect-bar',
+        )
+      ) {
+        addPartToBuilder(b, ctx, rp, tpl, ctx.margin, ctx.margin);
+        return b;
+      }
+    }
+  }
+  return b;
 }
 
 /**
@@ -3732,145 +3270,121 @@ function validateWorkingSheets(
   return true;
 }
 
-interface SheetRankMetrics {
-  /** Tầng 1: Số tấm ít nhất (tận dụng cao nhất) */
-  sheetCount: number;
-  /** Tầng 1b: Tổng chiều dài sử dụng trên tất cả các tấm */
-  totalMaxRightMm: number;
-  /** Tầng 2: X_end nhỏ nhất trên tấm cuối (dồn chặt TRÁI, đẩy tôn thừa sang PHẢI) */
-  lastMaxRightMm: number;
-  /** Tầng 3a: Số thanh dọc bị thanh ngang lẻ chui xuống đáy đẩy khỏi Y = 0 (gãy dải) */
-  bottomBandBreakCount: number;
-  /** Tầng 3b: Chiều dài đáy Y = 0 bị hở trong [0, X_end] */
-  bottomUncoveredX: number;
-  /** Tầng 3c: Trọng tâm Y theo diện tích trên tấm cuối (nhỏ -> dồn sát đáy Y = 0, đẩy trống lên TRÊN) */
-  lastAreaAvgCy: number;
-  /** Tầng 3d: Chiều cao đỉnh khối phôi trên tấm cuối */
-  lastMaxY: number;
-  /** Tầng 4a: Cạnh ngắn lớn nhất của mảng tôn thừa vuông vắn */
-  bestRemShortSide: number;
-  /** Tầng 4b: Chất lượng vuông vắn tổng thể area × shortSide */
-  remSquareQuality: number;
-  /** Tầng 4c: Số mảnh tôn thừa (ít mảnh vụn hơn tốt hơn) */
-  remFragmentCount: number;
-  /** Tie-breaker cuối: Trọng tâm X theo diện tích sát TRÁI nhất */
-  lastAreaAvgCx: number;
+/**
+ * Đánh giá điểm 4 tầng cho 1 tấm ứng viên:
+ *  - Tầng 1: Ít tôn thừa nhất (ưu tiên xếp hết rổ còn lại trên 1 tấm, sau đó diện tích lãng phí nhỏ nhất)
+ *  - Tầng 2: `X_end` nhỏ nhất (dồn toàn bộ phần thừa sang bên phải)
+ *  - Tầng 3: Bám đáy `Y = 0` (khóa đáy phẳng, cấm đứng trên ngang & tụt tầng giữa tấm, dồn trống lên trên)
+ *  - Tầng 4: Mảng tôn thừa vuông vắn nhất (ưu tiên cạnh ngắn lớn nhất & chất lượng diện tích × cạnh ngắn)
+ */
+function evaluateSingleSheetCandidate(
+  b: SingleSheetBuilder,
+  totalRemainingCount: number,
+  sheetL: number,
+  sheetW: number,
+): SingleSheetScore {
+  const ws = b.ws;
+  const sheetArea = sheetL * sheetW;
+  const fitsAllRemaining = b.placedUids.size >= totalRemainingCount;
+  const wasteAreaMm2 = Math.max(0, sheetArea - ws.usedAreaMm2);
+
+  if (ws.occupied.length === 0) {
+    return {
+      fitsAllRemaining: false,
+      wasteAreaMm2: sheetArea,
+      xEndMm: sheetL,
+      floorPenalty: 99999,
+      avgCenterYRatio: 1,
+      bestRemnantShortSideMm: 0,
+      remnantSquareQuality: 0,
+    };
+  }
+
+  let maxRight = 0;
+  let sumCy = 0;
+  let minYAll = Infinity;
+  for (const o of ws.occupied) {
+    if (o.outerBBox.maxX > maxRight) maxRight = o.outerBBox.maxX;
+    if (o.outerBBox.minY < minYAll) minYAll = o.outerBBox.minY;
+    sumCy += (o.outerBBox.minY + o.outerBBox.maxY) * 0.5;
+  }
+
+  // Đo floorPenalty trực tiếp trên hình học đặt thực tế
+  let floorPenalty = 0;
+  if (minYAll > 0.5) floorPenalty += 500;
+
+  const rectPls = ws.placements.filter((p) => p.coEdgeEligible);
+  const horizRects = rectPls.filter((p) => Math.abs(p.rotationDeg % 180) < 1e-3);
+  const vertRects = rectPls.filter((p) => Math.abs((p.rotationDeg % 180) - 90) < 1e-3);
+
+  // Phạt nếu thanh đứng leo lên lưng thanh ngang
+  for (const vp of vertRects) {
+    if (vp.y <= 0.5) continue;
+    for (const hp of horizRects) {
+      if (hp.y + hp.placedHeight <= vp.y + 0.5) {
+        const overlapX =
+          Math.min(vp.x + vp.placedWidth, hp.x + hp.placedWidth) - Math.max(vp.x, hp.x);
+        if (overlapX > 1) {
+          floorPenalty += 1000;
+          break;
+        }
+      }
+    }
+  }
+
+  // Phạt nếu cùng 1 mục bị xé từ lưng mục khác rơi tụt xuống đáy Y = 0 ở cột bên phải
+  const rectByItem = new Map<string, NestedPartPlacement[]>();
+  for (const p of rectPls) {
+    const list = rectByItem.get(p.sourceItemId);
+    if (list) list.push(p);
+    else rectByItem.set(p.sourceItemId, [p]);
+  }
+  for (const [itemId, list] of rectByItem.entries()) {
+    const onOtherBack = list.filter((p) => {
+      if (p.y <= 0.5) return false;
+      return rectPls.some(
+        (other) =>
+          other.sourceItemId !== itemId &&
+          other.y + other.placedHeight <= p.y + 0.5 &&
+          Math.min(p.x + p.placedWidth, other.x + other.placedWidth) - Math.max(p.x, other.x) > 1,
+      );
+    });
+    if (onOtherBack.length === 0) continue;
+    const minElevatedX = Math.min(...onOtherBack.map((p) => p.x));
+    const hasDroppedRight = list.some((p) => p.y <= 0.5 && p.x > minElevatedX + 1);
+    if (hasDroppedRight) {
+      floorPenalty += 1000;
+    }
+  }
+
+  const avgCenterYRatio = sumCy / ws.occupied.length / Math.max(1, sheetW);
+
+  return {
+    fitsAllRemaining,
+    wasteAreaMm2,
+    xEndMm: cleanCoord(maxRight),
+    floorPenalty,
+    avgCenterYRatio,
+    bestRemnantShortSideMm: -1,
+    remnantSquareQuality: -1,
+  };
 }
 
-/**
- * Đánh giá phương án xếp phôi theo đúng quy tắc 4 tầng từ cao xuống thấp:
- * (1) Ít tôn thừa nhất (số tấm ít nhất, tận dụng cao nhất)
- * (2) Dồn chặt sang TRÁI để X_end nhỏ nhất, đẩy tối đa tôn thừa về bên PHẢI
- * (3) Dồn chặt xuống DƯỚI bám Y = 0 để đẩy khoảng trống còn lại lên TRÊN (không gãy dải đáy)
- * (4) Ưu tiên mảng tôn thừa vuông vắn nhất (cạnh ngắn lớn nhất, ít mảnh vụn nhất)
- */
-function evaluateWorkingSheetsMetrics(
-  sheets: WorkingSheet[],
+function hydrateTier4RemnantScore(
+  b: SingleSheetBuilder,
+  score: SingleSheetScore,
   sheetL: number,
   sheetW: number,
   coEdge: boolean,
   gap: number,
   minShortMm: number,
   minLongMm: number,
-): SheetRankMetrics {
-  if (sheets.length === 0) {
-    return {
-      sheetCount: Number.MAX_SAFE_INTEGER,
-      totalMaxRightMm: Infinity,
-      lastMaxRightMm: Infinity,
-      bottomBandBreakCount: Number.MAX_SAFE_INTEGER,
-      bottomUncoveredX: Infinity,
-      lastAreaAvgCy: Infinity,
-      lastMaxY: Infinity,
-      bestRemShortSide: 0,
-      remSquareQuality: 0,
-      remFragmentCount: Number.MAX_SAFE_INTEGER,
-      lastAreaAvgCx: Infinity,
-    };
-  }
-
-  let totalMaxRightMm = 0;
-  for (const sh of sheets) {
-    let shMaxX = 0;
-    for (const o of sh.occupied) {
-      if (o.outerBBox.maxX > shMaxX) shMaxX = o.outerBBox.maxX;
-    }
-    totalMaxRightMm += shMaxX;
-  }
-
-  const last = sheets[sheets.length - 1];
-  if (last.occupied.length === 0) {
-    return {
-      sheetCount: sheets.length,
-      totalMaxRightMm,
-      lastMaxRightMm: 0,
-      bottomBandBreakCount: 0,
-      bottomUncoveredX: 0,
-      lastAreaAvgCy: 0,
-      lastMaxY: 0,
-      bestRemShortSide: Math.min(sheetL, sheetW),
-      remSquareQuality: sheetL * sheetW * Math.min(sheetL, sheetW),
-      remFragmentCount: 1,
-      lastAreaAvgCx: 0,
-    };
-  }
-
-  let lastMaxRightMm = 0;
-  let lastMaxY = 0;
-  let totalArea = 0;
-  let weightedCx = 0;
-  let weightedCy = 0;
-  const bottomIntervals: Array<[number, number]> = [];
-  let hasHorizAtBottom = false;
-  let liftedVertCount = 0;
-
-  for (const o of last.occupied) {
-    const bb = o.outerBBox;
-    const w = Math.max(0, bb.maxX - bb.minX);
-    const h = Math.max(0, bb.maxY - bb.minY);
-    const area = Math.max(1, o.polyAreaMm2);
-    if (bb.maxX > lastMaxRightMm) lastMaxRightMm = bb.maxX;
-    if (bb.maxY > lastMaxY) lastMaxY = bb.maxY;
-    totalArea += area;
-    weightedCx += ((bb.minX + bb.maxX) * 0.5) * area;
-    weightedCy += ((bb.minY + bb.maxY) * 0.5) * area;
-
-    if (bb.minY <= 1.0 + gap) {
-      bottomIntervals.push([bb.minX, bb.maxX]);
-      if (w > h + 10) hasHorizAtBottom = true;
-    } else if (h > w + 10) {
-      liftedVertCount++;
-    }
-  }
-
-  // Hợp các khoảng tiếp xúc đáy Y = 0 để tính đoạn hở đáy trong [0, X_end]
-  bottomIntervals.sort((a, b) => a[0] - b[0]);
-  let bottomCoveredX = 0;
-  let curStart = -1;
-  let curEnd = -1;
-  for (const [s, e] of bottomIntervals) {
-    if (curEnd < 0) {
-      curStart = s;
-      curEnd = e;
-    } else if (s <= curEnd + Math.max(1, gap) + 0.5) {
-      if (e > curEnd) curEnd = e;
-    } else {
-      bottomCoveredX += Math.max(0, curEnd - curStart);
-      curStart = s;
-      curEnd = e;
-    }
-  }
-  if (curEnd >= 0) {
-    bottomCoveredX += Math.max(0, curEnd - curStart);
-  }
-  const bottomUncoveredX = Math.max(0, lastMaxRightMm - bottomCoveredX);
-  const bottomBandBreakCount = hasHorizAtBottom ? liftedVertCount : 0;
-
-  // Tầng 4: Đánh giá trực tiếp chất lượng mảng tôn thừa vuông vắn (cạnh ngắn lớn nhất & ít mảnh vụn)
+): void {
+  if (score.bestRemnantShortSideMm >= 0) return;
   const remPlan = computeSheetRemnantPlan({
     sheetLength: sheetL,
     sheetWidth: sheetW,
-    placements: last.placements,
+    placements: b.ws.placements,
     enabled: true,
     coEdge,
     gap,
@@ -3878,67 +3392,109 @@ function evaluateWorkingSheetsMetrics(
     minLongMm,
   });
 
-  let bestRemShortSide = 0;
-  let remSquareQuality = 0;
+  let bestRemnantShortSideMm = 0;
+  let remnantSquareQuality = 0;
   for (const rem of remPlan.remnants) {
     const shortSide = Math.min(rem.width, rem.height);
-    if (shortSide > bestRemShortSide) bestRemShortSide = shortSide;
-    remSquareQuality += rem.areaMm2 * shortSide;
+    if (shortSide > bestRemnantShortSideMm) bestRemnantShortSideMm = shortSide;
+    remnantSquareQuality += rem.areaMm2 * shortSide;
   }
-
-  return {
-    sheetCount: sheets.length,
-    totalMaxRightMm,
-    lastMaxRightMm,
-    bottomBandBreakCount,
-    bottomUncoveredX,
-    lastAreaAvgCy: weightedCy / Math.max(1, totalArea),
-    lastMaxY,
-    bestRemShortSide,
-    remSquareQuality,
-    remFragmentCount: remPlan.remnants.length,
-    lastAreaAvgCx: weightedCx / Math.max(1, totalArea),
-  };
+  score.bestRemnantShortSideMm = bestRemnantShortSideMm;
+  score.remnantSquareQuality = remnantSquareQuality;
 }
 
-function compareWorkingSheetsMetrics(a: SheetRankMetrics, b: SheetRankMetrics): number {
-  // Tầng 1: Ít tấm nhất (tận dụng cao nhất)
-  if (a.sheetCount !== b.sheetCount) return a.sheetCount - b.sheetCount;
-  if (a.sheetCount > 1 && Math.abs(a.totalMaxRightMm - b.totalMaxRightMm) > 2.0) {
-    return a.totalMaxRightMm - b.totalMaxRightMm;
+/** So sánh 3 tầng đầu (Tầng 1: Ít tôn thừa -> Tầng 2: X_end nhỏ -> Tầng 3: Bám đáy Y=0) */
+function compareSheetScoresTier1To3(a: SingleSheetScore, b: SingleSheetScore): number {
+  if (a.fitsAllRemaining !== b.fitsAllRemaining) {
+    return a.fitsAllRemaining ? -1 : 1;
+  }
+  if (Math.abs(a.wasteAreaMm2 - b.wasteAreaMm2) > 1) {
+    return a.wasteAreaMm2 - b.wasteAreaMm2;
+  }
+  if (Math.abs(a.xEndMm - b.xEndMm) > 0.5) {
+    return a.xEndMm - b.xEndMm;
+  }
+  if (a.floorPenalty !== b.floorPenalty) {
+    return a.floorPenalty - b.floorPenalty;
+  }
+  if (Math.abs(a.avgCenterYRatio - b.avgCenterYRatio) > 1e-3) {
+    return a.avgCenterYRatio - b.avgCenterYRatio;
+  }
+  return 0;
+}
+
+/** Bộ so sánh từ điển đủ 4 tầng (trả < 0 nếu a tốt hơn b) */
+function compareSheetScores(a: SingleSheetScore, b: SingleSheetScore): number {
+  const t13 = compareSheetScoresTier1To3(a, b);
+  if (t13 !== 0) return t13;
+
+  // Tầng 4: Mảng tôn thừa vuông vắn nhất (cạnh ngắn lớn nhất -> chất lượng diện tích × cạnh ngắn lớn nhất)
+  if (Math.abs(a.bestRemnantShortSideMm - b.bestRemnantShortSideMm) > 1) {
+    return b.bestRemnantShortSideMm - a.bestRemnantShortSideMm;
+  }
+  return b.remnantSquareQuality - a.remnantSquareQuality;
+}
+
+/**
+ * Xếp tối ưu 1 tấm tôn trên rổ phôi còn lại `remaining` với chế độ xoay `effectiveMode`:
+ * sinh các ứng viên Khối cột / Dải sạch → chấm điểm 4 tầng (tính Tầng 4 lười khi đồng hạng Tầng 1–3) → kiểm định đa giác thật 100%.
+ */
+function packBestSingleSheet(
+  remaining: RawNestPart[],
+  ctx: SingleSheetBuildCtx,
+  minShortMm: number,
+  minLongMm: number,
+): SingleSheetBuilder {
+  const rawCandidates = buildSingleSheetCleanCandidates(remaining, ctx).filter(
+    (c) => c.placedUids.size > 0,
+  );
+
+  const scored = rawCandidates.map((cand) => ({
+    cand,
+    score: evaluateSingleSheetCandidate(
+      cand,
+      remaining.length,
+      ctx.sheetL,
+      ctx.sheetW,
+    ),
+  }));
+
+  scored.sort((a, b) => compareSheetScoresTier1To3(a.score, b.score));
+
+  // Chỉ tính Tầng 4 (computeSheetRemnantPlan) khi có ít nhất 2 ứng viên đồng hạng Tầng 1-3
+  for (let i = 0; i < scored.length; i++) {
+    let j = i + 1;
+    while (j < scored.length && compareSheetScoresTier1To3(scored[i].score, scored[j].score) === 0) {
+      j++;
+    }
+    if (j - i > 1) {
+      for (let k = i; k < j; k++) {
+        hydrateTier4RemnantScore(
+          scored[k].cand,
+          scored[k].score,
+          ctx.sheetL,
+          ctx.sheetW,
+          ctx.coEdge,
+          ctx.gap,
+          minShortMm,
+          minLongMm,
+        );
+      }
+      const tieGroup = scored.slice(i, j).sort((a, b) => compareSheetScores(a.score, b.score));
+      for (let k = 0; k < tieGroup.length; k++) {
+        scored[i + k] = tieGroup[k];
+      }
+    }
+    i = j - 1;
   }
 
-  // Tầng 2: Dồn chặt sang TRÁI để X_end nhỏ nhất, đẩy tối đa tôn thừa về bên PHẢI
-  if (Math.abs(a.lastMaxRightMm - b.lastMaxRightMm) > 1.0) {
-    return a.lastMaxRightMm - b.lastMaxRightMm;
+  for (const entry of scored) {
+    if (validateWorkingSheets([entry.cand.ws], ctx.margin, ctx.gap, ctx.coEdge)) {
+      return entry.cand;
+    }
   }
 
-  // Tầng 3: Dồn chặt xuống DƯỚI bám Y = 0 (không để thanh ngang lẻ đẩy cột dọc lên trên), đẩy khoảng trống lên TRÊN
-  if (a.bottomBandBreakCount !== b.bottomBandBreakCount) {
-    return a.bottomBandBreakCount - b.bottomBandBreakCount;
-  }
-  if (Math.abs(a.bottomUncoveredX - b.bottomUncoveredX) > 5.0) {
-    return a.bottomUncoveredX - b.bottomUncoveredX;
-  }
-  if (Math.abs(a.lastAreaAvgCy - b.lastAreaAvgCy) > 2.0) {
-    return a.lastAreaAvgCy - b.lastAreaAvgCy;
-  }
-  if (Math.abs(a.lastMaxY - b.lastMaxY) > 2.0) {
-    return a.lastMaxY - b.lastMaxY;
-  }
-
-  // Tầng 4: Ưu tiên mảng tôn thừa vuông vắn nhất (cạnh ngắn lớn nhất, chất lượng vuông cao nhất, ít mảnh vụn nhất)
-  if (Math.abs(a.bestRemShortSide - b.bestRemShortSide) > 2.0) {
-    return b.bestRemShortSide - a.bestRemShortSide;
-  }
-  if (Math.abs(a.remSquareQuality - b.remSquareQuality) > 1e5) {
-    return b.remSquareQuality - a.remSquareQuality;
-  }
-  if (a.remFragmentCount !== b.remFragmentCount) {
-    return a.remFragmentCount - b.remFragmentCount;
-  }
-
-  return a.lastAreaAvgCx - b.lastAreaAvgCx;
+  return buildSinglePartFallback(remaining, ctx);
 }
 
 /**
@@ -3946,7 +3502,8 @@ function compareWorkingSheetsMetrics(a: SheetRankMetrics, b: SheetRankMetrics): 
  * 1) Gom nhóm chặt chẽ theo Độ dày tôn (`t`).
  * 2) Nhân bản theo `Số lượng` từng mục (gồm cả Tai treo V/U/Tùy chọn xếp chung cùng độ dày t).
  * 3) Phát hiện phôi vượt khổ tôn & gợi ý số đoạn chia `k` theo chiều L.
- * 4) Hỗ trợ 4 chế độ xoay: `0°`, `90°`, `0°/90°` và `Xoay thông minh` (lồng ghép 180°, lồng chéo khác mục, dải đồng nhất, xếp chéo Vành tròn, điền khoảng trống).
+ * 4) Xếp tuần tự từng tấm trên rổ phôi còn lại theo kiến trúc Khối cột / Dải sạch + chấm điểm 4 tầng,
+ *    hỗ trợ ghi đè chế độ xoay riêng từng tấm (`sheetOrientationOverrides` theo `${thickness}:${groupIndex}`).
  * 5) Tách bạch hoàn toàn cờ khắc laser DXF `laserMarkEnabled` với nhãn số mục PDF `pdfLabel`.
  */
 export function computeNestingLayout(
@@ -3969,6 +3526,12 @@ export function computeNestingLayout(
   const usableL = Math.max(10, sheetL - 2 * margin);
   const usableW = Math.max(10, sheetW - 2 * margin);
 
+  const overrideValues = Object.values(config.sheetOrientationOverrides ?? {});
+  const anyModeAllows90 =
+    rotationMode !== '0' || overrideValues.some((m) => m !== '0');
+  const anyModeAllowsSmart =
+    rotationMode === 'smart' || overrideValues.some((m) => m === 'smart');
+
   const tagMap = resolveNestingTagMap(items);
   const tplCache = new Map<string, RotatedTemplateCache>();
 
@@ -3989,13 +3552,12 @@ export function computeNestingLayout(
     for (const part of item.computed.cncParts) {
       const norm = normalizePartToOrigin(part, fallbackTag);
       const isAccessory = part.nestingKind === 'accessory-rect';
-      const allowAny90 =
-        rotationMode !== '0' || isAccessory;
+      const allowAny90 = anyModeAllows90 || isAccessory;
 
       const fits0 = norm.w <= usableL + SHEET_BOUND_EPS && norm.h <= usableW + SHEET_BOUND_EPS;
       const fits90 = allowAny90 && norm.h <= usableL + SHEET_BOUND_EPS && norm.w <= usableW + SHEET_BOUND_EPS;
       let fitsDiagonal = false;
-      if (!fits0 && !fits90 && rotationMode === 'smart') {
+      if (!fits0 && !fits90 && anyModeAllowsSmart) {
         for (const ang of [15, 30, 45, 60, 75]) {
           const rotC = norm.contours.map((c) => rotatePolylineDeg(c, ang));
           const rb = computePolylinesBBox(rotC);
@@ -4056,194 +3618,54 @@ export function computeNestingLayout(
   let totalPartsPlaced = 0;
 
   const sortedGroups = Array.from(groups.values()).sort((a, b) => a.thickness - b.thickness);
+  const smartCache: SmartPlanCache = {
+    arcPlans: new Map(),
+    accPairs: new Map(),
+    notchStepX: new Map(),
+    notchStepY: new Map(),
+  };
 
   for (const grp of sortedGroups) {
     if (grp.parts.length === 0) continue;
 
-    const rectParts = grp.parts.filter((p) => p.part.nestingKind === 'rect-bar');
-    const arcParts = grp.parts.filter((p) => p.part.nestingKind === 'circular-arc');
-    const accessoryParts = grp.parts.filter((p) => p.part.nestingKind === 'accessory-rect');
-    const otherParts = grp.parts.filter(
-      (p) =>
-        p.part.nestingKind !== 'rect-bar' &&
-        p.part.nestingKind !== 'circular-arc' &&
-        p.part.nestingKind !== 'accessory-rect',
-    );
-
-    const commonArgs = {
-      thickness: grp.thickness,
-      sheetL,
-      sheetW,
-      margin,
-      gap,
-      rectGap,
-      usableL,
-      usableW,
-      packDir,
-      coEdge: config.coEdge,
-      laserMarkEnabled,
-      rectParts,
-      arcParts,
-      accessoryParts,
-      otherParts,
-      tplCache,
-    };
-
-    const candidates: WorkingSheet[][] = [];
-    const bothDirs: NestingPackDirectionType[] = ['bottom-to-top', 'left-to-right'];
-    const pitchCache = new Map<string, number>();
-
-    if (rotationMode === '0' || rotationMode === '90') {
-      const fixedRot: 0 | 90 = rotationMode === '90' ? 90 : 0;
-      for (const dir of bothDirs) {
-        candidates.push(packFixedOrientation({ ...commonArgs, packDir: dir, fixedRot }));
-      }
-      candidates.push(
-        packMaxRectsOrtho({
-          thickness: grp.thickness,
-          sheetL,
-          sheetW,
-          margin,
-          gap,
-          rectGap,
-          coEdge: config.coEdge,
-          laserMarkEnabled,
-          parts: grp.parts,
-          allowedAngles: [fixedRot],
-          sortMode: 'maxside',
-          heuristic: 'bottom-left',
-          tplCache,
-        }),
-        packMaxRectsOrtho({
-          thickness: grp.thickness,
-          sheetL,
-          sheetW,
-          margin,
-          gap,
-          rectGap,
-          coEdge: config.coEdge,
-          laserMarkEnabled,
-          parts: grp.parts,
-          allowedAngles: [fixedRot],
-          sortMode: 'area',
-          heuristic: 'bssf',
-          tplCache,
-        }),
-      );
-    } else if (rotationMode === 'smart') {
-      const hasCurvedOrAcc = arcParts.length > 0 || accessoryParts.length > 0;
-      const smartCache: SmartPlanCache = { arcPlans: new Map(), accPairs: new Map() };
-      candidates.push(
-        packFixedOrientation({ ...commonArgs, packDir: 'bottom-to-top', fixedRot: '0-90' }),
-        packMaxRectsOrtho({
-          thickness: grp.thickness,
-          sheetL,
-          sheetW,
-          margin,
-          gap,
-          rectGap,
-          coEdge: config.coEdge,
-          laserMarkEnabled,
-          parts: grp.parts,
-          allowedAngles: [0, 90],
-          sortMode: 'maxside',
-          heuristic: 'bottom-left',
-          tplCache,
-        }),
-        packSmartMultiAngleStrategy({ ...commonArgs, rectPreferRot: 0, smartCache }),
-        packSmartMultiAngleStrategy({ ...commonArgs, rectPreferRot: 90, smartCache }),
-      );
-      if (!hasCurvedOrAcc) {
-        candidates.push(
-          packFixedOrientation({ ...commonArgs, packDir: 'bottom-to-top', fixedRot: 0 }),
-          packFixedOrientation({ ...commonArgs, packDir: 'bottom-to-top', fixedRot: 90 }),
-        );
-        if (otherParts.length === 0 && rectParts.length >= 2) {
-          candidates.push(
-            packCrossItemNotchedRowStrategy({ ...commonArgs, pitchCache }),
-            packHomogeneousBandStrategy({ ...commonArgs, pitchCache }),
-          );
-        }
-      }
-    } else {
-      candidates.push(
-        packFixedOrientation({ ...commonArgs, packDir: 'bottom-to-top', fixedRot: 0 }),
-        packFixedOrientation({ ...commonArgs, packDir: 'bottom-to-top', fixedRot: 90 }),
-        packFixedOrientation({ ...commonArgs, packDir: 'bottom-to-top', fixedRot: '0-90' }),
-        packFixedOrientation({ ...commonArgs, packDir: 'left-to-right', fixedRot: '0-90' }),
-        packMaxRectsOrtho({
-          thickness: grp.thickness,
-          sheetL,
-          sheetW,
-          margin,
-          gap,
-          rectGap,
-          coEdge: config.coEdge,
-          laserMarkEnabled,
-          parts: grp.parts,
-          allowedAngles: [0, 90],
-          sortMode: 'maxside',
-          heuristic: 'bottom-left',
-          tplCache,
-        }),
-        packMaxRectsOrtho({
-          thickness: grp.thickness,
-          sheetL,
-          sheetW,
-          margin,
-          gap,
-          rectGap,
-          coEdge: config.coEdge,
-          laserMarkEnabled,
-          parts: grp.parts,
-          allowedAngles: [0, 90],
-          sortMode: 'area',
-          heuristic: 'bssf',
-          tplCache,
-        }),
-      );
-      if (arcParts.length === 0 && accessoryParts.length === 0 && otherParts.length === 0 && rectParts.length >= 2) {
-        candidates.push(packHomogeneousBandStrategy({ ...commonArgs, pitchCache }));
-      }
-    }
-
-    // Sắp các ứng viên đủ số chi tiết theo số tấm tăng dần; chỉ chạy validateWorkingSheets (đa giác 10 đoạn chuẩn) cho nhóm ít tấm nhất đạt hợp lệ
-    const completeCandidates = candidates
-      .filter((c) => c.reduce((s, sh) => s + sh.placements.length, 0) === grp.parts.length)
-      .sort((a, b) => a.length - b.length);
-
-    const topPool: WorkingSheet[][] = [];
-    let bestValidSheets = Infinity;
-    for (const c of completeCandidates) {
-      if (c.length > bestValidSheets) break;
-      if (validateWorkingSheets(c, margin, gap, config.coEdge)) {
-        bestValidSheets = c.length;
-        topPool.push(c);
-      }
-    }
-
-    const poolToScore = topPool.length > 0 ? topPool : [candidates[0]];
-    const scoredPool = poolToScore.map((c) => ({
-      sheets: c,
-      metrics: evaluateWorkingSheetsMetrics(
-        c,
-        sheetL,
-        sheetW,
-        config.coEdge,
-        gap,
-        remnantMinShortMm,
-        remnantMinLongMm,
-      ),
-    }));
-    scoredPool.sort((a, b) => compareWorkingSheetsMetrics(a.metrics, b.metrics));
-    const chosenSheets: WorkingSheet[] = scoredPool[0].sheets;
-
-    const totalSheetArea = sheetL * sheetW;
+    let remaining = [...grp.parts];
+    let groupIndex = 1;
     let groupUsedArea = 0;
     let groupPartsCount = 0;
+    const totalSheetArea = sheetL * sheetW;
+    const maxSheetsGuard = grp.parts.length + 2;
 
-    chosenSheets.forEach((ws, idxInGroup) => {
-      // Gắn lỗ đột & nét khắc MARK 1 lần duy nhất cho phương án chiến thắng
+    while (remaining.length > 0 && groupIndex <= maxSheetsGuard) {
+      const sheetRot = resolveSheetRotationMode(config, grp.thickness, groupIndex);
+      const ctx: SingleSheetBuildCtx = {
+        thickness: grp.thickness,
+        sheetL,
+        sheetW,
+        margin,
+        gap,
+        rectGap,
+        usableL,
+        usableW,
+        coEdge: config.coEdge,
+        laserMarkEnabled,
+        effectiveMode: sheetRot.mode,
+        tplCache,
+        smartCache,
+      };
+
+      const bestSheet = packBestSingleSheet(
+        remaining,
+        ctx,
+        remnantMinShortMm,
+        remnantMinLongMm,
+      );
+
+      if (bestSheet.placedUids.size === 0) {
+        break;
+      }
+
+      const ws = bestSheet.ws;
+      // Gắn lỗ đột & nét khắc MARK 1 lần duy nhất cho tấm đã chốt
       finalizeSheetPlacements(ws, laserMarkEnabled);
 
       const util = Math.min(100, (ws.usedAreaMm2 / Math.max(1, totalSheetArea)) * 100);
@@ -4264,7 +3686,7 @@ export function computeNestingLayout(
 
       allSheets.push({
         sheetIndex: globalSheetNumber++,
-        groupIndex: idxInGroup + 1,
+        groupIndex,
         thickness: ws.thickness,
         sheetLength: ws.sheetLength,
         sheetWidth: ws.sheetWidth,
@@ -4273,17 +3695,24 @@ export function computeNestingLayout(
         usedAreaMm2: Math.round(ws.usedAreaMm2),
         totalAreaMm2: Math.round(totalSheetArea),
         remnantPlan,
+        orientationKey: sheetRot.key,
+        effectiveRotationMode: sheetRot.mode,
+        hasOrientationOverride: sheetRot.hasOverride,
       });
-    });
 
+      remaining = remaining.filter((p) => !bestSheet.placedUids.has(p.uid));
+      groupIndex++;
+    }
+
+    const sheetsInGroup = groupIndex - 1;
     const avgUtil =
-      chosenSheets.length > 0
-        ? Math.min(100, (groupUsedArea / (chosenSheets.length * totalSheetArea)) * 100)
+      sheetsInGroup > 0
+        ? Math.min(100, (groupUsedArea / (sheetsInGroup * totalSheetArea)) * 100)
         : 0;
 
     groupSummaries.push({
       thickness: grp.thickness,
-      sheetCount: chosenSheets.length,
+      sheetCount: sheetsInGroup,
       partCount: groupPartsCount,
       avgUtilizationPct: Number(avgUtil.toFixed(1)),
     });
@@ -4303,6 +3732,9 @@ export function computeNestingLayout(
       remnantCutEnabled,
       remnantMinShortMm,
       remnantMinLongMm,
+      ...(config.sheetOrientationOverrides
+        ? { sheetOrientationOverrides: { ...config.sheetOrientationOverrides } }
+        : {}),
     },
     sheets: allSheets,
     groupSummaries,

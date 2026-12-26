@@ -17,7 +17,11 @@ import {
 } from 'lucide-react';
 import { polylineToSvgPath } from '../geometry2d';
 import { formatCleanNumber } from '../holeDistribution';
-import { resolveNestingRotationMode, SHEET_SIZE_PRESETS } from '../nestingEngine';
+import {
+  makeSheetOrientationKey,
+  resolveNestingRotationMode,
+  SHEET_SIZE_PRESETS,
+} from '../nestingEngine';
 import type {
   BatchFlangeItem,
   ContextTargetKind,
@@ -28,6 +32,7 @@ import type {
   NestingSheetConfig,
   OversizePartAlert,
   Phase1FlangeId,
+  SheetOrientationOverridesMap,
   SheetSizePreset,
 } from '../types';
 import { NumericDraftInput } from './NumericDraftInput';
@@ -41,6 +46,13 @@ const SHORT_TYPE_LABEL: Record<Phase1FlangeId, string> = {
   'tai-treo-v': 'Tai V',
   'tai-treo-u': 'Tai U',
   'tai-treo-tuy-chon': 'Tai TC',
+};
+
+const ROTATION_SHORT_LABEL: Record<NestingRotationMode, string> = {
+  '0': '0°',
+  '90': '90°',
+  '0-90': '0°/90°',
+  smart: 'Thông minh',
 };
 
 interface NestingViewportProps {
@@ -104,8 +116,10 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
   }, [fitSignal]);
 
   useEffect(() => {
-    if (selectedSheetIdx >= nesting.sheets.length) {
-      setSelectedSheetIdx(0);
+    if (nesting.sheets.length === 0) {
+      if (selectedSheetIdx !== 0) setSelectedSheetIdx(0);
+    } else if (selectedSheetIdx >= nesting.sheets.length) {
+      setSelectedSheetIdx(nesting.sheets.length - 1);
     }
   }, [nesting.sheets.length, selectedSheetIdx]);
 
@@ -142,6 +156,52 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
 
   const activeSheet: NestedSheet | null = nesting.sheets[selectedSheetIdx] ?? nesting.sheets[0] ?? null;
   const remnantEnabled = config.remnantCutEnabled !== false;
+  const globalRotationMode = resolveNestingRotationMode(config);
+  const activeOrientationKey = activeSheet
+    ? (activeSheet.orientationKey ??
+      makeSheetOrientationKey(activeSheet.thickness, activeSheet.groupIndex))
+    : null;
+  const activeRotationMode: NestingRotationMode =
+    activeSheet?.effectiveRotationMode ?? globalRotationMode;
+  const activeHasOverride = Boolean(activeSheet?.hasOrientationOverride);
+  const hasAnyOverride = Boolean(
+    config.sheetOrientationOverrides && Object.keys(config.sheetOrientationOverrides).length > 0,
+  );
+
+  const handleSelectSheetRotation = (nextMode: NestingRotationMode) => {
+    if (!activeOrientationKey) {
+      onChangeConfig({
+        ...config,
+        rotationMode: nextMode,
+        smartRotate: nextMode === 'smart',
+        sheetOrientationOverrides: undefined,
+      });
+      return;
+    }
+
+    const nextOverrides: SheetOrientationOverridesMap = {
+      ...(config.sheetOrientationOverrides ?? {}),
+    };
+    if (nextMode === globalRotationMode) {
+      delete nextOverrides[activeOrientationKey];
+    } else {
+      nextOverrides[activeOrientationKey] = nextMode;
+    }
+    const hasEntries = Object.keys(nextOverrides).length > 0;
+    onChangeConfig({
+      ...config,
+      sheetOrientationOverrides: hasEntries ? nextOverrides : undefined,
+    });
+  };
+
+  const handleApplyRotationToAllSheets = () => {
+    onChangeConfig({
+      ...config,
+      rotationMode: activeRotationMode,
+      smartRotate: activeRotationMode === 'smart',
+      sheetOrientationOverrides: undefined,
+    });
+  };
 
   const padX = 110;
   const padY = 95;
@@ -327,67 +387,93 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
             Cắt Trùng Đường (0mm)
           </button>
 
-          {/* Nhóm 1: Xoay thẳng theo hướng tấm tôn (0° | 90° | 0°/90°) */}
-          <div className="inline-flex items-center rounded-md border border-slate-700 bg-slate-800/80 p-0.5">
-            {(
-              [
-                { id: '0', lbl: '0°', title: 'Xếp thẳng 0° theo chiều dài tấm tôn' },
-                { id: '90', lbl: '90°', title: 'Xoay phôi đứng 90° theo bề rộng tấm tôn (tạo mảng tôn dư gọn 1 đầu)' },
-                { id: '0-90', lbl: '0°/90°', title: 'Tự chọn 0° hoặc 90° thẳng hàng để vừa nhiều phôi nhất' },
-              ] as Array<{ id: NestingRotationMode; lbl: string; title: string }>
-            ).map((rm) => {
-              const curRot = resolveNestingRotationMode(config);
-              const active = curRot === rm.id;
-              return (
-                <button
-                  key={rm.id}
-                  type="button"
-                  title={rm.title}
-                  onClick={() =>
-                    onChangeConfig({
-                      ...config,
-                      rotationMode: rm.id,
-                      smartRotate: false,
-                    })
-                  }
-                  className={`inline-flex items-center gap-0.5 rounded px-2 py-1 text-[11px] font-medium transition-colors ${
-                    active
-                      ? 'bg-sky-600 text-white shadow-xs'
-                      : 'text-slate-300 hover:bg-slate-700 hover:text-white'
-                  }`}
-                >
-                  {rm.id === '90' && <RotateCw className="h-3 w-3" />}
-                  <span>{rm.lbl}</span>
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Nhóm 2: Xoay thông minh (Tối ưu tôn thừa: 0°/90°, đảo 180°, lồng cung xoay góc mịn, điền khe trống) */}
-          {(() => {
-            const isSmart = resolveNestingRotationMode(config) === 'smart';
-            return (
-              <button
-                type="button"
-                onClick={() =>
-                  onChangeConfig({
-                    ...config,
-                    rotationMode: isSmart ? '0' : 'smart',
-                    smartRotate: !isSmart,
-                  })
+          {/* Cụm xoay áp dụng riêng cho tấm đang xem (0° | 90° | 0°/90° | Xoay thông minh + Áp dụng tất cả) */}
+          <div className="inline-flex flex-wrap items-center gap-1 rounded-md border border-slate-700/90 bg-slate-800/60 px-1.5 py-0.5">
+            {activeSheet && (
+              <span
+                title={
+                  activeHasOverride
+                    ? `Tấm #${activeSheet.sheetIndex} đang dùng chế độ xoay riêng (${ROTATION_SHORT_LABEL[activeRotationMode]})`
+                    : `Đang chỉnh chế độ xoay cho Tấm #${activeSheet.sheetIndex} (các tấm trước giữ nguyên, tấm sau tự tính phần còn lại)`
                 }
-                title="Xoay thông minh tối ưu tôn thừa: tự thử nhiều phương án gồm 0°/90°, lồng ngược 180° ăn khớp đầu vát 45°, xếp chéo Vành tròn nhiều góc & điền Tai Treo vào khe trống."
-                className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
-                  isSmart
-                    ? 'border-amber-400 bg-amber-500/20 text-amber-200 shadow-xs'
-                    : 'border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700'
+                className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-semibold ${
+                  activeHasOverride
+                    ? 'bg-amber-500/20 text-amber-200 ring-1 ring-amber-400/50'
+                    : 'bg-slate-900/70 text-slate-300'
                 }`}
               >
-                <Sparkles className="h-3.5 w-3.5 text-amber-300" />
-                <span>Xoay thông minh</span>
+                <span>Tấm #{activeSheet.sheetIndex}</span>
+                {activeHasOverride && <span className="text-[9.5px] text-amber-300">· Riêng</span>}
+              </span>
+            )}
+
+            <div className="inline-flex items-center rounded border border-slate-700 bg-slate-900/80 p-0.5">
+              {(
+                [
+                  { id: '0', lbl: '0°', title: 'Xếp thẳng 0° theo chiều dài tấm tôn cho tấm đang xem' },
+                  {
+                    id: '90',
+                    lbl: '90°',
+                    title: 'Xoay phôi đứng 90° theo bề rộng tấm tôn cho tấm đang xem',
+                  },
+                  {
+                    id: '0-90',
+                    lbl: '0°/90°',
+                    title: 'Tự chọn 0° hoặc 90° thẳng hàng gọn nhất cho tấm đang xem',
+                  },
+                ] as Array<{ id: NestingRotationMode; lbl: string; title: string }>
+              ).map((rm) => {
+                const active = activeRotationMode === rm.id;
+                return (
+                  <button
+                    key={rm.id}
+                    type="button"
+                    title={rm.title}
+                    onClick={() => handleSelectSheetRotation(rm.id)}
+                    className={`inline-flex items-center gap-0.5 rounded px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                      active
+                        ? 'bg-sky-600 text-white shadow-xs'
+                        : 'text-slate-300 hover:bg-slate-700 hover:text-white'
+                    }`}
+                  >
+                    {rm.id === '90' && <RotateCw className="h-3 w-3" />}
+                    <span>{rm.lbl}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <button
+              type="button"
+              onClick={() =>
+                handleSelectSheetRotation(activeRotationMode === 'smart' ? '0' : 'smart')
+              }
+              title="Xoay thông minh tối ưu tôn thừa cho tấm đang xem: tự chọn 0°/90°, lồng ngược 180° ăn khớp ngàm & đầu vát, xếp chéo Vành tròn nhiều góc & điền Tai Treo vào khe trống."
+              className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-semibold transition-colors ${
+                activeRotationMode === 'smart'
+                  ? 'border-amber-400 bg-amber-500/20 text-amber-200 shadow-xs'
+                  : 'border-slate-700 bg-slate-900/70 text-slate-300 hover:bg-slate-700'
+              }`}
+            >
+              <Sparkles className="h-3.5 w-3.5 text-amber-300" />
+              <span>Xoay thông minh</span>
+            </button>
+
+            {nesting.sheets.length > 0 && (
+              <button
+                type="button"
+                onClick={handleApplyRotationToAllSheets}
+                title={`Áp dụng chế độ xoay "${ROTATION_SHORT_LABEL[activeRotationMode]}" của tấm đang xem cho tất cả các tấm`}
+                className={`rounded border px-2 py-0.5 text-[10.5px] font-medium transition-colors ${
+                  activeHasOverride || hasAnyOverride
+                    ? 'border-sky-400/70 bg-sky-500/20 text-sky-200 hover:bg-sky-500/30'
+                    : 'border-slate-700 bg-slate-900/70 text-slate-400 hover:bg-slate-700 hover:text-slate-200'
+                }`}
+              >
+                Áp dụng tất cả
               </button>
-            );
-          })()}
+            )}
+          </div>
 
           {/* Công tắc Đường cắt khoanh tách tôn thừa thông minh — MẶC ĐỊNH BẬT */}
           <button
@@ -475,6 +561,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
           <div className="flex flex-wrap items-center gap-1">
             {nesting.sheets.map((sh, idx) => {
               const active = idx === selectedSheetIdx;
+              const shMode = sh.effectiveRotationMode ?? globalRotationMode;
               return (
                 <button
                   key={sh.sheetIndex}
@@ -483,15 +570,24 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                     setSelectedSheetIdx(idx);
                     setHoveredPart(null);
                   }}
-                  className={`rounded-md border px-2 py-0.5 font-medium transition-colors ${
+                  title={
+                    sh.hasOrientationOverride
+                      ? `Tấm ${sh.sheetIndex} đang dùng chế độ xoay riêng: ${ROTATION_SHORT_LABEL[shMode]}`
+                      : `Tấm ${sh.sheetIndex} · Xoay: ${ROTATION_SHORT_LABEL[shMode]}`
+                  }
+                  className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-medium transition-colors ${
                     active
                       ? 'border-sky-500 bg-sky-700 text-white'
                       : 'border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700'
                   }`}
                 >
-                  Tấm {sh.sheetIndex}{' '}
+                  {sh.hasOrientationOverride && (
+                    <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
+                  )}
+                  <span>Tấm {sh.sheetIndex}</span>
                   <span className="font-normal opacity-80">
-                    (t{formatCleanNumber(sh.thickness)} · {sh.utilizationPct}%)
+                    (t{formatCleanNumber(sh.thickness)} · {sh.utilizationPct}% ·{' '}
+                    {ROTATION_SHORT_LABEL[shMode]})
                   </span>
                 </button>
               );
@@ -586,7 +682,9 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                 textAnchor="middle"
               >
                 Tấm #{activeSheet.sheetIndex}/{nesting.sheets.length} · Tôn t={formatCleanNumber(activeSheet.thickness)}mm ·{' '}
-                {formatCleanNumber(sheetL)} × {formatCleanNumber(sheetW)} mm
+                {formatCleanNumber(sheetL)} × {formatCleanNumber(sheetW)} mm · Xoay:{' '}
+                {ROTATION_SHORT_LABEL[activeRotationMode]}
+                {activeHasOverride ? ' (Riêng)' : ''}
               </text>
               <text
                 x={padX - dimFont * 0.55}

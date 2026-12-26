@@ -1458,6 +1458,22 @@ export const App: React.FC = () => {
     notify('Đã lưu Cài đặt hệ thống.');
   };
 
+  const handleChangeNestingScope = (nextScope: 'single' | 'batch') => {
+    setNestingScope(nextScope);
+    setNestingConfig((prev) =>
+      prev.sheetOrientationOverrides ? { ...prev, sheetOrientationOverrides: undefined } : prev,
+    );
+  };
+
+  const handleChangeNestingConfigFromContextMenu = (next: NestingSheetConfig) => {
+    const changedGlobalRot =
+      next.rotationMode !== nestingConfig.rotationMode ||
+      next.smartRotate !== nestingConfig.smartRotate;
+    setNestingConfig(
+      changedGlobalRot ? { ...next, sheetOrientationOverrides: undefined } : next,
+    );
+  };
+
   const openSmartContextMenu = (
     x: number,
     y: number,
@@ -2144,7 +2160,7 @@ export const App: React.FC = () => {
               onChangeConfig={setNestingConfig}
               nesting={nestingResult}
               scope={nestingScope}
-              onChangeScope={setNestingScope}
+              onChangeScope={handleChangeNestingScope}
               batchItems={items}
               defaultLsx={wizardLsx}
               selectedBatchIds={selectedNestingIds}
@@ -2172,7 +2188,7 @@ export const App: React.FC = () => {
             multiViewCount={multiViewCount}
             onChangeMultiView={setMultiViewCount}
             nestingConfig={nestingConfig}
-            onChangeNestingConfig={setNestingConfig}
+            onChangeNestingConfig={handleChangeNestingConfigFromContextMenu}
             onPreviewNestingSheetDxf={() => openDxfPreview('nesting-sheet', 0)}
             onPreviewNestingZip={() => openDxfPreview('nesting-zip', 0)}
             onPreviewNestingPdf={() => openPdfPreview('nesting', 0)}

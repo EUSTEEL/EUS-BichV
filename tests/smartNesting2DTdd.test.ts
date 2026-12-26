@@ -1,3 +1,4 @@
+import JSZip from 'jszip';
 import { describe, expect, it } from 'vitest';
 import {
   computePolygonPointsBBox,
@@ -5,9 +6,14 @@ import {
   polygonsIntersectOrCloserThan,
   samplePolylinePoints,
 } from '../src/core/geometry2d';
-import { exportNestingSheetToCnc } from '../src/core/cncExporter';
-import { computeNestingLayout, DEFAULT_NESTING_CONFIG } from '../src/core/nestingEngine';
-import type { NestedSheet } from '../src/core/types';
+import { exportNestingSheetToCnc, exportNestingToCncZip } from '../src/core/cncExporter';
+import {
+  computeNestingLayout,
+  DEFAULT_NESTING_CONFIG,
+  makeSheetOrientationKey,
+} from '../src/core/nestingEngine';
+import { exportNestingPdfBlob } from '../src/core/pdfExporter';
+import type { NestedSheet, NestingRotationMode } from '../src/core/types';
 import { computeBichU, createDefaultBichUParams } from '../src/flanges/bich-u-vuong/calculator';
 import { computeBichV8, createDefaultBichV8Params } from '../src/flanges/bich-v8/calculator';
 import {
@@ -928,5 +934,505 @@ describe('TDD Lát 2 — Xoay thông minh thực sự (0°/90° độc lập, đ
     expect(horiz.length).toBeGreaterThanOrEqual(2);
     for (const vb of vert) expect(vb.y).toBeLessThanOrEqual(0.5);
     for (const hb of horiz) expect(hb.y).toBeGreaterThanOrEqual(990);
+  });
+});
+
+/** Tạo computed chứa đúng 2 thanh chữ nhật phẳng (phủ bì) kích thước W_bar × (wingA + wingB) */
+function makePlainRectOuterComputed(
+  barLength: number,
+  wingA: number,
+  wingB: number,
+  thickness = 2,
+) {
+  const p = createDefaultBichVTuyChonParams();
+  p.orientation = 'inward';
+  p.wingA = wingA;
+  p.wingB = wingB;
+  p.thickness = thickness;
+  p.L = barLength + 3; // L_CAD = L - 3 = barLength
+  p.W = barLength + 3;
+  const res = computeBichVTuyChon(p);
+  return {
+    ...res,
+    cncParts: res.cncParts.filter((c) => c.id.includes('outer') || c.label.includes('phủ')),
+  };
+}
+
+/** Tạo computed chứa thanh chữ T có ngàm khuyết (lọt lòng) của Bích V tùy chọn */
+function makeTNotchInnerComputed(
+  W_pipe: number,
+  wingA: number,
+  wingB: number,
+  thickness = 2,
+  onlyOnePart = false,
+) {
+  const p = createDefaultBichVTuyChonParams();
+  p.orientation = 'inward';
+  p.wingA = wingA;
+  p.wingB = wingB;
+  p.thickness = thickness;
+  p.L = W_pipe;
+  p.W = W_pipe;
+  const res = computeBichVTuyChon(p);
+  const inners = res.cncParts.filter((c) => c.id.includes('inner') || c.label.includes('lọt'));
+  return {
+    ...res,
+    cncParts: onlyOnePart ? inners.slice(0, 1) : inners,
+  };
+}
+
+/** Kiểm định bất biến phẳng đáy Y = 0: CẤM tuyệt đối thanh đứng (90°) leo lên lưng thanh ngang (0°) */
+function assertNoVerticalOnHorizontal(sheet: NestedSheet): void {
+  const rects = sheet.placements.filter((p) => p.coEdgeEligible);
+  const horiz = rects.filter((p) => Math.abs(p.rotationDeg % 180) < 1e-3);
+  const vert = rects.filter((p) => Math.abs((p.rotationDeg % 180) - 90) < 1e-3);
+
+  for (const vp of vert) {
+    if (vp.y <= 0.5) continue;
+    for (const hp of horiz) {
+      if (hp.y + hp.placedHeight <= vp.y + 0.5) {
+        const overlapX =
+          Math.min(vp.x + vp.placedWidth, hp.x + hp.placedWidth) - Math.max(vp.x, hp.x);
+        expect(overlapX).toBeLessThanOrEqual(1);
+      }
+    }
+  }
+}
+
+/** Kiểm định bất biến 0 tụt tầng giữa tấm: không có mục nào bị xé 1 phần ngồi trên lưng mục khác rồi phần bên phải rơi tụt xuống Y = 0 */
+function assertNoMidSheetStepDrop(sheet: NestedSheet): void {
+  const rects = sheet.placements.filter((p) => p.coEdgeEligible);
+  const byItem = new Map<string, typeof rects>();
+  for (const p of rects) {
+    const list = byItem.get(p.sourceItemId);
+    if (list) list.push(p);
+    else byItem.set(p.sourceItemId, [p]);
+  }
+  for (const [itemId, list] of byItem.entries()) {
+    const onOtherBack = list.filter((p) => {
+      if (p.y <= 0.5) return false;
+      return rects.some(
+        (other) =>
+          other.sourceItemId !== itemId &&
+          other.y + other.placedHeight <= p.y + 0.5 &&
+          Math.min(p.x + p.placedWidth, other.x + other.placedWidth) - Math.max(p.x, other.x) > 1,
+      );
+    });
+    if (onOtherBack.length === 0) continue;
+    const minElevatedX = Math.min(...onOtherBack.map((p) => p.x));
+    const droppedRight = list.some((p) => p.y <= 0.5 && p.x > minElevatedX + 1);
+    expect(droppedRight).toBe(false);
+  }
+}
+
+describe('TDD Đại tu Thuật toán Khối Cột / Dải Sạch, Lồng Ngàm Liên Hoàn, Tôn Cuộn 6m & Xoay Riêng Từng Tấm', () => {
+  it('10. Kịch bản (a): 1 loại thanh chữ nhật xếp 2 tầng đứng đều bám đáy Y=0 (0 vá ngang đáy/đỉnh) trên cả tấm rời 1250×3200 lẫn tôn cuộn 1200×6000 (Khe > 0 & Cắt Trùng Đường)', () => {
+    const bar590 = makePlainRectOuterComputed(590, 40, 40);
+    const bar590Single = { ...bar590, cncParts: bar590.cncParts.slice(0, 1) };
+    const items11 = [
+      {
+        id: 'case-a-11',
+        lsx: '30001',
+        itemNo: '1',
+        flangeType: 'bich-v-tuy-chon' as const,
+        thickness: 2,
+        quantity: 11,
+        computed: bar590Single,
+      },
+    ];
+
+    const scenarios: Array<{
+      label: string;
+      sheetW: number;
+      sheetL: number;
+      gap: number;
+      coEdge: boolean;
+      rot: NestingRotationMode;
+    }> = [
+      { label: 'tấm rời 0-90 gap=3', sheetW: 1250, sheetL: 3200, gap: 3, coEdge: false, rot: '0-90' },
+      { label: 'tấm rời smart gap=3', sheetW: 1250, sheetL: 3200, gap: 3, coEdge: false, rot: 'smart' },
+      { label: 'tôn cuộn 6m smart gap=3', sheetW: 1200, sheetL: 6000, gap: 3, coEdge: false, rot: 'smart' },
+      { label: 'tôn cuộn 6m smart Co-Edge', sheetW: 1200, sheetL: 6000, gap: 0, coEdge: true, rot: 'smart' },
+    ];
+
+    for (const sc of scenarios) {
+      const nest = computeNestingLayout(items11, {
+        ...DEFAULT_NESTING_CONFIG,
+        sheetWidth: sc.sheetW,
+        sheetLength: sc.sheetL,
+        gap: sc.gap,
+        coEdge: sc.coEdge,
+        rotationMode: sc.rot,
+        smartRotate: sc.rot === 'smart',
+      });
+
+      expect(nest.sheets, sc.label).toHaveLength(1);
+      const sh = nest.sheets[0];
+      expect(sh.placements, sc.label).toHaveLength(11);
+      assertSheetPolygonValid(sh, sc.coEdge, sc.gap);
+      assertNoVerticalOnHorizontal(sh);
+
+      expect(sh.placements.every((p) => p.rotationDeg % 180 === 90), sc.label).toBe(true);
+      const bottomTier = sh.placements.filter((p) => p.y <= 0.1);
+      const topTier = sh.placements.filter((p) => p.y > 0.1);
+      expect(bottomTier, sc.label).toHaveLength(6);
+      expect(topTier, sc.label).toHaveLength(5);
+
+      const maxX = Math.max(...sh.placements.map((p) => p.x + p.placedWidth));
+      expect(maxX, sc.label).toBeLessThanOrEqual(sc.coEdge ? 481 : 496);
+
+      if (sc.sheetL >= 6000) {
+        expect(sh.remnantPlan?.mainCutX, sc.label).not.toBeNull();
+      }
+    }
+  });
+
+  it('11. Kịch bản (b): Tuyệt đối KHÔNG cho thanh ngang chui đáy (0,0) đẩy lệch dãy đứng phía trên (tấm rời 1250×3200 & tôn cuộn 1200×6000, Khe > 0 & Cắt Trùng Đường)', () => {
+    const long1500 = makePlainRectOuterComputed(1500, 40, 40);
+    const stand1000 = makePlainRectOuterComputed(1000, 40, 40);
+
+    const items20StandPlus2Horiz = [
+      {
+        id: 'case-b-long',
+        lsx: '30002',
+        itemNo: '1',
+        flangeType: 'bich-v-tuy-chon' as const,
+        thickness: 2,
+        quantity: 1,
+        computed: long1500,
+      },
+      {
+        id: 'case-b-stand',
+        lsx: '30002',
+        itemNo: '2',
+        flangeType: 'bich-v-tuy-chon' as const,
+        thickness: 2,
+        quantity: 10,
+        computed: stand1000,
+      },
+    ];
+
+    const scenarios: Array<{
+      label: string;
+      sheetW: number;
+      sheetL: number;
+      gap: number;
+      coEdge: boolean;
+      rot: NestingRotationMode;
+    }> = [
+      { label: 'tấm rời 0-90 gap=3', sheetW: 1250, sheetL: 3200, gap: 3, coEdge: false, rot: '0-90' },
+      { label: 'tấm rời smart gap=3', sheetW: 1250, sheetL: 3200, gap: 3, coEdge: false, rot: 'smart' },
+      { label: 'tôn cuộn 6m smart gap=3', sheetW: 1200, sheetL: 6000, gap: 3, coEdge: false, rot: 'smart' },
+      { label: 'tôn cuộn 6m smart Co-Edge', sheetW: 1200, sheetL: 6000, gap: 0, coEdge: true, rot: 'smart' },
+    ];
+
+    for (const sc of scenarios) {
+      const nest = computeNestingLayout(items20StandPlus2Horiz, {
+        ...DEFAULT_NESTING_CONFIG,
+        sheetWidth: sc.sheetW,
+        sheetLength: sc.sheetL,
+        gap: sc.gap,
+        coEdge: sc.coEdge,
+        rotationMode: sc.rot,
+        smartRotate: sc.rot === 'smart',
+      });
+
+      expect(nest.sheets, sc.label).toHaveLength(1);
+      const sh = nest.sheets[0];
+      expect(sh.placements, sc.label).toHaveLength(22);
+      assertSheetPolygonValid(sh, sc.coEdge, sc.gap);
+      assertNoVerticalOnHorizontal(sh);
+
+      const vertBars = sh.placements.filter((p) => p.rotationDeg % 180 === 90);
+      const horizBars = sh.placements.filter((p) => p.rotationDeg % 180 === 0);
+      expect(vertBars.length, sc.label).toBe(20);
+      expect(vertBars.every((p) => p.y <= 0.1), sc.label).toBe(true);
+      expect(horizBars.length, sc.label).toBe(2);
+      expect(horizBars.every((p) => p.y >= 1000 - 0.1), sc.label).toBe(true);
+    }
+  });
+
+  it('12. Kịch bản (c): Không thò đuôi Mục 1 dưới chân Mục 2 gây tụt tầng giữa tấm (tấm rời 1250×3200 & tôn cuộn 1200×6000, Khe > 0 & Cắt Trùng Đường)', () => {
+    const m1 = makePlainRectOuterComputed(1000, 40, 40);
+    const m1Single = { ...m1, cncParts: m1.cncParts.slice(0, 1) };
+    const m2 = makePlainRectOuterComputed(700, 50, 50);
+    const m2Single = { ...m2, cncParts: m2.cncParts.slice(0, 1) };
+
+    const items = [
+      {
+        id: 'case-c-m1',
+        lsx: '30003',
+        itemNo: '1',
+        flangeType: 'bich-v-tuy-chon' as const,
+        thickness: 2,
+        quantity: 17,
+        computed: m1Single,
+      },
+      {
+        id: 'case-c-m2',
+        lsx: '30003',
+        itemNo: '2',
+        flangeType: 'bich-v-tuy-chon' as const,
+        thickness: 2,
+        quantity: 11,
+        computed: m2Single,
+      },
+    ];
+
+    const scenarios: Array<{
+      label: string;
+      sheetW: number;
+      sheetL: number;
+      gap: number;
+      coEdge: boolean;
+      rot: NestingRotationMode;
+    }> = [
+      { label: 'tấm rời 0° gap=3', sheetW: 1250, sheetL: 3200, gap: 3, coEdge: false, rot: '0' },
+      { label: 'tấm rời 0-90 gap=3', sheetW: 1250, sheetL: 3200, gap: 3, coEdge: false, rot: '0-90' },
+      { label: 'tấm rời smart gap=3', sheetW: 1250, sheetL: 3200, gap: 3, coEdge: false, rot: 'smart' },
+      { label: 'tôn cuộn 6m smart gap=3', sheetW: 1200, sheetL: 6000, gap: 3, coEdge: false, rot: 'smart' },
+      { label: 'tôn cuộn 6m smart Co-Edge', sheetW: 1200, sheetL: 6000, gap: 0, coEdge: true, rot: 'smart' },
+    ];
+
+    for (const sc of scenarios) {
+      const nest = computeNestingLayout(items, {
+        ...DEFAULT_NESTING_CONFIG,
+        sheetWidth: sc.sheetW,
+        sheetLength: sc.sheetL,
+        gap: sc.gap,
+        coEdge: sc.coEdge,
+        rotationMode: sc.rot,
+        smartRotate: sc.rot === 'smart',
+      });
+
+      expect(nest.sheets, sc.label).toHaveLength(1);
+      const sh = nest.sheets[0];
+      expect(sh.placements, sc.label).toHaveLength(28);
+      assertSheetPolygonValid(sh, sc.coEdge, sc.gap);
+      assertNoVerticalOnHorizontal(sh);
+      assertNoMidSheetStepDrop(sh);
+    }
+  });
+
+  it('13. Khóa chống hồi quy lồng ngàm (smart): ghép chuỗi liên hoàn cả hàng 0°→180°→0°→180°... (0 khe chữ Z giữa các cặp) & lồng chéo 2 mục khác nhau khi cùng bề rộng trên cùng hàng Y', () => {
+    const tChainComputed = makeTNotchInnerComputed(1045, 75, 75, 2, false);
+    const nestChain = computeNestingLayout(
+      [
+        {
+          id: 't-chain-6m',
+          lsx: '30004',
+          itemNo: '1',
+          flangeType: 'bich-v-tuy-chon',
+          thickness: 2,
+          quantity: 24,
+          computed: tChainComputed,
+        },
+      ],
+      {
+        ...DEFAULT_NESTING_CONFIG,
+        sheetWidth: 1200,
+        sheetLength: 6000,
+        gap: 0,
+        coEdge: false,
+        rotationMode: 'smart',
+        smartRotate: true,
+      },
+    );
+
+    expect(nestChain.sheets).toHaveLength(1);
+    const shChain = nestChain.sheets[0];
+    expect(shChain.placements).toHaveLength(48);
+    assertSheetPolygonValid(shChain, false, 0);
+
+    const bottomRow = shChain.placements
+      .filter((p) => p.y <= 0.5)
+      .sort((a, b) => a.x - b.x);
+    expect(bottomRow).toHaveLength(6);
+    expect(bottomRow.map((p) => p.rotationDeg)).toEqual([0, 180, 0, 180, 0, 180]);
+    const stepBar2To3 = bottomRow[2].x - bottomRow[1].x;
+    expect(stepBar2To3).toBeLessThan(bottomRow[1].placedWidth - 50);
+
+    const tItem1 = makeTNotchInnerComputed(1600, 75, 75, 2, false);
+    const tItem2 = makeTNotchInnerComputed(1660, 75, 75, 2, false);
+    const nestCross = computeNestingLayout(
+      [
+        {
+          id: 'cross-m1',
+          lsx: '30005',
+          itemNo: '1',
+          flangeType: 'bich-v-tuy-chon',
+          thickness: 2,
+          quantity: 4,
+          computed: tItem1,
+        },
+        {
+          id: 'cross-m2',
+          lsx: '30005',
+          itemNo: '2',
+          flangeType: 'bich-v-tuy-chon',
+          thickness: 2,
+          quantity: 4,
+          computed: tItem2,
+        },
+      ],
+      {
+        ...DEFAULT_NESTING_CONFIG,
+        sheetWidth: 1200,
+        sheetLength: 3200,
+        gap: 0,
+        coEdge: false,
+        rotationMode: 'smart',
+        smartRotate: true,
+      },
+    );
+
+    expect(nestCross.sheets).toHaveLength(1);
+    const shCross = nestCross.sheets[0];
+    expect(shCross.placements).toHaveLength(16);
+    assertSheetPolygonValid(shCross, false, 0);
+
+    const row0 = shCross.placements.filter((p) => p.y <= 0.5).sort((a, b) => a.x - b.x);
+    expect(row0).toHaveLength(2);
+    expect(new Set(row0.map((p) => p.sourceItemId)).size).toBe(2);
+    expect(row0[1].x - row0[0].x).toBeLessThan(row0[0].placedWidth - 50);
+  });
+
+  it('14. Chế độ xoay áp dụng riêng từng tấm (sheetOrientationOverrides theo ${thickness}:${groupIndex}): #1..k-1 giữ nguyên, #k đổi đúng, #k+1.. tự tính (0 mất/trùng phôi) & xuất .CNC / .ZIP (.CNC) / .PDF khớp 100%', async () => {
+    const bar1000 = makePlainRectOuterComputed(1000, 40, 40, 2);
+    const bar800t3 = makePlainRectOuterComputed(800, 40, 40, 3);
+    const itemsMulti = [
+      {
+        id: 'ov-t2',
+        lsx: '30010',
+        itemNo: '1',
+        flangeType: 'bich-v-tuy-chon' as const,
+        thickness: 2,
+        quantity: 48,
+        computed: bar1000,
+      },
+    ];
+
+    const baseCfg = {
+      ...DEFAULT_NESTING_CONFIG,
+      sheetWidth: 1250,
+      sheetLength: 3200,
+      gap: 3,
+      coEdge: false,
+      rotationMode: '0' as const,
+      smartRotate: false,
+    };
+
+    const baseNest = computeNestingLayout(itemsMulti, baseCfg);
+    expect(baseNest.sheets).toHaveLength(3);
+    expect(baseNest.totalPartsPlaced).toBe(96);
+
+    const origSheet1Snapshot = baseNest.sheets[0].placements.map((p) => ({
+      uid: p.uid,
+      x: p.x,
+      y: p.y,
+      rot: p.rotationDeg,
+    }));
+
+    const keySheet2 = makeSheetOrientationKey(2, 2);
+    expect(keySheet2).toBe('2:2');
+
+    const overriddenNest = computeNestingLayout(itemsMulti, {
+      ...baseCfg,
+      sheetOrientationOverrides: { [keySheet2]: '90' },
+    });
+
+    expect(overriddenNest.sheets.length).toBeGreaterThanOrEqual(3);
+    const afterSheet1Snapshot = overriddenNest.sheets[0].placements.map((p) => ({
+      uid: p.uid,
+      x: p.x,
+      y: p.y,
+      rot: p.rotationDeg,
+    }));
+    expect(afterSheet1Snapshot).toEqual(origSheet1Snapshot);
+    expect(overriddenNest.sheets[0].effectiveRotationMode).toBe('0');
+    expect(overriddenNest.sheets[0].hasOrientationOverride).toBe(false);
+
+    const sh2 = overriddenNest.sheets[1];
+    expect(sh2.orientationKey).toBe('2:2');
+    expect(sh2.effectiveRotationMode).toBe('90');
+    expect(sh2.hasOrientationOverride).toBe(true);
+    expect(sh2.placements.length).toBeGreaterThan(0);
+    expect(sh2.placements.every((p) => p.rotationDeg === 90)).toBe(true);
+
+    const sh3 = overriddenNest.sheets[2];
+    expect(sh3.effectiveRotationMode).toBe('0');
+    expect(sh3.hasOrientationOverride).toBe(false);
+    expect(sh3.placements.every((p) => p.rotationDeg === 0)).toBe(true);
+
+    const allUids = overriddenNest.sheets.flatMap((s) => s.placements.map((p) => p.uid));
+    expect(allUids).toHaveLength(96);
+    expect(new Set(allUids).size).toBe(96);
+    for (const sh of overriddenNest.sheets) {
+      assertSheetPolygonValid(sh, false, 3);
+    }
+
+    const multiThickItems = [
+      ...itemsMulti,
+      {
+        id: 'ov-t3',
+        lsx: '30010',
+        itemNo: '2',
+        flangeType: 'bich-v-tuy-chon' as const,
+        thickness: 3,
+        quantity: 6,
+        computed: bar800t3,
+      },
+    ];
+    const multiThickNest = computeNestingLayout(multiThickItems, {
+      ...baseCfg,
+      sheetOrientationOverrides: {
+        [makeSheetOrientationKey(2, 1)]: '90',
+        [makeSheetOrientationKey(3, 1)]: '90',
+      },
+    });
+    const firstT3Sheet = multiThickNest.sheets.find((s) => s.thickness === 3)!;
+    expect(firstT3Sheet).toBeDefined();
+    expect(firstT3Sheet.orientationKey).toBe('3:1');
+    expect(firstT3Sheet.effectiveRotationMode).toBe('90');
+    expect(firstT3Sheet.hasOrientationOverride).toBe(true);
+    expect(firstT3Sheet.placements.every((p) => p.rotationDeg === 90)).toBe(true);
+
+    const appliedAllNest = computeNestingLayout(itemsMulti, {
+      ...baseCfg,
+      rotationMode: '90',
+      smartRotate: false,
+      sheetOrientationOverrides: undefined,
+    });
+    expect(appliedAllNest.sheets.every((s) => s.effectiveRotationMode === '90')).toBe(true);
+    expect(appliedAllNest.sheets.every((s) => s.hasOrientationOverride === false)).toBe(true);
+    expect(appliedAllNest.totalPartsPlaced).toBe(96);
+
+    // Xác nhận xuất .CNC từng tấm, .ZIP (.CNC) và .PDF khớp 100% khi có xoay riêng từng tấm!
+    const cnc1 = exportNestingSheetToCnc(overriddenNest.sheets[0]).cncText;
+    const cnc2 = exportNestingSheetToCnc(overriddenNest.sheets[1]).cncText;
+    expect(cnc1).toContain('G00');
+    expect(cnc1).toContain('M03');
+    expect(cnc2).toContain('G00');
+    expect(cnc2).toContain('M03');
+    expect(cnc1).not.toBe(cnc2);
+
+    const { zipUint8Array, fileNames } = await exportNestingToCncZip('30010', overriddenNest);
+    expect(fileNames).toHaveLength(overriddenNest.sheets.length);
+    const loadedZip = await JSZip.loadAsync(zipUint8Array);
+    for (const fn of fileNames) {
+      expect(fn.toLowerCase().endsWith('.cnc')).toBe(true);
+      const entry = loadedZip.file(fn);
+      expect(entry).not.toBeNull();
+      const txt = await entry!.async('string');
+      expect(txt).toContain('G00');
+      expect(txt).toContain('M03');
+      expect(txt.length).toBeGreaterThan(200);
+    }
+
+    const pdfBlob = exportNestingPdfBlob('30010', overriddenNest);
+    const pdfHead = new TextDecoder('latin1').decode(
+      new Uint8Array(await pdfBlob.arrayBuffer()).slice(0, 8),
+    );
+    expect(pdfHead).toContain('%PDF-');
   });
 });

@@ -31,9 +31,11 @@
    - **Trải tấm xuất `.CNC` (và `.ZIP` chứa `.CNC`)** qua `src/core/cncExporter.ts`: tọa độ 1 thập phân (không `-0.0`), `N00..`, `CRLF`, lọc `G00` trùng, kết thúc `T20 → T02 → M03`, cấm đục mồi ngoài `[0..sheetWidth]`, lỗ tròn/Oval cắt kín bằng cung `G02/G03` (`chord < 2*R`), chu trình cắt cuốn chiếu theo cột `Trái → Phải`, tôn cuộn `>= 6000 mm` khổ `1200/1205` khóa cắt đứt `X_end` đi đúng `Y: 0.0 → 1202.0` (`sheetWidth + 2.0` cho khổ cuộn khác).
    - **Tên file Trải tấm đơn giản:** `<LSX>_#1.cnc`, `<LSX>_#2.cnc`... (đánh số liên tục qua nhiều độ dày, đồng bộ 1:1 với tiêu đề PDF Trải tấm và nút tải `.DXF` phụ kiểm tra CAD `<LSX>_#1.dxf`; nếu trống LSX dùng `BanVe_#1.cnc`). Bản vẽ đơn/batch giữ tiền tố 4 mã `V`, `U`, `TT`, `V_tron`.
    - **`.DXF` `AC1021`:** `$INSUNITS = 4` (mm), tỷ lệ 1:1, trục Y hướng lên, giữ mã `390` trong `LAYER`, không mã `420`/`$CECOLOR`, màu Vàng ACI 2 (`62 = 2`, chặn ACI 4), không xuất `SHEET`, đã gỡ hoàn toàn `Khắc Số Mục` (`MARK`) khỏi UI & file xuất Trải tấm (giữ nguyên số mục in trên PDF). Lỗ tròn xuất `CIRCLE`; lỗ Oval xuất 4 entity `LINE → ARC → LINE → ARC` CCW nối khít.
-6. **Trải tấm `Xoay thông minh` & Chuẩn 4 tầng (`nestingEngine.ts`):**
+6. **Trải tấm Khối cột / Dải sạch, `Xoay thông minh`, Xoay riêng từng tấm & Chuẩn 4 tầng (`nestingEngine.ts`):**
+   - Kiến trúc **Khối cột / Dải sạch** (đã loại bỏ nhánh vá lưới hỗn loạn ở đầu tấm): khóa cứng đáy `Y = 0` phẳng (dải thanh đứng `90°` luôn bám đáy `Y = 0`, dải ngang luôn đặt trên đỉnh; không thò đuôi lấn đáy giữa các mục khác khổ).
    - Chấm điểm từ điển 4 tầng: `(1)` ít tấm / ít tôn thừa nhất → `(2)` dồn chặt TRÁI để `X_end` nhỏ nhất → `(3)` dồn chặt DƯỚI bám `Y = 0` không gãy dải đáy → `(4)` mảng tôn thừa vuông vắn nhất (cạnh ngắn lớn nhất, ít mảnh vụn).
-   - Ghép chuỗi lồng liên hoàn `0° → 180° → 0° → ...` cả hàng + lồng chéo khác mục cùng khổ `H` + Xếp dải đồng nhất (Band Packing `0°/90°` cột dọc bám đáy `Y = 0`, thanh ngang dồn dải trên), 100% kiểm định đa giác thật (`polygonsIntersectOrCloserThan` + `validateWorkingSheets`), `< 300 ms`.
+   - Ghép chuỗi lồng liên hoàn `0° → 180° → 0° → ...` cả hàng (cả `Khe = 0` lẫn `Khe > 0` với stagger ±) + lồng chéo khác mục cùng khổ `H` + Xếp dải đồng nhất (Band Packing `0°/90°` cột dọc bám đáy `Y = 0`, thanh ngang dồn dải trên), 100% kiểm định đa giác thật (`polygonsIntersectOrCloserThan` + `validateWorkingSheets`), `< 300 ms`.
+   - **Xoay riêng từng tấm (`sheetOrientationOverrides`):** khóa theo `${thickness}:${groupIndex}`, xếp tuần tự từng tấm trên rổ phôi còn lại để khi đổi `Tấm #k` thì `#1..k-1` giữ nguyên, `#k` đổi đúng chế độ (`0° / 90° / 0°/90° / Xoay thông minh`) và `#k+1..` tự tính phần còn lại (0 mất/trùng phôi); UI `NestingViewport` hiển thị badge chế độ riêng + nút `Áp dụng tất cả`.
 7. **PDF Đột/Trải tấm, DIM Modal & Ngôn ngữ phổ thông:**
    - PDF 100% Đen-Trắng `#000000/#FFFFFF`, nhúng Logo EUS B&W offline; `roundDim` đồng bộ làm tròn `.5` giữa 2D, Phôi 2D, Modal sửa lỗ, PDF và `DIM` DXF.
    - Modal `Sửa lỗ từng cạnh / Tự do` vẽ đủ 100% chuỗi bước lỗ liên tục kèm đường gióng + tự so le chữ khi sát nhau + cột `BƯỚC ΔX` gọn tối đa 2 số thập phân.
@@ -42,14 +44,14 @@
 ## 4. Trạng thái các Đợt (Đã hoàn thiện trên `main` & Production)
 - **Mốc v2.2 – v2.6 Production (nền tảng):** 10 sản phẩm, `Vật Liệu V`, `Chỉ có lỗ góc`, DXF Bodor, chia lỗ `Từ tâm ra biên`, Modal `Sửa lỗ từng cạnh / Tự do`, Bích U `Kín 4 góc ngoài` + Khấu Chấn V, Trải tấm + PDF B&W, tiền tố 4 mã, `+ Nhánh`, `Sửa hàng loạt`, Lịch sử vẽ tách `BanVe\` & `TraiTam\`, `Mẫu hay dùng`, và bản vá toàn diện A1–A8 + B1–B5.
 - **Mốc v2.7 Production:** DXF Layer 0 ACI 2 + bọc BLOCK `EUS_COEDGE_SHEET` khi Cắt Trùng Đường, tôn thừa Kiểu B dừng đúng `X_end`, cắt đứt tôn cuộn `>= 6000 mm`, và Xoay thông minh đa giác thật.
-- **Mốc v2.8 Production (mới nhất):**
-  1. **Chuyển Trải tấm sang `.CNC` chuẩn Bodor (`cncExporter.ts`, `fileNaming.ts`, `dxfExporter.ts`, `pdfExporter.ts`, `DxfPreviewModal.tsx`, `NestingViewport.tsx`, `GlobalSettingsModal.tsx`):** Xuất `.CNC` / `.ZIP` (`.CNC`) chuẩn tôn cuộn (cắt đứt cuối tấm 6m `Y: 0.0 → 1202.0`), giữ nút `.DXF` phụ kiểm tra CAD; đơn giản hóa tên file `<LSX>_#n.cnc` đồng bộ PDF; gỡ hoàn toàn `Khắc Số Mục` (`MARK`) khỏi Trải tấm & Cài đặt (giữ đọc tương thích ngược).
-  2. **Nâng cấp UI & DIM (`App.tsx`, `SmartContextMenu.tsx`, `EdgeHoleEditorModal.tsx`):** Ẩn nút `PDF`/`DXF` trên header ở cả `Vẽ Hàng Loạt` lẫn `Trải tấm`; gỡ hẳn tùy chọn hướng xếp thủ công khỏi menu chuột phải; nâng cấp DIM Modal sửa lỗ đủ 100% bước lỗ + đường gióng + tự so le + gọn `BƯỚC ΔX`.
-  3. **Nâng cấp lõi `Xoay thông minh` (`nestingEngine.ts`):** Chuỗi lồng liên hoàn `0° → 180° → 0° → ...` loại bỏ khoảng hở chữ Z; lồng chéo khác mục cùng khổ `H` trên cùng hàng; Xếp dải đồng nhất `0°/90°` (Band Packing); và chấm điểm từ điển 4 tầng chuẩn.
+- **Mốc v2.8 Production:** Chuyển Trải tấm sang `.CNC` / `.ZIP (.CNC)` chuẩn Bodor (`cncExporter.ts`, cắt đứt tôn cuộn 6m `Y: 0.0 → 1202.0`), đơn giản tên file `<LSX>_#n.cnc`, gỡ `Khắc Số Mục` (`MARK`), nâng cấp DIM Modal & ẩn nút xuất header ở `Vẽ Hàng Loạt` / `Trải tấm`.
+- **Mốc v2.9 Production (mới nhất):**
+  1. **Đại tu lõi xếp tấm Khối cột / Dải sạch (`nestingEngine.ts`, `types.ts`):** Loại bỏ nhánh vá lưới hỗn loạn ở đầu tấm; diệt tận gốc 3 lỗi thực tế (2 tầng đứng đều, cấm thanh ngang chui đáy đẩy lệch dãy đứng, cấm thò đuôi tụt tầng giữa tấm) trên cả tấm rời `1250×3200` lẫn tôn cuộn `1200×6000` (`Khe > 0` & `Cắt Trùng Đường`); giữ trọn chuỗi lồng liên hoàn `0° → 180° → ...` & lồng chéo khác mục cùng bề rộng + Band Packing 4 tầng.
+  2. **Xoay riêng từng tấm (`types.ts`, `nestingEngine.ts`, `NestingViewport.tsx`, `App.tsx`):** Lưu `sheetOrientationOverrides` theo `${thickness}:${groupIndex}`, xếp tuần tự trên rổ phôi còn lại (đổi `#k` không ảnh hưởng `#1..k-1`, `#k+1..` tự tính, 0 mất/trùng phôi), hiển thị nhãn riêng từng tấm + nút `Áp dụng tất cả`, đồng bộ 100% xuất `.CNC` / `.ZIP (.CNC)` & `.PDF`.
 - **Kết quả kiểm chứng (`/eus-verify`):**
   - `npm run check:hooks`: 0 vi phạm (**83 file `src/`**).
   - `npx tsc --noEmit`: 0 lỗi.
-  - `npm test`: **26 file test / 155 test PASS 100%** (gồm `tests/stage1CncAndDimTdd.test.ts` & 9 test TDD `tests/smartNesting2DTdd.test.ts`).
+  - `npm test`: **26 file test / 160 test PASS 100%** (gồm `tests/stage1CncAndDimTdd.test.ts` & 14 test TDD `tests/smartNesting2DTdd.test.ts`).
   - `npm run build`: Thành công sạch lỗi.
 
 ## 5. Mục tiêu Đợt tiếp theo

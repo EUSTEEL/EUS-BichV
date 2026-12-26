@@ -640,6 +640,9 @@ export interface PdfExportOptions {
 // TRẢI TẤM (NESTING) — Kiểu B (1 file DXF riêng cho mỗi tấm tôn, đóng gói .ZIP)
 // ============================================================================
 
+/** Bản đồ ghi đè chế độ xoay riêng cho từng tấm tôn (khóa `${thickness}:${groupIndex}`, VD "2:1", "2:2") */
+export type SheetOrientationOverridesMap = Record<string, NestingRotationMode>;
+
 export interface NestingSheetConfig {
   /** Bề rộng khổ tôn (trục Y, mm), mặc định 1250 */
   sheetWidth: number;
@@ -655,6 +658,8 @@ export interface NestingSheetConfig {
   smartRotate: boolean;
   /** Chế độ xoay phôi chi tiết: '0' | '90' | '0-90' | 'smart' */
   rotationMode?: NestingRotationMode;
+  /** Ghi đè chế độ xoay riêng từng tấm (khóa `${thickness}:${groupIndex}`); tấm không có khóa dùng `rotationMode` chung */
+  sheetOrientationOverrides?: SheetOrientationOverridesMap;
   /** Hướng xếp tấm tôn: 'left-to-right' (mặc định) hoặc 'bottom-to-top' (dồn cột giữ phôi thừa bên phải) */
   packDirection?: NestingPackDirection;
   /** Công tắc khắc số laser MARK vào layer MARK trong DXF (mặc định TẮT, độc lập hoàn toàn với PDF!) */
@@ -760,6 +765,12 @@ export interface NestedSheet {
   totalAreaMm2: number;
   /** Kế hoạch đường cắt & mảng tôn thừa đạt ngưỡng tái sử dụng */
   remnantPlan?: SheetRemnantPlan;
+  /** Khóa định danh ổn định của tấm trong nhóm độ dày (`${thickness}:${groupIndex}`) */
+  orientationKey?: string;
+  /** Chế độ xoay thực tế đã áp dụng cho tấm này */
+  effectiveRotationMode?: NestingRotationMode;
+  /** true nếu tấm này đang dùng chế độ xoay riêng (ghi đè lên chế độ chung) */
+  hasOrientationOverride?: boolean;
 }
 
 export interface OversizePartAlert {
