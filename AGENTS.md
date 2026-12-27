@@ -103,8 +103,9 @@ src/
 ### 4. Lệnh kiểm chứng chuẩn & Quy trình Preview / Phát hành
 ```bash
 npm test              # Chạy toàn bộ unit test Vitest
-npm run build         # Kiểm tra TypeScript + đóng gói production
-npm run build:preview # Build với --base=/EUS-BichV/preview/
+npm run build         # Kiểm tra TypeScript + đóng gói production (base="/")
+npm run build:preview # Build Preview với --base=/EUS-BichV/preview/
 ```
-- **Preview:** Đẩy kết quả `dist/` từ `build:preview` **chỉ vào thư mục `preview/` trên nhánh `gh-pages`** → xem tại `https://eusteel.github.io/EUS-BichV/preview/`.
-- **KHÔNG push lên `main` và KHÔNG ghi đè trang chính** trước khi người phụ trách duyệt bản preview.
+- **Preview:** Đẩy `/preview/` **luôn đi kèm `git push origin main`** (`main` = bản Preview mới nhất để mở phiên chat mới không bao giờ lệch code); kiểm tra `dist/index.html` có `/EUS-BichV/preview/assets/` rồi đẩy `dist/` từ `build:preview` **chỉ vào thư mục `preview/` trên nhánh `gh-pages`** → xem tại `https://eusteel.github.io/EUS-BichV/preview/`.
+- **Phát hành trang chính:** Bắt buộc build với `npm run check:hooks && npx tsc -b && npx vite build --base=/EUS-BichV/` (**KHÔNG** đẩy `npm run build` trần lên `gh-pages`), kiểm tra `dist/index.html` có `/EUS-BichV/assets/` và không chứa `(src|href)="/assets/`, đẩy vào gốc `gh-pages` (giữ nguyên `.nojekyll` và `preview/`), và xác minh lại `origin/gh-pages:index.html` sau khi push.
+- **KHÔNG ghi đè gốc `gh-pages` (trang chính)** khi chưa có lệnh phát hành từ người phụ trách.
