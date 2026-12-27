@@ -1,10 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, RotateCcw, SlidersHorizontal, X } from 'lucide-react';
+import { Check, Plus, RotateCcw, SlidersHorizontal, Trash2, X } from 'lucide-react';
 import { HoleSpecEditor } from '../core/components/HoleSpecEditor';
 import { NumericDraftInput } from '../core/components/NumericDraftInput';
 import { getProductDisplayLabel } from '../core/drawingWizard';
 import { getEusStandardOvalSpec } from '../core/globalSettings';
 import { formatCleanNumber, hasActiveCustomEdgeHoles } from '../core/holeDistribution';
+import {
+  BAR_U_PRESETS,
+  BAR_V_PRESETS,
+  computeChamferAngleDeg,
+  getStandaloneBarDefaultHoleEdgeOffset,
+} from '../core/standaloneBarBase';
 import {
   DEFAULT_BEND_NOTCH,
   getDefaultAssemblyOffset,
@@ -12,9 +18,12 @@ import {
   getRectGeometryMode,
   isAccessoryId,
   isRectFlangeId,
+  isStandaloneBarId,
   resolveModuleSplitPlan,
 } from '../core/thicknessGeometry';
 import type {
+  BarNotchAnchor,
+  BarWingKey,
   BatchFlangeItem,
   BichUParams,
   BichVParams,
@@ -22,9 +31,12 @@ import type {
   HoleSpec,
   OuterBarMode,
   RectFlangeId,
+  StandaloneBarEndChamfer,
+  StandaloneBarNotch,
   TaiTreoTuyChonParams,
   TaiTreoUParams,
   TaiTreoVParams,
+  ThanhVUParams,
   VanhVTronParams,
 } from '../core/types';
 
@@ -46,9 +58,9 @@ const LBL_DARK = 'mb-1 block text-[10.5px] font-medium text-slate-400';
 
 /**
  * Hộp chỉnh thông số trực quan đầy đủ theo đúng chuẩn "Vẽ là phải chọn" cho 1 dòng Vẽ Hàng Loạt:
- * - Cạnh / Dáng (V3/V4/V5, cánh A×B, Bích U A×B×G + Hở/Kín góc, Vành tròn + Lego, Tai Treo)
- * - Đột Lỗ, Kiểu lỗ, Chia lỗ (Tiêu chuẩn / Theo yêu cầu / Từ tâm ra biên), Lỗ tùy chọn, Tim lỗ, Sửa lỗ từng cạnh
- * - Gia Công (Hàn/Tán đinh, Cạnh phủ, Chia đoạn L/W đều & không đều, Khấu Chấn)
+ * - Cạnh / Dáng (V3/V4/V5, cánh A×B, Bích U A×B×G + Hở/Kín góc, Thanh V/U rời, Vành tròn + Lego, Tai Treo)
+ * - Đột Lỗ, Kiểu lỗ, Chia lỗ (Tiêu chuẩn / Theo yêu cầu / Từ tâm ra biên), Lỗ tùy chọn, Tim lỗ, Sửa lỗ từng cạnh / tự do
+ * - Gia Công (Hàn/Tán đinh, Cạnh phủ, Chia đoạn L/W, Vát đầu / Khấu tự do, Khấu điểm chấn)
  */
 export const BatchRowSpecModal: React.FC<BatchRowSpecModalProps> = ({
   open,
@@ -157,11 +169,14 @@ export const BatchRowSpecModal: React.FC<BatchRowSpecModalProps> = ({
   if (!open || !draft) return null;
 
   const isRect = isRectFlangeId(draft.flangeType);
+  const isBar = isStandaloneBarId(draft.flangeType);
   const isU = draft.flangeType === 'bich-u-vuong';
   const isCirc = draft.flangeType === 'vanh-v-tron';
   const isAcc = isAccessoryId(draft.flangeType);
 
   const rp = isRect ? (draft.params as BichVParams) : null;
+  const bp = isBar ? (draft.params as ThanhVUParams) : null;
+  const rectOrBar: BichVParams | ThanhVUParams | null = rp ?? bp;
   const up = isU ? (draft.params as BichUParams) : null;
   const cp = isCirc ? (draft.params as VanhVTronParams) : null;
   const tp = isAcc
@@ -174,6 +189,33 @@ export const BatchRowSpecModal: React.FC<BatchRowSpecModalProps> = ({
     setDraft((prev) => {
       if (!prev || !isRectFlangeId(prev.flangeType)) return prev;
       return { ...prev, params: updater(prev.params as BichVParams) };
+    });
+  };
+
+  const patchBar = (updater: (prev: ThanhVUParams) => ThanhVUParams) => {
+    setDraft((prev) => {
+      if (!prev || !isStandaloneBarId(prev.flangeType)) return prev;
+      const nextParams = updater(prev.params as ThanhVUParams);
+      const nextMeta = { ...prev.meta };
+      if (nextParams.barShape === 'u') {
+        delete nextMeta.vMaterial;
+      }
+      return { ...prev, meta: nextMeta, params: nextParams };
+    });
+  };
+
+  const patchRectOrBar = (
+    updater: <T extends BichVParams | ThanhVUParams>(prev: T) => T,
+  ) => {
+    setDraft((prev) => {
+      if (!prev) return prev;
+      if (isRectFlangeId(prev.flangeType)) {
+        return { ...prev, params: updater(prev.params as BichVParams) };
+      }
+      if (isStandaloneBarId(prev.flangeType)) {
+        return { ...prev, params: updater(prev.params as ThanhVUParams) };
+      }
+      return prev;
     });
   };
 
@@ -220,7 +262,9 @@ export const BatchRowSpecModal: React.FC<BatchRowSpecModalProps> = ({
         rp.orientation,
         globalSettings.geometry,
       )
-    : 15;
+    : bp
+      ? getStandaloneBarDefaultHoleEdgeOffset(bp.wingB)
+      : 15;
 
   const activeOuterBarMode: OuterBarMode = rp
     ? (rp.outerBarMode ?? (rp.swapOuterBars ? 'short' : 'auto'))
@@ -235,8 +279,8 @@ export const BatchRowSpecModal: React.FC<BatchRowSpecModalProps> = ({
   const productLabel = getProductDisplayLabel(draft.flangeType, draft.params);
 
   const handleApplyBodyHoleSpec = (spec: HoleSpec) => {
-    if (rp) {
-      patchRect((p) => ({
+    if (rectOrBar) {
+      patchRectOrBar((p) => ({
         ...p,
         holes: {
           ...p.holes,
@@ -510,6 +554,134 @@ export const BatchRowSpecModal: React.FC<BatchRowSpecModalProps> = ({
               </div>
             )}
 
+            {bp && (
+              <div className="space-y-2.5">
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => patchBar((p) => ({ ...p, barShape: 'v' }))}
+                    className={`rounded border py-1.5 text-[11px] font-semibold ${
+                      bp.barShape === 'v'
+                        ? 'border-sky-400 bg-sky-600 text-white'
+                        : 'border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800'
+                    }`}
+                  >
+                    Thanh V (1 đường chấn)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => patchBar((p) => ({ ...p, barShape: 'u', lipG: p.lipG || 10 }))}
+                    className={`rounded border py-1.5 text-[11px] font-semibold ${
+                      bp.barShape === 'u'
+                        ? 'border-sky-400 bg-sky-600 text-white'
+                        : 'border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800'
+                    }`}
+                  >
+                    Thanh U (2 đường chấn)
+                  </button>
+                </div>
+
+                {bp.barShape === 'v' ? (
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {BAR_V_PRESETS.map((pr) => {
+                      const active = bp.wingA === pr.wingA && bp.wingB === pr.wingB;
+                      return (
+                        <button
+                          key={pr.id}
+                          type="button"
+                          onClick={() =>
+                            patchBar((p) => ({ ...p, wingA: pr.wingA, wingB: pr.wingB }))
+                          }
+                          className={`rounded border px-1 py-1.5 text-[10.5px] font-medium ${
+                            active
+                              ? 'border-sky-400 bg-sky-600 text-white'
+                              : 'border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800'
+                          }`}
+                        >
+                          {pr.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {BAR_U_PRESETS.map((pr) => {
+                      const active =
+                        bp.wingA === pr.wingA && bp.wingB === pr.wingB && bp.lipG === pr.lipG;
+                      return (
+                        <button
+                          key={pr.id}
+                          type="button"
+                          onClick={() =>
+                            patchBar((p) => ({
+                              ...p,
+                              wingA: pr.wingA,
+                              wingB: pr.wingB,
+                              lipG: pr.lipG,
+                            }))
+                          }
+                          className={`rounded border px-1.5 py-1.5 text-[10.5px] font-medium ${
+                            active
+                              ? 'border-sky-400 bg-sky-600 text-white'
+                              : 'border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800'
+                          }`}
+                        >
+                          {pr.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <div
+                  className={`grid gap-2 ${bp.barShape === 'u' ? 'grid-cols-4' : 'grid-cols-3'}`}
+                >
+                  <div>
+                    <label className={LBL_DARK}>Dài phôi L (mm)</label>
+                    <NumericDraftInput
+                      value={bp.L}
+                      min={40}
+                      max={12000}
+                      onCommit={(v) => v !== null && patchBar((p) => ({ ...p, L: v }))}
+                      className={INPUT_DARK}
+                    />
+                  </div>
+                  <div>
+                    <label className={LBL_DARK}>Cánh ôm A (mm)</label>
+                    <NumericDraftInput
+                      value={bp.wingA}
+                      min={15}
+                      max={200}
+                      onCommit={(v) => v !== null && patchBar((p) => ({ ...p, wingA: v }))}
+                      className={INPUT_DARK}
+                    />
+                  </div>
+                  <div>
+                    <label className={LBL_DARK}>Cánh lỗ B (mm)</label>
+                    <NumericDraftInput
+                      value={bp.wingB}
+                      min={15}
+                      max={200}
+                      onCommit={(v) => v !== null && patchBar((p) => ({ ...p, wingB: v }))}
+                      className={INPUT_DARK}
+                    />
+                  </div>
+                  {bp.barShape === 'u' && (
+                    <div>
+                      <label className={LBL_DARK}>Gờ bẻ G (mm)</label>
+                      <NumericDraftInput
+                        value={bp.lipG}
+                        min={4}
+                        max={80}
+                        onCommit={(v) => v !== null && patchBar((p) => ({ ...p, lipG: v }))}
+                        className={INPUT_DARK}
+                      />
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
             {cp && (
               <div className="space-y-2.5">
                 <div className="grid grid-cols-2 gap-2">
@@ -707,8 +879,8 @@ export const BatchRowSpecModal: React.FC<BatchRowSpecModalProps> = ({
               </span>
               <div className="grid grid-cols-2 gap-1">
                 {(() => {
-                  const enabled = rp
-                    ? rp.holes.enabled
+                  const enabled = rectOrBar
+                    ? rectOrBar.holes.enabled
                     : cp
                       ? cp.holesEnabled
                       : Boolean(tp?.holesEnabled);
@@ -717,7 +889,8 @@ export const BatchRowSpecModal: React.FC<BatchRowSpecModalProps> = ({
                       <button
                         type="button"
                         onClick={() => {
-                          if (rp) patchRect((p) => ({ ...p, holes: { ...p.holes, enabled: true } }));
+                          if (rectOrBar)
+                            patchRectOrBar((p) => ({ ...p, holes: { ...p.holes, enabled: true } }));
                           else if (cp) patchCirc((p) => ({ ...p, holesEnabled: true }));
                           else if (tp) patchTai((p) => ({ ...p, holesEnabled: true }));
                         }}
@@ -732,7 +905,11 @@ export const BatchRowSpecModal: React.FC<BatchRowSpecModalProps> = ({
                       <button
                         type="button"
                         onClick={() => {
-                          if (rp) patchRect((p) => ({ ...p, holes: { ...p.holes, enabled: false } }));
+                          if (rectOrBar)
+                            patchRectOrBar((p) => ({
+                              ...p,
+                              holes: { ...p.holes, enabled: false },
+                            }));
                           else if (cp) patchCirc((p) => ({ ...p, holesEnabled: false }));
                           else if (tp) patchTai((p) => ({ ...p, holesEnabled: false }));
                         }}
@@ -750,20 +927,26 @@ export const BatchRowSpecModal: React.FC<BatchRowSpecModalProps> = ({
               </div>
             </div>
 
-            {((rp && rp.holes.enabled) || (cp && cp.holesEnabled) || (tp && tp.holesEnabled)) && (
+            {((rectOrBar && rectOrBar.holes.enabled) ||
+              (cp && cp.holesEnabled) ||
+              (tp && tp.holesEnabled)) && (
               <>
                 <HoleSpecEditor
                   theme="dark"
-                  title={rp ? 'Kiểu lỗ đột thân (Tiêu chuẩn EUS / Oval / Tròn)' : 'Kiểu lỗ đột'}
-                  value={rp ? rp.holes.bodyHole : cp ? cp.holeSpec : tp!.holeSpec}
+                  title={
+                    rectOrBar
+                      ? 'Kiểu lỗ đột thân (Tiêu chuẩn EUS / Oval / Tròn)'
+                      : 'Kiểu lỗ đột'
+                  }
+                  value={rectOrBar ? rectOrBar.holes.bodyHole : cp ? cp.holeSpec : tp!.holeSpec}
                   eusStandardOval={{ width: eusOvalSpec.ovalWidth, length: eusOvalSpec.ovalLength }}
                   onChange={handleApplyBodyHoleSpec}
                 />
 
-                {rp && (
+                {rectOrBar && (
                   <>
                     {/* Kiểu chia lỗ */}
-                    {!rp.holes.cornerHolesOnly && (
+                    {!rectOrBar.holes.cornerHolesOnly && (
                       <div className="space-y-2">
                         <span className={LBL_DARK}>Kiểu chia lỗ</span>
                         <div className="grid grid-cols-3 gap-1.5">
@@ -775,14 +958,14 @@ export const BatchRowSpecModal: React.FC<BatchRowSpecModalProps> = ({
                             ] as const
                           ).map((opt) => {
                             const active =
-                              rp.holes.mode === opt.id ||
-                              (opt.id === 'standard' && rp.holes.mode === 'center-one');
+                              rectOrBar.holes.mode === opt.id ||
+                              (opt.id === 'standard' && rectOrBar.holes.mode === 'center-one');
                             return (
                               <button
                                 key={opt.id}
                                 type="button"
                                 onClick={() =>
-                                  patchRect((p) => ({
+                                  patchRectOrBar((p) => ({
                                     ...p,
                                     holes: {
                                       ...p.holes,
@@ -804,21 +987,24 @@ export const BatchRowSpecModal: React.FC<BatchRowSpecModalProps> = ({
                           })}
                         </div>
 
-                        {(rp.holes.mode === 'custom' || rp.holes.mode === 'center-out') && (
+                        {(rectOrBar.holes.mode === 'custom' ||
+                          rectOrBar.holes.mode === 'center-out') && (
                           <div className="space-y-1.5 rounded border border-amber-500/40 bg-amber-950/25 p-2.5">
                             <div className="grid grid-cols-3 gap-2">
                               <div>
                                 <label className={LBL_DARK}>
-                                  {rp.holes.mode === 'center-out' ? 'Bước P (mm)' : 'Bước lỗ (mm)'}
+                                  {rectOrBar.holes.mode === 'center-out'
+                                    ? 'Bước P (mm)'
+                                    : 'Bước lỗ (mm)'}
                                 </label>
                                 <NumericDraftInput
-                                  value={rp.holes.customStep}
+                                  value={rectOrBar.holes.customStep}
                                   allowEmpty
                                   min={20}
                                   max={600}
                                   placeholder="Trống"
                                   onCommit={(v) =>
-                                    patchRect((p) => ({
+                                    patchRectOrBar((p) => ({
                                       ...p,
                                       holes: { ...p.holes, customStep: v },
                                     }))
@@ -829,13 +1015,13 @@ export const BatchRowSpecModal: React.FC<BatchRowSpecModalProps> = ({
                               <div>
                                 <label className={LBL_DARK}>Mép Min (mm)</label>
                                 <NumericDraftInput
-                                  value={rp.holes.edgeMin}
+                                  value={rectOrBar.holes.edgeMin}
                                   allowEmpty
                                   min={0}
                                   max={300}
                                   placeholder="Trống"
                                   onCommit={(v) =>
-                                    patchRect((p) => ({
+                                    patchRectOrBar((p) => ({
                                       ...p,
                                       holes: { ...p.holes, edgeMin: v },
                                     }))
@@ -846,13 +1032,13 @@ export const BatchRowSpecModal: React.FC<BatchRowSpecModalProps> = ({
                               <div>
                                 <label className={LBL_DARK}>Mép Max (mm)</label>
                                 <NumericDraftInput
-                                  value={rp.holes.edgeMax}
+                                  value={rectOrBar.holes.edgeMax}
                                   allowEmpty
                                   min={0}
                                   max={500}
                                   placeholder="Trống"
                                   onCommit={(v) =>
-                                    patchRect((p) => ({
+                                    patchRectOrBar((p) => ({
                                       ...p,
                                       holes: { ...p.holes, edgeMax: v },
                                     }))
@@ -873,10 +1059,10 @@ export const BatchRowSpecModal: React.FC<BatchRowSpecModalProps> = ({
                         <label className="flex cursor-pointer items-center gap-2 rounded border border-slate-700 bg-slate-900/70 px-2.5 py-1.5 text-[11px] font-medium text-slate-200 hover:border-slate-500">
                           <input
                             type="checkbox"
-                            checked={rp.holes.skipCornerHoles}
+                            checked={rectOrBar.holes.skipCornerHoles}
                             onChange={(e) => {
                               const checked = e.target.checked;
-                              patchRect((p) => ({
+                              patchRectOrBar((p) => ({
                                 ...p,
                                 holes: {
                                   ...p.holes,
@@ -888,16 +1074,16 @@ export const BatchRowSpecModal: React.FC<BatchRowSpecModalProps> = ({
                             }}
                             className="accent-sky-400"
                           />
-                          <span>Bỏ 4 lỗ góc</span>
+                          <span>{isBar ? 'Bỏ 2 lỗ góc' : 'Bỏ 4 lỗ góc'}</span>
                         </label>
 
                         <label className="flex cursor-pointer items-center gap-2 rounded border border-slate-700 bg-slate-900/70 px-2.5 py-1.5 text-[11px] font-medium text-slate-200 hover:border-slate-500">
                           <input
                             type="checkbox"
-                            checked={rp.holes.independentCornerHoles}
+                            checked={rectOrBar.holes.independentCornerHoles}
                             onChange={(e) => {
                               const checked = e.target.checked;
-                              patchRect((p) => ({
+                              patchRectOrBar((p) => ({
                                 ...p,
                                 holes: {
                                   ...p.holes,
@@ -918,10 +1104,10 @@ export const BatchRowSpecModal: React.FC<BatchRowSpecModalProps> = ({
                         <label className="flex cursor-pointer items-center gap-2 rounded border border-slate-700 bg-slate-900/70 px-2.5 py-1.5 text-[11px] font-medium text-slate-200 hover:border-slate-500">
                           <input
                             type="checkbox"
-                            checked={rp.holes.mode === 'center-one'}
+                            checked={rectOrBar.holes.mode === 'center-one'}
                             onChange={(e) => {
                               const checked = e.target.checked;
-                              patchRect((p) => ({
+                              patchRectOrBar((p) => ({
                                 ...p,
                                 holes: {
                                   ...p.holes,
@@ -933,16 +1119,20 @@ export const BatchRowSpecModal: React.FC<BatchRowSpecModalProps> = ({
                             }}
                             className="accent-sky-400"
                           />
-                          <span>Lỗ chính giữa (1 lỗ tâm mỗi cạnh)</span>
+                          <span>
+                            {isBar
+                              ? 'Lỗ chính giữa (1 lỗ tâm thanh)'
+                              : 'Lỗ chính giữa (1 lỗ tâm mỗi cạnh)'}
+                          </span>
                         </label>
 
                         <label className="flex cursor-pointer items-center gap-2 rounded border border-slate-700 bg-slate-900/70 px-2.5 py-1.5 text-[11px] font-medium text-slate-200 hover:border-slate-500">
                           <input
                             type="checkbox"
-                            checked={Boolean(rp.holes.cornerHolesOnly)}
+                            checked={Boolean(rectOrBar.holes.cornerHolesOnly)}
                             onChange={(e) => {
                               const checked = e.target.checked;
-                              patchRect((p) => ({
+                              patchRectOrBar((p) => ({
                                 ...p,
                                 holes: {
                                   ...p.holes,
@@ -962,48 +1152,53 @@ export const BatchRowSpecModal: React.FC<BatchRowSpecModalProps> = ({
                             }}
                             className="accent-sky-400"
                           />
-                          <span>Chỉ có lỗ góc (4 lỗ góc cạnh phủ)</span>
+                          <span>
+                            {isBar
+                              ? 'Chỉ có lỗ góc (2 lỗ 2 đầu)'
+                              : 'Chỉ có lỗ góc (4 lỗ góc cạnh phủ)'}
+                          </span>
                         </label>
                       </div>
 
-                      {rp.holes.independentCornerHoles && !rp.holes.cornerHolesOnly && (
-                        <div className="grid grid-cols-1 gap-2 pt-1 sm:grid-cols-2">
-                          <HoleSpecEditor
-                            theme="dark"
-                            compact
-                            title="4 Lỗ góc"
-                            value={rp.holes.cornerHole}
-                            eusStandardOval={{
-                              width: eusOvalSpec.ovalWidth,
-                              length: eusOvalSpec.ovalLength,
-                            }}
-                            disabled={rp.holes.skipCornerHoles}
-                            onChange={(spec) =>
-                              patchRect((p) => ({
-                                ...p,
-                                holes: { ...p.holes, cornerHole: spec },
-                              }))
-                            }
-                          />
-                          <HoleSpecEditor
-                            theme="dark"
-                            compact
-                            title="Lỗ thân còn lại"
-                            value={rp.holes.bodyHole}
-                            eusStandardOval={{
-                              width: eusOvalSpec.ovalWidth,
-                              length: eusOvalSpec.ovalLength,
-                            }}
-                            quickSmallRoundSizes={[4, 5, 6]}
-                            onChange={(spec) =>
-                              patchRect((p) => ({
-                                ...p,
-                                holes: { ...p.holes, bodyHole: spec },
-                              }))
-                            }
-                          />
-                        </div>
-                      )}
+                      {rectOrBar.holes.independentCornerHoles &&
+                        !rectOrBar.holes.cornerHolesOnly && (
+                          <div className="grid grid-cols-1 gap-2 pt-1 sm:grid-cols-2">
+                            <HoleSpecEditor
+                              theme="dark"
+                              compact
+                              title={isBar ? '2 Lỗ góc' : '4 Lỗ góc'}
+                              value={rectOrBar.holes.cornerHole}
+                              eusStandardOval={{
+                                width: eusOvalSpec.ovalWidth,
+                                length: eusOvalSpec.ovalLength,
+                              }}
+                              disabled={rectOrBar.holes.skipCornerHoles}
+                              onChange={(spec) =>
+                                patchRectOrBar((p) => ({
+                                  ...p,
+                                  holes: { ...p.holes, cornerHole: spec },
+                                }))
+                              }
+                            />
+                            <HoleSpecEditor
+                              theme="dark"
+                              compact
+                              title="Lỗ thân còn lại"
+                              value={rectOrBar.holes.bodyHole}
+                              eusStandardOval={{
+                                width: eusOvalSpec.ovalWidth,
+                                length: eusOvalSpec.ovalLength,
+                              }}
+                              quickSmallRoundSizes={[4, 5, 6]}
+                              onChange={(spec) =>
+                                patchRectOrBar((p) => ({
+                                  ...p,
+                                  holes: { ...p.holes, bodyHole: spec },
+                                }))
+                              }
+                            />
+                          </div>
+                        )}
                     </div>
 
                     {/* Vị trí tim lỗ */}
@@ -1014,9 +1209,9 @@ export const BatchRowSpecModal: React.FC<BatchRowSpecModalProps> = ({
                       <div className="grid grid-cols-2 gap-1.5">
                         <button
                           type="button"
-                          onClick={() => patchRect((p) => ({ ...p, holeEdgeOffset: null }))}
+                          onClick={() => patchRectOrBar((p) => ({ ...p, holeEdgeOffset: null }))}
                           className={`rounded border py-1.5 text-[11px] font-medium ${
-                            rp.holeEdgeOffset === null
+                            rectOrBar.holeEdgeOffset === null
                               ? 'border-sky-400 bg-sky-600 text-white'
                               : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
                           }`}
@@ -1026,13 +1221,13 @@ export const BatchRowSpecModal: React.FC<BatchRowSpecModalProps> = ({
                         <button
                           type="button"
                           onClick={() =>
-                            patchRect((p) => ({
+                            patchRectOrBar((p) => ({
                               ...p,
                               holeEdgeOffset: p.holeEdgeOffset ?? defaultHoleEdgeMm,
                             }))
                           }
                           className={`rounded border py-1.5 text-[11px] font-medium ${
-                            rp.holeEdgeOffset !== null
+                            rectOrBar.holeEdgeOffset !== null
                               ? 'border-sky-400 bg-sky-600 text-white'
                               : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
                           }`}
@@ -1040,15 +1235,15 @@ export const BatchRowSpecModal: React.FC<BatchRowSpecModalProps> = ({
                           Lỗ cách mép tùy chỉnh
                         </button>
                       </div>
-                      {rp.holeEdgeOffset !== null && (
+                      {rectOrBar.holeEdgeOffset !== null && (
                         <div className="flex items-center gap-2">
                           <div className="relative flex-1">
                             <NumericDraftInput
-                              value={rp.holeEdgeOffset}
+                              value={rectOrBar.holeEdgeOffset}
                               min={5}
-                              max={Math.max(10, rp.wingB - 4)}
+                              max={Math.max(10, rectOrBar.wingB - 4)}
                               onCommit={(v) =>
-                                v !== null && patchRect((p) => ({ ...p, holeEdgeOffset: v }))
+                                v !== null && patchRectOrBar((p) => ({ ...p, holeEdgeOffset: v }))
                               }
                               className={`${INPUT_DARK} pr-8`}
                             />
@@ -1058,7 +1253,7 @@ export const BatchRowSpecModal: React.FC<BatchRowSpecModalProps> = ({
                           </div>
                           <button
                             type="button"
-                            onClick={() => patchRect((p) => ({ ...p, holeEdgeOffset: null }))}
+                            onClick={() => patchRectOrBar((p) => ({ ...p, holeEdgeOffset: null }))}
                             className="inline-flex shrink-0 items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] text-sky-300 hover:bg-slate-700"
                           >
                             <RotateCcw className="h-3 w-3" />
@@ -1075,16 +1270,20 @@ export const BatchRowSpecModal: React.FC<BatchRowSpecModalProps> = ({
                           type="button"
                           onClick={handleOpenEdgeEditor}
                           className={`flex w-full items-center justify-between gap-2 rounded-lg border px-3 py-2 text-[11.5px] font-semibold transition-colors ${
-                            hasActiveCustomEdgeHoles(rp.holes)
+                            hasActiveCustomEdgeHoles(rectOrBar.holes)
                               ? 'border-sky-400 bg-sky-950/70 text-sky-200 hover:bg-sky-900/70'
                               : 'border-sky-500/45 bg-slate-900 text-sky-300 hover:bg-slate-800'
                           }`}
                         >
                           <span className="inline-flex items-center gap-1.5">
                             <SlidersHorizontal className="h-3.5 w-3.5" />
-                            <span>Sửa lỗ từng cạnh / Tự do...</span>
+                            <span>
+                              {isBar
+                                ? 'Sửa lỗ tự do trên thanh...'
+                                : 'Sửa lỗ từng cạnh / Tự do...'}
+                            </span>
                           </span>
-                          {hasActiveCustomEdgeHoles(rp.holes) && (
+                          {hasActiveCustomEdgeHoles(rectOrBar.holes) && (
                             <span className="rounded bg-sky-500/25 px-1.5 py-0.5 text-[10px] font-semibold text-sky-200">
                               Đang sửa riêng
                             </span>
@@ -1728,12 +1927,359 @@ export const BatchRowSpecModal: React.FC<BatchRowSpecModalProps> = ({
 
                 {/* Khấu Chấn */}
                 <label className="flex cursor-pointer items-center justify-between rounded border border-slate-700 bg-slate-900/70 px-3 py-2 text-[11px] font-medium text-slate-200">
-                  <span>Khấu Chấn (1×2 mm tại đường chấn)</span>
+                  <span>Khấu điểm chấn (1×2 mm tại đường chấn)</span>
                   <input
                     type="checkbox"
                     checked={(rp.bendNotch ?? DEFAULT_BEND_NOTCH).enabled}
                     onChange={(e) =>
                       patchRect((p) => ({
+                        ...p,
+                        bendNotch: {
+                          ...(p.bendNotch ?? DEFAULT_BEND_NOTCH),
+                          enabled: e.target.checked,
+                        },
+                      }))
+                    }
+                    className="accent-amber-400"
+                  />
+                </label>
+              </>
+            )}
+
+            {bp && (
+              <>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <span className={LBL_DARK}>Kiểu liên kết</span>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          patchBar((p) => ({ ...p, rivet: { ...p.rivet, mode: 'weld' } }))
+                        }
+                        className={`rounded border py-1.5 text-[11px] font-semibold ${
+                          bp.rivet.mode === 'weld'
+                            ? 'border-emerald-400 bg-emerald-600 text-white'
+                            : 'border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800'
+                        }`}
+                      >
+                        Hàn
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          patchBar((p) => ({ ...p, rivet: { ...p.rivet, mode: 'rivet' } }))
+                        }
+                        className={`rounded border py-1.5 text-[11px] font-semibold ${
+                          bp.rivet.mode === 'rivet'
+                            ? 'border-emerald-400 bg-emerald-600 text-white'
+                            : 'border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800'
+                        }`}
+                      >
+                        Tán đinh (Ø{formatCleanNumber(bp.rivet.diameter)})
+                      </button>
+                    </div>
+                  </div>
+                  {bp.rivet.mode === 'rivet' && (
+                    <div>
+                      <label className={LBL_DARK}>Đường kính lỗ đinh tán (mm)</label>
+                      <NumericDraftInput
+                        value={bp.rivet.diameter}
+                        min={2}
+                        max={16}
+                        onCommit={(v) =>
+                          v !== null &&
+                          patchBar((p) => ({ ...p, rivet: { ...p.rivet, diameter: v } }))
+                        }
+                        className={INPUT_DARK}
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {/* Vát đầu Trái / Phải */}
+                <div className="space-y-2 rounded-lg border border-slate-700/80 bg-[#0F141B] p-2.5">
+                  <span className={LBL_DARK}>Vát đầu (Trái / Phải)</span>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    {(['left', 'right'] as const).map((side) => {
+                      const ch: StandaloneBarEndChamfer = bp.endChamfers[side];
+                      const wingsAvailable: BarWingKey[] =
+                        bp.barShape === 'u' ? ['A', 'B', 'G'] : ['A', 'B'];
+                      const angleDeg =
+                        ch.mode === '45deg' ? 45 : computeChamferAngleDeg(ch.lengthX, ch.depthY);
+                      const updateSide = (patch: Partial<StandaloneBarEndChamfer>) =>
+                        patchBar((p) => ({
+                          ...p,
+                          endChamfers: {
+                            ...p.endChamfers,
+                            [side]: { ...p.endChamfers[side], ...patch },
+                          },
+                        }));
+                      const toggleWing = (w: BarWingKey) => {
+                        const has = ch.wings.includes(w);
+                        const next = has ? ch.wings.filter((k) => k !== w) : [...ch.wings, w];
+                        updateSide({ wings: next.length > 0 ? next : [w] });
+                      };
+                      return (
+                        <div
+                          key={side}
+                          className="space-y-2 rounded border border-slate-800 bg-slate-950/70 p-2"
+                        >
+                          <label className="flex cursor-pointer items-center justify-between text-[11px] font-semibold text-slate-200">
+                            <span>{side === 'left' ? 'Vát đầu trái' : 'Vát đầu phải'}</span>
+                            <input
+                              type="checkbox"
+                              checked={ch.enabled}
+                              onChange={(e) => updateSide({ enabled: e.target.checked })}
+                              className="accent-sky-400"
+                            />
+                          </label>
+                          {ch.enabled && (
+                            <div className="space-y-1.5">
+                              <div className="grid grid-cols-2 gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => updateSide({ mode: '45deg' })}
+                                  className={`rounded border py-1 text-[10px] font-medium ${
+                                    ch.mode === '45deg'
+                                      ? 'border-sky-400 bg-sky-600 text-white'
+                                      : 'border-slate-700 bg-slate-900 text-slate-300'
+                                  }`}
+                                >
+                                  Vát 45°
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => updateSide({ mode: 'custom' })}
+                                  className={`rounded border py-1 text-[10px] font-medium ${
+                                    ch.mode === 'custom'
+                                      ? 'border-amber-400 bg-amber-600 text-white'
+                                      : 'border-slate-700 bg-slate-900 text-slate-300'
+                                  }`}
+                                >
+                                  Tùy chỉnh ({formatCleanNumber(angleDeg, 1)}°)
+                                </button>
+                              </div>
+                              {ch.mode === '45deg' ? (
+                                <div>
+                                  <span className="mb-0.5 block text-[10px] text-slate-400">
+                                    Cỡ vát 45° (mm)
+                                  </span>
+                                  <NumericDraftInput
+                                    value={ch.size}
+                                    min={1}
+                                    max={300}
+                                    onCommit={(v) => v !== null && updateSide({ size: v })}
+                                    className={INPUT_DARK}
+                                  />
+                                </div>
+                              ) : (
+                                <div className="grid grid-cols-2 gap-1.5">
+                                  <div>
+                                    <span className="mb-0.5 block text-[10px] text-slate-400">
+                                      Dài X (mm)
+                                    </span>
+                                    <NumericDraftInput
+                                      value={ch.lengthX}
+                                      min={1}
+                                      max={500}
+                                      onCommit={(v) => v !== null && updateSide({ lengthX: v })}
+                                      className={INPUT_DARK}
+                                    />
+                                  </div>
+                                  <div>
+                                    <span className="mb-0.5 block text-[10px] text-slate-400">
+                                      Sâu Y (mm)
+                                    </span>
+                                    <NumericDraftInput
+                                      value={ch.depthY}
+                                      min={1}
+                                      max={300}
+                                      onCommit={(v) => v !== null && updateSide({ depthY: v })}
+                                      className={INPUT_DARK}
+                                    />
+                                  </div>
+                                </div>
+                              )}
+                              <div className="flex gap-1">
+                                {wingsAvailable.map((w) => (
+                                  <button
+                                    key={w}
+                                    type="button"
+                                    onClick={() => toggleWing(w)}
+                                    className={`flex-1 rounded border py-1 text-[10px] font-semibold ${
+                                      ch.wings.includes(w)
+                                        ? 'border-emerald-400 bg-emerald-600 text-white'
+                                        : 'border-slate-700 bg-slate-900 text-slate-400'
+                                    }`}
+                                  >
+                                    Cánh {w}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Khấu tự do theo ý */}
+                <div className="space-y-2 rounded-lg border border-slate-700/80 bg-[#0F141B] p-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-semibold text-slate-200">
+                      Khấu tự do theo ý ({bp.freeNotches.length})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const nextNotch: StandaloneBarNotch = {
+                          id: `n-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                          wing: 'A',
+                          anchor: 'left',
+                          length: Math.min(40, Math.max(10, Math.floor(bp.L / 4))),
+                          depth: Math.min(20, Math.max(5, Math.floor(bp.wingA / 2))),
+                        };
+                        patchBar((p) => ({
+                          ...p,
+                          freeNotches: [...p.freeNotches, nextNotch],
+                        }));
+                      }}
+                      className="inline-flex items-center gap-1 rounded border border-sky-500/60 bg-sky-900/40 px-2 py-0.5 text-[10.5px] font-medium text-sky-200 hover:bg-sky-800/50"
+                    >
+                      <Plus className="h-3 w-3" />
+                      Thêm vết khấu
+                    </button>
+                  </div>
+                  {bp.freeNotches.length === 0 ? (
+                    <p className="text-[10.5px] text-slate-500">
+                      Chưa có vết khấu tự do nào.
+                    </p>
+                  ) : (
+                    <div className="space-y-2">
+                      {bp.freeNotches.map((notch, idx) => {
+                        const wingsAvailable: BarWingKey[] =
+                          bp.barShape === 'u' ? ['A', 'B', 'G'] : ['A', 'B'];
+                        const updateNotch = (patch: Partial<StandaloneBarNotch>) =>
+                          patchBar((p) => ({
+                            ...p,
+                            freeNotches: p.freeNotches.map((n) =>
+                              n.id === notch.id ? { ...n, ...patch } : n,
+                            ),
+                          }));
+                        return (
+                          <div
+                            key={notch.id}
+                            className="grid grid-cols-1 gap-2 rounded border border-slate-800 bg-slate-950/70 p-2 sm:grid-cols-6"
+                          >
+                            <div className="flex items-center justify-between sm:col-span-6">
+                              <span className="text-[10.5px] font-semibold text-amber-300">
+                                Vết khấu #{idx + 1}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  patchBar((p) => ({
+                                    ...p,
+                                    freeNotches: p.freeNotches.filter((n) => n.id !== notch.id),
+                                  }))
+                                }
+                                className="rounded p-0.5 text-slate-400 hover:bg-rose-950 hover:text-rose-300"
+                                title="Xóa vết khấu"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                            <div className="sm:col-span-2">
+                              <span className="mb-0.5 block text-[10px] text-slate-400">Cánh</span>
+                              <select
+                                value={notch.wing}
+                                onChange={(e) =>
+                                  updateNotch({ wing: e.target.value as BarWingKey })
+                                }
+                                className={INPUT_DARK}
+                              >
+                                {wingsAvailable.map((w) => (
+                                  <option key={w} value={w}>
+                                    Cánh {w}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                            <div className="sm:col-span-2">
+                              <span className="mb-0.5 block text-[10px] text-slate-400">
+                                Vị trí
+                              </span>
+                              <select
+                                value={notch.anchor}
+                                onChange={(e) => {
+                                  const anchor = e.target.value as BarNotchAnchor;
+                                  updateNotch({
+                                    anchor,
+                                    x:
+                                      anchor === 'x'
+                                        ? notch.x ??
+                                          Math.max(10, Math.round((bp.L - notch.length) / 2))
+                                        : undefined,
+                                  });
+                                }}
+                                className={INPUT_DARK}
+                              >
+                                <option value="left">Đầu trái</option>
+                                <option value="right">Đầu phải</option>
+                                <option value="x">Tọa độ X</option>
+                              </select>
+                            </div>
+                            {notch.anchor === 'x' && (
+                              <div className="sm:col-span-2">
+                                <span className="mb-0.5 block text-[10px] text-slate-400">
+                                  Cách trái X
+                                </span>
+                                <NumericDraftInput
+                                  value={notch.x ?? 0}
+                                  min={0}
+                                  max={Math.max(0, bp.L - 1)}
+                                  onCommit={(v) => v !== null && updateNotch({ x: v })}
+                                  className={INPUT_DARK}
+                                />
+                              </div>
+                            )}
+                            <div className={notch.anchor === 'x' ? 'sm:col-span-3' : 'sm:col-span-1'}>
+                              <span className="mb-0.5 block text-[10px] text-slate-400">Dài</span>
+                              <NumericDraftInput
+                                value={notch.length}
+                                min={1}
+                                max={Math.max(10, bp.L - 1)}
+                                onCommit={(v) => v !== null && updateNotch({ length: v })}
+                                className={INPUT_DARK}
+                              />
+                            </div>
+                            <div className={notch.anchor === 'x' ? 'sm:col-span-3' : 'sm:col-span-1'}>
+                              <span className="mb-0.5 block text-[10px] text-slate-400">Sâu</span>
+                              <NumericDraftInput
+                                value={notch.depth}
+                                min={1}
+                                max={300}
+                                onCommit={(v) => v !== null && updateNotch({ depth: v })}
+                                className={INPUT_DARK}
+                              />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {/* Khấu điểm chấn */}
+                <label className="flex cursor-pointer items-center justify-between rounded border border-slate-700 bg-slate-900/70 px-3 py-2 text-[11px] font-medium text-slate-200">
+                  <span>Khấu điểm chấn (1×2 mm tại đường chấn)</span>
+                  <input
+                    type="checkbox"
+                    checked={(bp.bendNotch ?? DEFAULT_BEND_NOTCH).enabled}
+                    onChange={(e) =>
+                      patchBar((p) => ({
                         ...p,
                         bendNotch: {
                           ...(p.bendNotch ?? DEFAULT_BEND_NOTCH),

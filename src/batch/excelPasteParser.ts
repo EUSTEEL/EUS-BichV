@@ -9,7 +9,9 @@ import {
   DEFAULT_MARK_CONFIG,
   DEFAULT_MODULE_SPLIT,
 } from '../core/thicknessGeometry';
+import { createDefaultEndChamfer } from '../core/standaloneBarBase';
 import type {
+  BarShape,
   BatchFlangeItem,
   BichUParams,
   BichVParams,
@@ -23,6 +25,7 @@ import type {
   TaiTreoTuyChonParams,
   TaiTreoUParams,
   TaiTreoVParams,
+  ThanhVUParams,
   VanhVTronParams,
 } from '../core/types';
 
@@ -54,6 +57,7 @@ function looksLikeFlangeType(raw: string): boolean {
     /^v\s*[345]\b/.test(n) ||
     n.startsWith('v ') ||
     n.startsWith('v8') ||
+    n.includes('thanh') ||
     n.includes('bich') ||
     n.includes('vanh') ||
     n.includes('tron') ||
@@ -68,6 +72,15 @@ function looksLikeFlangeType(raw: string): boolean {
 function parseFlangeType(raw: string, specRaw = ''): Phase1FlangeId {
   const n = normalizeStr(raw);
   const s = normalizeStr(specRaw);
+  if (
+    n.includes('thanh v') ||
+    n.includes('thanhv') ||
+    n.includes('thanh u') ||
+    n.includes('thanhu') ||
+    n === 'thanh'
+  ) {
+    return 'thanh-v-u';
+  }
   if (
     n.includes('tai') &&
     (n.includes('tuy chon') || n.includes('tu chon') || n.includes('tc') || n.includes('dinh tan'))
@@ -578,6 +591,38 @@ export function parseExcelPaste(
     holesCfg.independentCornerHoles = specialFlags.independentCornerHoles;
     holesCfg.bodyHole = { ...holeParsed.spec };
     holesCfg.cornerHole = { ...holeParsed.spec };
+
+    if (flangeType === 'thanh-v-u') {
+      const typeNorm = normalizeStr(typeRaw);
+      const specNorm = normalizeStr(specCol);
+      const barShape: BarShape =
+        typeNorm.includes('thanh u') ||
+        typeNorm.includes('thanhu') ||
+        specNorm.startsWith('u') ||
+        parsedWings.lipG !== undefined
+          ? 'u'
+          : 'v';
+      const barParams: ThanhVUParams = {
+        barShape,
+        L: Math.max(40, dim1),
+        wingA: parsedWings.wingA,
+        wingB: parsedWings.wingB,
+        lipG: barShape === 'u' ? (parsedWings.lipG ?? 10) : 10,
+        thickness,
+        holeEdgeOffset: null,
+        holes: holesCfg,
+        rivet: {
+          mode: isRivet ? 'rivet' : 'weld',
+          diameter: 4,
+          maxStep: 100,
+        },
+        bendNotch: { ...DEFAULT_BEND_NOTCH },
+        endChamfers: { left: createDefaultEndChamfer(), right: createDefaultEndChamfer() },
+        freeNotches: [],
+      };
+      items.push({ id: makeItemId(), flangeType, meta, params: barParams });
+      return;
+    }
 
     const baseV: BichVParams = {
       L: Math.max(80, dim1),

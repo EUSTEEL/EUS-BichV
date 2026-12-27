@@ -59,9 +59,9 @@ function parseDxfEntities(
 
 describe('Nâng cấp v1.3 — 7 sản phẩm, EI-120 V4/V5, Oval chuẩn, 1 lỗ giữa, Chia module L, Tai treo V/U, Đa LSX & Excel mẫu', () => {
   it('1. Phân tách 7 sản phẩm (5 Hệ Bích + 2 Vật tư phụ), V8 cố định 80×30, V Tùy chọn & EI-120 V4/V5', () => {
-    expect(FLANGE_CATEGORY_MODULES).toHaveLength(5);
+    expect(FLANGE_CATEGORY_MODULES).toHaveLength(6);
     expect(ACCESSORY_CATEGORY_MODULES).toHaveLength(3);
-    expect(PHASE1_FLANGE_MODULES).toHaveLength(8);
+    expect(PHASE1_FLANGE_MODULES).toHaveLength(9);
 
     // V8 cố định cánh ôm A = 30, cánh lỗ B = 80
     const v8Res = computeBichV8(createDefaultBichV8Params());

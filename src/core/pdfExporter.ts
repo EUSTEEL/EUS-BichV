@@ -21,6 +21,7 @@ import type {
   PdfExportOptions,
   PlacedHole2D,
   RectPunchDrawing,
+  StandaloneBarPunchDrawing,
 } from './types';
 
 const FONT_NAME = 'RobotoVN';
@@ -976,6 +977,219 @@ function drawAccessoryInSlot(
   }
 }
 
+function drawStandaloneBarInSlot(
+  doc: jsPDF,
+  drawing: StandaloneBarPunchDrawing,
+  boxX: number,
+  boxY: number,
+  boxW: number,
+  boxH: number,
+  options: PdfExportOptions,
+  compact: boolean,
+): void {
+  const padTop = compact ? 13 : 18;
+  const padBottom = drawing.holesEnabled ? (compact ? 14 : 19) : compact ? 8 : 11;
+  const padLeft = compact ? 10 : 14;
+  const padRight = compact ? 22 : 28;
+
+  const availW = Math.max(24, boxW - padLeft - padRight);
+  const availH = Math.max(14, boxH - padTop - padBottom);
+  const scale = Math.min(availW / Math.max(1, drawing.L), availH / Math.max(1, drawing.blankHeight));
+
+  const drawW = drawing.L * scale;
+  const drawH = drawing.blankHeight * scale;
+  const ox = boxX + padLeft + (availW - drawW) / 2;
+  const oy = boxY + padTop + (availH - drawH) / 2;
+
+  const mapX = (x: number) => ox + x * scale;
+  const mapY = (y: number) => oy + (drawing.blankHeight - y) * scale;
+
+  const dimFontMain = compact ? 7.5 : 9;
+  const dimFontStep = compact ? 6.2 : 7.4;
+
+  // 1. Biên phôi phẳng thực tế (có vát đầu, khấu tự do, khấu điểm chấn)
+  const pts = samplePolylinePoints(drawing.flatContour, 12);
+  if (pts.length >= 3) {
+    doc.setDrawColor(0, 0, 0);
+    doc.setLineWidth(0.42);
+    doc.setLineDashPattern([], 0);
+    const start = pts[0];
+    const deltas: Array<[number, number]> = [];
+    for (let i = 1; i < pts.length; i++) {
+      deltas.push([
+        mapX(pts[i].x) - mapX(pts[i - 1].x),
+        mapY(pts[i].y) - mapY(pts[i - 1].y),
+      ]);
+    }
+    doc.lines(deltas, mapX(start.x), mapY(start.y), [1, 1], 'S', true);
+  }
+
+  // 2. Đường chấn nét đứt
+  if (drawing.bendGuides.length > 0) {
+    doc.setDrawColor(0, 0, 0);
+    doc.setLineWidth(0.2);
+    doc.setLineDashPattern([2.2, 1.4], 0);
+    for (const g of drawing.bendGuides) {
+      doc.line(mapX(g.x1), mapY(g.y1), mapX(g.x2), mapY(g.y2));
+    }
+    doc.setLineDashPattern([], 0);
+  }
+
+  // 3. Đường tim lỗ & lỗ bulong trên cánh B
+  const yBoltFlat = drawing.lipG + drawing.holeEdgeOffset;
+  if (drawing.holesEnabled && drawing.holes.length > 0) {
+    doc.setDrawColor(0, 0, 0);
+    doc.setLineWidth(0.14);
+    doc.setLineDashPattern([2.4, 1.1, 0.5, 1.1], 0);
+    doc.line(mapX(0), mapY(yBoltFlat), mapX(drawing.L), mapY(yBoltFlat));
+    doc.setLineDashPattern([], 0);
+
+    for (const h of drawing.holes) {
+      drawPdfHole(doc, h, mapX, mapY, scale);
+    }
+  }
+
+  // 4. Hàng lỗ đinh tán Ø4 trên cánh ôm A (nếu có)
+  if (drawing.rivetXs.length > 0) {
+    const yRivet = drawing.lipG + drawing.wingB + drawing.wingA / 2;
+    const rPaper = Math.max(0.12, (drawing.rivetDiameter / 2) * scale);
+    doc.setDrawColor(0, 0, 0);
+    doc.setLineWidth(0.18);
+    doc.setLineDashPattern([], 0);
+    for (const rx of drawing.rivetXs) {
+      doc.circle(mapX(rx), mapY(yRivet), rPaper, 'S');
+    }
+  }
+
+  // 5. DIM tổng chiều dài L (trên đỉnh)
+  const topDimY = oy - (compact ? 6.5 : 9);
+  drawHorizontalDim(
+    doc,
+    ox,
+    ox + drawW,
+    oy,
+    oy,
+    topDimY,
+    formatDimValue(drawing.L, options.roundSymmetricInteger),
+    dimFontMain,
+  );
+
+  // 6. DIM khổ cánh A / B / G và tổng khổ phẳng (bên phải)
+  const wingDimX = ox + drawW + (compact ? 5.5 : 7.5);
+  const totalDimX = ox + drawW + (compact ? 14 : 18);
+  const yB0 = drawing.lipG;
+  const yB1 = drawing.lipG + drawing.wingB;
+  const yA1 = drawing.blankHeight;
+
+  drawVerticalDim(
+    doc,
+    mapY(yA1),
+    mapY(yB1),
+    ox + drawW,
+    ox + drawW,
+    wingDimX,
+    formatCleanNumber(drawing.wingA),
+    dimFontStep,
+    'right',
+  );
+  drawVerticalDim(
+    doc,
+    mapY(yB1),
+    mapY(yB0),
+    ox + drawW,
+    ox + drawW,
+    wingDimX,
+    formatCleanNumber(drawing.wingB),
+    dimFontStep,
+    'right',
+  );
+  if (drawing.barShape === 'u' && drawing.lipG > 0) {
+    drawVerticalDim(
+      doc,
+      mapY(yB0),
+      mapY(0),
+      ox + drawW,
+      ox + drawW,
+      wingDimX,
+      formatCleanNumber(drawing.lipG),
+      dimFontStep,
+      'right',
+    );
+  }
+  drawVerticalDim(
+    doc,
+    oy,
+    oy + drawH,
+    ox + drawW,
+    ox + drawW,
+    totalDimX,
+    formatDimValue(drawing.blankHeight, options.roundSymmetricInteger),
+    dimFontMain,
+    'right',
+  );
+
+  // 7. Chuỗi DIM lỗ (phía dưới thanh)
+  if (drawing.holesEnabled && drawing.holeXs.length > 0) {
+    const botDimY = oy + drawH + (compact ? 6.0 : 8.5);
+    const yHolePaper = mapY(yBoltFlat);
+    const firstX = drawing.holeXs[0];
+    const lastX = drawing.holeXs[drawing.holeXs.length - 1];
+
+    if (firstX > 0.5) {
+      drawHorizontalDim(
+        doc,
+        mapX(0),
+        mapX(firstX),
+        oy + drawH,
+        yHolePaper,
+        botDimY,
+        formatDimValue(firstX, options.roundSymmetricInteger),
+        dimFontStep,
+        true,
+      );
+    }
+    const visSteps = selectVisibleStepIndices(drawing.holeSteps.length, 4);
+    for (const idx of visSteps) {
+      const x1 = drawing.holeXs[idx];
+      const x2 = drawing.holeXs[idx + 1];
+      if (mapX(x2) - mapX(x1) < 4) continue;
+      drawHorizontalDim(
+        doc,
+        mapX(x1),
+        mapX(x2),
+        yHolePaper,
+        yHolePaper,
+        botDimY,
+        formatDimValue(drawing.holeSteps[idx], options.roundSymmetricInteger),
+        dimFontStep,
+        true,
+      );
+    }
+    if (drawing.L - lastX > 0.5) {
+      drawHorizontalDim(
+        doc,
+        mapX(lastX),
+        mapX(drawing.L),
+        yHolePaper,
+        oy + drawH,
+        botDimY,
+        formatDimValue(drawing.L - lastX, options.roundSymmetricInteger),
+        dimFontStep,
+        true,
+      );
+    }
+  }
+
+  // 8. Chú thích vát / khấu / đinh tán gọn dưới đáy khung
+  const notes = [drawing.chamferSummary, drawing.notchSummary, drawing.rivetSummary].filter(Boolean);
+  if (notes.length > 0) {
+    doc.setFont(FONT_NAME, 'normal');
+    doc.setFontSize(compact ? 6.0 : 7.2);
+    doc.setTextColor(0, 0, 0);
+    doc.text(notes.join('  |  '), ox, boxY + boxH - 1.5);
+  }
+}
+
 function estimateDrawingScale(
   drawing: ComputedFlangeResult['punchDrawing'],
   boxW: number,
@@ -999,6 +1213,16 @@ function estimateDrawingScale(
     const availH = boxH - padTop - padBottom;
     if (availW <= 12 || availH <= 12) return 0;
     return Math.min(availW / Math.max(1, drawing.outerW), availH / Math.max(1, drawing.outerH));
+  }
+  if (drawing.kind === 'bar') {
+    const padTop = compact ? 13 : 18;
+    const padBottom = drawing.holesEnabled ? (compact ? 14 : 19) : compact ? 8 : 11;
+    const padLeft = compact ? 10 : 14;
+    const padRight = compact ? 22 : 28;
+    const availW = boxW - padLeft - padRight;
+    const availH = boxH - padTop - padBottom;
+    if (availW <= 20 || availH <= 12) return 0;
+    return Math.min(availW / Math.max(1, drawing.L), availH / Math.max(1, drawing.blankHeight));
   }
   if (drawing.kind === 'circular') {
     const pad = compact ? 14 : 20;
@@ -1174,6 +1398,17 @@ function drawItemSlot(
 
   if (result.punchDrawing.kind === 'rect') {
     drawRectFlangeInSlot(
+      doc,
+      result.punchDrawing,
+      chosenBox.x,
+      chosenBox.y,
+      chosenBox.w,
+      chosenBox.h,
+      options,
+      compact,
+    );
+  } else if (result.punchDrawing.kind === 'bar') {
+    drawStandaloneBarInSlot(
       doc,
       result.punchDrawing,
       chosenBox.x,

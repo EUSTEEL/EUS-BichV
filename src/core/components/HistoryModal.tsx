@@ -44,6 +44,7 @@ import type {
   TaiTreoTuyChonParams,
   TaiTreoUParams,
   TaiTreoVParams,
+  ThanhVUParams,
   VanhVTronParams,
 } from '../types';
 import { formatVMaterialLabel } from '../vMaterial';
@@ -95,6 +96,43 @@ function formatHistoryItemDetail(item: BatchFlangeItem, idx: number): HistoryIte
       : '—';
   const note = (item.meta.note ?? '').trim() || '—';
   const quantity = Math.max(1, Number(item.meta.quantity) || 1);
+
+  if (item.flangeType === 'thanh-v-u') {
+    const p = item.params as ThanhVUParams;
+    const specTxt =
+      p.barShape === 'u'
+        ? `U${formatCleanNumber(p.wingA)}×${formatCleanNumber(p.wingB)}×${formatCleanNumber(p.lipG)}`
+        : `V${formatCleanNumber(p.wingA)}×${formatCleanNumber(p.wingB)}`;
+    const fabParts: string[] = [
+      p.rivet?.mode === 'rivet' ? `Tán đinh Ø${formatCleanNumber(p.rivet.diameter)}` : 'Hàn',
+    ];
+    if (p.bendNotch?.enabled) fabParts.push('Khấu chấn');
+    const chCount = (p.endChamfers?.left?.enabled ? 1 : 0) + (p.endChamfers?.right?.enabled ? 1 : 0);
+    if (chCount > 0) fabParts.push(chCount === 2 ? 'Vát 2 đầu' : 'Vát 1 đầu');
+    if (p.freeNotches?.length) fabParts.push(`${p.freeNotches.length} vết khấu`);
+
+    let holesText = 'Không đột';
+    if (p.holes?.enabled) {
+      const specH = formatHoleSpecShort(p.holes.bodyHole);
+      holesText = p.holes.cornerHolesOnly
+        ? `Chỉ 2 lỗ góc (${specH})`
+        : `${specH} · ${p.holes.mode === 'custom' ? `Bước ${p.holes.customStep ?? '?'}` : p.holes.mode === 'center-out' ? 'Từ tâm ra biên' : p.holes.mode === 'center-one' ? '1 lỗ giữa' : 'Tiêu chuẩn'}`;
+    }
+
+    return {
+      itemNo,
+      product,
+      dimensions: `L=${formatCleanNumber(p.L)} mm · ${specTxt}`,
+      thickness,
+      vMaterial: p.barShape === 'v' ? vMaterial : '—',
+      orientation: '—',
+      ductSystem: 'Thanh rời',
+      fabrication: fabParts.join(' · '),
+      holes: holesText,
+      quantity,
+      note,
+    };
+  }
 
   if (item.flangeType === 'vanh-v-tron') {
     const p = item.params as VanhVTronParams;

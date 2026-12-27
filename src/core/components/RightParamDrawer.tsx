@@ -7,10 +7,12 @@ import {
   ChevronRight,
   Dices,
   PanelLeftClose,
+  Plus,
   RotateCcw,
   Save,
   Settings,
   SlidersHorizontal,
+  Trash2,
 } from 'lucide-react';
 import {
   formatStepSummaryValue,
@@ -20,6 +22,8 @@ import {
   isWizardReadyToPreview,
   isWizardReadyToSave,
   isWizardRectFlange,
+  isWizardRectOrBar,
+  isWizardStandaloneBar,
   resolveFlangeTypeFromWizard,
   type ProductChoiceId,
   type WizardState,
@@ -27,6 +31,12 @@ import {
 } from '../drawingWizard';
 import { getEusStandardOvalSpec } from '../globalSettings';
 import { formatCleanNumber, hasActiveCustomEdgeHoles } from '../holeDistribution';
+import {
+  BAR_U_PRESETS,
+  BAR_V_PRESETS,
+  computeChamferAngleDeg,
+  getStandaloneBarDefaultHoleEdgeOffset,
+} from '../standaloneBarBase';
 import {
   getDefaultAssemblyOffset,
   getDefaultHoleEdgeOffset,
@@ -36,12 +46,16 @@ import {
 } from '../thicknessGeometry';
 import type {
   AccessoryId,
+  BarNotchAnchor,
+  BarWingKey,
   ComputedFlangeResult,
   DuctType,
   GlobalSettings,
   HoleSpec,
   OuterBarMode,
   RectFlangeId,
+  StandaloneBarEndChamfer,
+  StandaloneBarNotch,
 } from '../types';
 import { V_MATERIAL_OPTIONS } from '../vMaterial';
 import { HoleSpecEditor } from './HoleSpecEditor';
@@ -138,8 +152,9 @@ const SummaryAccordion: React.FC<SummaryAccordionProps> = ({
   );
 };
 
-function getProductGroup(choice: ProductChoiceId | null): 'rect' | 'circ' | 'tai' | null {
+function getProductGroup(choice: ProductChoiceId | null): 'rect' | 'bar' | 'circ' | 'tai' | null {
   if (!choice) return null;
+  if (choice === 'thanh-v-u') return 'bar';
   if (choice === 'vanh-v-tron') return 'circ';
   if (choice === 'tai-treo') return 'tai';
   return 'rect';
@@ -169,6 +184,8 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
   const nextIncomplete = useMemo(() => getNextIncompleteRequiredStep(state), [state]);
   const isEditing = state.editingItemId !== null;
   const isRect = isWizardRectFlange(state);
+  const isBar = isWizardStandaloneBar(state);
+  const isRectOrBar = isWizardRectOrBar(state);
 
   const eusOvalSpec = useMemo(
     () => getEusStandardOvalSpec(globalSettings),
@@ -279,8 +296,14 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
         productChoice: choice,
         accessoryType: choice === 'tai-treo' ? prev.accessoryType : null,
         taiBaseShape: choice === 'tai-treo' ? prev.taiBaseShape : null,
+        barShape: choice === 'thanh-v-u' ? prev.barShape : null,
+        barVPreset: choice === 'thanh-v-u' ? prev.barVPreset : null,
         vMaterial:
-          choice === 'bich-u-vuong' || choice === 'tai-treo' ? null : prev.vMaterial,
+          choice === 'bich-u-vuong' ||
+          choice === 'tai-treo' ||
+          (choice === 'thanh-v-u' && prev.barShape === 'u')
+            ? null
+            : prev.vMaterial,
         ...(groupChanged
           ? {
               holesChoice: null,
@@ -298,6 +321,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                 independentCornerHoles: false,
                 cornerHolesOnly: false,
                 mode: 'standard',
+                customEdgeHoles: undefined,
               },
             }
           : {}),
@@ -326,6 +350,15 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
           next.wingA = null;
           next.wingB = null;
           next.uLipG = null;
+        }
+      } else if (choice === 'thanh-v-u') {
+        if (prev.productChoice !== 'thanh-v-u') {
+          next.barShape = null;
+          next.barVPreset = null;
+          next.wingA = null;
+          next.wingB = null;
+          next.uLipG = null;
+          next.L = null;
         }
       }
       return next;
@@ -364,6 +397,10 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
       return `Cách mép ${formatCleanNumber(state.holeEdgeOffset)}mm`;
     }
     if (state.wingB !== null) {
+      if (isBar) {
+        const def = getStandaloneBarDefaultHoleEdgeOffset(state.wingB);
+        return `Mặc định (${formatCleanNumber(def)}mm)`;
+      }
       const rectType: RectFlangeId =
         fType === 'bich-u-vuong' || fType === 'bich-v8' || fType === 'bich-v-tuy-chon'
           ? fType
@@ -379,7 +416,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
       return `Mặc định (${formatCleanNumber(def)}mm)`;
     }
     return 'Mặc định';
-  }, [fType, state.holeEdgeOffset, state.wingA, state.wingB, state.ductType, state.orientation, globalSettings]);
+  }, [fType, isBar, state.holeEdgeOffset, state.wingA, state.wingB, state.ductType, state.orientation, globalSettings]);
 
   const legoSummary = useMemo(() => {
     const tabW = state.legoTabWidth ?? Number(((state.rimWidth ?? 40) / 3).toFixed(1));
@@ -389,7 +426,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
 
   useEffect(() => {
     if (!focusDimensionSignal || collapsed) return;
-    const targetLabel = isRect
+    const targetLabel = isRectOrBar
       ? 'Chiều dài L'
       : fType === 'vanh-v-tron'
         ? 'Đường kính trong'
@@ -407,7 +444,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
       }
     });
     return () => window.cancelAnimationFrame(raf);
-  }, [focusDimensionSignal, collapsed, isRect, fType]);
+  }, [focusDimensionSignal, collapsed, isRectOrBar, fType]);
 
   if (collapsed) {
     return (
@@ -624,6 +661,23 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
 
                   <div className="border-t border-slate-800 pt-2">
                     <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                      Thanh rời
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => selectProductChoice('thanh-v-u')}
+                      className={`w-full rounded border px-2 py-1.5 text-[11px] font-medium transition-colors ${
+                        state.productChoice === 'thanh-v-u'
+                          ? 'border-sky-400 bg-sky-600 text-white'
+                          : 'border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800'
+                      }`}
+                    >
+                      Thanh V / Thanh U rời (Vát đầu · Khấu tự do)
+                    </button>
+                  </div>
+
+                  <div className="border-t border-slate-800 pt-2">
+                    <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
                       Tai Treo
                     </div>
                     <button
@@ -639,6 +693,264 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                     </button>
                   </div>
                 </div>
+              </SummaryAccordion>
+            );
+          }
+
+          if (stepId === 'barShape') {
+            return (
+              <SummaryAccordion
+                key="barShape"
+                title="Dáng thanh"
+                summaryValue={summaryVal}
+                isOpen={isOpen}
+                completed={completed}
+                isNextPrompt={isNextPrompt}
+                onToggle={() => openStep('barShape')}
+              >
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      completeAndAdvance((prev) => ({
+                        ...prev,
+                        barShape: 'v',
+                        barVPreset: prev.barShape === 'v' ? prev.barVPreset : null,
+                        wingA: prev.barShape === 'v' ? prev.wingA : null,
+                        wingB: prev.barShape === 'v' ? prev.wingB : null,
+                        uLipG: null,
+                      }))
+                    }
+                    className={`rounded border py-1.5 text-[11px] font-medium ${
+                      state.barShape === 'v'
+                        ? 'border-sky-400 bg-sky-600 text-white'
+                        : 'border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800'
+                    }`}
+                  >
+                    Thanh V (A × B)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      completeAndAdvance((prev) => ({
+                        ...prev,
+                        barShape: 'u',
+                        barVPreset: null,
+                        vMaterial: null,
+                        wingA: prev.barShape === 'u' ? prev.wingA : null,
+                        wingB: prev.barShape === 'u' ? prev.wingB : null,
+                        uLipG: prev.barShape === 'u' ? prev.uLipG : null,
+                      }))
+                    }
+                    className={`rounded border py-1.5 text-[11px] font-medium ${
+                      state.barShape === 'u'
+                        ? 'border-sky-400 bg-sky-600 text-white'
+                        : 'border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800'
+                    }`}
+                  >
+                    Thanh U (A × B × G)
+                  </button>
+                </div>
+              </SummaryAccordion>
+            );
+          }
+
+          if (stepId === 'barSpec') {
+            return (
+              <SummaryAccordion
+                key="barSpec"
+                title={state.barShape === 'u' ? 'Quy cách Thanh U' : 'Quy cách Thanh V'}
+                summaryValue={summaryVal}
+                isOpen={isOpen}
+                completed={completed}
+                isNextPrompt={isNextPrompt}
+                onToggle={() => openStep('barSpec')}
+              >
+                {state.barShape === 'v' ? (
+                  <div className="space-y-2">
+                    <div className="grid grid-cols-5 gap-1">
+                      {BAR_V_PRESETS.map((vp) => {
+                        const active =
+                          state.wingA === vp.wingA &&
+                          state.wingB === vp.wingB &&
+                          state.barVPreset !== 'custom';
+                        return (
+                          <button
+                            key={vp.id}
+                            type="button"
+                            onClick={() =>
+                              completeAndAdvance((prev) => ({
+                                ...prev,
+                                barVPreset: vp.id,
+                                wingA: vp.wingA,
+                                wingB: vp.wingB,
+                              }))
+                            }
+                            className={`rounded border py-1 text-[10.5px] font-medium ${
+                              active
+                                ? 'border-sky-400 bg-sky-600 text-white'
+                                : 'border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800'
+                            }`}
+                          >
+                            {vp.id}
+                          </button>
+                        );
+                      })}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onChangeState((prev) => ({
+                            ...prev,
+                            barVPreset: 'custom',
+                          }))
+                        }
+                        className={`rounded border py-1 text-[10px] font-medium ${
+                          state.barVPreset === 'custom'
+                            ? 'border-amber-400 bg-amber-600 text-white'
+                            : 'border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800'
+                        }`}
+                      >
+                        Tự chọn
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className={LBL_DARK}>Cánh ôm A (mm)</label>
+                        <NumericDraftInput
+                          value={state.wingA}
+                          min={15}
+                          max={200}
+                          placeholder="VD: 40"
+                          ariaLabel="Cánh ôm A"
+                          onLiveValid={(v) =>
+                            onChangeState((prev) => ({ ...prev, wingA: v, barVPreset: 'custom' }))
+                          }
+                          onCommit={(v) =>
+                            v !== null &&
+                            onChangeState((prev) => ({ ...prev, wingA: v, barVPreset: 'custom' }))
+                          }
+                          className={INPUT_DARK}
+                        />
+                      </div>
+                      <div>
+                        <label className={LBL_DARK}>Cánh lỗ B (mm)</label>
+                        <NumericDraftInput
+                          value={state.wingB}
+                          min={15}
+                          max={200}
+                          placeholder="VD: 40"
+                          ariaLabel="Cánh lỗ B"
+                          onLiveValid={(v) =>
+                            onChangeState((prev) => ({ ...prev, wingB: v, barVPreset: 'custom' }))
+                          }
+                          onCommit={(v) =>
+                            v !== null &&
+                            onChangeState((prev) => ({ ...prev, wingB: v, barVPreset: 'custom' }))
+                          }
+                          className={INPUT_DARK}
+                        />
+                      </div>
+                    </div>
+                    {completed && (
+                      <button
+                        type="button"
+                        onClick={() => completeAndAdvance((prev) => prev)}
+                        className="w-full rounded bg-sky-700 py-1 text-[11px] font-medium text-white hover:bg-sky-600"
+                      >
+                        Xác nhận A × B (khổ phẳng {formatCleanNumber((state.wingA ?? 0) + (state.wingB ?? 0))} mm)
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    <div className="grid grid-cols-3 gap-1">
+                      {BAR_U_PRESETS.map((up) => {
+                        const active =
+                          state.wingA === up.wingA &&
+                          state.wingB === up.wingB &&
+                          state.uLipG === up.lipG;
+                        return (
+                          <button
+                            key={up.id}
+                            type="button"
+                            onClick={() =>
+                              completeAndAdvance((prev) => ({
+                                ...prev,
+                                wingA: up.wingA,
+                                wingB: up.wingB,
+                                uLipG: up.lipG,
+                              }))
+                            }
+                            className={`rounded border px-1 py-1.5 text-[10px] font-medium ${
+                              active
+                                ? 'border-sky-400 bg-sky-600 text-white'
+                                : 'border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800'
+                            }`}
+                          >
+                            {up.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      <div>
+                        <label className={LBL_DARK}>Cánh ôm A</label>
+                        <NumericDraftInput
+                          value={state.wingA}
+                          min={15}
+                          max={200}
+                          placeholder="40"
+                          ariaLabel="Cánh ôm A"
+                          onLiveValid={(v) => onChangeState((prev) => ({ ...prev, wingA: v }))}
+                          onCommit={(v) =>
+                            v !== null && onChangeState((prev) => ({ ...prev, wingA: v }))
+                          }
+                          className={INPUT_DARK}
+                        />
+                      </div>
+                      <div>
+                        <label className={LBL_DARK}>Cánh lỗ B</label>
+                        <NumericDraftInput
+                          value={state.wingB}
+                          min={15}
+                          max={200}
+                          placeholder="40"
+                          ariaLabel="Cánh lỗ B"
+                          onLiveValid={(v) => onChangeState((prev) => ({ ...prev, wingB: v }))}
+                          onCommit={(v) =>
+                            v !== null && onChangeState((prev) => ({ ...prev, wingB: v }))
+                          }
+                          className={INPUT_DARK}
+                        />
+                      </div>
+                      <div>
+                        <label className={LBL_DARK}>Gờ bẻ G</label>
+                        <NumericDraftInput
+                          value={state.uLipG}
+                          min={4}
+                          max={50}
+                          placeholder="10"
+                          ariaLabel="Gờ bẻ G"
+                          onLiveValid={(v) => onChangeState((prev) => ({ ...prev, uLipG: v }))}
+                          onCommit={(v) =>
+                            v !== null && onChangeState((prev) => ({ ...prev, uLipG: v }))
+                          }
+                          className={INPUT_DARK}
+                        />
+                      </div>
+                    </div>
+                    {completed && (
+                      <button
+                        type="button"
+                        onClick={() => completeAndAdvance((prev) => prev)}
+                        className="w-full rounded bg-sky-700 py-1 text-[11px] font-medium text-white hover:bg-sky-600"
+                      >
+                        Xác nhận A × B × G (khổ phẳng{' '}
+                        {formatCleanNumber((state.wingA ?? 0) + (state.wingB ?? 0) + (state.uLipG ?? 0))} mm)
+                      </button>
+                    )}
+                  </div>
+                )}
               </SummaryAccordion>
             );
           }
@@ -1144,7 +1456,62 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                 isNextPrompt={isNextPrompt}
                 onToggle={() => openStep('dimensions')}
               >
-                {!isCirc && !isTai && (
+                {isBar && (
+                  <div className="space-y-2">
+                    <div>
+                      <label className={LBL_DARK}>Chiều dài phôi L (mm)</label>
+                      <NumericDraftInput
+                        value={state.L}
+                        min={40}
+                        max={12000}
+                        placeholder="VD: 1000"
+                        ariaLabel="Chiều dài L"
+                        onLiveValid={(v) =>
+                          onChangeState((prev) => ({ ...prev, L: v }))
+                        }
+                        onCommit={(v) => {
+                          if (v === null) return;
+                          commitDimensionAndMaybeAdvance((prev) => ({ ...prev, L: v }));
+                        }}
+                        className={INPUT_DARK}
+                      />
+                    </div>
+                    <div className="grid grid-cols-3 gap-1">
+                      {[500, 800, 1000, 1200, 1500, 2000].map((len) => (
+                        <button
+                          key={len}
+                          type="button"
+                          onClick={() =>
+                            completeAndAdvance((prev) => ({
+                              ...prev,
+                              L: len,
+                            }))
+                          }
+                          className={`rounded border py-1 text-[10.5px] font-medium tabular-nums ${
+                            state.L === len
+                              ? 'border-sky-400 bg-sky-600 text-white'
+                              : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                          }`}
+                        >
+                          {len} mm
+                        </button>
+                      ))}
+                    </div>
+                    <p className="rounded border border-sky-500/30 bg-sky-950/30 px-2 py-1 text-[10px] leading-snug text-sky-200/90">
+                      Chiều dài phôi cắt thật (0 cộng/trừ bù lắp ghép) · Khổ phẳng{' '}
+                      <strong>
+                        {formatCleanNumber(
+                          (state.wingA ?? 0) +
+                            (state.wingB ?? 0) +
+                            (state.barShape === 'u' ? (state.uLipG ?? 0) : 0),
+                        )}{' '}
+                        mm
+                      </strong>
+                    </p>
+                  </div>
+                )}
+
+                {!isBar && !isCirc && !isTai && (
                   <div className="space-y-2">
                     <div className="grid grid-cols-2 gap-2">
                       <div>
@@ -1447,7 +1814,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
 
           if (stepId === 'holeType') {
             const applyActiveSpec = (prev: WizardState, spec: HoleSpec): WizardState => {
-              if (isWizardRectFlange(prev)) {
+              if (isWizardRectOrBar(prev)) {
                 return {
                   ...prev,
                   holes: {
@@ -1465,7 +1832,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
             };
 
             const getActiveSpec = (prev: WizardState): HoleSpec => {
-              if (isWizardRectFlange(prev)) return prev.holes.bodyHole;
+              if (isWizardRectOrBar(prev)) return prev.holes.bodyHole;
               if (resolveFlangeTypeFromWizard(prev) === 'vanh-v-tron') return prev.circularHoleSpec;
               return prev.taiHoleSpec;
             };
@@ -1492,7 +1859,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                     ovalOrientation: 'along',
                   });
                 }
-                if (autoAdvance && !isWizardRectFlange(updated) && isStepCompleted(updated, 'holeType')) {
+                if (autoAdvance && !isWizardRectOrBar(updated) && isStepCompleted(updated, 'holeType')) {
                   return { ...updated, expandedStep: getNextIncompleteRequiredStep(updated) };
                 }
                 return updated;
@@ -1517,7 +1884,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                     diameter: d,
                   });
                 }
-                if (autoAdvance && !isWizardRectFlange(updated) && isStepCompleted(updated, 'holeType')) {
+                if (autoAdvance && !isWizardRectOrBar(updated) && isStepCompleted(updated, 'holeType')) {
                   return { ...updated, expandedStep: getNextIncompleteRequiredStep(updated) };
                 }
                 return updated;
@@ -1552,7 +1919,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                               holeSpecChosen: true,
                             };
                             updated = applyActiveSpec(updated, { ...eusOvalSpec });
-                            if (!isWizardRectFlange(updated) && isStepCompleted(updated, 'holeType')) {
+                            if (!isWizardRectOrBar(updated) && isStepCompleted(updated, 'holeType')) {
                               return { ...updated, expandedStep: getNextIncompleteRequiredStep(updated) };
                             }
                             return { ...updated, expandedStep: 'holeType' };
@@ -1682,7 +2049,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                     </div>
                   )}
 
-                  {isRect && (
+                  {isRectOrBar && (
                     <>
                       {!state.holes.cornerHolesOnly && (
                         <>
@@ -1841,7 +2208,14 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                               </div>
                               {state.holeDistChoice === 'center-out' && (
                                 <p className="text-[10px] leading-snug text-amber-200/90">
-                                  1 lỗ tại tâm cạnh, rải ±P ra hai biên (mốc: tâm lỗ góc ở cạnh phủ, mép đầu thanh ở cạnh lọt lòng).
+                                  {isBar
+                                    ? '1 lỗ tại tâm thanh (L/2), rải ±P đối xứng ra hai đầu thanh.'
+                                    : '1 lỗ tại tâm cạnh, rải ±P ra hai biên (mốc: tâm lỗ góc ở cạnh phủ, mép đầu thanh ở cạnh lọt lòng).'}
+                                </p>
+                              )}
+                              {isBar && state.holeDistChoice === 'custom' && (
+                                <p className="text-[10px] leading-snug text-amber-200/90">
+                                  Tính trực tiếp trên chiều dài thật [0..L] (không trừ cánh B).
                                 </p>
                               )}
                             </div>
@@ -1875,7 +2249,9 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                             }}
                             className="accent-sky-400"
                           />
-                          <span>Bỏ 4 lỗ góc (chỉ đột lỗ thân)</span>
+                          <span>
+                            {isBar ? 'Bỏ 2 lỗ góc (chỉ đột lỗ thân)' : 'Bỏ 4 lỗ góc (chỉ đột lỗ thân)'}
+                          </span>
                         </label>
 
                         <label className="flex cursor-pointer items-center gap-2 rounded border border-slate-700 bg-[#0F1318] px-2.5 py-1.5 text-[11px] font-medium text-slate-200 hover:border-slate-600">
@@ -1925,7 +2301,11 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                             }}
                             className="accent-sky-400"
                           />
-                          <span>Lỗ chính giữa (1 lỗ tâm mỗi cạnh)</span>
+                          <span>
+                            {isBar
+                              ? 'Lỗ chính giữa (1 lỗ tâm thanh)'
+                              : 'Lỗ chính giữa (1 lỗ tâm mỗi cạnh)'}
+                          </span>
                         </label>
 
                         <label className="flex cursor-pointer items-center gap-2 rounded border border-slate-700 bg-[#0F1318] px-2.5 py-1.5 text-[11px] font-medium text-slate-200 hover:border-slate-600">
@@ -1957,14 +2337,18 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                             }}
                             className="accent-sky-400"
                           />
-                          <span>Chỉ có lỗ góc (4 lỗ góc trên cạnh phủ)</span>
+                          <span>
+                            {isBar
+                              ? 'Chỉ có lỗ góc (2 lỗ góc 2 đầu thanh)'
+                              : 'Chỉ có lỗ góc (4 lỗ góc trên cạnh phủ)'}
+                          </span>
                         </label>
 
                         {state.holes.independentCornerHoles && !state.holes.cornerHolesOnly && (
                           <div className="space-y-2 pt-1">
                             <HoleSpecEditor
                               theme="dark"
-                              title="4 Lỗ góc"
+                              title={isBar ? '2 Lỗ góc' : '4 Lỗ góc'}
                               value={state.holes.cornerHole}
                               eusStandardOval={globalSettings.holes.ovalSizes.D8}
                               disabled={state.holes.skipCornerHoles}
@@ -1994,10 +2378,16 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                         {onOpenEdgeHoleEditor && (
                           <button
                             type="button"
-                            disabled={!readyToPreview || state.L === null || state.W === null}
+                            disabled={
+                              !readyToPreview ||
+                              state.L === null ||
+                              (!isBar && state.W === null)
+                            }
                             onClick={() => onOpenEdgeHoleEditor()}
                             className={`flex w-full items-center justify-between gap-2 rounded border px-2.5 py-1.5 text-[11px] font-medium transition-colors ${
-                              !readyToPreview || state.L === null || state.W === null
+                              !readyToPreview ||
+                              state.L === null ||
+                              (!isBar && state.W === null)
                                 ? 'cursor-not-allowed border-slate-800 bg-slate-900/50 text-slate-500'
                                 : hasActiveCustomEdgeHoles(state.holes)
                                   ? 'border-sky-400 bg-sky-950/60 text-sky-200 hover:bg-sky-900/60'
@@ -2006,7 +2396,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                           >
                             <span className="inline-flex items-center gap-1.5">
                               <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
-                              Sửa lỗ từng cạnh / Tự do...
+                              {isBar ? 'Sửa lỗ tự do trên thanh...' : 'Sửa lỗ từng cạnh / Tự do...'}
                             </span>
                             {hasActiveCustomEdgeHoles(state.holes) && (
                               <span className="rounded bg-sky-500/25 px-1.5 py-0.5 text-[9.5px] font-semibold text-sky-300">
@@ -2069,7 +2459,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                     </div>
                   )}
 
-                  {!isRect && fType !== 'vanh-v-tron' && (
+                  {!isRectOrBar && fType !== 'vanh-v-tron' && (
                     <div>
                       <label className={LBL_DARK}>
                         Cách đỉnh lỗ treo kc_dinh (mặc định L1/2)
@@ -2147,7 +2537,9 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
               >
                 <div className="space-y-2.5">
                   <div>
-                    <span className={LBL_DARK}>Kiểu liên kết đuôi bích</span>
+                    <span className={LBL_DARK}>
+                      {isBar ? 'Kiểu liên kết' : 'Kiểu liên kết đuôi bích'}
+                    </span>
                     <div className="grid grid-cols-2 gap-1.5">
                       <button
                         type="button"
@@ -2186,117 +2578,444 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                     </div>
                   </div>
 
-                  <div>
-                    <span className={LBL_DARK}>Chia mảnh chiều L</span>
-                    <div className="grid grid-cols-4 gap-1">
-                      {[
-                        { c: 1, lbl: 'Không chia' },
-                        { c: 2, lbl: '2 đoạn' },
-                        { c: 3, lbl: '3 đoạn' },
-                        { c: 4, lbl: '4 đoạn' },
-                      ].map((m) => (
-                        <button
-                          key={m.c}
-                          type="button"
-                          onClick={() =>
+                  {isBar && (
+                    <>
+                      {/* VÁT ĐẦU TRÁI / PHẢI */}
+                      <div className="space-y-1.5 rounded border border-slate-700/80 bg-[#0F141B] p-2">
+                        <span className={LBL_DARK}>Vát đầu (Trái / Phải)</span>
+                        {(['left', 'right'] as const).map((side) => {
+                          const ch: StandaloneBarEndChamfer = state.barEndChamfers[side];
+                          const wingsAvailable: BarWingKey[] =
+                            state.barShape === 'u' ? ['A', 'B', 'G'] : ['A', 'B'];
+                          const angleDeg =
+                            ch.mode === '45deg'
+                              ? 45
+                              : computeChamferAngleDeg(ch.lengthX, ch.depthY);
+                          const updateSide = (patch: Partial<StandaloneBarEndChamfer>) =>
                             onChangeState((prev) => ({
                               ...prev,
-                              moduleSplit: {
-                                ...prev.moduleSplit,
-                                count: m.c,
-                                customLengths: [],
+                              barEndChamfers: {
+                                ...prev.barEndChamfers,
+                                [side]: { ...prev.barEndChamfers[side], ...patch },
                               },
-                            }))
-                          }
-                          className={`rounded border py-1 text-[10px] font-medium ${
-                            state.moduleSplit.count === m.c
-                              ? 'border-sky-400 bg-sky-600 text-white'
-                              : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
-                          }`}
-                        >
-                          {m.lbl}
-                        </button>
-                      ))}
-                    </div>
+                            }));
+                          const toggleWing = (w: BarWingKey) => {
+                            const has = ch.wings.includes(w);
+                            const next = has
+                              ? ch.wings.filter((k) => k !== w)
+                              : [...ch.wings, w];
+                            updateSide({ wings: next.length > 0 ? next : [w] });
+                          };
+                          return (
+                            <div
+                              key={side}
+                              className="space-y-1.5 rounded border border-slate-800 bg-slate-950/70 p-2"
+                            >
+                              <label className="flex cursor-pointer items-center justify-between text-[11px] font-medium text-slate-200">
+                                <span>{side === 'left' ? 'Vát đầu trái' : 'Vát đầu phải'}</span>
+                                <input
+                                  type="checkbox"
+                                  checked={ch.enabled}
+                                  onChange={(e) => updateSide({ enabled: e.target.checked })}
+                                  className="accent-sky-400"
+                                />
+                              </label>
+                              {ch.enabled && (
+                                <div className="space-y-1.5 pt-0.5">
+                                  <div className="grid grid-cols-2 gap-1">
+                                    <button
+                                      type="button"
+                                      onClick={() => updateSide({ mode: '45deg' })}
+                                      className={`rounded border py-1 text-[10px] font-medium ${
+                                        ch.mode === '45deg'
+                                          ? 'border-sky-400 bg-sky-600 text-white'
+                                          : 'border-slate-700 bg-slate-900 text-slate-300'
+                                      }`}
+                                    >
+                                      Vát 45°
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => updateSide({ mode: 'custom' })}
+                                      className={`rounded border py-1 text-[10px] font-medium ${
+                                        ch.mode === 'custom'
+                                          ? 'border-amber-400 bg-amber-600 text-white'
+                                          : 'border-slate-700 bg-slate-900 text-slate-300'
+                                      }`}
+                                    >
+                                      Tùy chỉnh ({formatCleanNumber(angleDeg, 1)}°)
+                                    </button>
+                                  </div>
+                                  {ch.mode === '45deg' ? (
+                                    <div>
+                                      <span className="mb-0.5 block text-[10px] text-slate-400">
+                                        Cỡ vát 45° (mm)
+                                      </span>
+                                      <NumericDraftInput
+                                        value={ch.size}
+                                        min={1}
+                                        max={300}
+                                        ariaLabel={`Cỡ vát 45 độ đầu ${side === 'left' ? 'trái' : 'phải'}`}
+                                        onLiveValid={(v) => updateSide({ size: v })}
+                                        onCommit={(v) => v !== null && updateSide({ size: v })}
+                                        className={INPUT_DARK}
+                                      />
+                                    </div>
+                                  ) : (
+                                    <div className="grid grid-cols-2 gap-1.5">
+                                      <div>
+                                        <span className="mb-0.5 block text-[10px] text-slate-400">
+                                          Dài dọc thanh (mm)
+                                        </span>
+                                        <NumericDraftInput
+                                          value={ch.lengthX}
+                                          min={1}
+                                          max={500}
+                                          ariaLabel={`Chiều dài vát đầu ${side === 'left' ? 'trái' : 'phải'}`}
+                                          onLiveValid={(v) => updateSide({ lengthX: v })}
+                                          onCommit={(v) =>
+                                            v !== null && updateSide({ lengthX: v })
+                                          }
+                                          className={INPUT_DARK}
+                                        />
+                                      </div>
+                                      <div>
+                                        <span className="mb-0.5 block text-[10px] text-slate-400">
+                                          Sâu vào cánh (mm)
+                                        </span>
+                                        <NumericDraftInput
+                                          value={ch.depthY}
+                                          min={1}
+                                          max={300}
+                                          ariaLabel={`Chiều sâu vát đầu ${side === 'left' ? 'trái' : 'phải'}`}
+                                          onLiveValid={(v) => updateSide({ depthY: v })}
+                                          onCommit={(v) =>
+                                            v !== null && updateSide({ depthY: v })
+                                          }
+                                          className={INPUT_DARK}
+                                        />
+                                      </div>
+                                    </div>
+                                  )}
+                                  <div>
+                                    <span className="mb-0.5 block text-[10px] text-slate-400">
+                                      Cánh áp dụng
+                                    </span>
+                                    <div className="flex gap-1">
+                                      {wingsAvailable.map((w) => {
+                                        const active = ch.wings.includes(w);
+                                        return (
+                                          <button
+                                            key={w}
+                                            type="button"
+                                            onClick={() => toggleWing(w)}
+                                            className={`flex-1 rounded border py-1 text-[10px] font-semibold ${
+                                              active
+                                                ? 'border-emerald-400 bg-emerald-600 text-white'
+                                                : 'border-slate-700 bg-slate-900 text-slate-400 hover:bg-slate-800'
+                                            }`}
+                                          >
+                                            Cánh {w}
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
 
-                    {state.moduleSplit.count >= 2 && splitPlanL && (
-                      <div className="mt-2 space-y-1.5 rounded border border-slate-700/80 bg-[#0F141B] p-2">
-                        <div className="grid grid-cols-2 gap-1">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onChangeState((prev) => ({
-                                ...prev,
-                                moduleSplit: { ...prev.moduleSplit, customLengths: [] },
-                              }))
-                            }
-                            className={`rounded border py-1 text-[10.5px] font-medium ${
-                              !isCustomL
-                                ? 'border-sky-400 bg-sky-600 text-white'
-                                : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
-                            }`}
-                          >
-                            Chia đều
-                          </button>
+                      {/* KHẤU TỰ DO THEO Ý */}
+                      <div className="space-y-1.5 rounded border border-slate-700/80 bg-[#0F141B] p-2">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[11px] font-medium text-slate-200">
+                            Khấu tự do theo ý ({state.barFreeNotches.length})
+                          </span>
                           <button
                             type="button"
                             onClick={() => {
-                              if (isCustomL) return;
-                              const init = splitPlanL.nominalDuctLengths.slice(0, -1);
+                              const newNotch: StandaloneBarNotch = {
+                                id: `n-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                                wing: 'A',
+                                anchor: 'left',
+                                length: Math.min(40, Math.max(10, Math.floor((state.L ?? 1000) / 4))),
+                                depth: Math.min(20, Math.max(5, Math.floor((state.wingA ?? 40) / 2))),
+                              };
                               onChangeState((prev) => ({
                                 ...prev,
-                                moduleSplit: { ...prev.moduleSplit, customLengths: init },
+                                barFreeNotches: [...prev.barFreeNotches, newNotch],
                               }));
                             }}
-                            className={`rounded border py-1 text-[10.5px] font-medium ${
-                              isCustomL
-                                ? 'border-amber-400 bg-amber-600 text-white'
-                                : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
-                            }`}
+                            className="inline-flex items-center gap-1 rounded border border-sky-500/60 bg-sky-900/40 px-2 py-0.5 text-[10px] font-medium text-sky-200 hover:bg-sky-800/50"
                           >
-                            Chia không đều
+                            <Plus className="h-3 w-3" />
+                            Thêm vết khấu
                           </button>
                         </div>
 
-                        {isCustomL && (
-                          <div className="grid grid-cols-3 gap-1.5">
-                            {splitPlanL.nominalDuctLengths.map((nomLen, idx) => {
-                              const isLast = idx === splitPlanL.count - 1;
+                        {state.barFreeNotches.length === 0 ? (
+                          <p className="text-[10px] text-slate-500">
+                            Chưa có vết khấu tự do. Bấm &ldquo;Thêm vết khấu&rdquo; để khấu chữ nhật trên cánh A, B{state.barShape === 'u' ? ' hoặc G' : ''}.
+                          </p>
+                        ) : (
+                          <div className="space-y-1.5">
+                            {state.barFreeNotches.map((notch, idx) => {
+                              const wingsAvailable: BarWingKey[] =
+                                state.barShape === 'u' ? ['A', 'B', 'G'] : ['A', 'B'];
+                              const updateNotch = (patch: Partial<StandaloneBarNotch>) =>
+                                onChangeState((prev) => ({
+                                  ...prev,
+                                  barFreeNotches: prev.barFreeNotches.map((n) =>
+                                    n.id === notch.id ? { ...n, ...patch } : n,
+                                  ),
+                                }));
                               return (
-                                <div key={idx}>
-                                  <span className="mb-0.5 block text-[10px] text-slate-400">
-                                    Đoạn {idx + 1} {isLast ? '(tự cân)' : ''}
-                                  </span>
-                                  {isLast ? (
-                                    <div className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs font-medium tabular-nums text-sky-300">
-                                      {formatCleanNumber(nomLen, 1)}
+                                <div
+                                  key={notch.id}
+                                  className="space-y-1.5 rounded border border-slate-800 bg-slate-950/70 p-2"
+                                >
+                                  <div className="flex items-center justify-between">
+                                    <span className="text-[10px] font-semibold text-amber-300">
+                                      Vết khấu #{idx + 1}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        onChangeState((prev) => ({
+                                          ...prev,
+                                          barFreeNotches: prev.barFreeNotches.filter(
+                                            (n) => n.id !== notch.id,
+                                          ),
+                                        }))
+                                      }
+                                      title="Xóa vết khấu"
+                                      className="rounded p-0.5 text-slate-400 hover:bg-rose-950 hover:text-rose-300"
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5" />
+                                    </button>
+                                  </div>
+                                  <div className="grid grid-cols-2 gap-1.5">
+                                    <div>
+                                      <span className="mb-0.5 block text-[10px] text-slate-400">
+                                        Cánh khấu
+                                      </span>
+                                      <select
+                                        value={notch.wing}
+                                        onChange={(e) =>
+                                          updateNotch({ wing: e.target.value as BarWingKey })
+                                        }
+                                        className={INPUT_DARK}
+                                      >
+                                        {wingsAvailable.map((w) => (
+                                          <option key={w} value={w}>
+                                            Cánh {w}
+                                          </option>
+                                        ))}
+                                      </select>
                                     </div>
-                                  ) : (
-                                    <NumericDraftInput
-                                      value={nomLen}
-                                      min={40}
-                                      max={Math.max(40, (state.L ?? 1000) - 40)}
-                                      ariaLabel={`Chiều dài đoạn L ${idx + 1}`}
-                                      onCommit={(v) => v !== null && updateCustomSegL(idx, v)}
-                                      className={INPUT_DARK}
-                                    />
-                                  )}
+                                    <div>
+                                      <span className="mb-0.5 block text-[10px] text-slate-400">
+                                        Vị trí
+                                      </span>
+                                      <select
+                                        value={notch.anchor}
+                                        onChange={(e) => {
+                                          const anchor = e.target.value as BarNotchAnchor;
+                                          updateNotch({
+                                            anchor,
+                                            x:
+                                              anchor === 'x'
+                                                ? notch.x ??
+                                                  Math.max(
+                                                    10,
+                                                    Math.round(((state.L ?? 1000) - notch.length) / 2),
+                                                  )
+                                                : undefined,
+                                          });
+                                        }}
+                                        className={INPUT_DARK}
+                                      >
+                                        <option value="left">Đầu trái</option>
+                                        <option value="right">Đầu phải</option>
+                                        <option value="x">Tọa độ X</option>
+                                      </select>
+                                    </div>
+                                  </div>
+                                  <div
+                                    className={`grid gap-1.5 ${
+                                      notch.anchor === 'x' ? 'grid-cols-3' : 'grid-cols-2'
+                                    }`}
+                                  >
+                                    {notch.anchor === 'x' && (
+                                      <div>
+                                        <span className="mb-0.5 block text-[10px] text-slate-400">
+                                          Cách trái X
+                                        </span>
+                                        <NumericDraftInput
+                                          value={notch.x ?? 0}
+                                          min={0}
+                                          max={Math.max(0, (state.L ?? 1000) - 1)}
+                                          ariaLabel={`Tọa độ X vết khấu ${idx + 1}`}
+                                          onLiveValid={(v) => updateNotch({ x: v })}
+                                          onCommit={(v) => v !== null && updateNotch({ x: v })}
+                                          className={INPUT_DARK}
+                                        />
+                                      </div>
+                                    )}
+                                    <div>
+                                      <span className="mb-0.5 block text-[10px] text-slate-400">
+                                        Dài (mm)
+                                      </span>
+                                      <NumericDraftInput
+                                        value={notch.length}
+                                        min={1}
+                                        max={Math.max(10, (state.L ?? 1000) - 1)}
+                                        ariaLabel={`Chiều dài vết khấu ${idx + 1}`}
+                                        onLiveValid={(v) => updateNotch({ length: v })}
+                                        onCommit={(v) => v !== null && updateNotch({ length: v })}
+                                        className={INPUT_DARK}
+                                      />
+                                    </div>
+                                    <div>
+                                      <span className="mb-0.5 block text-[10px] text-slate-400">
+                                        Sâu (mm)
+                                      </span>
+                                      <NumericDraftInput
+                                        value={notch.depth}
+                                        min={1}
+                                        max={300}
+                                        ariaLabel={`Chiều sâu vết khấu ${idx + 1}`}
+                                        onLiveValid={(v) => updateNotch({ depth: v })}
+                                        onCommit={(v) => v !== null && updateNotch({ depth: v })}
+                                        className={INPUT_DARK}
+                                      />
+                                    </div>
+                                  </div>
                                 </div>
                               );
                             })}
                           </div>
                         )}
-
-                        {splitPlanL.offsetNote && (
-                          <p className="text-[10px] leading-snug text-slate-400">
-                            {splitPlanL.offsetNote}
-                          </p>
-                        )}
                       </div>
-                    )}
-                  </div>
+                    </>
+                  )}
 
-                  {fType === 'bich-v-tuy-chon' && (
+                  {!isBar && (
+                    <div>
+                      <span className={LBL_DARK}>Chia mảnh chiều L</span>
+                      <div className="grid grid-cols-4 gap-1">
+                        {[
+                          { c: 1, lbl: 'Không chia' },
+                          { c: 2, lbl: '2 đoạn' },
+                          { c: 3, lbl: '3 đoạn' },
+                          { c: 4, lbl: '4 đoạn' },
+                        ].map((m) => (
+                          <button
+                            key={m.c}
+                            type="button"
+                            onClick={() =>
+                              onChangeState((prev) => ({
+                                ...prev,
+                                moduleSplit: {
+                                  ...prev.moduleSplit,
+                                  count: m.c,
+                                  customLengths: [],
+                                },
+                              }))
+                            }
+                            className={`rounded border py-1 text-[10px] font-medium ${
+                              state.moduleSplit.count === m.c
+                                ? 'border-sky-400 bg-sky-600 text-white'
+                                : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                            }`}
+                          >
+                            {m.lbl}
+                          </button>
+                        ))}
+                      </div>
+
+                      {state.moduleSplit.count >= 2 && splitPlanL && (
+                        <div className="mt-2 space-y-1.5 rounded border border-slate-700/80 bg-[#0F141B] p-2">
+                          <div className="grid grid-cols-2 gap-1">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onChangeState((prev) => ({
+                                  ...prev,
+                                  moduleSplit: { ...prev.moduleSplit, customLengths: [] },
+                                }))
+                              }
+                              className={`rounded border py-1 text-[10.5px] font-medium ${
+                                !isCustomL
+                                  ? 'border-sky-400 bg-sky-600 text-white'
+                                  : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                              }`}
+                            >
+                              Chia đều
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (isCustomL) return;
+                                const init = splitPlanL.nominalDuctLengths.slice(0, -1);
+                                onChangeState((prev) => ({
+                                  ...prev,
+                                  moduleSplit: { ...prev.moduleSplit, customLengths: init },
+                                }));
+                              }}
+                              className={`rounded border py-1 text-[10.5px] font-medium ${
+                                isCustomL
+                                  ? 'border-amber-400 bg-amber-600 text-white'
+                                  : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                              }`}
+                            >
+                              Chia không đều
+                            </button>
+                          </div>
+
+                          {isCustomL && (
+                            <div className="grid grid-cols-3 gap-1.5">
+                              {splitPlanL.nominalDuctLengths.map((nomLen, idx) => {
+                                const isLast = idx === splitPlanL.count - 1;
+                                return (
+                                  <div key={idx}>
+                                    <span className="mb-0.5 block text-[10px] text-slate-400">
+                                      Đoạn {idx + 1} {isLast ? '(tự cân)' : ''}
+                                    </span>
+                                    {isLast ? (
+                                      <div className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs font-medium tabular-nums text-sky-300">
+                                        {formatCleanNumber(nomLen, 1)}
+                                      </div>
+                                    ) : (
+                                      <NumericDraftInput
+                                        value={nomLen}
+                                        min={40}
+                                        max={Math.max(40, (state.L ?? 1000) - 40)}
+                                        ariaLabel={`Chiều dài đoạn L ${idx + 1}`}
+                                        onCommit={(v) => v !== null && updateCustomSegL(idx, v)}
+                                        className={INPUT_DARK}
+                                      />
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+
+                          {splitPlanL.offsetNote && (
+                            <p className="text-[10px] leading-snug text-slate-400">
+                              {splitPlanL.offsetNote}
+                            </p>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {!isBar && fType === 'bich-v-tuy-chon' && (
                     <div>
                       <span className={LBL_DARK}>Chia mảnh chiều W (Bích V tùy chọn)</span>
                       <div className="grid grid-cols-4 gap-1">
@@ -2409,7 +3128,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                   )}
 
                   <label className="flex cursor-pointer items-center justify-between rounded border border-slate-700 bg-[#0F1318] px-2.5 py-1.5 text-[11px] font-medium text-slate-200">
-                    <span>Khấu Chấn (1×2 mm)</span>
+                    <span>{isBar ? 'Khấu điểm chấn (1×2 mm)' : 'Khấu Chấn (1×2 mm)'}</span>
                     <input
                       type="checkbox"
                       checked={state.bendNotch.enabled}
@@ -2732,7 +3451,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
         })}
 
         {/* === CÁC MỤC TÙY CHỌN MẶC ĐỊNH HỢP LỆ (CHỈ HIỆN SAU KHI ĐỦ BƯỚC BẮT BUỘC) === */}
-        {readyToPreview && fType && (isRect || fType === 'vanh-v-tron') && (
+        {readyToPreview && fType && (isRectOrBar || fType === 'vanh-v-tron') && (
           <div className="space-y-1.5 border-t border-slate-800 pt-2">
             <div className="px-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
               Tùy chỉnh nâng cao (bấm để mở)
@@ -2774,8 +3493,8 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
               </SummaryAccordion>
             )}
 
-            {/* 3. VỊ TRÍ TIM LỖ (chỉ Bích vuông) */}
-            {isRect && (
+            {/* 3. VỊ TRÍ TIM LỖ (Bích vuông & Thanh V/U rời) */}
+            {isRectOrBar && (
               <SummaryAccordion
                 title="Vị trí tim lỗ"
                 summaryValue={holePosSummary}
@@ -2802,6 +3521,14 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                       type="button"
                       onClick={() =>
                         onChangeState((prev) => {
+                          if (isBar) {
+                            return {
+                              ...prev,
+                              holeEdgeOffset:
+                                prev.holeEdgeOffset ??
+                                getStandaloneBarDefaultHoleEdgeOffset(prev.wingB ?? 40),
+                            };
+                          }
                           const rectType: RectFlangeId =
                             fType === 'bich-u-vuong' ||
                             fType === 'bich-v8' ||
@@ -2871,14 +3598,16 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                       </div>
                     </div>
                   )}
-                  <button
-                    type="button"
-                    onClick={onOpenSettingsGeometry}
-                    className="inline-flex items-center gap-1 text-[10.5px] font-medium text-slate-400 hover:text-sky-300"
-                  >
-                    <Settings className="h-3 w-3" />
-                    <span>Bù trừ lắp ghép đang cấu hình trong Cài đặt →</span>
-                  </button>
+                  {isRect && (
+                    <button
+                      type="button"
+                      onClick={onOpenSettingsGeometry}
+                      className="inline-flex items-center gap-1 text-[10.5px] font-medium text-slate-400 hover:text-sky-300"
+                    >
+                      <Settings className="h-3 w-3" />
+                      <span>Bù trừ lắp ghép đang cấu hình trong Cài đặt →</span>
+                    </button>
+                  )}
                 </div>
               </SummaryAccordion>
             )}
@@ -2939,14 +3668,16 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
             )}
 
             {/* Dòng tóm tắt khổ phôi trải phẳng (không trừ chấn) + Độ Dày */}
-            {isRect && state.wingA !== null && state.wingB !== null && state.thickness !== null && (
+            {isRectOrBar && state.wingA !== null && state.wingB !== null && state.thickness !== null && (
               <div className="rounded border border-slate-800 bg-[#0F1318] px-2.5 py-1.5 text-[10.5px] text-slate-400">
                 Khổ phôi trải phẳng:{' '}
                 <span className="font-medium text-slate-200 tabular-nums">
                   {formatCleanNumber(
                     state.wingA +
                       state.wingB +
-                      (fType === 'bich-u-vuong' ? (state.uLipG ?? 0) : 0),
+                      (fType === 'bich-u-vuong' || (isBar && state.barShape === 'u')
+                        ? (state.uLipG ?? 0)
+                        : 0),
                   )}{' '}
                   mm
                 </span>{' '}

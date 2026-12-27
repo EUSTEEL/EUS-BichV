@@ -211,24 +211,34 @@ export const BatchBulkEditModal: React.FC<BatchBulkEditModalProps> = ({
   const familyStats = useMemo(() => {
     let vCount = 0;
     let uCount = 0;
+    let barVCount = 0;
+    let barUCount = 0;
     let circCount = 0;
     let ttCount = 0;
     let rectCount = 0;
     for (const it of targetItems) {
       if (isRectFlangeId(it.flangeType)) rectCount += 1;
       if (it.flangeType === 'bich-u-vuong') uCount += 1;
-      else if (it.flangeType === 'vanh-v-tron') circCount += 1;
+      else if (it.flangeType === 'thanh-v-u') {
+        const bp = it.params as { barShape?: string };
+        if (bp.barShape === 'u') barUCount += 1;
+        else barVCount += 1;
+      } else if (it.flangeType === 'vanh-v-tron') circCount += 1;
       else if (isAccessoryId(it.flangeType)) ttCount += 1;
       else vCount += 1;
     }
     const parts: string[] = [];
     if (vCount > 0) parts.push(`${vCount} Bích V`);
     if (uCount > 0) parts.push(`${uCount} Bích U`);
+    if (barVCount > 0) parts.push(`${barVCount} Thanh V`);
+    if (barUCount > 0) parts.push(`${barUCount} Thanh U`);
     if (circCount > 0) parts.push(`${circCount} Vành V tròn`);
     if (ttCount > 0) parts.push(`${ttCount} Tai Treo`);
     return {
       vCount,
       uCount,
+      barVCount,
+      barUCount,
       circCount,
       ttCount,
       rectCount,

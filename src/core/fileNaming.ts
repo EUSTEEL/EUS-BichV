@@ -15,18 +15,30 @@
  * - Cho phép để trống LSX hoặc Mục số: tự động loại bỏ phần trống, không dính dấu '-'/'_' thừa.
  */
 
-import type { NestedSheet, NestingResult, Phase1FlangeId } from './types';
+import type { AnyFlangeParams, NestedSheet, NestingResult, Phase1FlangeId, ThanhVUParams } from './types';
 
-export type ExportProductPrefixCode = 'V' | 'U' | 'TT' | 'V_tron';
+export type ExportProductPrefixCode = 'V' | 'U' | 'ThanhV' | 'ThanhU' | 'TT' | 'V_tron';
 
 export const EXPORT_PREFIX_ORDER: readonly ExportProductPrefixCode[] = [
   'V',
   'U',
+  'ThanhV',
+  'ThanhU',
   'TT',
   'V_tron',
 ] as const;
 
-export function getProductPrefixCode(flangeType: Phase1FlangeId): ExportProductPrefixCode {
+export type FlangeTypeDescriptor =
+  | Phase1FlangeId
+  | { flangeType: Phase1FlangeId; params?: AnyFlangeParams };
+
+export function getProductPrefixCode(
+  flangeType: Phase1FlangeId,
+  params?: AnyFlangeParams,
+): ExportProductPrefixCode {
+  if (flangeType === 'thanh-v-u') {
+    return (params as ThanhVUParams | undefined)?.barShape === 'u' ? 'ThanhU' : 'ThanhV';
+  }
   if (flangeType === 'bich-u-vuong') return 'U';
   if (flangeType === 'vanh-v-tron') return 'V_tron';
   if (
@@ -39,7 +51,11 @@ export function getProductPrefixCode(flangeType: Phase1FlangeId): ExportProductP
   return 'V';
 }
 
-export type FlangeTypesInput = readonly Phase1FlangeId[] | Phase1FlangeId | null | undefined;
+export type FlangeTypesInput =
+  | readonly FlangeTypeDescriptor[]
+  | FlangeTypeDescriptor
+  | null
+  | undefined;
 
 export function resolveExportProductPrefix(flangeTypes?: FlangeTypesInput): string {
   if (!flangeTypes) return 'V';
@@ -47,8 +63,13 @@ export function resolveExportProductPrefix(flangeTypes?: FlangeTypesInput): stri
   if (list.length === 0) return 'V';
 
   const present = new Set<ExportProductPrefixCode>();
-  for (const ft of list) {
-    if (ft) present.add(getProductPrefixCode(ft));
+  for (const entry of list as readonly FlangeTypeDescriptor[]) {
+    if (!entry) continue;
+    if (typeof entry === 'string') {
+      present.add(getProductPrefixCode(entry));
+    } else if (entry.flangeType) {
+      present.add(getProductPrefixCode(entry.flangeType, entry.params));
+    }
   }
   if (present.size === 0) return 'V';
 
@@ -71,7 +92,12 @@ export function getNestingFlangeTypes(nesting: Pick<NestingResult, 'sheets'>): P
 
 function joinPrefixAndToken(prefix: string, token: string): string {
   if (!token) return prefix;
-  return prefix.includes('-') || prefix.includes('_') ? `${prefix}-${token}` : `${prefix}${token}`;
+  const needsDash =
+    prefix.includes('-') ||
+    prefix.includes('_') ||
+    prefix === 'ThanhV' ||
+    prefix === 'ThanhU';
+  return needsDash ? `${prefix}-${token}` : `${prefix}${token}`;
 }
 
 function sanitizeOptionalToken(raw: string): string {

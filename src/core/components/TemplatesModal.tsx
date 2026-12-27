@@ -31,7 +31,7 @@ import {
   getHistoryStorageStatus,
   reconnectPcHistoryDirectoryPermission,
 } from '../historyStorage';
-import { isAccessoryId, isRectFlangeId } from '../thicknessGeometry';
+import { isAccessoryId, isRectFlangeId, isStandaloneBarId } from '../thicknessGeometry';
 import {
   buildBatchItemsFromTemplate,
   buildDrawingTemplateRecord,
@@ -74,6 +74,7 @@ type ProductFilterId =
   | 'bich-v8'
   | 'bich-v-tuy-chon'
   | 'bich-u-vuong'
+  | 'thanh-v-u'
   | 'vanh-v-tron'
   | 'tai-treo';
 
@@ -165,6 +166,9 @@ function toNumericRow(row: QuickBatchDraftRow): TemplateQuickBatchRow {
 }
 
 function isRowTouched(template: DrawingTemplateRecord, row: QuickBatchDraftRow): boolean {
+  if (isStandaloneBarId(template.flangeType)) {
+    return row.L.trim() !== '' || row.note.trim() !== '';
+  }
   if (isRectFlangeId(template.flangeType)) {
     return row.L.trim() !== '' || row.W.trim() !== '' || row.note.trim() !== '';
   }
@@ -177,6 +181,9 @@ function isRowTouched(template: DrawingTemplateRecord, row: QuickBatchDraftRow):
 function formatWarningLabel(code: TemplateSpecWarningCode): string {
   if (code === 'fixed-free-holes') {
     return 'Có sửa lỗ tự do (tọa độ cố định)';
+  }
+  if (code === 'fixed-free-notches') {
+    return 'Có vết khấu theo tọa độ X cố định';
   }
   return 'Có chia đoạn không đều (kích thước cố định)';
 }
@@ -669,6 +676,7 @@ export const TemplatesModal: React.FC<TemplatesModalProps> = ({
   };
 
   const batchIsRect = batchTemplate ? isRectFlangeId(batchTemplate.flangeType) : false;
+  const batchIsBar = batchTemplate ? isStandaloneBarId(batchTemplate.flangeType) : false;
   const batchIsCirc = batchTemplate?.flangeType === 'vanh-v-tron';
   const batchIsTaiCustom = batchTemplate?.flangeType === 'tai-treo-tuy-chon';
   const batchTaiCustomShape =
@@ -837,6 +845,7 @@ export const TemplatesModal: React.FC<TemplatesModalProps> = ({
                       { id: 'bich-v8', lbl: 'V8' },
                       { id: 'bich-v-tuy-chon', lbl: 'V tùy chọn' },
                       { id: 'bich-u-vuong', lbl: 'Bích U' },
+                      { id: 'thanh-v-u', lbl: 'Thanh V / U' },
                       { id: 'vanh-v-tron', lbl: 'Vành tròn' },
                       { id: 'tai-treo', lbl: 'Tai Treo' },
                     ] as Array<{ id: ProductFilterId; lbl: string }>
@@ -1022,7 +1031,7 @@ export const TemplatesModal: React.FC<TemplatesModalProps> = ({
                               type="button"
                               onClick={() => onApplySingle(rec)}
                               className="inline-flex items-center gap-1.5 rounded-md bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white shadow hover:bg-sky-500"
-                              title="Nạp sẵn quy cách vào Bản Vẽ, để trống L×W / ĐK trong để bạn tự nhập"
+                              title="Nạp sẵn quy cách vào Bản Vẽ, để trống L×W / L / ĐK trong để bạn tự nhập"
                             >
                               <PencilRuler className="h-3.5 w-3.5" />
                               <span>Vẽ 1 mục</span>
@@ -1088,7 +1097,7 @@ export const TemplatesModal: React.FC<TemplatesModalProps> = ({
                                 <button
                                   type="button"
                                   onClick={() => setConfirmDeleteKey(rec.templateKey)}
-                                  className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2 py-1.5 text-xs font-medium text-slate-300 hover:border-red-500/60 hover:bg-red-950/60 hover:text-red-300"
+                                  className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-300 hover:border-red-500/60 hover:bg-red-950/60 hover:text-red-300"
                                   title="Xóa mẫu này"
                                 >
                                   <Trash2 className="h-3.5 w-3.5" />
@@ -1224,6 +1233,9 @@ export const TemplatesModal: React.FC<TemplatesModalProps> = ({
                           <th className="w-36 px-2 py-2.5">Rộng W (mm)</th>
                         </>
                       )}
+                      {batchIsBar && (
+                        <th className="w-44 px-2 py-2.5">Dài phôi L (mm)</th>
+                      )}
                       {batchIsCirc && (
                         <th className="w-44 px-2 py-2.5">ĐK trong D_in (mm)</th>
                       )}
@@ -1328,6 +1340,29 @@ export const TemplatesModal: React.FC<TemplatesModalProps> = ({
                             </>
                           )}
 
+                          {batchIsBar && (
+                            <td className="px-2 py-2">
+                              <input
+                                ref={(el) => {
+                                  if (el) primaryInputRefs.current.set(row.rowId, el);
+                                  else primaryInputRefs.current.delete(row.rowId);
+                                }}
+                                type="text"
+                                inputMode="decimal"
+                                value={row.L}
+                                onChange={(e) => updateBatchRowField(row.rowId, 'L', e.target.value)}
+                                onKeyDown={(e) => handleBatchCellKeyDown(e, idx, false)}
+                                placeholder="VD: 1000"
+                                aria-label={`Chiều dài phôi L dòng ${idx + 1}`}
+                                className={`${cellInputCls} ${
+                                  showInvalid && (parseDraftNumber(row.L) ?? 0) < 40
+                                    ? 'border-red-500/70'
+                                    : ''
+                                }`}
+                              />
+                            </td>
+                          )}
+
                           {batchIsCirc && (
                             <td className="px-2 py-2">
                               <input
@@ -1398,7 +1433,7 @@ export const TemplatesModal: React.FC<TemplatesModalProps> = ({
                           <td className="px-2 py-2">
                             <input
                               ref={(el) => {
-                                if (!batchIsRect && !batchIsCirc && !batchIsTaiCustom) {
+                                if (!batchIsRect && !batchIsBar && !batchIsCirc && !batchIsTaiCustom) {
                                   if (el) primaryInputRefs.current.set(row.rowId, el);
                                   else primaryInputRefs.current.delete(row.rowId);
                                 }

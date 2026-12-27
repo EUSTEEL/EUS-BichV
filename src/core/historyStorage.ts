@@ -32,6 +32,7 @@ const VALID_FLANGE_IDS = new Set<Phase1FlangeId>([
   'bich-v8',
   'bich-u-vuong',
   'bich-v-tuy-chon',
+  'thanh-v-u',
   'vanh-v-tron',
   'tai-treo-v',
   'tai-treo-u',

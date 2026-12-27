@@ -39,6 +39,8 @@ import { Viewport3DFrame } from './core/components/Viewport3DFrame';
 import {
   applyBulkEditPatch,
   cloneItemAsBranch,
+  computeNextBranchItemNo,
+  findBranchInsertIndex,
   type BulkEditPatch,
 } from './core/batchOperations';
 import {
@@ -93,6 +95,7 @@ import {
 } from './core/historyStorage';
 import { computeNestingLayout, resolveNestingTagMap } from './core/nestingEngine';
 import { exportNestingPdfBlob, exportPdfToBlob } from './core/pdfExporter';
+import { extractStandaloneBarsFromRectEdge } from './core/rectFlangeBase';
 import {
   createWizardStateFromTemplate,
   incrementTemplateUsage,
@@ -101,6 +104,7 @@ import {
 import {
   isAccessoryId,
   isRectFlangeId,
+  isStandaloneBarId,
 } from './core/thicknessGeometry';
 import type {
   AnyFlangeParams,
@@ -127,9 +131,11 @@ import type {
   RectFlangeId,
   RibbonPopoverId,
   SmartContextMenuState,
+  StandaloneBarId,
   TaiTreoTuyChonParams,
   TaiTreoUParams,
   TaiTreoVParams,
+  ThanhVUParams,
   VanhVTronParams,
   ViewportTab,
 } from './core/types';
@@ -289,7 +295,10 @@ export const App: React.FC = () => {
     };
   }, []);
 
-  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [toastState, setToastState] = useState<{
+    msg: string;
+    action?: { label: string; onClick: () => void };
+  } | null>(null);
   const viewportStageRef = useRef<HTMLDivElement | null>(null);
   const last3DMeshHitRef = useRef<{ ts: number; target: ContextTargetKind } | null>(null);
 
@@ -306,11 +315,15 @@ export const App: React.FC = () => {
     });
   }, [items]);
 
-  const notify = (msg: string) => {
-    setToastMsg(msg);
-    setTimeout(() => {
-      setToastMsg((cur) => (cur === msg ? null : cur));
-    }, 3500);
+  const notify = (msg: string, action?: { label: string; onClick: () => void }) => {
+    const payload = { msg, action };
+    setToastState(payload);
+    setTimeout(
+      () => {
+        setToastState((cur) => (cur === payload ? null : cur));
+      },
+      action ? 6500 : 3500,
+    );
   };
 
   // Mốc 2: đủ điều kiện Lưu & Xuất PDF/DXF (chọn xong Đột Lỗ + Loại lỗ đột nếu đột)
@@ -472,6 +485,8 @@ export const App: React.FC = () => {
           computed.punchDrawing.kind === 'rect' ? computed.punchDrawing.outerBarAxis : 'L';
         const val = obAxis === 'W' ? metrics.W_CAD : metrics.L_CAD;
         if (typeof val === 'number') totalLengthL = val;
+      } else if (isStandaloneBarId(it.flangeType)) {
+        totalLengthL = (it.params as ThanhVUParams).L;
       }
       return {
         id: it.id,
@@ -734,7 +749,11 @@ export const App: React.FC = () => {
 
   const handleSwitchTypeForItem = (targetItemId: string, nextType: Phase1FlangeId) => {
     const freshPreset = createParamsFromProductPreset(
-      nextType === 'bich-v-vuong' ? 'v4' : nextType,
+      nextType === 'bich-v-vuong'
+        ? 'v4'
+        : nextType === 'thanh-v-u'
+          ? 'thanh-v'
+          : nextType,
       globalSettings,
     );
     const currentItem =
@@ -764,7 +783,7 @@ export const App: React.FC = () => {
       }
 
       const nextMeta: FlangeItemMeta = { ...currentItem.meta };
-      if (!isVMaterialFlangeType(nextType)) {
+      if (!isVMaterialFlangeType(nextType, newParams)) {
         delete nextMeta.vMaterial;
       }
 
@@ -887,7 +906,10 @@ export const App: React.FC = () => {
     if (dxfPreviewState.mode === 'single') {
       if (!primaryExportEntry) return [];
       const e = primaryExportEntry;
-      const fn = buildSingleExportFilename(e.lsx, e.meta.itemNo, 'dxf', undefined, e.item.flangeType);
+      const fn = buildSingleExportFilename(e.lsx, e.meta.itemNo, 'dxf', undefined, {
+        flangeType: e.item.flangeType,
+        params: e.item.params,
+      });
       const title = e.meta.itemNo.trim()
         ? `Số mục ${e.meta.itemNo.trim()} — ${getProductDisplayLabel(e.item.flangeType, e.item.params)}`
         : `${getProductDisplayLabel(e.item.flangeType, e.item.params)} — ${e.result.summary.title}`;
@@ -904,7 +926,10 @@ export const App: React.FC = () => {
     }
     if (dxfPreviewState.mode === 'batch') {
       return computedEntries.map((e, idx) => {
-        const fn = buildSingleExportFilename(e.lsx, e.meta.itemNo, 'dxf', undefined, e.item.flangeType);
+        const fn = buildSingleExportFilename(e.lsx, e.meta.itemNo, 'dxf', undefined, {
+          flangeType: e.item.flangeType,
+          params: e.item.params,
+        });
         const label = e.meta.itemNo.trim() ? `Số mục ${e.meta.itemNo.trim()}` : `#${idx + 1}`;
         return buildLayoutDxfPreviewData(
           arrangeSingleItemParts(e.result),
@@ -961,7 +986,7 @@ export const App: React.FC = () => {
       effectiveMeta.itemNo,
       'pdf',
       undefined,
-      target.item.flangeType,
+      { flangeType: target.item.flangeType, params: target.item.params },
     );
     triggerFileDownload(blob, filename, 'application/pdf');
     notify(`Đã xuất bản vẽ đột PDF: ${filename}`);
@@ -986,7 +1011,7 @@ export const App: React.FC = () => {
       effectiveHeaderLsx,
       'pdf',
       undefined,
-      computedEntries.map((e) => e.item.flangeType),
+      computedEntries.map((e) => ({ flangeType: e.item.flangeType, params: e.item.params })),
     );
     triggerFileDownload(blob, filename, 'application/pdf');
     notify(
@@ -1314,9 +1339,11 @@ export const App: React.FC = () => {
     void incrementTemplateUsage(template);
     const promptHint = isRectFlangeId(template.flangeType)
       ? 'Hãy nhập L × W để dựng hình.'
-      : template.flangeType === 'vanh-v-tron'
-        ? 'Hãy nhập ĐK trong để dựng hình.'
-        : 'Kiểm tra số lượng và bấm Lưu vẽ hàng loạt.';
+      : isStandaloneBarId(template.flangeType)
+        ? 'Hãy nhập chiều dài phôi L để dựng hình.'
+        : template.flangeType === 'vanh-v-tron'
+          ? 'Hãy nhập ĐK trong để dựng hình.'
+          : 'Kiểm tra số lượng và bấm Lưu vẽ hàng loạt.';
     notify(`Đã nạp mẫu "${template.name}". ${promptHint}`);
   };
 
@@ -1343,7 +1370,7 @@ export const App: React.FC = () => {
         target.meta.itemNo,
         'dxf',
         undefined,
-        target.item.flangeType,
+        { flangeType: target.item.flangeType, params: target.item.params },
       );
       triggerFileDownload(dxfContent, filename, 'application/dxf');
       notify(`Đã xuất phôi CNC Bodor: ${filename}`);
@@ -1358,7 +1385,7 @@ export const App: React.FC = () => {
         entry.meta.itemNo,
         'dxf',
         undefined,
-        entry.item.flangeType,
+        { flangeType: entry.item.flangeType, params: entry.item.params },
       );
       triggerFileDownload(dxfContent, filename, 'application/dxf');
       notify(`Đã xuất phôi CNC mục: ${filename}`);
@@ -1408,7 +1435,7 @@ export const App: React.FC = () => {
         batchLsxLabel,
         'dxf',
         undefined,
-        computedEntries.map((e) => e.item.flangeType),
+        computedEntries.map((e) => ({ flangeType: e.item.flangeType, params: e.item.params })),
       );
       triggerFileDownload(dxfContent, filename, 'application/dxf');
       notify(`Đã xuất DXF gộp (${items.length} mục): ${filename}`);
@@ -1480,9 +1507,10 @@ export const App: React.FC = () => {
     target: ContextTargetKind,
     itemId?: string,
     edge?: RectEdgeKey,
+    segIndex?: number,
   ) => {
     if (itemId) setContextItemId(itemId);
-    setSmartMenu({ x, y, target, edge });
+    setSmartMenu({ x, y, target, edge, segIndex });
   };
 
   const openEdgeHoleEditor = (targetItemId: string | null, initialEdge?: RectEdgeKey) => {
@@ -1516,6 +1544,7 @@ export const App: React.FC = () => {
       } else if (pop === 'spec') {
         if (fType === 'bich-u-vuong') step = 'uSpec';
         else if (fType === 'bich-v-tuy-chon') step = 'wings';
+        else if (fType === 'thanh-v-u') step = 'barSpec';
         else if (fType === 'tai-treo-tuy-chon') step = 'tailRivets';
         else step = 'dimensions';
       }
@@ -1531,6 +1560,106 @@ export const App: React.FC = () => {
     }
     return primaryActiveEntry;
   }, [contextItemId, wizardEntry, computedEntries, primaryActiveEntry]);
+
+  // Tách 1 cạnh của Bích V / Bích U thành 1 (hoặc k đoạn) Thanh V / Thanh U rời thêm thẳng vào Vẽ Hàng Loạt
+  const handleExtractBarFromEdge = (edge: RectEdgeKey, segIndex?: number) => {
+    const sourceEntry = contextEntry;
+    if (!sourceEntry || !isRectFlangeId(sourceEntry.item.flangeType)) return;
+    const extracted = extractStandaloneBarsFromRectEdge({
+      flangeType: sourceEntry.item.flangeType,
+      params: sourceEntry.item.params as BichVParams | BichUParams,
+      meta: sourceEntry.meta,
+      edge,
+      segIndex,
+      settings: globalSettings,
+    });
+    if (extracted.length === 0) return;
+
+    const sourceIndex = items.findIndex((it) => it.id === sourceEntry.id);
+    const createdItems: BatchFlangeItem[] = [];
+
+    if (sourceIndex >= 0) {
+      const sourceItem = items[sourceIndex];
+      const srcLsx = (sourceItem.meta.lsx ?? '').trim();
+      const sameLsxItemNos = items
+        .filter((it) => (it.meta.lsx ?? '').trim() === srcLsx)
+        .map((it) => it.meta.itemNo);
+      const allItemNos = items.map((it) => it.meta.itemNo);
+      const allLsx = items.map((it) => (it.meta.lsx ?? '').trim());
+      const insertAt = findBranchInsertIndex(
+        allItemNos,
+        sourceIndex,
+        String(sourceIndex + 1),
+        allLsx,
+      );
+
+      for (const bar of extracted) {
+        const nextNo = computeNextBranchItemNo(
+          sourceItem.meta.itemNo,
+          sameLsxItemNos,
+          String(sourceIndex + 1),
+        );
+        sameLsxItemNos.push(nextNo);
+        createdItems.push({
+          id: makeUid(),
+          flangeType: 'thanh-v-u',
+          meta: {
+            ...bar.meta,
+            lsx: srcLsx || undefined,
+            itemNo: nextNo,
+          },
+          params: bar.params,
+        });
+      }
+
+      setItems((prev) => {
+        const next = [...prev];
+        next.splice(Math.min(insertAt, next.length), 0, ...createdItems);
+        return next;
+      });
+    } else {
+      const startNo = getNextAutoItemNo();
+      const srcLsx = (sourceEntry.lsx || wizardLsx || '').trim();
+      extracted.forEach((bar, idx) => {
+        createdItems.push({
+          id: makeUid(),
+          flangeType: 'thanh-v-u',
+          meta: {
+            ...bar.meta,
+            lsx: srcLsx || undefined,
+            itemNo: String(startNo + idx),
+          },
+          params: bar.params,
+        });
+      });
+      setItems((prev) => [...prev, ...createdItems]);
+    }
+
+    const firstCreated = createdItems[0];
+    const barNoun = sourceEntry.item.flangeType === 'bich-u-vuong' ? 'Thanh U' : 'Thanh V';
+    const itemNosText = createdItems.map((c) => c.meta.itemNo).filter(Boolean).join(', ');
+    const toastMessage =
+      createdItems.length === 1
+        ? `Đã thêm ${barNoun} rời (Mục ${itemNosText}) vào Vẽ Hàng Loạt.`
+        : `Đã thêm ${createdItems.length} đoạn ${barNoun} rời (Mục ${itemNosText}) vào Vẽ Hàng Loạt.`;
+
+    notify(toastMessage, {
+      label: 'Mở sửa thanh',
+      onClick: () => {
+        const nextWizard = createWizardStateFromItem(
+          firstCreated,
+          (firstCreated.meta.lsx ?? wizardLsx).trim(),
+          globalSettings,
+        );
+        setWizardState(nextWizard);
+        setContextItemId(firstCreated.id);
+        setDrawerCollapsed(false);
+        if (viewportTab === 'table' || viewportTab === 'nesting') {
+          setViewportTab('cad');
+        }
+      },
+    });
+  };
 
   const showDrawingWorkspace =
     viewportTab === 'cad' || viewportTab === 'cnc2d' || viewportTab === '3d';
@@ -1705,6 +1834,7 @@ export const App: React.FC = () => {
           onToggleRoundDim={handleToggleRoundDim}
           markEnabled={
             !isAccessoryId(entry.item.flangeType) &&
+            !isStandaloneBarId(entry.item.flangeType) &&
             (Boolean((entry.item.params as BichVParams | VanhVTronParams).mark?.enabled) ||
               entry.result.cncParts.some((pt) => (pt.marks?.length ?? 0) > 0))
           }
@@ -1712,7 +1842,9 @@ export const App: React.FC = () => {
           compactTile={compact}
           interactionEnabled={interactionEnabled}
           multiViewSlot={compact ? undefined : multiViewControlSlot}
-          onContextMenuTarget={(cx, cy, t) => openSmartContextMenu(cx, cy, t, entry.id)}
+          onContextMenuTarget={(cx, cy, t, edge, segIndex) =>
+            openSmartContextMenu(cx, cy, t, entry.id, edge, segIndex)
+          }
           onOpenPopover={handleOpenDrawerSection}
         />
       );
@@ -2198,6 +2330,7 @@ export const App: React.FC = () => {
             onSwitchViewport={(tab) => handleSwitchWorkspaceTab(tab)}
             onOpenPopover={handleOpenDrawerSection}
             onOpenEdgeHoleEditor={(edge) => openEdgeHoleEditor(contextEntry.id, edge)}
+            onExtractBarFromEdge={handleExtractBarFromEdge}
             onOpenPdfPreview={() => openPdfPreview('punch', 0)}
             onExportSingleDxf={() => openDxfPreview('single', 0)}
             canSaveTemplate={canSaveContextTemplate}
@@ -2216,30 +2349,40 @@ export const App: React.FC = () => {
           edgeHoleEditorState.targetItemId && wizardItem?.id === edgeHoleEditorState.targetItemId
             ? wizardItem
             : items.find((it) => it.id === edgeHoleEditorState.targetItemId) ?? null;
-        if (!targetItem || !isRectFlangeId(targetItem.flangeType)) return null;
-        const rectFlangeType = targetItem.flangeType as RectFlangeId;
-        const rectParams = targetItem.params as BichVParams | BichUParams;
+        if (
+          !targetItem ||
+          (!isRectFlangeId(targetItem.flangeType) && !isStandaloneBarId(targetItem.flangeType))
+        ) {
+          return null;
+        }
+        const editorFlangeType = targetItem.flangeType as RectFlangeId | StandaloneBarId;
+        const editorParams = targetItem.params as BichVParams | BichUParams | ThanhVUParams;
+        const isBarTarget = isStandaloneBarId(targetItem.flangeType);
         return (
           <ErrorBoundary
             compact
             title="Lỗi cửa sổ Sửa lỗ từng cạnh / Tự do"
-            description="Đã phát sinh lỗi khi mở trình sửa lỗ từng cạnh. Dữ liệu bản vẽ vẫn được giữ nguyên."
+            description="Đã phát sinh lỗi khi mở trình sửa lỗ. Dữ liệu bản vẽ vẫn được giữ nguyên."
             resetKey={`edge-holes-${edgeHoleEditorState.open}-${targetItem.id}-${edgeHoleEditorState.initialEdge ?? ''}`}
             onDismiss={() => setEdgeHoleEditorState((prev) => ({ ...prev, open: false }))}
           >
             <EdgeHoleEditorModal
               open={edgeHoleEditorState.open}
-              flangeType={rectFlangeType}
-              params={rectParams}
+              flangeType={editorFlangeType}
+              params={editorParams}
               globalSettings={globalSettings}
               initialEdge={edgeHoleEditorState.initialEdge}
               onApply={(nextHoles) => {
                 handleUpdateParamsForItem(targetItem.id, {
-                  ...rectParams,
+                  ...editorParams,
                   holes: nextHoles,
                 });
                 setEdgeHoleEditorState((prev) => ({ ...prev, open: false }));
-                notify('Đã áp dụng cấu hình lỗ từng cạnh.');
+                notify(
+                  isBarTarget
+                    ? 'Đã áp dụng cấu hình lỗ tự do cho thanh.'
+                    : 'Đã áp dụng cấu hình lỗ từng cạnh.',
+                );
               }}
               onClose={() => setEdgeHoleEditorState((prev) => ({ ...prev, open: false }))}
             />
@@ -2403,9 +2546,22 @@ export const App: React.FC = () => {
       </ErrorBoundary>
 
       {/* Toast thông báo */}
-      {toastMsg && (
-        <div className="fixed bottom-4 left-1/2 z-50 -translate-x-1/2 rounded-lg border border-sky-500/60 bg-slate-900/95 px-4 py-2 text-xs font-semibold text-white shadow-2xl">
-          {toastMsg}
+      {toastState && (
+        <div className="fixed bottom-4 left-1/2 z-50 flex -translate-x-1/2 items-center gap-2.5 rounded-lg border border-sky-500/60 bg-slate-900/95 px-4 py-2 text-xs font-semibold text-white shadow-2xl">
+          <span>{toastState.msg}</span>
+          {toastState.action && (
+            <button
+              type="button"
+              onClick={() => {
+                const act = toastState.action;
+                setToastState(null);
+                act?.onClick();
+              }}
+              className="shrink-0 rounded border border-sky-400 bg-sky-600 px-2.5 py-0.5 text-[11px] font-semibold text-white hover:bg-sky-500"
+            >
+              {toastState.action.label}
+            </button>
+          )}
         </div>
       )}
     </div>

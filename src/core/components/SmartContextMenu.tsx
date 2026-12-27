@@ -7,6 +7,7 @@ import {
   Circle,
   Download,
   FileText,
+  GitBranchPlus,
   Maximize2,
   RotateCw,
   Scissors,
@@ -19,6 +20,7 @@ import { RECT_EDGE_LABELS } from '../rectFlangeBase';
 import {
   isAccessoryId,
   isRectFlangeId,
+  isStandaloneBarId,
   STANDARD_V_PRESETS,
   THICKNESS_PRESETS,
 } from '../thicknessGeometry';
@@ -39,6 +41,7 @@ import type {
   TaiTreoTuyChonParams,
   TaiTreoUParams,
   TaiTreoVParams,
+  ThanhVUParams,
   VanhVTronParams,
   ViewportTab,
 } from '../types';
@@ -62,6 +65,7 @@ interface SmartContextMenuProps {
   onSwitchViewport: (tab: 'cad' | 'cnc2d' | '3d') => void;
   onOpenPopover: (popover: RibbonPopoverId) => void;
   onOpenEdgeHoleEditor?: (edge?: RectEdgeKey) => void;
+  onExtractBarFromEdge?: (edge: RectEdgeKey, segIndex?: number) => void;
   onOpenPdfPreview: () => void;
   onExportSingleDxf: () => void;
   canSaveTemplate?: boolean;
@@ -93,6 +97,7 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
   onSwitchViewport,
   onOpenPopover,
   onOpenEdgeHoleEditor,
+  onExtractBarFromEdge,
   onOpenPdfPreview,
   onExportSingleDxf,
   canSaveTemplate = false,
@@ -117,8 +122,8 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
   if (!menu || !containerRef.current) return null;
 
   const rect = containerRef.current.getBoundingClientRect();
-  const menuW = 308;
-  const approxH = 350;
+  const menuW = 316;
+  const approxH = 380;
   let left = menu.x - rect.left;
   let top = menu.y - rect.top;
   if (left + menuW > rect.width - 8) left = Math.max(8, rect.width - menuW - 8);
@@ -126,11 +131,14 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
 
   const fType = activeItem.flangeType;
   const isRect = isRectFlangeId(fType);
+  const isBar = isStandaloneBarId(fType);
   const isCircular = fType === 'vanh-v-tron';
   const isU = fType === 'bich-u-vuong';
   const isAccessory = isAccessoryId(fType);
 
   const rectP = isRect ? (activeItem.params as BichVParams) : null;
+  const barP = isBar ? (activeItem.params as ThanhVUParams) : null;
+  const holeHost = rectP ?? barP;
   const circP = isCircular ? (activeItem.params as VanhVTronParams) : null;
   const taiP = isAccessory
     ? (activeItem.params as TaiTreoVParams | TaiTreoUParams | TaiTreoTuyChonParams)
@@ -139,30 +147,30 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
   const eusOval = getEusStandardOvalSpec(globalSettings);
   const quickRounds = [10, 12];
 
-  const holesEnabled = rectP
-    ? rectP.holes.enabled
+  const holesEnabled = holeHost
+    ? holeHost.holes.enabled
     : circP
       ? circP.holesEnabled !== false
       : taiP
         ? taiP.holesEnabled !== false
         : true;
-  const curHoleSpec = rectP
-    ? rectP.holes.bodyHole
+  const curHoleSpec = holeHost
+    ? holeHost.holes.bodyHole
     : circP
       ? circP.holeSpec
       : (taiP?.holeSpec ?? DEFAULT_OVAL_HOLE);
 
   const applyHoleSpec = (spec: HoleSpec) => {
-    if (rectP) {
+    if (holeHost) {
       onUpdateParams({
-        ...rectP,
+        ...holeHost,
         holes: {
-          ...rectP.holes,
+          ...holeHost.holes,
           enabled: true,
-          bodyHole: { ...rectP.holes.bodyHole, ...spec },
-          cornerHole: rectP.holes.independentCornerHoles
-            ? rectP.holes.cornerHole
-            : { ...rectP.holes.bodyHole, ...spec },
+          bodyHole: { ...holeHost.holes.bodyHole, ...spec },
+          cornerHole: holeHost.holes.independentCornerHoles
+            ? holeHost.holes.cornerHole
+            : { ...holeHost.holes.bodyHole, ...spec },
         },
       });
     } else if (circP) {
@@ -174,8 +182,11 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
   };
 
   const toggleAllHoles = () => {
-    if (rectP) {
-      onUpdateParams({ ...rectP, holes: { ...rectP.holes, enabled: !rectP.holes.enabled } });
+    if (holeHost) {
+      onUpdateParams({
+        ...holeHost,
+        holes: { ...holeHost.holes, enabled: !holeHost.holes.enabled },
+      });
     } else if (circP) {
       onUpdateParams({ ...circP, holesEnabled: !holesEnabled });
     } else if (taiP) {
@@ -184,11 +195,42 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
     onClose();
   };
 
+  const renderExtractBarButton = () => {
+    if (!rectP || !menu.edge || !onExtractBarFromEdge) return null;
+    const targetEdge = menu.edge;
+    const labelText = isU ? 'Xuất thanh U cạnh này' : 'Xuất thanh V cạnh này';
+    const edgeBadge = `Cạnh ${RECT_EDGE_LABELS[targetEdge]}${
+      menu.segIndex !== undefined ? ` · Đ${menu.segIndex + 1}` : ''
+    }`;
+    return (
+      <button
+        type="button"
+        onClick={() => {
+          onExtractBarFromEdge(targetEdge, menu.segIndex);
+          onClose();
+        }}
+        className="flex w-full items-center justify-between gap-2 rounded-md border border-emerald-500/45 bg-emerald-950/55 px-2.5 py-1.5 text-left font-semibold text-emerald-200 hover:bg-emerald-900/70"
+      >
+        <span className="inline-flex items-center gap-1.5">
+          <GitBranchPlus className="h-3.5 w-3.5 text-emerald-400" />
+          <span>{labelText}</span>
+        </span>
+        <span className="shrink-0 text-[10px] font-medium text-emerald-300/90">
+          {edgeBadge}
+        </span>
+      </button>
+    );
+  };
+
   const targetTitle =
     menu.target === 'hole'
       ? 'Lỗ đột & Tim lỗ'
       : menu.target === 'body'
-        ? 'Khung & Quy cách'
+        ? isBar
+          ? barP?.barShape === 'u'
+            ? 'Thanh U rời & Quy cách'
+            : 'Thanh V rời & Quy cách'
+          : 'Khung & Quy cách'
         : menu.target === 'nesting'
           ? 'Trải tấm & Khổ tôn'
           : 'Không gian bản vẽ';
@@ -267,7 +309,7 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
               </div>
             </div>
 
-            {rectP && (
+            {holeHost && (
               <>
                 <div className="px-1">
                   <div className="mb-1 text-[10px] font-semibold text-slate-400">Chế độ chia lỗ</div>
@@ -285,8 +327,8 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
                         type="button"
                         onClick={() => {
                           onUpdateParams({
-                            ...rectP,
-                            holes: { ...rectP.holes, enabled: true, mode: m.id },
+                            ...holeHost,
+                            holes: { ...holeHost.holes, enabled: true, mode: m.id },
                           });
                           if (m.id === 'custom' || m.id === 'center-out') {
                             onOpenPopover('customHole');
@@ -294,7 +336,7 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
                           onClose();
                         }}
                         className={`rounded border px-1.5 py-1 text-[10.5px] font-medium ${
-                          holesEnabled && rectP.holes.mode === m.id
+                          holesEnabled && holeHost.holes.mode === m.id
                             ? 'border-sky-400 bg-sky-600 text-white'
                             : 'border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700'
                         }`}
@@ -309,29 +351,37 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
                   type="button"
                   onClick={() => {
                     onUpdateParams({
-                      ...rectP,
-                      holes: { ...rectP.holes, skipCornerHoles: !rectP.holes.skipCornerHoles },
+                      ...holeHost,
+                      holes: { ...holeHost.holes, skipCornerHoles: !holeHost.holes.skipCornerHoles },
                     });
                     onClose();
                   }}
                   className="flex w-full items-center justify-between rounded-md px-2.5 py-1 text-left font-semibold text-slate-200 hover:bg-slate-800"
                 >
-                  <span>{rectP.holes.skipCornerHoles ? 'Bật lại 4 lỗ góc' : 'Bỏ 4 lỗ góc'}</span>
+                  <span>
+                    {holeHost.holes.skipCornerHoles
+                      ? isBar
+                        ? 'Bật lại 2 lỗ góc'
+                        : 'Bật lại 4 lỗ góc'
+                      : isBar
+                        ? 'Bỏ 2 lỗ góc'
+                        : 'Bỏ 4 lỗ góc'}
+                  </span>
                   <span className="text-[10px] text-slate-400">
-                    {rectP.holes.skipCornerHoles ? 'Đang bỏ' : 'Có lỗ góc'}
+                    {holeHost.holes.skipCornerHoles ? 'Đang bỏ' : 'Có lỗ góc'}
                   </span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => {
-                    const nextIndep = !rectP.holes.independentCornerHoles;
+                    const nextIndep = !holeHost.holes.independentCornerHoles;
                     onUpdateParams({
-                      ...rectP,
+                      ...holeHost,
                       holes: {
-                        ...rectP.holes,
+                        ...holeHost.holes,
                         independentCornerHoles: nextIndep,
-                        cornerHole: nextIndep ? rectP.holes.cornerHole : { ...rectP.holes.bodyHole },
+                        cornerHole: nextIndep ? holeHost.holes.cornerHole : { ...holeHost.holes.bodyHole },
                       },
                     });
                     if (nextIndep) {
@@ -343,7 +393,7 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
                 >
                   <span>Lỗ góc khác lỗ còn lại</span>
                   <span className="text-[10px] text-sky-300">
-                    {rectP.holes.independentCornerHoles ? 'Đang bật' : 'Đồng bộ'}
+                    {holeHost.holes.independentCornerHoles ? 'Đang bật' : 'Đồng bộ'}
                   </span>
                 </button>
 
@@ -351,39 +401,43 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      onOpenEdgeHoleEditor(menu.edge);
+                      onOpenEdgeHoleEditor(isBar ? 'top' : menu.edge);
                       onClose();
                     }}
                     className="flex w-full items-center justify-between rounded-md border border-sky-500/40 bg-sky-950/50 px-2.5 py-1.5 text-left font-semibold text-sky-200 hover:bg-sky-900/60"
                   >
                     <span className="inline-flex items-center gap-1.5">
                       <SlidersHorizontal className="h-3.5 w-3.5 text-sky-400" />
-                      {menu.edge
-                        ? `Sửa lỗ cạnh ${RECT_EDGE_LABELS[menu.edge]} / Tự do...`
-                        : 'Sửa lỗ từng cạnh / Tự do...'}
+                      {isBar
+                        ? 'Sửa lỗ tự do trên thanh...'
+                        : menu.edge
+                          ? `Sửa lỗ cạnh ${RECT_EDGE_LABELS[menu.edge]} / Tự do...`
+                          : 'Sửa lỗ từng cạnh / Tự do...'}
                     </span>
                   </button>
                 )}
+
+                {renderExtractBarButton()}
               </>
             )}
 
             <button
               type="button"
               onClick={() => {
-                onOpenPopover(rectP ? 'specialHoles' : 'holes');
+                onOpenPopover(holeHost ? 'specialHoles' : 'holes');
                 onClose();
               }}
               className="flex w-full items-center justify-between rounded-md border-t border-slate-800 px-2.5 py-1.5 text-left font-semibold text-sky-300 hover:bg-slate-800"
             >
               <span className="inline-flex items-center gap-1.5">
                 <SlidersHorizontal className="h-3.5 w-3.5" />
-                {rectP ? 'Mở Loại lỗ đột & Lỗ tùy chọn...' : 'Mở Loại lỗ đột...'}
+                {holeHost ? 'Mở Loại lỗ đột & Lỗ tùy chọn...' : 'Mở Loại lỗ đột...'}
               </span>
             </button>
           </>
         )}
 
-        {/* === CHẾ ĐỘ 2: CHUỘT PHẢI VÀO KHUNG / THANH BÍCH / VÀNH TRÒN / TAI TREO === */}
+        {/* === CHẾ ĐỘ 2: CHUỘT PHẢI VÀO KHUNG / THANH BÍCH / THANH V-U / VÀNH TRÒN / TAI TREO === */}
         {menu.target === 'body' && (
           <>
             {rectP && fType !== 'bich-v8' && (
@@ -414,6 +468,36 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
               </div>
             )}
 
+            {barP && (
+              <div className="px-1">
+                <div className="mb-1 text-[10px] font-semibold text-slate-400">Dáng thanh rời</div>
+                <div className="grid grid-cols-2 gap-1">
+                  {(
+                    [
+                      { id: 'v', lbl: 'Thanh V (A×B)' },
+                      { id: 'u', lbl: 'Thanh U (A×B×G)' },
+                    ] as const
+                  ).map((sh) => (
+                    <button
+                      key={sh.id}
+                      type="button"
+                      onClick={() => {
+                        onUpdateParams({ ...barP, barShape: sh.id });
+                        onClose();
+                      }}
+                      className={`rounded border px-2 py-1 text-[11px] font-medium ${
+                        barP.barShape === sh.id
+                          ? 'border-sky-400 bg-sky-600 text-white'
+                          : 'border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700'
+                      }`}
+                    >
+                      {sh.lbl}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <div className="px-1">
               <div className="mb-1 text-[10px] font-semibold text-slate-400">Độ Dày (mm)</div>
               <div className="grid grid-cols-5 gap-1">
@@ -439,6 +523,77 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
                 })}
               </div>
             </div>
+
+            {barP && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onUpdateParams({
+                      ...barP,
+                      rivet: {
+                        ...barP.rivet,
+                        mode: barP.rivet.mode === 'weld' ? 'rivet' : 'weld',
+                      },
+                    });
+                    onClose();
+                  }}
+                  className="flex w-full items-center justify-between rounded-md px-2.5 py-1 text-left font-semibold text-slate-200 hover:bg-slate-800"
+                >
+                  <span>Gia Công: Hàn ↔ Tán đinh</span>
+                  <span className="text-[10px] text-emerald-300">
+                    {barP.rivet.mode === 'weld' ? 'Đang Hàn' : `Tán Ø${barP.rivet.diameter}`}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    onUpdateParams({
+                      ...barP,
+                      bendNotch: {
+                        ...barP.bendNotch,
+                        enabled: !barP.bendNotch.enabled,
+                      },
+                    });
+                    onClose();
+                  }}
+                  className="flex w-full items-center justify-between rounded-md px-2.5 py-1 text-left font-semibold text-slate-200 hover:bg-slate-800"
+                >
+                  <span>Khấu điểm chấn (1×2 mm)</span>
+                  <span className="text-[10px] text-amber-300">
+                    {barP.bendNotch.enabled ? 'Đang bật' : 'Đang tắt'}
+                  </span>
+                </button>
+
+                {onOpenEdgeHoleEditor && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onOpenEdgeHoleEditor('top');
+                      onClose();
+                    }}
+                    className="flex w-full items-center justify-between rounded-md border border-sky-500/40 bg-sky-950/50 px-2.5 py-1.5 text-left font-semibold text-sky-200 hover:bg-sky-900/60"
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <SlidersHorizontal className="h-3.5 w-3.5 text-sky-400" />
+                      Sửa lỗ tự do trên thanh...
+                    </span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenPopover('spec');
+                    onClose();
+                  }}
+                  className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left font-semibold text-sky-300 hover:bg-slate-800"
+                >
+                  <span>Mở chỉnh Vát đầu & Khấu tự do...</span>
+                </button>
+              </>
+            )}
 
             {rectP && (
               <>
@@ -639,6 +794,8 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
                     </span>
                   </button>
                 )}
+
+                {renderExtractBarButton()}
               </>
             )}
 

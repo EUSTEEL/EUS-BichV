@@ -26,6 +26,7 @@ import {
   RECT_EDGE_LABELS,
   type AxisHoleDimChain,
 } from '../rectFlangeBase';
+import { computeStandaloneBar } from '../standaloneBarBase';
 import type {
   BichUParams,
   BichVParams,
@@ -41,6 +42,9 @@ import type {
   RectEdgeKey,
   RectFlangeId,
   RectPunchDrawing,
+  StandaloneBarId,
+  StandaloneBarPunchDrawing,
+  ThanhVUParams,
 } from '../types';
 import { HoleSpecEditor } from './HoleSpecEditor';
 import { NumericDraftInput } from './NumericDraftInput';
@@ -49,8 +53,8 @@ type TargetSelection = 'pair-outer' | 'pair-inner' | RectEdgeKey;
 
 interface EdgeHoleEditorModalProps {
   open: boolean;
-  flangeType: RectFlangeId;
-  params: BichVParams | BichUParams;
+  flangeType: RectFlangeId | StandaloneBarId;
+  params: BichVParams | BichUParams | ThanhVUParams;
   globalSettings: GlobalSettings;
   initialEdge?: RectEdgeKey;
   onApply: (nextHoles: RectBoltHoleConfig) => void;
@@ -269,10 +273,13 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
   onApply,
   onClose,
 }) => {
+  const isSingleBar = flangeType === 'thanh-v-u';
   const [draftHoles, setDraftHoles] = useState<RectBoltHoleConfig>(() =>
     structuredClone(params.holes),
   );
-  const [selection, setSelection] = useState<TargetSelection>(initialEdge ?? 'pair-outer');
+  const [selection, setSelection] = useState<TargetSelection>(
+    isSingleBar ? 'top' : (initialEdge ?? 'pair-outer'),
+  );
   const [freeInputMode, setFreeInputMode] = useState<'cumulative' | 'step'>('cumulative');
   const [freeSymmetric, setFreeSymmetric] = useState(false);
   const [activeFreeHoleIdx, setActiveFreeHoleIdx] = useState<number | null>(null);
@@ -308,12 +315,12 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
   useEffect(() => {
     if (!open) return;
     setDraftHoles(structuredClone(params.holes));
-    setSelection(initialEdge ?? 'pair-outer');
+    setSelection(isSingleBar ? 'top' : (initialEdge ?? 'pair-outer'));
     setActiveFreeHoleIdx(null);
     setCam({ zoom: 1, panX: 0, panY: 0 });
     setIsPanning(false);
     dragRef.current = null;
-  }, [open, params.holes, initialEdge]);
+  }, [open, params.holes, initialEdge, isSingleBar]);
 
   useEffect(() => {
     setActiveFreeHoleIdx(null);
@@ -328,36 +335,108 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, [open, onClose]);
 
-  const draftComputed = useMemo(
-    () =>
-      computeRectangularFlange(
-        flangeType,
-        { ...params, holes: draftHoles },
+  const draftComputed = useMemo(() => {
+    if (flangeType === 'thanh-v-u') {
+      return computeStandaloneBar(
+        { ...(params as ThanhVUParams), holes: draftHoles },
         { settings: globalSettings },
-      ),
-    [flangeType, params, draftHoles, globalSettings],
-  );
+      );
+    }
+    return computeRectangularFlange(
+      flangeType,
+      { ...(params as BichVParams | BichUParams), holes: draftHoles },
+      { settings: globalSettings },
+    );
+  }, [flangeType, params, draftHoles, globalSettings]);
 
-  const drawing = draftComputed.punchDrawing as RectPunchDrawing;
-  const dimPlan = useMemo(() => buildRectHoleDimPlan(drawing), [drawing]);
-  const outerAxis = dimPlan.outerAxis;
+  const rectDrawing = !isSingleBar
+    ? (draftComputed.punchDrawing as RectPunchDrawing)
+    : null;
+  const barDrawing = isSingleBar
+    ? (draftComputed.punchDrawing as StandaloneBarPunchDrawing)
+    : null;
+
+  const dimPlan = useMemo(
+    () => (rectDrawing ? buildRectHoleDimPlan(rectDrawing) : null),
+    [rectDrawing],
+  );
+  const barDimChain = useMemo<AxisHoleDimChain | null>(() => {
+    if (!barDrawing || !barDrawing.holesEnabled || barDrawing.holeXs.length === 0) {
+      return null;
+    }
+    const xs = barDrawing.holeXs;
+    const startVal = xs[0];
+    const endVal = barDrawing.L - xs[xs.length - 1];
+    const steps: AxisHoleDimChain['steps'] = [];
+    for (let i = 0; i < xs.length - 1; i++) {
+      steps.push({
+        from: xs[i],
+        to: xs[i + 1],
+        value: cleanCoord(xs[i + 1] - xs[i]),
+        kind: 'step',
+        fromAnchor: 'hole',
+        toAnchor: 'hole',
+      });
+    }
+    return {
+      axis: 'L',
+      role: 'outer',
+      holePositions: xs,
+      startEdge:
+        startVal > 0.2
+          ? {
+              from: 0,
+              to: xs[0],
+              value: cleanCoord(startVal),
+              kind: 'start-edge',
+              fromAnchor: 'outer-edge',
+              toAnchor: 'hole',
+            }
+          : null,
+      endEdge:
+        endVal > 0.2
+          ? {
+              from: xs[xs.length - 1],
+              to: barDrawing.L,
+              value: cleanCoord(endVal),
+              kind: 'end-edge',
+              fromAnchor: 'hole',
+              toAnchor: 'outer-edge',
+            }
+          : null,
+      steps,
+      hasDims: true,
+    };
+  }, [barDrawing]);
+
+  const outerAxis = dimPlan?.outerAxis ?? 'L';
   const outerEdges: [RectEdgeKey, RectEdgeKey] =
     outerAxis === 'L' ? ['top', 'bottom'] : ['left', 'right'];
   const innerEdges: [RectEdgeKey, RectEdgeKey] =
     outerAxis === 'L' ? ['left', 'right'] : ['top', 'bottom'];
 
   const targetEdges: RectEdgeKey[] = useMemo(() => {
+    if (isSingleBar) return ['top'];
     if (selection === 'pair-outer') return outerEdges;
     if (selection === 'pair-inner') return innerEdges;
     return [selection];
-  }, [selection, outerEdges, innerEdges]);
+  }, [isSingleBar, selection, outerEdges, innerEdges]);
 
   const primaryEdge: RectEdgeKey = targetEdges[0];
-  const primaryIsOuter = outerEdges.includes(primaryEdge);
-  const primarySpan =
-    primaryEdge === 'top' || primaryEdge === 'bottom' ? drawing.outerW : drawing.outerH;
-  const primaryBarStart = primaryIsOuter ? 0 : drawing.wingB;
-  const primaryBarEnd = primaryIsOuter ? primarySpan : primarySpan - drawing.wingB;
+  const primaryIsOuter = isSingleBar ? true : outerEdges.includes(primaryEdge);
+  const primarySpan = isSingleBar
+    ? (barDrawing?.L ?? 1000)
+    : primaryEdge === 'top' || primaryEdge === 'bottom'
+      ? (rectDrawing?.outerW ?? 1000)
+      : (rectDrawing?.outerH ?? 500);
+  const activeWingB = isSingleBar
+    ? (barDrawing?.wingB ?? 40)
+    : (rectDrawing?.wingB ?? 40);
+  const activeHoleEdgeOffset = isSingleBar
+    ? (barDrawing?.holeEdgeOffset ?? 20)
+    : (rectDrawing?.holeEdgeOffset ?? 20);
+  const primaryBarStart = primaryIsOuter ? 0 : activeWingB;
+  const primaryBarEnd = primaryIsOuter ? primarySpan : primarySpan - activeWingB;
   const primaryBarLen = Math.max(1, primaryBarEnd - primaryBarStart);
 
   const primaryOverride = draftHoles.customEdgeHoles?.[primaryEdge];
@@ -365,11 +444,17 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
 
   const edgeHoleCounts = useMemo(() => {
     const counts: Record<RectEdgeKey, number> = { top: 0, bottom: 0, left: 0, right: 0 };
-    for (const h of drawing.holes) {
-      if (h.edge) counts[h.edge] += 1;
+    if (barDrawing) {
+      counts.top = barDrawing.holes.length;
+      return counts;
+    }
+    if (rectDrawing) {
+      for (const h of rectDrawing.holes) {
+        if (h.edge) counts[h.edge] += 1;
+      }
     }
     return counts;
-  }, [drawing.holes]);
+  }, [barDrawing, rectDrawing]);
 
   if (!open) return null;
 
@@ -396,20 +481,32 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
   };
 
   const captureCurrentHolesForEdge = (edge: RectEdgeKey): CustomFreeHole[] => {
+    if (barDrawing) {
+      return barDrawing.holes
+        .map((h) => ({
+          id: makeHoleUid(),
+          pos: cleanCoord(h.cx),
+          role: (h.role === 'corner' ? 'corner' : 'body') as 'corner' | 'body',
+          spec: { ...h.spec },
+          edgeOffsetY: cleanCoord(h.cy - barDrawing.lipG),
+        }))
+        .sort((a, b) => a.pos - b.pos);
+    }
+    if (!rectDrawing) return [];
     const isHoriz = edge === 'top' || edge === 'bottom';
     const isOuter = outerEdges.includes(edge);
     const list: CustomFreeHole[] = [];
-    for (const h of drawing.holes) {
+    for (const h of rectDrawing.holes) {
       if (h.edge !== edge) continue;
       const pos = isHoriz ? h.cx : h.cy;
       const edgeOffsetY =
         edge === 'top'
           ? h.cy
           : edge === 'bottom'
-            ? cleanCoord(drawing.outerH - h.cy)
+            ? cleanCoord(rectDrawing.outerH - h.cy)
             : edge === 'left'
               ? h.cx
-              : cleanCoord(drawing.outerW - h.cx);
+              : cleanCoord(rectDrawing.outerW - h.cx);
       list.push({
         id: makeHoleUid(),
         pos: cleanCoord(pos),
@@ -431,7 +528,7 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
         mode: 'rule',
         rule: prev?.rule
           ? structuredClone(prev.rule)
-          : createRuleFromGlobal(draftHoles, drawing.holeEdgeOffset),
+          : createRuleFromGlobal(draftHoles, activeHoleEdgeOffset),
       }));
       return;
     }
@@ -446,13 +543,13 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
   };
 
   const activeRule: EdgeRuleHoleConfig =
-    primaryOverride?.rule ?? createRuleFromGlobal(draftHoles, drawing.holeEdgeOffset);
+    primaryOverride?.rule ?? createRuleFromGlobal(draftHoles, activeHoleEdgeOffset);
 
   const patchRule = (patch: Partial<EdgeRuleHoleConfig>) => {
     updateTargetOverrides((prev) => {
       const base = prev?.rule
         ? structuredClone(prev.rule)
-        : createRuleFromGlobal(draftHoles, drawing.holeEdgeOffset);
+        : createRuleFromGlobal(draftHoles, activeHoleEdgeOffset);
       return {
         mode: 'rule',
         rule: { ...base, ...patch },
@@ -518,7 +615,7 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
       pos: newPos,
       role: 'body',
       spec: baseSpec,
-      edgeOffsetY: drawing.holeEdgeOffset,
+      edgeOffsetY: activeHoleEdgeOffset,
     };
     const next = [...sorted, added];
     if (freeSymmetric) {
@@ -595,7 +692,7 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
   };
 
   const handleCopyToOppositeEdge = () => {
-    if (targetEdges.length !== 1) return;
+    if (isSingleBar || targetEdges.length !== 1) return;
     const opp = getOppositeEdge(primaryEdge);
     setDraftHoles((prev) => {
       const nextMap: CustomEdgeHolesMap = { ...(prev.customEdgeHoles ?? {}) };
@@ -619,23 +716,26 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
     }));
   };
 
-  // === DỰNG SƠ ĐỒ SVG 4 CẠNH + DIM TỨC THÌ (CỘT TRÁI — FIT SÁT VIỀN + ZOOM/PAN 1:1) ===
+  // === DỰNG SƠ ĐỒ SVG 4 CẠNH / 1 THANH + DIM TỨC THÌ (CỘT TRÁI — FIT SÁT VIỀN + ZOOM/PAN 1:1) ===
   const svgW = 900;
   const svgH = 620;
-  const padT = 84;
-  const padB = dimPlan.hasAsymmetricTopBottom ? 78 : 34;
-  const padL = 96;
-  const padR = dimPlan.hasAsymmetricLeftRight ? 96 : 42;
+  const padT = isSingleBar ? 110 : 84;
+  const padB = isSingleBar ? 110 : dimPlan?.hasAsymmetricTopBottom ? 78 : 34;
+  const padL = isSingleBar ? 82 : 96;
+  const padR = isSingleBar ? 82 : dimPlan?.hasAsymmetricLeftRight ? 96 : 42;
   const availW = svgW - padL - padR;
   const availH = svgH - padT - padB;
-  const scale = Math.min(availW / Math.max(1, drawing.outerW), availH / Math.max(1, drawing.outerH));
-  const drawW = drawing.outerW * scale;
-  const drawH = drawing.outerH * scale;
+  const worldW = isSingleBar ? (barDrawing?.L ?? 1000) : (rectDrawing?.outerW ?? 1000);
+  const worldH = isSingleBar ? (barDrawing?.blankHeight ?? 80) : (rectDrawing?.outerH ?? 500);
+  const scale = Math.min(availW / Math.max(1, worldW), availH / Math.max(1, worldH));
+  const drawW = worldW * scale;
+  const drawH = worldH * scale;
   const ox = padL + (availW - drawW) / 2;
   const oy = padT + (availH - drawH) / 2;
   const mapX = (x: number) => ox + x * scale;
   const mapY = (y: number) => oy + y * scale;
-  const insetB = drawing.wingB * scale;
+  const mapBarY = (y: number) => oy + drawH - y * scale;
+  const insetB = activeWingB * scale;
 
   const vbW = svgW / cam.zoom;
   const vbH = svgH / cam.zoom;
@@ -1076,9 +1176,13 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
           <div className="flex items-center gap-2">
             <SlidersHorizontal className="h-4 w-4 text-sky-400" />
             <div>
-              <h2 className="text-sm font-semibold text-white">Sửa lỗ từng cạnh / Tự do</h2>
+              <h2 className="text-sm font-semibold text-white">
+                {isSingleBar ? 'Sửa lỗ tự do trên thanh' : 'Sửa lỗ từng cạnh / Tự do'}
+              </h2>
               <p className="text-[11px] text-slate-400">
-                Chọn cặp cạnh hoặc từng cạnh bên trái · Chỉnh quy luật riêng hoặc tọa độ từng lỗ bên phải (đồng bộ 2D / Phôi 2D / 3D / PDF / cắt CNC)
+                {isSingleBar
+                  ? 'Chỉnh tọa độ từng lỗ (X, bước ΔX, tim Y, cỡ lỗ) trực tiếp trên thanh · đồng bộ 2D / Phôi 2D / 3D / PDF / cắt CNC'
+                  : 'Chọn cặp cạnh hoặc từng cạnh bên trái · Chỉnh quy luật riêng hoặc tọa độ từng lỗ bên phải (đồng bộ 2D / Phôi 2D / 3D / PDF / cắt CNC)'}
               </p>
             </div>
           </div>
@@ -1094,72 +1198,88 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
 
         {/* Body 2 cột: Trái bản vẽ rộng ~65–70%+, Phải tùy chọn cố định gọn 390px cuộn dọc độc lập */}
         <div className="grid min-h-0 flex-1 grid-cols-1 divide-y divide-slate-800 lg:grid-cols-[minmax(0,1fr)_390px] lg:divide-x lg:divide-y-0">
-          {/* === CỘT TRÁI: CHỌN CẠNH + SƠ ĐỒ 4 CẠNH + DIM TỨC THÌ === */}
+          {/* === CỘT TRÁI: CHỌN CẠNH + SƠ ĐỒ 4 CẠNH / 1 THANH + DIM TỨC THÌ === */}
           <div className="flex min-h-0 flex-col gap-2 overflow-hidden bg-[#0D1219] p-3">
-            {/* Bộ chọn nhanh cặp cạnh & từng cạnh */}
-            <div className="shrink-0 space-y-1.5">
-              <div className="grid grid-cols-2 gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setSelection('pair-outer')}
-                  className={`rounded-lg border px-2.5 py-1.5 text-left text-[11px] font-medium transition-colors ${
-                    selection === 'pair-outer'
-                      ? 'border-sky-400 bg-sky-600/25 text-sky-200'
-                      : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
-                  }`}
-                >
-                  <div>2 Cạnh phủ</div>
-                  <div className="text-[10px] text-slate-400">
-                    {outerAxis === 'L' ? 'Trên & Dưới' : 'Trái & Phải'}
-                  </div>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSelection('pair-inner')}
-                  className={`rounded-lg border px-2.5 py-1.5 text-left text-[11px] font-medium transition-colors ${
-                    selection === 'pair-inner'
-                      ? 'border-sky-400 bg-sky-600/25 text-sky-200'
-                      : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
-                  }`}
-                >
-                  <div>2 Cạnh lọt lòng</div>
-                  <div className="text-[10px] text-slate-400">
-                    {outerAxis === 'L' ? 'Trái & Phải' : 'Trên & Dưới'}
-                  </div>
-                </button>
-              </div>
+            {/* Bộ chọn nhanh cặp cạnh & từng cạnh (chỉ hiện với Bích 4 cạnh) */}
+            {!isSingleBar ? (
+              <div className="shrink-0 space-y-1.5">
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setSelection('pair-outer')}
+                    className={`rounded-lg border px-2.5 py-1.5 text-left text-[11px] font-medium transition-colors ${
+                      selection === 'pair-outer'
+                        ? 'border-sky-400 bg-sky-600/25 text-sky-200'
+                        : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                    }`}
+                  >
+                    <div>2 Cạnh phủ</div>
+                    <div className="text-[10px] text-slate-400">
+                      {outerAxis === 'L' ? 'Trên & Dưới' : 'Trái & Phải'}
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelection('pair-inner')}
+                    className={`rounded-lg border px-2.5 py-1.5 text-left text-[11px] font-medium transition-colors ${
+                      selection === 'pair-inner'
+                        ? 'border-sky-400 bg-sky-600/25 text-sky-200'
+                        : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                    }`}
+                  >
+                    <div>2 Cạnh lọt lòng</div>
+                    <div className="text-[10px] text-slate-400">
+                      {outerAxis === 'L' ? 'Trái & Phải' : 'Trên & Dưới'}
+                    </div>
+                  </button>
+                </div>
 
-              <div className="grid grid-cols-4 gap-1">
-                {(['top', 'bottom', 'left', 'right'] as RectEdgeKey[]).map((e) => {
-                  const active = selection === e;
-                  const roleLbl = outerEdges.includes(e) ? 'Phủ' : 'Lọt';
-                  return (
-                    <button
-                      key={e}
-                      type="button"
-                      onClick={() => setSelection(e)}
-                      className={`flex items-center justify-between rounded border px-2 py-1 text-[11px] font-medium transition-colors ${
-                        active
-                          ? 'border-amber-400 bg-amber-500/20 text-amber-200'
-                          : isEdgeSelected(e)
-                            ? 'border-sky-500/60 bg-sky-950/50 text-sky-200'
-                            : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
-                      }`}
-                    >
-                      <span className="inline-flex items-center gap-1.5">
-                        <span className={`h-2 w-2 rounded-full ${getEdgeStatusColor(e)}`} />
-                        {RECT_EDGE_LABELS[e]}
-                      </span>
-                      <span className="text-[9.5px] text-slate-400">
-                        {roleLbl}·{edgeHoleCounts[e]}
-                      </span>
-                    </button>
-                  );
-                })}
+                <div className="grid grid-cols-4 gap-1">
+                  {(['top', 'bottom', 'left', 'right'] as RectEdgeKey[]).map((e) => {
+                    const active = selection === e;
+                    const roleLbl = outerEdges.includes(e) ? 'Phủ' : 'Lọt';
+                    return (
+                      <button
+                        key={e}
+                        type="button"
+                        onClick={() => setSelection(e)}
+                        className={`flex items-center justify-between rounded border px-2 py-1 text-[11px] font-medium transition-colors ${
+                          active
+                            ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                            : isEdgeSelected(e)
+                              ? 'border-sky-500/60 bg-sky-950/50 text-sky-200'
+                              : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                        }`}
+                      >
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className={`h-2 w-2 rounded-full ${getEdgeStatusColor(e)}`} />
+                          {RECT_EDGE_LABELS[e]}
+                        </span>
+                        <span className="text-[9.5px] text-slate-400">
+                          {roleLbl}·{edgeHoleCounts[e]}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-            </div>
+            ) : (
+              barDrawing && (
+                <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-sky-500/40 bg-sky-950/35 px-3 py-1.5 text-[11px]">
+                  <span className="font-semibold text-sky-200">
+                    {barDrawing.barShape === 'u'
+                      ? `Thanh U ${formatCleanNumber(barDrawing.wingA)}×${formatCleanNumber(barDrawing.wingB)}×${formatCleanNumber(barDrawing.lipG)}`
+                      : `Thanh V ${formatCleanNumber(barDrawing.wingA)}×${formatCleanNumber(barDrawing.wingB)}`}
+                    {' · '}L = {formatCleanNumber(barDrawing.L)} mm
+                  </span>
+                  <span className="text-slate-300">
+                    Hiện có <strong className="text-amber-300">{barDrawing.holes.length} lỗ</strong> trên cánh B
+                  </span>
+                </div>
+              )
+            )}
 
-            {/* Sơ đồ 4 cạnh + DIM tức thì có Zoom & Pan 1:1 mượt */}
+            {/* Sơ đồ 4 cạnh / 1 thanh + DIM tức thì có Zoom & Pan 1:1 mượt */}
             <div className="relative min-h-[260px] flex-1 overflow-hidden rounded-lg border border-slate-800 bg-[#171D25]">
               {/* Cụm nút điều khiển Zoom (- / % / + / Fit) */}
               <div className="absolute right-2.5 top-2.5 z-10 flex items-center gap-1 rounded-lg border border-slate-700/90 bg-slate-950/85 p-1 shadow-lg backdrop-blur-xs">
@@ -1186,7 +1306,7 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
                 <button
                   type="button"
                   onClick={resetFitView}
-                  title="Fit sát viền bích"
+                  title="Fit sát viền"
                   className="inline-flex items-center gap-1 rounded px-1.5 py-1 text-[10.5px] font-medium text-sky-300 hover:bg-slate-800 hover:text-sky-200"
                 >
                   <Maximize2 className="h-3 w-3" />
@@ -1208,188 +1328,306 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
                   isPanning ? 'cursor-grabbing' : 'cursor-grab'
                 }`}
               >
-                {/* Khung ngoài & khung trong */}
-                <rect
-                  x={ox}
-                  y={oy}
-                  width={drawW}
-                  height={drawH}
-                  fill="rgba(56,189,248,0.05)"
-                  stroke="#e2e8f0"
-                  strokeWidth={1.4}
-                  vectorEffect="non-scaling-stroke"
-                />
-                <rect
-                  x={ox + insetB}
-                  y={oy + insetB}
-                  width={drawing.innerW * scale}
-                  height={drawing.innerH * scale}
-                  fill="#171D25"
-                  stroke="#38bdf8"
-                  strokeWidth={1}
-                  vectorEffect="non-scaling-stroke"
-                />
-
-                {/* 4 vùng cạnh tương tác + highlight cạnh đang chọn */}
-                {(
-                  [
-                    {
-                      edge: 'top' as RectEdgeKey,
-                      x: ox + (outerAxis === 'W' ? insetB : 0),
-                      y: oy,
-                      w: outerAxis === 'W' ? drawW - 2 * insetB : drawW,
-                      h: insetB,
-                    },
-                    {
-                      edge: 'bottom' as RectEdgeKey,
-                      x: ox + (outerAxis === 'W' ? insetB : 0),
-                      y: oy + drawH - insetB,
-                      w: outerAxis === 'W' ? drawW - 2 * insetB : drawW,
-                      h: insetB,
-                    },
-                    {
-                      edge: 'left' as RectEdgeKey,
-                      x: ox,
-                      y: oy + (outerAxis === 'L' ? insetB : 0),
-                      w: insetB,
-                      h: outerAxis === 'L' ? drawH - 2 * insetB : drawH,
-                    },
-                    {
-                      edge: 'right' as RectEdgeKey,
-                      x: ox + drawW - insetB,
-                      y: oy + (outerAxis === 'L' ? insetB : 0),
-                      w: insetB,
-                      h: outerAxis === 'L' ? drawH - 2 * insetB : drawH,
-                    },
-                  ]
-                ).map((r) => {
-                  const sel = isEdgeSelected(r.edge);
-                  return (
-                    <rect
-                      key={r.edge}
-                      x={r.x}
-                      y={r.y}
-                      width={Math.max(2, r.w)}
-                      height={Math.max(2, r.h)}
-                      fill={sel ? 'rgba(56, 189, 248, 0.22)' : 'transparent'}
-                      stroke={sel ? '#38bdf8' : 'none'}
-                      strokeWidth={sel ? 1.5 : 0}
+                {isSingleBar && barDrawing ? (
+                  <>
+                    {/* Biên phôi thực tế của Thanh V / Thanh U */}
+                    <path
+                      d={polylineToSvgPath(barDrawing.flatContour, (x, y) => ({
+                        x: mapX(x),
+                        y: mapBarY(y),
+                      }))}
+                      fill="rgba(56,189,248,0.08)"
+                      stroke="#e2e8f0"
+                      strokeWidth={1.5}
                       vectorEffect="non-scaling-stroke"
-                      className="cursor-pointer transition-colors hover:fill-sky-400/15"
-                      onClick={(e) => {
-                        if (dragRef.current?.moved) return;
-                        e.stopPropagation();
-                        setSelection(r.edge);
-                      }}
                     />
-                  );
-                })}
-
-                {/* 4 đường ghép thanh */}
-                {outerAxis === 'L' ? (
-                  <g stroke="#94a3b8" strokeWidth={1}>
-                    <line x1={ox} y1={oy + insetB} x2={ox + insetB} y2={oy + insetB} vectorEffect="non-scaling-stroke" />
-                    <line x1={ox + drawW - insetB} y1={oy + insetB} x2={ox + drawW} y2={oy + insetB} vectorEffect="non-scaling-stroke" />
-                    <line x1={ox} y1={oy + drawH - insetB} x2={ox + insetB} y2={oy + drawH - insetB} vectorEffect="non-scaling-stroke" />
-                    <line x1={ox + drawW - insetB} y1={oy + drawH - insetB} x2={ox + drawW} y2={oy + drawH - insetB} vectorEffect="non-scaling-stroke" />
-                  </g>
-                ) : (
-                  <g stroke="#94a3b8" strokeWidth={1}>
-                    <line x1={ox + insetB} y1={oy} x2={ox + insetB} y2={oy + insetB} vectorEffect="non-scaling-stroke" />
-                    <line x1={ox + drawW - insetB} y1={oy} x2={ox + drawW - insetB} y2={oy + insetB} vectorEffect="non-scaling-stroke" />
-                    <line x1={ox + insetB} y1={oy + drawH - insetB} x2={ox + insetB} y2={oy + drawH} vectorEffect="non-scaling-stroke" />
-                    <line x1={ox + drawW - insetB} y1={oy + drawH - insetB} x2={ox + drawW - insetB} y2={oy + drawH} vectorEffect="non-scaling-stroke" />
-                  </g>
-                )}
-
-                {/* Lỗ đột thực tế + tô sáng lỗ đang chỉnh ở chế độ Tự do */}
-                {drawing.holes.map((h, i) => {
-                  const highlight = h.edge ? isEdgeSelected(h.edge) : false;
-                  const holeAxisCoord =
-                    h.edge === 'top' || h.edge === 'bottom' ? h.cx : h.cy;
-                  const isActiveHole =
-                    highlight &&
-                    highlightedFreePos !== null &&
-                    Math.abs(holeAxisCoord - highlightedFreePos) <= 0.3;
-                  const stroke = isActiveHole ? '#fbbf24' : highlight ? '#fde047' : '#94a3b8';
-                  const hx = mapX(h.cx);
-                  const hy = mapY(h.cy);
-                  if (h.spec.shape === 'round') {
-                    const r = Math.max(1.5, (h.spec.diameter / 2) * scale);
-                    return (
-                      <g key={i}>
-                        {isActiveHole && (
-                          <circle
-                            cx={hx}
-                            cy={hy}
-                            r={r + 4.5}
-                            fill="rgba(251, 191, 36, 0.22)"
-                            stroke="#fbbf24"
-                            strokeWidth={1.5}
-                            vectorEffect="non-scaling-stroke"
-                          />
-                        )}
-                        <circle
-                          cx={hx}
-                          cy={hy}
-                          r={r}
-                          fill="#171D25"
-                          stroke={stroke}
-                          strokeWidth={isActiveHole ? 2 : highlight ? 1.4 : 1}
-                          vectorEffect="non-scaling-stroke"
-                        />
-                      </g>
-                    );
-                  }
-                  const poly = createOvalHolePolyline(
-                    h.cx,
-                    h.cy,
-                    h.spec.ovalWidth,
-                    h.spec.ovalLength,
-                    h.rotationRad,
-                    'hole-body',
-                  );
-                  return (
-                    <g key={i}>
-                      {isActiveHole && (
-                        <circle
-                          cx={hx}
-                          cy={hy}
-                          r={Math.max(6, (h.spec.ovalLength / 2) * scale + 4)}
-                          fill="rgba(251, 191, 36, 0.22)"
-                          stroke="#fbbf24"
-                          strokeWidth={1.5}
-                          vectorEffect="non-scaling-stroke"
-                        />
-                      )}
-                      <path
-                        d={polylineToSvgPath(poly, (x, y) => ({ x: mapX(x), y: mapY(y) }))}
-                        fill="#171D25"
-                        stroke={stroke}
-                        strokeWidth={isActiveHole ? 2 : highlight ? 1.4 : 1}
+                    {/* Đường chấn */}
+                    {barDrawing.bendGuides.map((g, gi) => (
+                      <line
+                        key={`bg-${gi}`}
+                        x1={mapX(g.x1)}
+                        y1={mapBarY(g.y1)}
+                        x2={mapX(g.x2)}
+                        y2={mapBarY(g.y2)}
+                        stroke="#f59e0b"
+                        strokeWidth={1}
+                        strokeDasharray="6 4"
                         vectorEffect="non-scaling-stroke"
                       />
-                    </g>
-                  );
-                })}
+                    ))}
+                    {/* Lỗ bulong trên cánh B */}
+                    {barDrawing.holes.map((h, i) => {
+                      const isActiveHole =
+                        highlightedFreePos !== null &&
+                        Math.abs(h.cx - highlightedFreePos) <= 0.3;
+                      const stroke = isActiveHole ? '#fbbf24' : '#fde047';
+                      const hx = mapX(h.cx);
+                      const hy = mapBarY(h.cy);
+                      if (h.spec.shape === 'round') {
+                        const r = Math.max(1.5, (h.spec.diameter / 2) * scale);
+                        return (
+                          <g key={i}>
+                            {isActiveHole && (
+                              <circle
+                                cx={hx}
+                                cy={hy}
+                                r={r + 4.5}
+                                fill="rgba(251, 191, 36, 0.22)"
+                                stroke="#fbbf24"
+                                strokeWidth={1.5}
+                                vectorEffect="non-scaling-stroke"
+                              />
+                            )}
+                            <circle
+                              cx={hx}
+                              cy={hy}
+                              r={r}
+                              fill="#171D25"
+                              stroke={stroke}
+                              strokeWidth={isActiveHole ? 2 : 1.4}
+                              vectorEffect="non-scaling-stroke"
+                            />
+                          </g>
+                        );
+                      }
+                      const poly = createOvalHolePolyline(
+                        h.cx,
+                        h.cy,
+                        h.spec.ovalWidth,
+                        h.spec.ovalLength,
+                        h.rotationRad,
+                        'hole-body',
+                      );
+                      return (
+                        <g key={i}>
+                          {isActiveHole && (
+                            <circle
+                              cx={hx}
+                              cy={hy}
+                              r={Math.max(6, (h.spec.ovalLength / 2) * scale + 4)}
+                              fill="rgba(251, 191, 36, 0.22)"
+                              stroke="#fbbf24"
+                              strokeWidth={1.5}
+                              vectorEffect="non-scaling-stroke"
+                            />
+                          )}
+                          <path
+                            d={polylineToSvgPath(poly, (x, y) => ({
+                              x: mapX(x),
+                              y: mapBarY(y),
+                            }))}
+                            fill="#171D25"
+                            stroke={stroke}
+                            strokeWidth={isActiveHole ? 2 : 1.4}
+                            vectorEffect="non-scaling-stroke"
+                          />
+                        </g>
+                      );
+                    })}
+                    {/* Chuỗi DIM liên tục phía trên thanh */}
+                    {renderSvgDimChainHoriz('top', barDimChain, oy - 24, oy, false)}
+                    <text
+                      x={ox + drawW / 2}
+                      y={oy + drawH + 30}
+                      textAnchor="middle"
+                      fontSize={12}
+                      fontWeight={700}
+                      fill="#f8fafc"
+                    >
+                      L = {formatCleanNumber(barDrawing.L)} mm · Khổ phẳng {formatCleanNumber(barDrawing.blankHeight)} mm
+                    </text>
+                  </>
+                ) : (
+                  rectDrawing &&
+                  dimPlan && (
+                    <>
+                      {/* Khung ngoài & khung trong */}
+                      <rect
+                        x={ox}
+                        y={oy}
+                        width={drawW}
+                        height={drawH}
+                        fill="rgba(56,189,248,0.05)"
+                        stroke="#e2e8f0"
+                        strokeWidth={1.4}
+                        vectorEffect="non-scaling-stroke"
+                      />
+                      <rect
+                        x={ox + insetB}
+                        y={oy + insetB}
+                        width={rectDrawing.innerW * scale}
+                        height={rectDrawing.innerH * scale}
+                        fill="#171D25"
+                        stroke="#38bdf8"
+                        strokeWidth={1}
+                        vectorEffect="non-scaling-stroke"
+                      />
 
-                {/* DIM tức thì 4 cạnh — đủ 100% bước lỗ + đường gióng + gạch chéo CAD + tự so le */}
-                {renderSvgDimChainHoriz('top', dimPlan.top, oy - 22, oy, false)}
-                {dimPlan.bottom &&
-                  renderSvgDimChainHoriz('bottom', dimPlan.bottom, oy + drawH + 22, oy + drawH, true)}
-                {renderSvgDimChainVert('left', dimPlan.left, ox - 22, ox, false)}
-                {dimPlan.right &&
-                  renderSvgDimChainVert('right', dimPlan.right, ox + drawW + 22, ox + drawW, true)}
+                      {/* 4 vùng cạnh tương tác + highlight cạnh đang chọn */}
+                      {(
+                        [
+                          {
+                            edge: 'top' as RectEdgeKey,
+                            x: ox + (outerAxis === 'W' ? insetB : 0),
+                            y: oy,
+                            w: outerAxis === 'W' ? drawW - 2 * insetB : drawW,
+                            h: insetB,
+                          },
+                          {
+                            edge: 'bottom' as RectEdgeKey,
+                            x: ox + (outerAxis === 'W' ? insetB : 0),
+                            y: oy + drawH - insetB,
+                            w: outerAxis === 'W' ? drawW - 2 * insetB : drawW,
+                            h: insetB,
+                          },
+                          {
+                            edge: 'left' as RectEdgeKey,
+                            x: ox,
+                            y: oy + (outerAxis === 'L' ? insetB : 0),
+                            w: insetB,
+                            h: outerAxis === 'L' ? drawH - 2 * insetB : drawH,
+                          },
+                          {
+                            edge: 'right' as RectEdgeKey,
+                            x: ox + drawW - insetB,
+                            y: oy + (outerAxis === 'L' ? insetB : 0),
+                            w: insetB,
+                            h: outerAxis === 'L' ? drawH - 2 * insetB : drawH,
+                          },
+                        ]
+                      ).map((r) => {
+                        const sel = isEdgeSelected(r.edge);
+                        return (
+                          <rect
+                            key={r.edge}
+                            x={r.x}
+                            y={r.y}
+                            width={Math.max(2, r.w)}
+                            height={Math.max(2, r.h)}
+                            fill={sel ? 'rgba(56, 189, 248, 0.22)' : 'transparent'}
+                            stroke={sel ? '#38bdf8' : 'none'}
+                            strokeWidth={sel ? 1.5 : 0}
+                            vectorEffect="non-scaling-stroke"
+                            className="cursor-pointer transition-colors hover:fill-sky-400/15"
+                            onClick={(e) => {
+                              if (dragRef.current?.moved) return;
+                              e.stopPropagation();
+                              setSelection(r.edge);
+                            }}
+                          />
+                        );
+                      })}
 
-                {/* Chú thích kích thước tổng */}
-                <text x={ox + drawW / 2} y={oy - 58} textAnchor="middle" fontSize={12} fontWeight={700} fill="#f8fafc">
-                  {formatCleanNumber(drawing.outerW)} × {formatCleanNumber(drawing.outerH)} mm
-                </text>
+                      {/* 4 đường ghép thanh */}
+                      {outerAxis === 'L' ? (
+                        <g stroke="#94a3b8" strokeWidth={1}>
+                          <line x1={ox} y1={oy + insetB} x2={ox + insetB} y2={oy + insetB} vectorEffect="non-scaling-stroke" />
+                          <line x1={ox + drawW - insetB} y1={oy + insetB} x2={ox + drawW} y2={oy + insetB} vectorEffect="non-scaling-stroke" />
+                          <line x1={ox} y1={oy + drawH - insetB} x2={ox + insetB} y2={oy + drawH - insetB} vectorEffect="non-scaling-stroke" />
+                          <line x1={ox + drawW - insetB} y1={oy + drawH - insetB} x2={ox + drawW} y2={oy + drawH - insetB} vectorEffect="non-scaling-stroke" />
+                        </g>
+                      ) : (
+                        <g stroke="#94a3b8" strokeWidth={1}>
+                          <line x1={ox + insetB} y1={oy} x2={ox + insetB} y2={oy + insetB} vectorEffect="non-scaling-stroke" />
+                          <line x1={ox + drawW - insetB} y1={oy} x2={ox + drawW - insetB} y2={oy + insetB} vectorEffect="non-scaling-stroke" />
+                          <line x1={ox + insetB} y1={oy + drawH - insetB} x2={ox + insetB} y2={oy + drawH} vectorEffect="non-scaling-stroke" />
+                          <line x1={ox + drawW - insetB} y1={oy + drawH - insetB} x2={ox + drawW - insetB} y2={oy + drawH} vectorEffect="non-scaling-stroke" />
+                        </g>
+                      )}
+
+                      {/* Lỗ đột thực tế + tô sáng lỗ đang chỉnh ở chế độ Tự do */}
+                      {rectDrawing.holes.map((h, i) => {
+                        const highlight = h.edge ? isEdgeSelected(h.edge) : false;
+                        const holeAxisCoord =
+                          h.edge === 'top' || h.edge === 'bottom' ? h.cx : h.cy;
+                        const isActiveHole =
+                          highlight &&
+                          highlightedFreePos !== null &&
+                          Math.abs(holeAxisCoord - highlightedFreePos) <= 0.3;
+                        const stroke = isActiveHole ? '#fbbf24' : highlight ? '#fde047' : '#94a3b8';
+                        const hx = mapX(h.cx);
+                        const hy = mapY(h.cy);
+                        if (h.spec.shape === 'round') {
+                          const r = Math.max(1.5, (h.spec.diameter / 2) * scale);
+                          return (
+                            <g key={i}>
+                              {isActiveHole && (
+                                <circle
+                                  cx={hx}
+                                  cy={hy}
+                                  r={r + 4.5}
+                                  fill="rgba(251, 191, 36, 0.22)"
+                                  stroke="#fbbf24"
+                                  strokeWidth={1.5}
+                                  vectorEffect="non-scaling-stroke"
+                                />
+                              )}
+                              <circle
+                                cx={hx}
+                                cy={hy}
+                                r={r}
+                                fill="#171D25"
+                                stroke={stroke}
+                                strokeWidth={isActiveHole ? 2 : highlight ? 1.4 : 1}
+                                vectorEffect="non-scaling-stroke"
+                              />
+                            </g>
+                          );
+                        }
+                        const poly = createOvalHolePolyline(
+                          h.cx,
+                          h.cy,
+                          h.spec.ovalWidth,
+                          h.spec.ovalLength,
+                          h.rotationRad,
+                          'hole-body',
+                        );
+                        return (
+                          <g key={i}>
+                            {isActiveHole && (
+                              <circle
+                                cx={hx}
+                                cy={hy}
+                                r={Math.max(6, (h.spec.ovalLength / 2) * scale + 4)}
+                                fill="rgba(251, 191, 36, 0.22)"
+                                stroke="#fbbf24"
+                                strokeWidth={1.5}
+                                vectorEffect="non-scaling-stroke"
+                              />
+                            )}
+                            <path
+                              d={polylineToSvgPath(poly, (x, y) => ({ x: mapX(x), y: mapY(y) }))}
+                              fill="#171D25"
+                              stroke={stroke}
+                              strokeWidth={isActiveHole ? 2 : highlight ? 1.4 : 1}
+                              vectorEffect="non-scaling-stroke"
+                            />
+                          </g>
+                        );
+                      })}
+
+                      {/* DIM tức thì 4 cạnh — đủ 100% bước lỗ + đường gióng + gạch chéo CAD + tự so le */}
+                      {renderSvgDimChainHoriz('top', dimPlan.top, oy - 22, oy, false)}
+                      {dimPlan.bottom &&
+                        renderSvgDimChainHoriz('bottom', dimPlan.bottom, oy + drawH + 22, oy + drawH, true)}
+                      {renderSvgDimChainVert('left', dimPlan.left, ox - 22, ox, false)}
+                      {dimPlan.right &&
+                        renderSvgDimChainVert('right', dimPlan.right, ox + drawW + 22, ox + drawW, true)}
+
+                      {/* Chú thích kích thước tổng */}
+                      <text x={ox + drawW / 2} y={oy - 58} textAnchor="middle" fontSize={12} fontWeight={700} fill="#f8fafc">
+                        {formatCleanNumber(rectDrawing.outerW)} × {formatCleanNumber(rectDrawing.outerH)} mm
+                      </text>
+                    </>
+                  )
+                )}
               </svg>
 
               {/* Gợi ý thao tác gọn góc dưới trái */}
               <div className="pointer-events-none absolute bottom-2 left-2.5 rounded bg-slate-950/75 px-2 py-0.5 text-[10px] text-slate-400">
-                Lăn chuột để Zoom · Kéo thả để Pan · Click cạnh để chọn · Nháy đúp để Fit
+                {isSingleBar
+                  ? 'Lăn chuột để Zoom · Kéo thả để Pan · Nháy đúp để Fit'
+                  : 'Lăn chuột để Zoom · Kéo thả để Pan · Click cạnh để chọn · Nháy đúp để Fit'}
               </div>
             </div>
 
@@ -1415,20 +1653,31 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
             )}
           </div>
 
-          {/* === CỘT PHẢI: 3 CHẾ ĐỘ SỬA LỖ (cố định gọn ~390px, cuộn dọc độc lập) === */}
+          {/* === CỘT PHẢI: CHẾ ĐỘ SỬA LỖ (cố định gọn ~390px, cuộn dọc độc lập) === */}
           <div className="flex min-h-0 flex-col gap-3 overflow-y-auto p-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="text-xs font-semibold text-white">
-                Đang chỉnh:{' '}
-                <span className="text-sky-300">
-                  {targetEdges.map((e) => RECT_EDGE_LABELS[e]).join(' & ')}
-                </span>{' '}
-                <span className="text-[11px] font-normal text-slate-400">
-                  ({primaryIsOuter ? 'Cạnh phủ' : 'Cạnh lọt lòng'} · dài{' '}
-                  {formatCleanNumber(primaryBarLen)} mm)
-                </span>
+                {isSingleBar ? (
+                  <>
+                    Đang chỉnh: <span className="text-sky-300">Cánh đột lỗ B</span>{' '}
+                    <span className="text-[11px] font-normal text-slate-400">
+                      (dài {formatCleanNumber(primaryBarLen)} mm)
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    Đang chỉnh:{' '}
+                    <span className="text-sky-300">
+                      {targetEdges.map((e) => RECT_EDGE_LABELS[e]).join(' & ')}
+                    </span>{' '}
+                    <span className="text-[11px] font-normal text-slate-400">
+                      ({primaryIsOuter ? 'Cạnh phủ' : 'Cạnh lọt lòng'} · dài{' '}
+                      {formatCleanNumber(primaryBarLen)} mm)
+                    </span>
+                  </>
+                )}
               </div>
-              {targetEdges.length === 1 && (
+              {!isSingleBar && targetEdges.length === 1 && (
                 <button
                   type="button"
                   onClick={handleCopyToOppositeEdge}
@@ -1441,19 +1690,24 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
               )}
             </div>
 
-            {/* 3 Tab chế độ */}
-            <div className="grid grid-cols-3 gap-1.5">
+            {/* Tab chế độ */}
+            <div className={`grid gap-1.5 ${isSingleBar ? 'grid-cols-2' : 'grid-cols-3'}`}>
               {(
-                [
-                  { id: 'inherit', lbl: 'Theo quy luật chung' },
-                  { id: 'rule', lbl: 'Quy luật riêng' },
-                  { id: 'free', lbl: 'Tự do hoàn toàn' },
-                ] as Array<{ id: EdgeHoleOverrideMode; lbl: string }>
+                isSingleBar
+                  ? [
+                      { id: 'inherit', lbl: 'Theo quy luật chung' },
+                      { id: 'free', lbl: 'Tự do hoàn toàn' },
+                    ]
+                  : [
+                      { id: 'inherit', lbl: 'Theo quy luật chung' },
+                      { id: 'rule', lbl: 'Quy luật riêng' },
+                      { id: 'free', lbl: 'Tự do hoàn toàn' },
+                    ]
               ).map((tab) => (
                 <button
                   key={tab.id}
                   type="button"
-                  onClick={() => switchMode(tab.id)}
+                  onClick={() => switchMode(tab.id as EdgeHoleOverrideMode)}
                   className={`rounded-lg border px-2 py-1.5 text-[11px] font-medium transition-colors ${
                     activeMode === tab.id
                       ? tab.id === 'free'
@@ -1471,11 +1725,21 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
             {activeMode === 'inherit' && (
               <div className="rounded-lg border border-slate-800 bg-[#0D1219] p-3 text-xs text-slate-300">
                 <p className="font-medium text-slate-200">
-                  Cạnh đang dùng quy luật chia lỗ chung của toàn bích.
+                  {isSingleBar
+                    ? 'Thanh đang dùng quy luật chia lỗ chung.'
+                    : 'Cạnh đang dùng quy luật chia lỗ chung của toàn bích.'}
                 </p>
                 <p className="mt-1 text-[11px] text-slate-400">
-                  Chọn <strong className="text-sky-300">Quy luật riêng</strong> để đổi riêng kiểu chia / cỡ lỗ / tim Y, hoặc chọn{' '}
-                  <strong className="text-amber-300">Tự do hoàn toàn</strong> để chỉnh tọa độ từng lỗ một.
+                  {isSingleBar ? (
+                    <>
+                      Chọn <strong className="text-amber-300">Tự do hoàn toàn</strong> để chỉnh tọa độ X, bước lỗ ΔX, tim Y và cỡ riêng cho từng lỗ trên thanh.
+                    </>
+                  ) : (
+                    <>
+                      Chọn <strong className="text-sky-300">Quy luật riêng</strong> để đổi riêng kiểu chia / cỡ lỗ / tim Y, hoặc chọn{' '}
+                      <strong className="text-amber-300">Tự do hoàn toàn</strong> để chỉnh tọa độ từng lỗ một.
+                    </>
+                  )}
                 </p>
               </div>
             )}
@@ -1587,15 +1851,15 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
                             onClick={() => patchRule({ holeEdgeOffset: null })}
                             className="text-[10px] text-sky-400 hover:underline"
                           >
-                            Mặc định ({formatCleanNumber(drawing.holeEdgeOffset)})
+                            Mặc định ({formatCleanNumber(activeHoleEdgeOffset)})
                           </button>
                         </div>
                         <NumericDraftInput
                           value={activeRule.holeEdgeOffset}
                           allowEmpty
                           min={2}
-                          max={Math.max(4, drawing.wingB - 2)}
-                          placeholder={formatCleanNumber(drawing.holeEdgeOffset)}
+                          max={Math.max(4, activeWingB - 2)}
+                          placeholder={formatCleanNumber(activeHoleEdgeOffset)}
                           onLiveValid={(v) => patchRule({ holeEdgeOffset: v })}
                           onCommit={(v) => patchRule({ holeEdgeOffset: v })}
                           className={INPUT_CLS}
@@ -1681,7 +1945,7 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
                     type="button"
                     onClick={handleSymmetrizeFreeHoles}
                     className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[10.5px] font-medium text-slate-200 hover:bg-slate-700"
-                    title="Phản chiếu nửa đầu thanh sang nửa cuối qua tâm cạnh"
+                    title="Phản chiếu nửa đầu thanh sang nửa cuối qua tâm"
                   >
                     <FlipHorizontal2 className="h-3 w-3" />
                     Cân đối xứng
@@ -1728,7 +1992,7 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
                 <div className="min-h-[160px] flex-1 overflow-y-auto rounded-lg border border-slate-800 bg-[#0D1219]">
                   {activeFreeHoles.length === 0 ? (
                     <div className="flex h-32 items-center justify-center text-xs text-slate-500">
-                      Chưa có lỗ nào trên cạnh này — bấm "Lấy từ lỗ hiện có" hoặc "+ Thêm lỗ".
+                      Chưa có lỗ nào — bấm "Lấy từ lỗ hiện có" hoặc "+ Thêm lỗ".
                     </div>
                   ) : (
                     <table className="w-full text-left text-[11px]">
@@ -1874,9 +2138,9 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
                               </td>
                               <td className="w-16 px-1.5 py-1">
                                 <NumericDraftInput
-                                  value={h.edgeOffsetY ?? drawing.holeEdgeOffset}
+                                  value={h.edgeOffsetY ?? activeHoleEdgeOffset}
                                   min={2}
-                                  max={Math.max(4, drawing.wingB - 2)}
+                                  max={Math.max(4, activeWingB - 2)}
                                   onCommit={(y) =>
                                     y !== null &&
                                     handleUpdateFreeHoleAt(idx, (cur) => ({
@@ -1928,11 +2192,15 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
             <span>
               Tổng: <strong className="text-sky-300">{draftComputed.summary.totalBoltHoles} lỗ</strong>
             </span>
-            <span className="text-slate-600">|</span>
-            <span>Trên: {edgeHoleCounts.top}</span>
-            <span>Dưới: {edgeHoleCounts.bottom}</span>
-            <span>Trái: {edgeHoleCounts.left}</span>
-            <span>Phải: {edgeHoleCounts.right}</span>
+            {!isSingleBar && (
+              <>
+                <span className="text-slate-600">|</span>
+                <span>Trên: {edgeHoleCounts.top}</span>
+                <span>Dưới: {edgeHoleCounts.bottom}</span>
+                <span>Trái: {edgeHoleCounts.left}</span>
+                <span>Phải: {edgeHoleCounts.right}</span>
+              </>
+            )}
           </div>
           <div className="flex items-center gap-2">
             <button

@@ -13,6 +13,7 @@ import type {
   TaiTreoTuyChonParams,
   TaiTreoUParams,
   TaiTreoVParams,
+  ThanhVUParams,
   VanhVTronParams,
 } from './types';
 
@@ -113,6 +114,7 @@ const VALID_PRODUCT_IDS: Phase1FlangeId[] = [
   'bich-u-vuong',
   'vanh-v-tron',
   'bich-v-tuy-chon',
+  'thanh-v-u',
   'tai-treo-v',
   'tai-treo-u',
   'tai-treo-tuy-chon',
@@ -604,6 +606,27 @@ export function buildDefaultParamsWithSettings(
       enabled: settings.output.markDefaultEnabled ? true : null,
       height: settings.output.markHeight,
     };
+    return p;
+  }
+
+  if (type === 'thanh-v-u') {
+    const p = cloned as ThanhVUParams;
+    p.thickness = settings.defaults.thickness;
+    p.holes.enabled = settings.defaults.holesEnabled;
+    p.holes.mode = settings.defaults.holeMode;
+    p.holes.bodyHole = { ...holeSpec };
+    p.holes.cornerHole = { ...holeSpec };
+    p.rivet.mode = settings.defaults.connectionMode;
+    p.rivet.diameter = settings.holes.rivetDiameter;
+    p.rivet.maxStep = settings.holes.rivetMaxStep;
+    p.bendNotch = {
+      enabled: settings.geometry.bendNotchEnabled,
+      width: settings.geometry.bendNotchWidth,
+      depth: settings.geometry.bendNotchDepth,
+    };
+    if (p.barShape === 'u') {
+      p.lipG = settings.geometry.uLipG;
+    }
     return p;
   }
 

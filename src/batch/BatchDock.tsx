@@ -15,6 +15,7 @@ import type {
   TaiTreoTuyChonParams,
   TaiTreoUParams,
   TaiTreoVParams,
+  ThanhVUParams,
   VanhVTronParams,
 } from '../core/types';
 import { parseExcelWorkbookFile } from './excelFileImporter';
@@ -50,6 +51,14 @@ function formatDockDims(item: BatchFlangeItem): string {
     return p.baseShape === 'u'
       ? `${formatCleanNumber(p.L1)}+${formatCleanNumber(p.L2)}+${formatCleanNumber(p.L3)} × W${formatCleanNumber(p.W)}`
       : `${formatCleanNumber(p.L1)}+${formatCleanNumber(p.L2)} × W${formatCleanNumber(p.W)}`;
+  }
+  if (item.flangeType === 'thanh-v-u') {
+    const p = item.params as ThanhVUParams;
+    const spec =
+      p.barShape === 'u'
+        ? `U${formatCleanNumber(p.wingA)}×${formatCleanNumber(p.wingB)}×${formatCleanNumber(p.lipG)}`
+        : `V${formatCleanNumber(p.wingA)}×${formatCleanNumber(p.wingB)}`;
+    return `L=${formatCleanNumber(p.L)} · ${spec}`;
   }
   const p = item.params as BichVParams;
   return `${formatCleanNumber(p.L)} × ${formatCleanNumber(p.W)}`;

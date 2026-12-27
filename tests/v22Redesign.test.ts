@@ -49,9 +49,9 @@ function parseDxfEntities(dxf: string) {
 
 describe('Nâng cấp v2.2-preview — Tai Treo tùy chọn, Wizard Vẽ là Phải Chọn, Nhập Excel & Danh mục 8 sản phẩm', () => {
   it('1. Danh mục sản phẩm gồm đúng 8 phân hệ (5 Hệ Bích + 3 Tai Treo), bỏ hoàn toàn V Tyren', () => {
-    expect(FLANGE_CATEGORY_MODULES).toHaveLength(5);
+    expect(FLANGE_CATEGORY_MODULES).toHaveLength(6);
     expect(ACCESSORY_CATEGORY_MODULES).toHaveLength(3);
-    expect(PHASE1_FLANGE_MODULES).toHaveLength(8);
+    expect(PHASE1_FLANGE_MODULES).toHaveLength(9);
     expect(PHASE1_FLANGE_MODULES.some((m) => m.id === 'tai-treo-tuy-chon')).toBe(true);
     expect(PHASE1_FLANGE_MODULES.some((m) => (m.id as string).includes('tyren'))).toBe(false);
   });

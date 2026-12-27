@@ -9,6 +9,7 @@ import type {
   ComputedFlangeResult,
   ContextTargetKind,
   Dimension2D,
+  RectEdgeKey,
   RibbonPopoverId,
 } from '../types';
 
@@ -23,7 +24,13 @@ interface Cnc2DViewportProps {
   compactTile?: boolean;
   interactionEnabled?: boolean;
   multiViewSlot?: React.ReactNode;
-  onContextMenuTarget?: (clientX: number, clientY: number, target: ContextTargetKind) => void;
+  onContextMenuTarget?: (
+    clientX: number,
+    clientY: number,
+    target: ContextTargetKind,
+    edge?: RectEdgeKey,
+    segIndex?: number,
+  ) => void;
   onOpenPopover?: (popover: RibbonPopoverId) => void;
 }
 
@@ -425,9 +432,22 @@ export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
           if (moved < 6) {
             const el = e.target as Element | null;
             const rawTarget = el?.closest('[data-ctx-target]')?.getAttribute('data-ctx-target');
+            const rawEdge = el?.closest('[data-ctx-edge]')?.getAttribute('data-ctx-edge');
+            const rawSeg = el?.closest('[data-ctx-seg]')?.getAttribute('data-ctx-seg');
+            const hitEdge: RectEdgeKey | undefined =
+              rawEdge === 'top' ||
+              rawEdge === 'bottom' ||
+              rawEdge === 'left' ||
+              rawEdge === 'right'
+                ? rawEdge
+                : undefined;
+            const hitSeg: number | undefined =
+              rawSeg !== null && rawSeg !== undefined && rawSeg !== '' && Number.isFinite(Number(rawSeg))
+                ? Number(rawSeg)
+                : undefined;
             const target: ContextTargetKind =
               rawTarget === 'hole' ? 'hole' : rawTarget === 'body' ? 'body' : 'canvas';
-            onContextMenuTarget?.(e.clientX, e.clientY, target);
+            onContextMenuTarget?.(e.clientX, e.clientY, target, hitEdge, hitSeg);
           }
         }}
         onDoubleClick={(e) => {
@@ -467,6 +487,8 @@ export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
               const midYSvg = (topLeftSvg.y + botRightSvg.y) / 2;
               const midXSvg = (topLeftSvg.x + botRightSvg.x) / 2;
               const isRowStart = offsetX <= 1;
+              const partSegAttr =
+                part.sourceSegIndex !== undefined ? String(part.sourceSegIndex) : undefined;
 
               return (
                 <g key={`${part.id}-${pIdx}`}>
@@ -523,6 +545,8 @@ export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
                     <path
                       key={`c-${ci}`}
                       data-ctx-target="body"
+                      data-ctx-edge={part.sourceEdge}
+                      data-ctx-seg={partSegAttr}
                       d={polylineToSvgPath(poly, mapPt)}
                       fill="rgba(56, 189, 248, 0.06)"
                       stroke="#f8fafc"
@@ -542,7 +566,13 @@ export const Cnc2DViewport: React.FC<Cnc2DViewportProps> = ({
                           : '#f8fafc';
                     const holeD = polylineToSvgPath(translatePolyline(hole, offsetX, offsetY), mapPt);
                     return (
-                      <g key={`h-${hi}`} data-ctx-target="hole" className="cursor-pointer">
+                      <g
+                        key={`h-${hi}`}
+                        data-ctx-target="hole"
+                        data-ctx-edge={part.sourceEdge}
+                        data-ctx-seg={partSegAttr}
+                        className="cursor-pointer"
+                      >
                         <path
                           d={holeD}
                           fill="transparent"

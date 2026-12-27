@@ -31,16 +31,19 @@ import {
   getAutoMarkHeight,
   measureTxtMarkWidth,
 } from './txtFontVector';
+import { createDefaultEndChamfer } from './standaloneBarBase';
 import type {
   BendNotchConfig,
   BichUParams,
   BichVParams,
   ComputeContext,
   ComputedFlangeResult,
+  CustomFreeHole,
   Dimension2D,
   EdgeRuleHoleConfig,
   FlatPart2D,
   FlangeItemMeta,
+  GlobalSettings,
   HoleSpec,
   InfoBlockLine,
   PlacedHole2D,
@@ -50,6 +53,8 @@ import type {
   RectFlangeId,
   RectGeometryMode,
   RectPunchDrawing,
+  StandaloneBarNotch,
+  ThanhVUParams,
   ValidationMessage,
   Vertex2D,
 } from './types';
@@ -1711,6 +1716,8 @@ export function computeRectangularFlange(
         pdfLabel: seg.pdfLabel,
         pdfLabelPos: seg.pdfLabelPos,
         nestingKind: 'rect-bar',
+        sourceEdge: edge,
+        sourceSegIndex: seg.segIdx,
         bendGuides: seg.bendGuides,
         dimensions: copy === 1 ? seg.dimensions : [],
       });
@@ -1738,6 +1745,8 @@ export function computeRectangularFlange(
         pdfLabel: seg.pdfLabel,
         pdfLabelPos: seg.pdfLabelPos,
         nestingKind: 'rect-bar',
+        sourceEdge: edge,
+        sourceSegIndex: seg.segIdx,
         bendGuides: seg.bendGuides,
         dimensions: copy === 2 ? seg.dimensions : [],
       });
@@ -2448,6 +2457,372 @@ export function resolveRect3DSyncOverrides(args: {
     edgeHoles,
   };
 }
+
+export interface ExtractedStandaloneBar {
+  params: ThanhVUParams;
+  meta: FlangeItemMeta;
+  edge: RectEdgeKey;
+  role: 'outer' | 'inner';
+  segmentIndex: number;
+  segmentCount: number;
+  summaryLabel: string;
+}
+
+/**
+ * Tách 1 cạnh (Trên / Dưới / Trái / Phải) của Bích V / Bích U thành 1 hoặc k mục `Thanh V / Thanh U rời`
+ * mang chính xác chiều dài phôi cắt thật, vát đầu / khấu góc thực tế và toàn bộ lỗ đột của đúng cạnh/đoạn đó.
+ * - `segIndex !== undefined`: tách đúng 1 đoạn cụ thể (khi chuột phải trúng đoạn đó trên Phôi 2D).
+ * - `segIndex === undefined`: tách đủ k đoạn Đ1..Đk của cạnh đó (khi chuột phải trên Bản Vẽ 2D).
+ */
+export function extractStandaloneBarsFromRectEdge(args: {
+  flangeType: RectFlangeId;
+  params: BichVParams | BichUParams;
+  meta: FlangeItemMeta;
+  edge: RectEdgeKey;
+  segIndex?: number;
+  settings?: GlobalSettings;
+}): ExtractedStandaloneBar[] {
+  const { flangeType, params, meta, edge, segIndex, settings } = args;
+  const isU = flangeType === 'bich-u-vuong';
+  const isV8 = flangeType === 'bich-v8';
+  const A = isV8 ? 30 : params.wingA;
+  const B = isV8 ? 80 : params.wingB;
+  const lipG = isU ? Math.max(0, (params as BichUParams).lipG) : 0;
+  const closedCorners = isU ? Boolean((params as BichUParams).closedCorners) : false;
+  const t = params.thickness;
+  const ductType = isV8 || isU ? 'normal' : params.ductType;
+  const orientation = params.orientation;
+  const splitCountL = Math.max(1, Math.round(params.moduleSplit?.count ?? 1));
+  const splitCountW =
+    flangeType === 'bich-v-tuy-chon'
+      ? Math.max(1, Math.round(params.moduleSplit?.countW ?? 1))
+      : 1;
+
+  const outerAxis = resolveEffectiveOuterBarAxis({
+    L: params.L,
+    W: params.W,
+    outerBarMode: params.outerBarMode,
+    swapOuterBars: params.swapOuterBars,
+    splitCountL,
+    splitCountW,
+    longThreshold: settings?.geometry.autoShortOuterLongThreshold,
+    shortThreshold: settings?.geometry.autoShortOuterShortThreshold,
+  });
+  const effectiveSwap = outerAxis.swapOuterBars;
+
+  const dims = computeRectAssemblyDimensions({
+    flangeType,
+    L: params.L,
+    W: params.W,
+    wingA: A,
+    wingB: B,
+    thickness: t,
+    ductType,
+    orientation,
+    customOffset: params.customOffset,
+    holeEdgeOffset: params.holeEdgeOffset,
+    swapOuterBars: effectiveSwap,
+    settingsOffsets: settings
+      ? {
+          outwardWrapOffset: settings.geometry.outwardWrapOffset,
+          inwardInsertOffset: settings.geometry.inwardInsertOffset,
+          ei120HoleEdgeV4: settings.geometry.ei120HoleEdgeV4,
+          ei120HoleEdgeV5: settings.geometry.ei120HoleEdgeV5,
+        }
+      : undefined,
+  });
+
+  const mode = dims.geometryMode;
+  const splitPlanL = resolveModuleSplitPlan({
+    L: params.L,
+    L_in: dims.L_in,
+    L_CAD: dims.L_CAD,
+    wingB: B,
+    offsetUsed: dims.offsetUsed,
+    geometryMode: mode,
+    split: {
+      count: splitCountL,
+      customLengths: params.moduleSplit?.customLengths ?? [],
+    },
+  });
+  const splitPlanW = resolveModuleSplitPlan({
+    L: params.W,
+    L_in: dims.W_in,
+    L_CAD: dims.W_CAD,
+    wingB: B,
+    offsetUsed: dims.offsetUsed,
+    geometryMode: mode,
+    split: {
+      count: splitCountW,
+      customLengths: params.moduleSplit?.customLengthsW ?? [],
+    },
+  });
+
+  const fourEdges = resolveRectFourEdgesHoles({
+    L_CAD: dims.L_CAD,
+    W_CAD: dims.W_CAD,
+    wingB: B,
+    defaultHoleEdgeOffset: dims.holeEdgeOffset,
+    holes: params.holes,
+    effectiveSwap,
+    moduleCutXs: splitPlanL.cutXsOnFrame,
+    moduleCutYs: splitPlanW.cutXsOnFrame,
+    standardMaxStep: settings?.holes.standardMaxStep ?? 150,
+  });
+
+  const edgeRes = fourEdges[edge];
+  const role = edgeRes.role;
+  const axis = edgeRes.axis;
+  const plan = axis === 'L' ? splitPlanL : splitPlanW;
+  const axisCad = axis === 'L' ? dims.L_CAD : dims.W_CAD;
+  const axisIn = axis === 'L' ? dims.L_in : dims.W_in;
+
+  const bendNotch: BendNotchConfig = params.bendNotch
+    ? { ...params.bendNotch }
+    : settings
+      ? {
+          enabled: settings.geometry.bendNotchEnabled,
+          width: settings.geometry.bendNotchWidth,
+          depth: settings.geometry.bendNotchDepth,
+        }
+      : { ...DEFAULT_BEND_NOTCH };
+
+  interface RawSegSpan {
+    idx: number;
+    frameStart: number;
+    frameEnd: number;
+    hasLeftEnd: boolean;
+    hasRightEnd: boolean;
+  }
+
+  const allSpans: RawSegSpan[] = [];
+  if (role === 'outer') {
+    if (plan.isSplit) {
+      let cur = 0;
+      plan.outerLengths.forEach((len, i) => {
+        const end = i === plan.outerLengths.length - 1 ? axisCad : cleanCoord(cur + len);
+        allSpans.push({
+          idx: i,
+          frameStart: cur,
+          frameEnd: end,
+          hasLeftEnd: i === 0,
+          hasRightEnd: i === plan.outerLengths.length - 1,
+        });
+        cur = end;
+      });
+    } else {
+      allSpans.push({
+        idx: 0,
+        frameStart: 0,
+        frameEnd: axisCad,
+        hasLeftEnd: true,
+        hasRightEnd: true,
+      });
+    }
+  } else {
+    const innerLens = plan.isSplit ? plan.innerLengths : [axisIn];
+    let acc = 0;
+    innerLens.forEach((len, i) => {
+      const f0 = cleanCoord(B + acc);
+      const f1 = cleanCoord(f0 + len);
+      acc += len;
+      allSpans.push({
+        idx: i,
+        frameStart: f0,
+        frameEnd: f1,
+        hasLeftEnd: i === 0,
+        hasRightEnd: i === innerLens.length - 1,
+      });
+    });
+  }
+
+  const targetSpans =
+    segIndex !== undefined && segIndex >= 0 && segIndex < allSpans.length
+      ? [allSpans[segIndex]]
+      : allSpans;
+
+  const roleLabel = role === 'outer' ? 'Phủ bì' : 'Lọt lòng';
+  const srcNoTag = meta.itemNo.trim() ? `Mục ${meta.itemNo.trim()}` : 'Bích gốc';
+
+  return targetSpans.map((seg) => {
+    const segSpanLen = cleanCoord(seg.frameEnd - seg.frameStart);
+    const leftCh = createDefaultEndChamfer();
+    const rightCh = createDefaultEndChamfer();
+    const freeNotches: StandaloneBarNotch[] = [];
+    let notchSeq = 1;
+    const pushNotch = (n: Omit<StandaloneBarNotch, 'id'>) => {
+      freeNotches.push({ id: `ex-nt-${seg.idx}-${notchSeq++}`, ...n });
+    };
+
+    let totalWidth = segSpanLen;
+    let boltStartLocalX = 0;
+
+    if (role === 'outer') {
+      const hasClosedOuterLipTabs = isU && mode === 'outward-insert' && closedCorners && lipG > 0;
+      const earLeft = hasClosedOuterLipTabs && seg.hasLeftEnd ? cleanCoord(lipG) : 0;
+      const earRight = hasClosedOuterLipTabs && seg.hasRightEnd ? cleanCoord(lipG) : 0;
+      totalWidth = cleanCoord(earLeft + segSpanLen + earRight);
+      boltStartLocalX = earLeft;
+
+      if (mode === 'outward-wrap' && dims.outwardWrapChamfer > 0.2) {
+        const chSize = cleanCoord(Math.min(dims.outwardWrapChamfer, segSpanLen / 2));
+        if (seg.hasLeftEnd) {
+          leftCh.enabled = true;
+          leftCh.mode = '45deg';
+          leftCh.size = chSize;
+          leftCh.lengthX = chSize;
+          leftCh.depthY = chSize;
+          leftCh.wings = ['A'];
+        }
+        if (seg.hasRightEnd) {
+          rightCh.enabled = true;
+          rightCh.mode = '45deg';
+          rightCh.size = chSize;
+          rightCh.lengthX = chSize;
+          rightCh.depthY = chSize;
+          rightCh.wings = ['A'];
+        }
+        // Bích U Quay Ngoài mặc định Hở 4 góc ngoài: gờ G trên 2 thanh phủ bì khấu bỏ mỗi đầu đúng B
+        if (isU && !closedCorners && lipG > 0) {
+          const gLen = cleanCoord(Math.min(B, segSpanLen / 2));
+          if (seg.hasLeftEnd && gLen > 0.5) {
+            pushNotch({ wing: 'G', anchor: 'left', length: gLen, depth: lipG });
+          }
+          if (seg.hasRightEnd && gLen > 0.5) {
+            pushNotch({ wing: 'G', anchor: 'right', length: gLen, depth: lipG });
+          }
+        }
+      } else if (mode === 'outward-insert') {
+        const nR = seg.hasRightEnd
+          ? cleanCoord(Math.min(dims.outerInsertNotchLength, Math.max(0, segSpanLen - 10)))
+          : 0;
+        const nL = seg.hasLeftEnd
+          ? cleanCoord(Math.min(dims.outerInsertNotchLength, Math.max(0, segSpanLen - nR - 10)))
+          : 0;
+
+        if (earLeft > 0.2) {
+          pushNotch({ wing: 'G', anchor: 'left', length: earLeft, depth: lipG });
+        }
+        if (earRight > 0.2) {
+          pushNotch({ wing: 'G', anchor: 'right', length: earRight, depth: lipG });
+        }
+        if (earLeft + nL > 0.2) {
+          pushNotch({ wing: 'A', anchor: 'left', length: cleanCoord(earLeft + nL), depth: A });
+        }
+        if (earRight + nR > 0.2) {
+          pushNotch({ wing: 'A', anchor: 'right', length: cleanCoord(earRight + nR), depth: A });
+        }
+      } else if (mode === 'inward' && isU && lipG > 0) {
+        const gLen = cleanCoord(Math.min(B, segSpanLen / 2));
+        if (seg.hasLeftEnd && gLen > 0.5) {
+          pushNotch({ wing: 'G', anchor: 'left', length: gLen, depth: lipG });
+        }
+        if (seg.hasRightEnd && gLen > 0.5) {
+          pushNotch({ wing: 'G', anchor: 'right', length: gLen, depth: lipG });
+        }
+      }
+    } else {
+      if (mode === 'inward') {
+        const notch = Math.max(0, cleanCoord(B - t));
+        const notchLeft = seg.hasLeftEnd ? notch : 0;
+        const notchRight = seg.hasRightEnd ? notch : 0;
+        totalWidth = cleanCoord(notchLeft + segSpanLen + notchRight);
+        boltStartLocalX = notchLeft;
+
+        const lipInsetL = isU && lipG > 0 && closedCorners && seg.hasLeftEnd && segSpanLen > 2 * t ? t : 0;
+        const lipInsetR = isU && lipG > 0 && closedCorners && seg.hasRightEnd && segSpanLen > 2 * t ? t : 0;
+
+        if (notchLeft > 0.2) {
+          pushNotch({ wing: 'B', anchor: 'left', length: notchLeft, depth: B });
+          if (isU && lipG > 0) {
+            pushNotch({ wing: 'G', anchor: 'left', length: cleanCoord(notchLeft + lipInsetL), depth: lipG });
+          }
+        } else if (lipInsetL > 0.2) {
+          pushNotch({ wing: 'G', anchor: 'left', length: cleanCoord(lipInsetL), depth: lipG });
+        }
+
+        if (notchRight > 0.2) {
+          pushNotch({ wing: 'B', anchor: 'right', length: notchRight, depth: B });
+          if (isU && lipG > 0) {
+            pushNotch({ wing: 'G', anchor: 'right', length: cleanCoord(notchRight + lipInsetR), depth: lipG });
+          }
+        } else if (lipInsetR > 0.2) {
+          pushNotch({ wing: 'G', anchor: 'right', length: cleanCoord(lipInsetR), depth: lipG });
+        }
+      } else {
+        totalWidth = segSpanLen;
+        boltStartLocalX = 0;
+      }
+    }
+
+    // Chuyển toàn bộ lỗ đột thực tế của đoạn/cạnh này sang hệ tọa độ cục bộ [0..totalWidth]
+    const freeHoles: CustomFreeHole[] = [];
+    edgeRes.holes.forEach((h, hIdx) => {
+      if (h.pos > seg.frameStart + 1e-4 && h.pos < seg.frameEnd - 1e-4) {
+        freeHoles.push({
+          id: `ex-h-${seg.idx}-${hIdx + 1}`,
+          pos: cleanCoord(boltStartLocalX + (h.pos - seg.frameStart)),
+          role: h.role,
+          spec: { ...h.spec },
+          edgeOffsetY: cleanCoord(h.edgeOffsetY),
+        });
+      }
+    });
+
+    const hasHoles = freeHoles.length > 0;
+    const nextHoles: RectBoltHoleConfig = {
+      ...structuredClone(params.holes),
+      enabled: hasHoles,
+      cornerHolesOnly: false,
+      customEdgeHoles: hasHoles
+        ? {
+            top: {
+              mode: 'free',
+              freeHoles,
+            },
+          }
+        : undefined,
+    };
+
+    const barParams: ThanhVUParams = {
+      barShape: isU ? 'u' : 'v',
+      L: totalWidth,
+      wingA: A,
+      wingB: B,
+      lipG: isU ? Math.max(4, lipG) : 10,
+      thickness: t,
+      holeEdgeOffset: dims.holeEdgeOffset,
+      holes: nextHoles,
+      rivet: { ...params.rivet },
+      bendNotch,
+      endChamfers: {
+        left: leftCh,
+        right: rightCh,
+      },
+      freeNotches,
+    };
+
+    const segNote = allSpans.length > 1 ? ` · Đ${seg.idx + 1}/${allSpans.length}` : '';
+    const barMeta: FlangeItemMeta = {
+      lsx: meta.lsx,
+      itemNo: '',
+      quantity: Math.max(1, Math.round(meta.quantity || 1)),
+      note: `Tách từ ${srcNoTag} · Cạnh ${RECT_EDGE_LABELS[edge]} (${roleLabel})${segNote}`,
+      ...(!isU && meta.vMaterial ? { vMaterial: meta.vMaterial } : {}),
+    };
+
+    return {
+      params: barParams,
+      meta: barMeta,
+      edge,
+      role,
+      segmentIndex: seg.idx,
+      segmentCount: allSpans.length,
+      summaryLabel: `${isU ? 'Thanh U' : 'Thanh V'} cạnh ${RECT_EDGE_LABELS[edge]}${segNote} (L=${formatCleanNumber(totalWidth)})`,
+    };
+  });
+}
+
 
 
 

@@ -21,9 +21,11 @@ import type {
   RectEdgeKey,
   RectPunchDrawing,
   RibbonPopoverId,
+  StandaloneBarPunchDrawing,
   TaiTreoTuyChonParams,
   TaiTreoUParams,
   TaiTreoVParams,
+  ThanhVUParams,
   VanhVTronParams,
 } from '../types';
 import { NumericDraftInput } from './NumericDraftInput';
@@ -1327,6 +1329,276 @@ const AccessoryCadSvg: React.FC<{
   );
 };
 
+const StandaloneBarCadSvg: React.FC<{
+  drawing: StandaloneBarPunchDrawing;
+  roundSymmetricInteger: boolean;
+  onEditDim: (field: InlineDimField, clientX: number, clientY: number) => void;
+  onDblClickStep: () => void;
+}> = ({ drawing, roundSymmetricInteger, onEditDim, onDblClickStep }) => {
+  const boxW = 920;
+  const boxH = 600;
+  const padLeft = 100;
+  const padRight = 130;
+  const padTop = 120;
+  const padBottom = 140;
+
+  const availW = boxW - padLeft - padRight;
+  const availH = boxH - padTop - padBottom;
+  const scale = Math.min(
+    availW / Math.max(1, drawing.L),
+    availH / Math.max(1, drawing.blankHeight),
+  );
+  const drawW = drawing.L * scale;
+  const drawH = drawing.blankHeight * scale;
+  const ox = padLeft + (availW - drawW) / 2;
+  const oy = padTop + (availH - drawH) / 2;
+
+  const mapX = (x: number) => ox + x * scale;
+  const mapY = (y: number) => oy + drawH - y * scale;
+
+  const contourPath = polylineToSvgPath(drawing.flatContour, (x, y) => ({
+    x: mapX(x),
+    y: mapY(y),
+  }));
+
+  const holeLineY = drawing.lipG + drawing.holeEdgeOffset;
+  const totalTopY = oy - 48;
+  const rightDimX = ox + drawW + 34;
+  const botDimY = oy + drawH + 34;
+
+  const stepXs = drawing.holeXs;
+  const visibleStepIndices = selectVisibleStepIndices(
+    Math.max(0, stepXs.length - 1),
+    5,
+  );
+  const rivetY = drawing.lipG + drawing.wingB + drawing.wingA / 2;
+
+  return (
+    <g>
+      {/* 1. Biên phôi phẳng (nét trắng AutoCAD, có đủ vát đầu / khấu tự do / khấu chấn) */}
+      <path
+        data-ctx-target="body"
+        d={contourPath}
+        fill="rgba(56, 189, 248, 0.08)"
+        stroke="#f8fafc"
+        strokeWidth={1.6}
+        vectorEffect="non-scaling-stroke"
+        className="cursor-pointer"
+      />
+
+      {/* 2. Đường chấn tham khảo (nét đứt cam) */}
+      {drawing.bendGuides.map((g, gi) => (
+        <g key={`bg-${gi}`} className="pointer-events-none">
+          <line
+            x1={mapX(g.x1)}
+            y1={mapY(g.y1)}
+            x2={mapX(g.x2)}
+            y2={mapY(g.y2)}
+            stroke="#f59e0b"
+            strokeWidth={1.1}
+            strokeDasharray="7 4"
+            strokeOpacity={0.85}
+            vectorEffect="non-scaling-stroke"
+          />
+        </g>
+      ))}
+
+      {/* 3. Đường tim lỗ bulong & các lỗ bulong 1:1 */}
+      {drawing.holesEnabled && drawing.holes.length > 0 && (
+        <>
+          <line
+            data-ctx-target="hole"
+            x1={ox}
+            y1={mapY(holeLineY)}
+            x2={ox + drawW}
+            y2={mapY(holeLineY)}
+            stroke="#22d3ee"
+            strokeOpacity={0.55}
+            strokeWidth={0.9}
+            strokeDasharray="10 4 2 4"
+            vectorEffect="non-scaling-stroke"
+            className="cursor-pointer"
+          />
+          {drawing.holes.map((h, i) => (
+            <CadHole key={i} hole={h} mapX={mapX} mapY={mapY} scale={scale} />
+          ))}
+        </>
+      )}
+
+      {/* 4. Lỗ đinh tán Ø4 dọc cánh ôm A (nếu chọn Tán đinh) */}
+      {drawing.rivetXs.length > 0 &&
+        drawing.rivetXs.map((rx, ri) => {
+          const px = mapX(rx);
+          const py = mapY(rivetY);
+          const r = Math.max(1.2, (drawing.rivetDiameter / 2) * scale);
+          return (
+            <circle
+              key={`rv-${ri}`}
+              cx={px}
+              cy={py}
+              r={r}
+              fill="#1E242B"
+              stroke="#34d399"
+              strokeWidth={1.0}
+              vectorEffect="non-scaling-stroke"
+              className="pointer-events-none"
+            />
+          );
+        })}
+
+      {/* 5. DIM tổng chiều dài phôi L (đúp chuột để sửa nhanh) */}
+      <g>
+        <line x1={ox} y1={oy - 4} x2={ox} y2={totalTopY - 5} stroke="#64748b" strokeWidth={0.9} />
+        <line x1={ox + drawW} y1={oy - 4} x2={ox + drawW} y2={totalTopY - 5} stroke="#64748b" strokeWidth={0.9} />
+        <line x1={ox} y1={totalTopY} x2={ox + drawW} y2={totalTopY} stroke="#38bdf8" strokeWidth={1.15} />
+        <DimTick x={ox} y={totalTopY} />
+        <DimTick x={ox + drawW} y={totalTopY} />
+        <CadDimText
+          x={ox + drawW / 2}
+          y={totalTopY - 8}
+          text={`L = ${formatCleanNumber(drawing.L)} mm`}
+          fontSize={14.5}
+          color="#f8fafc"
+          editField="L"
+          onEditDim={onEditDim}
+          titleHint="Đúp chuột để sửa nhanh chiều dài phôi L"
+        />
+      </g>
+
+      {/* 6. DIM tổng khổ phẳng (phải) + nhãn cánh A/B/G (trái) */}
+      <g className="pointer-events-none">
+        <line x1={ox + drawW + 4} y1={oy} x2={rightDimX + 5} y2={oy} stroke="#64748b" strokeWidth={0.9} />
+        <line x1={ox + drawW + 4} y1={oy + drawH} x2={rightDimX + 5} y2={oy + drawH} stroke="#64748b" strokeWidth={0.9} />
+        <line x1={rightDimX} y1={oy} x2={rightDimX} y2={oy + drawH} stroke="#38bdf8" strokeWidth={1.15} />
+        <DimTick x={rightDimX} y={oy} />
+        <DimTick x={rightDimX} y={oy + drawH} />
+        <CadDimText
+          x={rightDimX + 9}
+          y={oy + drawH / 2 + 5}
+          text={`${formatCleanNumber(drawing.blankHeight)}`}
+          fontSize={13.5}
+          color="#7dd3fc"
+          textAnchor="start"
+        />
+        <text
+          x={ox - 12}
+          y={mapY(drawing.lipG + drawing.wingB + drawing.wingA / 2) + 4}
+          textAnchor="end"
+          fontSize={11.5}
+          fontWeight={600}
+          fill="#94a3b8"
+        >
+          A={formatCleanNumber(drawing.wingA)}
+        </text>
+        <text
+          x={ox - 12}
+          y={mapY(drawing.lipG + drawing.wingB / 2) + 4}
+          textAnchor="end"
+          fontSize={11.5}
+          fontWeight={600}
+          fill="#fde047"
+        >
+          B={formatCleanNumber(drawing.wingB)}
+        </text>
+        {drawing.barShape === 'u' && drawing.lipG > 0 && (
+          <text
+            x={ox - 12}
+            y={mapY(drawing.lipG / 2) + 4}
+            textAnchor="end"
+            fontSize={11}
+            fontWeight={600}
+            fill="#fb923c"
+          >
+            G={formatCleanNumber(drawing.lipG)}
+          </text>
+        )}
+      </g>
+
+      {/* 7. Chuỗi DIM khoảng cách lỗ bên dưới */}
+      {drawing.holesEnabled && stepXs.length > 0 && (
+        <g>
+          {/* Khoảng mép trái -> lỗ 1 */}
+          {stepXs[0] > 0.5 && (
+            <g className="pointer-events-none">
+              <line x1={ox} y1={oy + drawH + 4} x2={ox} y2={botDimY + 5} stroke="#64748b" strokeWidth={0.85} />
+              <line x1={mapX(stepXs[0])} y1={mapY(holeLineY) + 4} x2={mapX(stepXs[0])} y2={botDimY + 5} stroke="#64748b" strokeWidth={0.85} />
+              <line x1={ox} y1={botDimY} x2={mapX(stepXs[0])} y2={botDimY} stroke="#38bdf8" strokeWidth={1} />
+              <DimTick x={ox} y={botDimY} />
+              <DimTick x={mapX(stepXs[0])} y={botDimY} />
+              <CadDimText
+                x={(ox + mapX(stepXs[0])) / 2}
+                y={botDimY + 18}
+                text={formatDimValue(stepXs[0], roundSymmetricInteger)}
+                fontSize={12}
+                color="#7dd3fc"
+              />
+            </g>
+          )}
+
+          {/* Các bước lỗ giữa */}
+          {visibleStepIndices.map((idx) => {
+            const x1 = mapX(stepXs[idx]);
+            const x2 = mapX(stepXs[idx + 1]);
+            const val = stepXs[idx + 1] - stepXs[idx];
+            if (x2 - x1 < 14) return null;
+            return (
+              <g key={`bs-${idx}`}>
+                <line x1={x1} y1={mapY(holeLineY) + 4} x2={x1} y2={botDimY + 5} stroke="#64748b" strokeWidth={0.8} strokeDasharray="3 2" />
+                <line x1={x2} y1={mapY(holeLineY) + 4} x2={x2} y2={botDimY + 5} stroke="#64748b" strokeWidth={0.8} strokeDasharray="3 2" />
+                <line x1={x1} y1={botDimY} x2={x2} y2={botDimY} stroke="#38bdf8" strokeWidth={1} />
+                <DimTick x={x1} y={botDimY} />
+                <DimTick x={x2} y={botDimY} />
+                <CadDimText
+                  x={(x1 + x2) / 2}
+                  y={botDimY + 18}
+                  text={formatDimValue(val, roundSymmetricInteger)}
+                  fontSize={12}
+                  color="#cbd5e1"
+                  onDblClickAction={onDblClickStep}
+                  titleHint="Đúp chuột để mở nhanh cấu hình Chia lỗ"
+                />
+              </g>
+            );
+          })}
+
+          {/* Khoảng lỗ cuối -> mép phải */}
+          {drawing.L - stepXs[stepXs.length - 1] > 0.5 && (
+            <g className="pointer-events-none">
+              <line x1={mapX(stepXs[stepXs.length - 1])} y1={mapY(holeLineY) + 4} x2={mapX(stepXs[stepXs.length - 1])} y2={botDimY + 5} stroke="#64748b" strokeWidth={0.85} />
+              <line x1={ox + drawW} y1={oy + drawH + 4} x2={ox + drawW} y2={botDimY + 5} stroke="#64748b" strokeWidth={0.85} />
+              <line x1={mapX(stepXs[stepXs.length - 1])} y1={botDimY} x2={ox + drawW} y2={botDimY} stroke="#38bdf8" strokeWidth={1} />
+              <DimTick x={mapX(stepXs[stepXs.length - 1])} y={botDimY} />
+              <DimTick x={ox + drawW} y={botDimY} />
+              <CadDimText
+                x={(mapX(stepXs[stepXs.length - 1]) + ox + drawW) / 2}
+                y={botDimY + 18}
+                text={formatDimValue(drawing.L - stepXs[stepXs.length - 1], roundSymmetricInteger)}
+                fontSize={12}
+                color="#7dd3fc"
+              />
+            </g>
+          )}
+        </g>
+      )}
+
+      {/* 8. Tóm tắt vát đầu / khấu tự do / tán đinh */}
+      {(drawing.chamferSummary || drawing.notchSummary || drawing.rivetSummary) && (
+        <text
+          x={ox}
+          y={oy + drawH + 86}
+          fontSize={12}
+          fill="#94a3b8"
+          className="pointer-events-none"
+        >
+          {[drawing.chamferSummary, drawing.notchSummary, drawing.rivetSummary]
+            .filter(Boolean)
+            .join('  ·  ')}
+        </text>
+      )}
+    </g>
+  );
+};
+
 export const Cad2DViewport: React.FC<Cad2DViewportProps> = ({
   lsx,
   activeItem,
@@ -1379,7 +1651,8 @@ export const Cad2DViewport: React.FC<Cad2DViewportProps> = ({
         l.label === 'Lỗ đột:' ||
         l.label === 'Lỗ treo:' ||
         l.label === 'Lỗ cánh ôm:' ||
-        l.label === 'Chia lỗ:',
+        l.label === 'Chia lỗ:' ||
+        l.label === 'Vát / Khấu:',
     );
   }, [computed, activeItem, lsx]);
 
@@ -1465,7 +1738,16 @@ export const Cad2DViewport: React.FC<Cad2DViewportProps> = ({
     const relX = Math.max(95, Math.min(rect.width - 150, clientX - rect.left));
     const relY = Math.max(44, Math.min(rect.height - 60, clientY - rect.top));
 
-    if (field === 'L' || field === 'W') {
+    if (field === 'L' && activeItem.flangeType === 'thanh-v-u') {
+      const p = activeItem.params as ThanhVUParams;
+      setInlineEdit({
+        field: 'L',
+        label: 'Chiều dài phôi L (mm)',
+        currentValue: p.L,
+        screenX: relX,
+        screenY: relY,
+      });
+    } else if (field === 'L' || field === 'W') {
       const p = activeItem.params as BichVParams;
       setInlineEdit({
         field,
@@ -1528,7 +1810,13 @@ export const Cad2DViewport: React.FC<Cad2DViewportProps> = ({
   const commitInlineEdit = (val: number | null) => {
     if (!inlineEdit) return;
     if (val !== null && Number.isFinite(val)) {
-      if (inlineEdit.field === 'L' || inlineEdit.field === 'W') {
+      if (inlineEdit.field === 'L' && activeItem.flangeType === 'thanh-v-u') {
+        const p = activeItem.params as ThanhVUParams;
+        onUpdateParams({
+          ...p,
+          L: Math.max(40, Math.min(12000, val)),
+        });
+      } else if (inlineEdit.field === 'L' || inlineEdit.field === 'W') {
         const p = activeItem.params as BichVParams;
         onUpdateParams({
           ...p,
@@ -1571,8 +1859,8 @@ export const Cad2DViewport: React.FC<Cad2DViewportProps> = ({
   };
 
   const handleDblClickStep = () => {
-    if (computed.punchDrawing.kind === 'rect') {
-      const rp = activeItem.params as BichVParams;
+    if (computed.punchDrawing.kind === 'rect' || computed.punchDrawing.kind === 'bar') {
+      const rp = activeItem.params as BichVParams | ThanhVUParams;
       onOpenPopover(rp.holes.mode === 'custom' ? 'customHole' : 'holes');
     } else {
       onOpenPopover('holes');
@@ -1656,6 +1944,13 @@ export const Cad2DViewport: React.FC<Cad2DViewportProps> = ({
         >
           {computed.punchDrawing.kind === 'rect' ? (
             <RectCadSvg
+              drawing={computed.punchDrawing}
+              roundSymmetricInteger={roundSymmetricInteger}
+              onEditDim={openInlineDimEditor}
+              onDblClickStep={handleDblClickStep}
+            />
+          ) : computed.punchDrawing.kind === 'bar' ? (
+            <StandaloneBarCadSvg
               drawing={computed.punchDrawing}
               roundSymmetricInteger={roundSymmetricInteger}
               onEditDim={openInlineDimEditor}

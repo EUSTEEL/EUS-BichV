@@ -159,6 +159,7 @@ export function arrangeSingleItemParts(result: ComputedFlangeResult): ArrangedCn
   const placedParts: PlacedCncPart[] = [];
 
   if (
+    result.flangeType === 'thanh-v-u' ||
     result.flangeType === 'tai-treo-v' ||
     result.flangeType === 'tai-treo-u' ||
     result.flangeType === 'tai-treo-tuy-chon'

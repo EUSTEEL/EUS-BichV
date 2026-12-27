@@ -21,6 +21,7 @@ import type {
   PdfExportOptions,
   PlacedHole2D,
   RectPunchDrawing,
+  StandaloneBarPunchDrawing,
 } from '../types';
 
 export interface PunchPreviewEntry {
@@ -1004,6 +1005,197 @@ const AccessoryDrawingSvg: React.FC<{ drawing: AccessoryPunchDrawing; compact: b
   );
 };
 
+const StandaloneBarDrawingSvg: React.FC<{
+  drawing: StandaloneBarPunchDrawing;
+  roundSymmetricInteger: boolean;
+  compact: boolean;
+}> = ({ drawing, roundSymmetricInteger, compact }) => {
+  const boxW = 720;
+  const boxH = compact ? 310 : 520;
+  const padTop = compact ? 64 : 88;
+  const padBottom = compact ? 74 : 96;
+  const padLeft = 72;
+  const padRight = 84;
+
+  const availW = boxW - padLeft - padRight;
+  const availH = boxH - padTop - padBottom;
+  const scale = Math.min(
+    availW / Math.max(1, drawing.L),
+    availH / Math.max(1, drawing.blankHeight),
+  );
+  const drawW = drawing.L * scale;
+  const drawH = drawing.blankHeight * scale;
+  const ox = padLeft + (availW - drawW) / 2;
+  const oy = padTop + (availH - drawH) / 2;
+
+  const mapX = (x: number) => ox + x * scale;
+  const mapY = (y: number) => oy + drawH - y * scale;
+
+  const contourPath = polylineToSvgPath(drawing.flatContour, (x, y) => ({
+    x: mapX(x),
+    y: mapY(y),
+  }));
+
+  const holeLineY = drawing.lipG + drawing.holeEdgeOffset;
+  const rivetY = drawing.lipG + drawing.wingB + drawing.wingA / 2;
+  const topDimY = oy - (compact ? 26 : 36);
+  const rightDimX = ox + drawW + (compact ? 24 : 30);
+  const botDimY = oy + drawH + (compact ? 24 : 30);
+  const mainFont = compact ? 13 : 14.5;
+  const stepFont = compact ? 11 : 12;
+
+  const stepXs = drawing.holeXs;
+  const visibleStepIndices = selectVisibleStepIndices(Math.max(0, stepXs.length - 1), 4);
+  const footerSummary = [drawing.chamferSummary, drawing.notchSummary, drawing.rivetSummary]
+    .filter(Boolean)
+    .join('  ·  ');
+
+  return (
+    <svg viewBox={`0 0 ${boxW} ${boxH}`} className="h-full w-full select-none bg-white">
+      <path
+        d={contourPath}
+        fill="#ffffff"
+        stroke="#000000"
+        strokeWidth={1.65}
+        vectorEffect="non-scaling-stroke"
+      />
+
+      {drawing.bendGuides.map((g, gi) => (
+        <line
+          key={`bg-${gi}`}
+          x1={mapX(g.x1)}
+          y1={mapY(g.y1)}
+          x2={mapX(g.x2)}
+          y2={mapY(g.y2)}
+          stroke="#000000"
+          strokeWidth={0.9}
+          strokeDasharray="6 4"
+          vectorEffect="non-scaling-stroke"
+        />
+      ))}
+
+      {drawing.holesEnabled && drawing.holes.length > 0 && (
+        <>
+          <line
+            x1={ox}
+            y1={mapY(holeLineY)}
+            x2={ox + drawW}
+            y2={mapY(holeLineY)}
+            stroke="#000000"
+            strokeWidth={0.75}
+            strokeDasharray="10 4 2 4"
+            vectorEffect="non-scaling-stroke"
+          />
+          {drawing.holes.map((h, i) => (
+            <SvgHole key={i} hole={h} mapX={mapX} mapY={mapY} scale={scale} />
+          ))}
+        </>
+      )}
+
+      {drawing.rivetXs.map((rx, ri) => (
+        <circle
+          key={`rv-${ri}`}
+          cx={mapX(rx)}
+          cy={mapY(rivetY)}
+          r={Math.max(1, (drawing.rivetDiameter / 2) * scale)}
+          fill="#ffffff"
+          stroke="#000000"
+          strokeWidth={0.9}
+          vectorEffect="non-scaling-stroke"
+        />
+      ))}
+
+      {/* DIM tổng L trên */}
+      <g>
+        <line x1={ox} y1={oy - 3} x2={ox} y2={topDimY - 4} stroke="#000000" strokeWidth={0.8} />
+        <line x1={ox + drawW} y1={oy - 3} x2={ox + drawW} y2={topDimY - 4} stroke="#000000" strokeWidth={0.8} />
+        <line x1={ox} y1={topDimY} x2={ox + drawW} y2={topDimY} stroke="#000000" strokeWidth={1} />
+        <DimTick x={ox} y={topDimY} />
+        <DimTick x={ox + drawW} y={topDimY} />
+        <text x={ox + drawW / 2} y={topDimY - 6} textAnchor="middle" fontSize={mainFont} fontWeight={700} fill="#000000">
+          {formatCleanNumber(drawing.L)}
+        </text>
+      </g>
+
+      {/* DIM tổng khổ phẳng phải + nhãn cánh trái */}
+      <g>
+        <line x1={ox + drawW + 3} y1={oy} x2={rightDimX + 4} y2={oy} stroke="#000000" strokeWidth={0.8} />
+        <line x1={ox + drawW + 3} y1={oy + drawH} x2={rightDimX + 4} y2={oy + drawH} stroke="#000000" strokeWidth={0.8} />
+        <line x1={rightDimX} y1={oy} x2={rightDimX} y2={oy + drawH} stroke="#000000" strokeWidth={1} />
+        <DimTick x={rightDimX} y={oy} />
+        <DimTick x={rightDimX} y={oy + drawH} />
+        <text x={rightDimX + 8} y={oy + drawH / 2 + 4} textAnchor="start" fontSize={mainFont - 1} fontWeight={700} fill="#000000">
+          {formatCleanNumber(drawing.blankHeight)}
+        </text>
+        <text x={ox - 8} y={mapY(drawing.lipG + drawing.wingB + drawing.wingA / 2) + 3} textAnchor="end" fontSize={stepFont - 0.5} fontWeight={700} fill="#000000">
+          A{formatCleanNumber(drawing.wingA)}
+        </text>
+        <text x={ox - 8} y={mapY(drawing.lipG + drawing.wingB / 2) + 3} textAnchor="end" fontSize={stepFont - 0.5} fontWeight={700} fill="#000000">
+          B{formatCleanNumber(drawing.wingB)}
+        </text>
+        {drawing.barShape === 'u' && drawing.lipG > 0 && (
+          <text x={ox - 8} y={mapY(drawing.lipG / 2) + 3} textAnchor="end" fontSize={stepFont - 1} fontWeight={700} fill="#000000">
+            G{formatCleanNumber(drawing.lipG)}
+          </text>
+        )}
+      </g>
+
+      {/* Chuỗi DIM khoảng cách lỗ bên dưới */}
+      {drawing.holesEnabled && stepXs.length > 0 && (
+        <g>
+          {stepXs[0] > 0.5 && (
+            <g>
+              <line x1={ox} y1={oy + drawH + 3} x2={ox} y2={botDimY + 4} stroke="#000000" strokeWidth={0.75} />
+              <line x1={mapX(stepXs[0])} y1={mapY(holeLineY) + 3} x2={mapX(stepXs[0])} y2={botDimY + 4} stroke="#000000" strokeWidth={0.75} />
+              <line x1={ox} y1={botDimY} x2={mapX(stepXs[0])} y2={botDimY} stroke="#000000" strokeWidth={0.95} />
+              <DimTick x={ox} y={botDimY} />
+              <DimTick x={mapX(stepXs[0])} y={botDimY} />
+              <text x={(ox + mapX(stepXs[0])) / 2} y={botDimY + (compact ? 12 : 14)} textAnchor="middle" fontSize={stepFont} fontWeight={700} fill="#000000">
+                {formatPdfStepDim(stepXs[0], roundSymmetricInteger)}
+              </text>
+            </g>
+          )}
+          {visibleStepIndices.map((idx) => {
+            const x1 = mapX(stepXs[idx]);
+            const x2 = mapX(stepXs[idx + 1]);
+            if (x2 - x1 < 12) return null;
+            return (
+              <g key={`bs-${idx}`}>
+                <line x1={x1} y1={mapY(holeLineY) + 3} x2={x1} y2={botDimY + 4} stroke="#000000" strokeWidth={0.7} strokeDasharray="3 2" />
+                <line x1={x2} y1={mapY(holeLineY) + 3} x2={x2} y2={botDimY + 4} stroke="#000000" strokeWidth={0.7} strokeDasharray="3 2" />
+                <line x1={x1} y1={botDimY} x2={x2} y2={botDimY} stroke="#000000" strokeWidth={0.95} />
+                <DimTick x={x1} y={botDimY} />
+                <DimTick x={x2} y={botDimY} />
+                <text x={(x1 + x2) / 2} y={botDimY + (compact ? 12 : 14)} textAnchor="middle" fontSize={stepFont} fontWeight={700} fill="#000000">
+                  {formatPdfStepDim(stepXs[idx + 1] - stepXs[idx], roundSymmetricInteger)}
+                </text>
+              </g>
+            );
+          })}
+          {drawing.L - stepXs[stepXs.length - 1] > 0.5 && (
+            <g>
+              <line x1={mapX(stepXs[stepXs.length - 1])} y1={mapY(holeLineY) + 3} x2={mapX(stepXs[stepXs.length - 1])} y2={botDimY + 4} stroke="#000000" strokeWidth={0.75} />
+              <line x1={ox + drawW} y1={oy + drawH + 3} x2={ox + drawW} y2={botDimY + 4} stroke="#000000" strokeWidth={0.75} />
+              <line x1={mapX(stepXs[stepXs.length - 1])} y1={botDimY} x2={ox + drawW} y2={botDimY} stroke="#000000" strokeWidth={0.95} />
+              <DimTick x={mapX(stepXs[stepXs.length - 1])} y={botDimY} />
+              <DimTick x={ox + drawW} y={botDimY} />
+              <text x={(mapX(stepXs[stepXs.length - 1]) + ox + drawW) / 2} y={botDimY + (compact ? 12 : 14)} textAnchor="middle" fontSize={stepFont} fontWeight={700} fill="#000000">
+                {formatPdfStepDim(drawing.L - stepXs[stepXs.length - 1], roundSymmetricInteger)}
+              </text>
+            </g>
+          )}
+        </g>
+      )}
+
+      {footerSummary && (
+        <text x={ox} y={boxH - (compact ? 8 : 12)} fontSize={compact ? 10.5 : 11.5} fontWeight={600} fill="#000000">
+          {footerSummary}
+        </text>
+      )}
+    </svg>
+  );
+};
+
 /** Bản xem trước Trải tấm PDF A4 ngang 100% đen trắng (#000000 trên #FFFFFF) */
 export const NestingSheetBwSvg: React.FC<{
   lsx: string;
@@ -1331,6 +1523,12 @@ export const PreviewSlotCard: React.FC<{
       <div className={`flex items-center justify-center bg-white ${compact ? 'p-1' : 'p-2'}`}>
         {entry.result.punchDrawing.kind === 'rect' ? (
           <RectDrawingSvg
+            drawing={entry.result.punchDrawing}
+            roundSymmetricInteger={roundSymmetricInteger}
+            compact={compact}
+          />
+        ) : entry.result.punchDrawing.kind === 'bar' ? (
+          <StandaloneBarDrawingSvg
             drawing={entry.result.punchDrawing}
             roundSymmetricInteger={roundSymmetricInteger}
             compact={compact}

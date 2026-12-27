@@ -310,7 +310,7 @@ function createFastPlacementFromTemplate(
     // Lỗ và nét khắc sẽ được gắn 1 lần duy nhất ở bước finalize cho phương án chiến thắng
     holes: [],
     marks: [],
-    coEdgeEligible: raw.part.nestingKind === 'rect-bar' && isOrtho,
+    coEdgeEligible: raw.part.nestingKind === 'rect-bar' && !raw.part.coEdgeBlocked && isOrtho,
   };
 }
 
@@ -2622,12 +2622,14 @@ function buildSingleSheetCleanCandidates(
   remaining: RawNestPart[],
   ctx: SingleSheetBuildCtx,
 ): SingleSheetBuilder[] {
-  const rectParts = remaining.filter((p) => p.part.nestingKind === 'rect-bar');
+  const rectParts = remaining.filter(
+    (p) => p.part.nestingKind === 'rect-bar' && !p.part.coEdgeBlocked,
+  );
   const arcParts = remaining.filter((p) => p.part.nestingKind === 'circular-arc');
   const accessoryParts = remaining.filter((p) => p.part.nestingKind === 'accessory-rect');
   const otherParts = remaining.filter(
     (p) =>
-      p.part.nestingKind !== 'rect-bar' &&
+      !(p.part.nestingKind === 'rect-bar' && !p.part.coEdgeBlocked) &&
       p.part.nestingKind !== 'circular-arc' &&
       p.part.nestingKind !== 'accessory-rect',
   );
@@ -3191,7 +3193,7 @@ function buildSinglePartFallback(
           ctx.margin,
           ctx.gap,
           ctx.coEdge,
-          rp.part.nestingKind === 'rect-bar',
+          rp.part.nestingKind === 'rect-bar' && !rp.part.coEdgeBlocked,
         )
       ) {
         addPartToBuilder(b, ctx, rp, tpl, ctx.margin, ctx.margin);

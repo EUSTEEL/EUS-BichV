@@ -43,6 +43,7 @@ const SHORT_TYPE_LABEL: Record<Phase1FlangeId, string> = {
   'bich-u-vuong': 'Bích U',
   'vanh-v-tron': 'Vành Tròn',
   'bich-v-tuy-chon': 'V Tự Chọn',
+  'thanh-v-u': 'Thanh V/U',
   'tai-treo-v': 'Tai V',
   'tai-treo-u': 'Tai U',
   'tai-treo-tuy-chon': 'Tai TC',
@@ -985,11 +986,13 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                       const checked = selectedBatchIds.includes(it.id);
                       const code = (it.meta.lsx ?? defaultLsx).trim();
                       const dimText =
-                        'L' in it.params
+                        'L' in it.params && 'W' in it.params
                           ? `${formatCleanNumber(it.params.L)}×${formatCleanNumber(it.params.W)}`
-                          : 'dIn' in it.params
-                            ? `Ø${formatCleanNumber(it.params.dIn)}`
-                            : `L1=${formatCleanNumber(it.params.L1)}`;
+                          : 'L' in it.params
+                            ? `L=${formatCleanNumber(it.params.L)}`
+                            : 'dIn' in it.params
+                              ? `Ø${formatCleanNumber(it.params.dIn)}`
+                              : `L1=${formatCleanNumber(it.params.L1)}`;
                       return (
                         <label
                           key={it.id}

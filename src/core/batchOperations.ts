@@ -6,7 +6,12 @@
  */
 
 import { isVMaterialFlangeType } from './drawingWizard';
-import { DEFAULT_BEND_NOTCH, isRectFlangeId, isV80x30Spec } from './thicknessGeometry';
+import {
+  DEFAULT_BEND_NOTCH,
+  isRectFlangeId,
+  isStandaloneBarId,
+  isV80x30Spec,
+} from './thicknessGeometry';
 import type {
   BatchFlangeItem,
   BichUParams,
@@ -20,6 +25,7 @@ import type {
   TaiTreoTuyChonParams,
   TaiTreoUParams,
   TaiTreoVParams,
+  ThanhVUParams,
   VanhVTronParams,
   VMaterial,
 } from './types';
@@ -247,6 +253,8 @@ export function applyBulkEditPatch(
       : 'Mục chưa đánh số';
 
     const isRect = isRectFlangeId(item.flangeType);
+    const isBar = isStandaloneBarId(item.flangeType);
+    const supportsRectHoles = isRect || isBar;
     const isCirc = item.flangeType === 'vanh-v-tron';
     const isU = item.flangeType === 'bich-u-vuong';
     const isStdV = item.flangeType === 'bich-v-vuong';
@@ -264,8 +272,8 @@ export function applyBulkEditPatch(
       touched = true;
     }
 
-    // 3. Vật Liệu V (chỉ nhóm Bích V & Vành V tròn)
-    if (patch.vMaterial !== undefined && isVMaterialFlangeType(item.flangeType)) {
+    // 3. Vật Liệu V (nhóm Bích V, Vành V tròn & Thanh V rời — ẩn với Thanh U)
+    if (patch.vMaterial !== undefined && isVMaterialFlangeType(item.flangeType, item.params)) {
       nextMeta.vMaterial = patch.vMaterial === 'default' ? undefined : patch.vMaterial;
       touched = true;
     }
@@ -318,8 +326,8 @@ export function applyBulkEditPatch(
 
     // 8. Đột Lỗ bật/tắt (mọi họ)
     if (patch.holesEnabled !== undefined) {
-      if (isRect) {
-        const rp = nextParams as BichVParams;
+      if (supportsRectHoles) {
+        const rp = nextParams as BichVParams | ThanhVUParams;
         rp.holes.enabled = patch.holesEnabled;
         if (!patch.holesEnabled) {
           // A4: Tắt đột lỗ hàng loạt -> xóa luôn ghi đè riêng từng cạnh tránh bật lại ngoài ý muốn
@@ -337,8 +345,8 @@ export function applyBulkEditPatch(
     // 9. Loại lỗ đột thân (mọi họ)
     if (patch.holeSpec !== undefined) {
       const clonedSpec: HoleSpec = { ...patch.holeSpec };
-      if (isRect) {
-        const rp = nextParams as BichVParams;
+      if (supportsRectHoles) {
+        const rp = nextParams as BichVParams | ThanhVUParams;
         if (patch.holesEnabled === undefined) {
           rp.holes.enabled = true;
         }
@@ -387,9 +395,9 @@ export function applyBulkEditPatch(
       touched = true;
     }
 
-    // 10. Kiểu chia lỗ (chỉ Bích vuông)
-    if (patch.rectHoleDistribution !== undefined && isRect) {
-      const rp = nextParams as BichVParams;
+    // 10. Kiểu chia lỗ (Bích vuông & Thanh V/U rời)
+    if (patch.rectHoleDistribution !== undefined && supportsRectHoles) {
+      const rp = nextParams as BichVParams | ThanhVUParams;
       if (patch.holesEnabled === undefined) {
         rp.holes.enabled = true;
       }
@@ -403,9 +411,9 @@ export function applyBulkEditPatch(
       touched = true;
     }
 
-    // 11. Lỗ tùy chọn (chỉ Bích vuông)
-    if (patch.rectSpecialHoles !== undefined && isRect) {
-      const rp = nextParams as BichVParams;
+    // 11. Lỗ tùy chọn (Bích vuông & Thanh V/U rời)
+    if (patch.rectSpecialHoles !== undefined && supportsRectHoles) {
+      const rp = nextParams as BichVParams | ThanhVUParams;
       const sp = patch.rectSpecialHoles;
       if (patch.holesEnabled === undefined) {
         rp.holes.enabled = true;
@@ -443,9 +451,9 @@ export function applyBulkEditPatch(
       touched = true;
     }
 
-    // 12. Vị trí tim lỗ (chỉ Bích vuông)
-    if (patch.holeEdgeOffset !== undefined && isRect) {
-      const rp = nextParams as BichVParams;
+    // 12. Vị trí tim lỗ (Bích vuông & Thanh V/U rời)
+    if (patch.holeEdgeOffset !== undefined && supportsRectHoles) {
+      const rp = nextParams as BichVParams | ThanhVUParams;
       rp.holeEdgeOffset = patch.holeEdgeOffset;
       if (
         patch.holeEdgeOffset !== null &&
@@ -502,9 +510,9 @@ export function applyBulkEditPatch(
       touched = true;
     }
 
-    // 14. Gia Công Hàn / Tán đinh (chỉ Bích vuông)
-    if (patch.rivet !== undefined && isRect) {
-      const rp = nextParams as BichVParams;
+    // 14. Gia Công Hàn / Tán đinh (Bích vuông & Thanh V/U rời)
+    if (patch.rivet !== undefined && supportsRectHoles) {
+      const rp = nextParams as BichVParams | ThanhVUParams;
       rp.rivet = {
         ...rp.rivet,
         mode: patch.rivet.mode,
@@ -515,9 +523,9 @@ export function applyBulkEditPatch(
       touched = true;
     }
 
-    // 15. Khấu Chấn (chỉ Bích vuông)
-    if (patch.bendNotchEnabled !== undefined && isRect) {
-      const rp = nextParams as BichVParams;
+    // 15. Khấu Chấn (Bích vuông & Thanh V/U rời)
+    if (patch.bendNotchEnabled !== undefined && supportsRectHoles) {
+      const rp = nextParams as BichVParams | ThanhVUParams;
       rp.bendNotch = {
         ...(rp.bendNotch ?? DEFAULT_BEND_NOTCH),
         enabled: patch.bendNotchEnabled,

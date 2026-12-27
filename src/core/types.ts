@@ -1,9 +1,10 @@
 import type { ComponentType } from 'react';
 
-/** 8 phân hệ sản phẩm hiện hoạt chia thành 2 nhóm (Hệ Bích + Tai Treo) */
+/** 9 phân hệ sản phẩm hiện hoạt chia thành 2 nhóm (Hệ Bích + Thanh V/U rời + Tai Treo) */
 export type RectFlangeId = 'bich-v-vuong' | 'bich-v8' | 'bich-u-vuong' | 'bich-v-tuy-chon';
+export type StandaloneBarId = 'thanh-v-u';
 export type AccessoryId = 'tai-treo-v' | 'tai-treo-u' | 'tai-treo-tuy-chon';
-export type Phase1FlangeId = RectFlangeId | 'vanh-v-tron' | AccessoryId;
+export type Phase1FlangeId = RectFlangeId | StandaloneBarId | 'vanh-v-tron' | AccessoryId;
 export type FlangeTypeId = Phase1FlangeId;
 export type ProductCategory = 'flange' | 'accessory';
 
@@ -15,6 +16,8 @@ export type ProductAddPresetId =
   | 'bich-v-tuy-chon'
   | 'bich-u-vuong'
   | 'vanh-v-tron'
+  | 'thanh-v'
+  | 'thanh-u'
   | 'tai-treo-v'
   | 'tai-treo-u'
   | 'tai-treo-tuy-chon';
@@ -48,8 +51,10 @@ export interface SmartContextMenuState {
   x: number;
   y: number;
   target: ContextTargetKind;
-  /** Cạnh cụ thể của bích chữ nhật khi chuột phải trực tiếp lên cạnh trên Bản Vẽ 2D */
+  /** Cạnh cụ thể của bích chữ nhật khi chuột phải trực tiếp lên cạnh trên Bản Vẽ 2D / Phôi 2D */
   edge?: RectEdgeKey;
+  /** Chỉ số đoạn chia (0-based) khi chuột phải trúng 1 đoạn cụ thể trên Phôi 2D */
+  segIndex?: number;
 }
 
 export interface SheetSizePreset {
@@ -366,9 +371,74 @@ export interface TaiTreoTuyChonParams {
   tailRivets: TaiTreoTailRivetConfig;
 }
 
+export type BarShape = 'v' | 'u';
+export type BarWingKey = 'A' | 'B' | 'G';
+export type BarNotchAnchor = 'left' | 'right' | 'x';
+export type BarChamferMode = '45deg' | 'custom';
+
+/** Cấu hình vát 1 đầu thanh (đầu trái hoặc đầu phải) */
+export interface StandaloneBarEndChamfer {
+  enabled: boolean;
+  /** '45deg' => dx = dy = size; 'custom' => dùng lengthX × depthY */
+  mode: BarChamferMode;
+  /** Kích thước vát 45° (mm) */
+  size: number;
+  /** Chiều dài vát dọc theo chiều dài thanh L (mm) khi mode = 'custom' */
+  lengthX: number;
+  /** Chiều sâu vát ăn vào cánh (mm) khi mode = 'custom' */
+  depthY: number;
+  /** Các cánh áp dụng vát ('A' | 'B' | 'G'; 'G' chỉ áp dụng cho Thanh U) */
+  wings: BarWingKey[];
+}
+
+/** 1 vết khấu chữ nhật tự do trên cánh A / B / G của Thanh V / Thanh U rời */
+export interface StandaloneBarNotch {
+  id: string;
+  wing: BarWingKey;
+  /** 'left' = tại đầu trái (x=0), 'right' = tại đầu phải (x=L-length), 'x' = tọa độ X tự nhập */
+  anchor: BarNotchAnchor;
+  /** Tọa độ mép trái vết khấu từ đầu trái thanh x=0 (mm), dùng khi anchor === 'x' */
+  x?: number;
+  /** Chiều dài vết khấu dọc trục X (mm) */
+  length: number;
+  /** Chiều sâu vết khấu ăn từ mép ngoài cánh vào trong (mm) */
+  depth: number;
+}
+
+/** Tham số sản phẩm Thanh V / Thanh U rời (không dùng trường mark) */
+export interface ThanhVUParams {
+  barShape: BarShape;
+  /** Chiều dài phôi cắt thật L (mm) — 0 cộng/trừ bù lắp ghép */
+  L: number;
+  /** Cánh ôm A (mm) */
+  wingA: number;
+  /** Cánh đột lỗ B (mm) */
+  wingB: number;
+  /** Gờ bẻ ngoài G (mm) — chỉ có hiệu lực khi barShape === 'u' */
+  lipG: number;
+  /** Độ dày tôn t (mm) */
+  thickness: number;
+  /** Vị trí tim lỗ cách mép ngoài cánh B (mm); null = mặc định floor(B / 2) */
+  holeEdgeOffset: number | null;
+  /** Toàn bộ cấu hình đột lỗ (sửa lỗ tự do 1 thanh lưu ở customEdgeHoles.top) */
+  holes: RectBoltHoleConfig;
+  /** Hàn / Tán đinh Ø4 dọc cánh ôm A */
+  rivet: RivetConfig;
+  /** Bật/tắt Khấu điểm chấn chữ V 1×2 mm tại đường chấn */
+  bendNotch: BendNotchConfig;
+  /** Vát đầu trái & đầu phải độc lập */
+  endChamfers: {
+    left: StandaloneBarEndChamfer;
+    right: StandaloneBarEndChamfer;
+  };
+  /** Danh sách vết khấu chữ nhật tự do trên cánh A / B / G */
+  freeNotches: StandaloneBarNotch[];
+}
+
 export type AnyFlangeParams =
   | BichVParams
   | BichUParams
+  | ThanhVUParams
   | VanhVTronParams
   | TaiTreoVParams
   | TaiTreoUParams
@@ -434,6 +504,12 @@ export interface FlatPart2D {
   pdfLabelPos?: { x: number; y: number };
   /** Phân loại hình học hỗ trợ thuật toán trải tấm */
   nestingKind?: 'rect-bar' | 'circular-arc' | 'circular-full' | 'accessory-rect';
+  /** Chặn ghép Cắt Trùng Đường khi biên phôi có vát/khấu phức tạp cần cắt kín độc lập */
+  coEdgeBlocked?: boolean;
+  /** Cạnh nguồn của bích chữ nhật (phục vụ chuột phải xuất thanh từ Phôi 2D) */
+  sourceEdge?: RectEdgeKey;
+  /** Chỉ số đoạn chia (0-based) khi cạnh nguồn có chia đoạn */
+  sourceSegIndex?: number;
   /** Tham số phụ phục vụ lồng cung song song cho vành tròn */
   arcMeta?: { rIn: number; rOut: number; deltaRad: number; rimWidth: number };
   bendGuides?: Array<{ x1: number; y1: number; x2: number; y2: number; label?: string }>;
@@ -531,10 +607,39 @@ export interface AccessoryPunchDrawing {
   tailRivetEdgeRight?: number;
 }
 
+/** Bản vẽ đột 2D/PDF cho Thanh V / Thanh U rời */
+export interface StandaloneBarPunchDrawing {
+  kind: 'bar';
+  barShape: BarShape;
+  L: number;
+  wingA: number;
+  wingB: number;
+  lipG: number;
+  blankHeight: number;
+  holeEdgeOffset: number;
+  holesEnabled: boolean;
+  cornerHolesOnly?: boolean;
+  hasCustomFreeHoles?: boolean;
+  /** Biên phôi phẳng thực tế (có vát đầu, khấu tự do, khấu chấn) để vẽ 2D/PDF đồng bộ 100% */
+  flatContour: Polyline2D;
+  bendGuides: Array<{ x1: number; y1: number; x2: number; y2: number; label?: string }>;
+  /** Lỗ bulong trên cánh B (cx dọc theo L, cy = lipG + holeEdgeOffset tính trong hệ phôi phẳng) */
+  holes: PlacedHole2D[];
+  holeXs: number[];
+  holeSteps: number[];
+  /** Tọa độ X các lỗ đinh tán Ø4 dọc cánh ôm A */
+  rivetXs: number[];
+  rivetDiameter: number;
+  rivetSummary?: string;
+  chamferSummary?: string;
+  notchSummary?: string;
+}
+
 export type PunchDrawingData =
   | RectPunchDrawing
   | CircularPunchDrawing
-  | AccessoryPunchDrawing;
+  | AccessoryPunchDrawing
+  | StandaloneBarPunchDrawing;
 
 export interface ValidationMessage {
   severity: 'error' | 'warning' | 'info';
@@ -880,15 +985,20 @@ export type HistorySaveOutcome =
 // ============================================================================
 
 export type TemplateRectSpec = Omit<BichVParams, 'L' | 'W'> | Omit<BichUParams, 'L' | 'W'>;
+export type TemplateBarSpec = Omit<ThanhVUParams, 'L'>;
 export type TemplateCircularSpec = Omit<VanhVTronParams, 'dIn' | 'bcd'>;
 export type TemplateTaiSpec = TaiTreoVParams | TaiTreoUParams | TaiTreoTuyChonParams;
 
 export type TemplateSpecParams =
   | TemplateRectSpec
+  | TemplateBarSpec
   | TemplateCircularSpec
   | TemplateTaiSpec;
 
-export type TemplateSpecWarningCode = 'fixed-free-holes' | 'uneven-module-split';
+export type TemplateSpecWarningCode =
+  | 'fixed-free-holes'
+  | 'uneven-module-split'
+  | 'fixed-free-notches';
 
 export interface DrawingTemplateRecord {
   schemaVersion: 1;

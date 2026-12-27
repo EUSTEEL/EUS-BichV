@@ -18,7 +18,7 @@ import {
   formatHoleSpecShort,
   hasActiveCustomEdgeHoles,
 } from './holeDistribution';
-import { isAccessoryId, isRectFlangeId } from './thicknessGeometry';
+import { isAccessoryId, isRectFlangeId, isStandaloneBarId } from './thicknessGeometry';
 import type {
   AnyFlangeParams,
   BatchFlangeItem,
@@ -32,6 +32,7 @@ import type {
   TaiTreoTuyChonParams,
   TaiTreoUParams,
   TaiTreoVParams,
+  TemplateBarSpec,
   TemplateCircularSpec,
   TemplateQuickBatchRow,
   TemplateRectSpec,
@@ -39,6 +40,7 @@ import type {
   TemplateSpecParams,
   TemplateSpecWarningCode,
   TemplateTaiSpec,
+  ThanhVUParams,
   VanhVTronParams,
   VMaterial,
 } from './types';
@@ -55,6 +57,7 @@ export const DEFAULT_TEMPLATE_CATEGORIES = [
   'Ống thường',
   'Chống cháy EI',
   'Bích U',
+  'Thanh V / U',
   'Vành tròn',
   'Tai treo',
   'Đặc biệt',
@@ -66,6 +69,7 @@ const VALID_FLANGE_IDS = new Set<Phase1FlangeId>([
   'bich-u-vuong',
   'bich-v-tuy-chon',
   'vanh-v-tron',
+  'thanh-v-u',
   'tai-treo-v',
   'tai-treo-u',
   'tai-treo-tuy-chon',
@@ -198,6 +202,7 @@ export function formatTemplateLocationLabel(
 export function suggestTemplateCategoryFromItem(item: BatchFlangeItem): string {
   if (isAccessoryId(item.flangeType)) return 'Tai treo';
   if (item.flangeType === 'vanh-v-tron') return 'Vành tròn';
+  if (item.flangeType === 'thanh-v-u') return 'Thanh V / U';
   if (item.flangeType === 'bich-u-vuong') return 'Bích U';
   const p = item.params as BichVParams;
   if (p.ductType && p.ductType !== 'normal') return 'Chống cháy EI';
@@ -207,6 +212,17 @@ export function suggestTemplateCategoryFromItem(item: BatchFlangeItem): string {
 export function suggestTemplateNameFromItem(item: BatchFlangeItem): string {
   const product = getProductDisplayLabel(item.flangeType, item.params);
   const thk = `Dày ${formatCleanNumber(item.params.thickness)}`;
+
+  if (item.flangeType === 'thanh-v-u') {
+    const p = item.params as ThanhVUParams;
+    const specTxt =
+      p.barShape === 'u'
+        ? `${formatCleanNumber(p.wingA)}x${formatCleanNumber(p.wingB)}xG${formatCleanNumber(p.lipG)}`
+        : `${formatCleanNumber(p.wingA)}x${formatCleanNumber(p.wingB)}`;
+    const parts: string[] = [product, specTxt, thk];
+    if (p.rivet?.mode === 'rivet') parts.push('Tán đinh');
+    return parts.join(' ');
+  }
 
   if (item.flangeType === 'vanh-v-tron') {
     const p = item.params as VanhVTronParams;
@@ -265,6 +281,12 @@ export function sanitizeTemplateSpec(
     return cloned as unknown as TemplateRectSpec;
   }
 
+  if (isStandaloneBarId(flangeType)) {
+    delete cloned.L;
+    delete cloned.mark;
+    return cloned as unknown as TemplateBarSpec;
+  }
+
   if (flangeType === 'vanh-v-tron') {
     delete cloned.dIn;
     delete cloned.bcd;
@@ -286,7 +308,7 @@ export function extractTemplateSpecFromItem(item: BatchFlangeItem): {
     item.params as unknown as Record<string, unknown>,
   );
   const vMaterial =
-    isVMaterialFlangeType(flangeType) && item.meta.vMaterial
+    isVMaterialFlangeType(flangeType, item.params) && item.meta.vMaterial
       ? item.meta.vMaterial
       : undefined;
 
@@ -332,10 +354,25 @@ export function buildDrawingTemplateRecord(
   };
 }
 
-/** Phát hiện cảnh báo nhẹ cho mẫu có tọa độ lỗ tự do cố định hoặc chia đoạn không đều cố định */
+/** Phát hiện cảnh báo nhẹ cho mẫu có tọa độ lỗ tự do cố định, chia đoạn không đều cố định hoặc vết khấu X cố định */
 export function detectTemplateWarnings(
   template: DrawingTemplateRecord,
 ): TemplateSpecWarningCode[] {
+  if (isStandaloneBarId(template.flangeType)) {
+    const spec = template.spec as TemplateBarSpec;
+    const warnings: TemplateSpecWarningCode[] = [];
+    if (spec.holes?.enabled && spec.holes.customEdgeHoles) {
+      const hasFree = Object.values(spec.holes.customEdgeHoles).some(
+        (ov) => ov?.mode === 'free' && (ov.freeHoles?.length ?? 0) > 0,
+      );
+      if (hasFree) warnings.push('fixed-free-holes');
+    }
+    if (Array.isArray(spec.freeNotches) && spec.freeNotches.some((n) => n.anchor === 'x')) {
+      warnings.push('fixed-free-notches');
+    }
+    return warnings;
+  }
+
   if (!isRectFlangeId(template.flangeType)) return [];
   const spec = template.spec as TemplateRectSpec;
   const warnings: TemplateSpecWarningCode[] = [];
@@ -382,6 +419,61 @@ export function formatTemplateSpecDetails(
   template: DrawingTemplateRecord,
 ): TemplateSpecDetailBadge[] {
   const details: TemplateSpecDetailBadge[] = [];
+
+  if (template.flangeType === 'thanh-v-u') {
+    const sp = template.spec as TemplateBarSpec;
+    if (sp.barShape === 'u') {
+      details.push({
+        label: 'Dáng & Cánh',
+        value: `Thanh U ${formatCleanNumber(sp.wingA)}×${formatCleanNumber(sp.wingB)}×G${formatCleanNumber(sp.lipG)} mm`,
+      });
+    } else {
+      details.push({
+        label: 'Dáng & Cánh',
+        value: `Thanh V ${formatCleanNumber(sp.wingA)}×${formatCleanNumber(sp.wingB)} mm`,
+      });
+    }
+    details.push({ label: 'Độ dày', value: `${formatCleanNumber(sp.thickness)} mm` });
+    if (sp.barShape === 'v' && template.vMaterial && template.vMaterial !== 'default') {
+      details.push({ label: 'Vật liệu V', value: formatVMaterialLabel(template.vMaterial) });
+    }
+    const fabParts: string[] = [
+      sp.rivet?.mode === 'rivet'
+        ? `Tán đinh Ø${formatCleanNumber(sp.rivet.diameter)}`
+        : 'Hàn',
+      sp.bendNotch?.enabled ? 'Khấu chấn' : 'Không khấu chấn',
+    ];
+    const chEnds = (sp.endChamfers?.left?.enabled ? 1 : 0) + (sp.endChamfers?.right?.enabled ? 1 : 0);
+    if (chEnds > 0) fabParts.push(chEnds === 2 ? 'Vát 2 đầu' : 'Vát 1 đầu');
+    if (sp.freeNotches?.length) fabParts.push(`${sp.freeNotches.length} vết khấu`);
+    details.push({ label: 'Gia công', value: fabParts.join(' · ') });
+
+    let holeVal = 'Không đột';
+    if (sp.holes?.enabled) {
+      const bodyTxt = formatHoleSpecShort(sp.holes.bodyHole);
+      if (sp.holes.cornerHolesOnly) {
+        holeVal = `Chỉ 2 lỗ góc (${bodyTxt})`;
+      } else {
+        const modeLbl =
+          sp.holes.mode === 'center-out'
+            ? 'Từ tâm ra biên'
+            : sp.holes.mode === 'custom'
+              ? 'Theo yêu cầu'
+              : sp.holes.mode === 'center-one'
+                ? '1 lỗ giữa'
+                : 'Tiêu chuẩn';
+        const extras: string[] = [bodyTxt, modeLbl];
+        if (sp.holes.skipCornerHoles) extras.push('Bỏ lỗ góc');
+        if (hasActiveCustomEdgeHoles(sp.holes)) extras.push('Tùy chỉnh lỗ');
+        if (sp.holeEdgeOffset !== null) {
+          extras.push(`Tim lỗ cách mép ${formatCleanNumber(sp.holeEdgeOffset)} mm`);
+        }
+        holeVal = extras.join(' · ');
+      }
+    }
+    details.push({ label: 'Đột lỗ', value: holeVal });
+    return details;
+  }
 
   if (template.flangeType === 'vanh-v-tron') {
     const sp = template.spec as TemplateCircularSpec;
@@ -558,6 +650,14 @@ function materializeParamsFromTemplate(
     taiL3?: number | null;
   },
 ): AnyFlangeParams {
+  if (isStandaloneBarId(template.flangeType)) {
+    const base = structuredClone(template.spec as TemplateBarSpec);
+    return {
+      ...base,
+      L: overrides.L ?? 1000,
+    } satisfies ThanhVUParams;
+  }
+
   if (isRectFlangeId(template.flangeType)) {
     const base = structuredClone(template.spec as TemplateRectSpec);
     return {
@@ -592,7 +692,7 @@ function materializeParamsFromTemplate(
 /**
  * Dựng `WizardState` từ Mẫu hay dùng cho luồng `Vẽ 1 mục`:
  * - Nạp sẵn 100% quy cách kỹ thuật của mẫu.
- * - Để trống `L×W` (bích chữ nhật) hoặc `dIn` (vành tròn), mở bước `dimensions` để người dùng tự nhập
+ * - Để trống `L×W` (bích chữ nhật), `L` (thanh V/U rời) hoặc `dIn` (vành tròn), mở bước `dimensions`
  *   → giữ nguyên 100% triết lý "Vẽ là phải chọn".
  */
 export function createWizardStateFromTemplate(
@@ -600,6 +700,7 @@ export function createWizardStateFromTemplate(
   keepLsx: string,
   settings: GlobalSettings,
 ): WizardState {
+  const seedParams = materializeParamsFromTemplate(template, {});
   const syntheticItem: BatchFlangeItem = {
     id: '__template_seed__',
     flangeType: template.flangeType,
@@ -607,11 +708,11 @@ export function createWizardStateFromTemplate(
       lsx: keepLsx.trim(),
       itemNo: '',
       quantity: isAccessoryId(template.flangeType) ? 10 : 1,
-      ...(isVMaterialFlangeType(template.flangeType)
+      ...(isVMaterialFlangeType(template.flangeType, seedParams)
         ? { vMaterial: template.vMaterial ?? 'default' }
         : {}),
     },
-    params: materializeParamsFromTemplate(template, {}),
+    params: seedParams,
   };
 
   const state = createWizardStateFromItem(syntheticItem, keepLsx, settings);
@@ -623,6 +724,9 @@ export function createWizardStateFromTemplate(
   if (isRectFlangeId(template.flangeType)) {
     state.L = null;
     state.W = null;
+    state.expandedStep = 'dimensions';
+  } else if (isStandaloneBarId(template.flangeType)) {
+    state.L = null;
     state.expandedStep = 'dimensions';
   } else if (template.flangeType === 'vanh-v-tron') {
     state.dIn = null;
@@ -677,6 +781,16 @@ export function validateQuickBatchRow(
   const qty = Math.round(Number(row.quantity) || 0);
   if (qty < 1 || qty > 9999) {
     return { valid: false, reason: 'SL phải từ 1 đến 9999.' };
+  }
+
+  if (isStandaloneBarId(template.flangeType)) {
+    if (row.L === null) {
+      return { valid: false, reason: 'Cần nhập chiều dài phôi L.' };
+    }
+    if (!Number.isFinite(row.L) || row.L < 40 || row.L > 12000) {
+      return { valid: false, reason: 'Chiều dài L phải từ 40 đến 12000 mm.' };
+    }
+    return { valid: true };
   }
 
   if (isRectFlangeId(template.flangeType)) {
@@ -739,18 +853,6 @@ export function buildBatchItemsFromTemplate(
     if (!validateQuickBatchRow(template, row).valid) continue;
 
     const cleanNote = row.note.trim();
-    const meta: FlangeItemMeta = {
-      lsx: cleanLsx,
-      itemNo: row.itemNo.trim(),
-      quantity: Math.max(1, Math.round(row.quantity || 1)),
-      ...(cleanNote ? { note: cleanNote } : {}),
-      ...(isVMaterialFlangeType(template.flangeType) &&
-      template.vMaterial &&
-      template.vMaterial !== 'default'
-        ? { vMaterial: template.vMaterial }
-        : {}),
-    };
-
     const params = materializeParamsFromTemplate(template, {
       L: row.L ?? undefined,
       W: row.W ?? undefined,
@@ -759,6 +861,18 @@ export function buildBatchItemsFromTemplate(
       taiL2: row.taiL2,
       taiL3: row.taiL3,
     });
+
+    const meta: FlangeItemMeta = {
+      lsx: cleanLsx,
+      itemNo: row.itemNo.trim(),
+      quantity: Math.max(1, Math.round(row.quantity || 1)),
+      ...(cleanNote ? { note: cleanNote } : {}),
+      ...(isVMaterialFlangeType(template.flangeType, params) &&
+      template.vMaterial &&
+      template.vMaterial !== 'default'
+        ? { vMaterial: template.vMaterial }
+        : {}),
+    };
 
     out.push({
       id: options.makeId(),
@@ -858,13 +972,13 @@ function normalizeParsedTemplateObject(
   const lastUsedAt =
     typeof obj.lastUsedAt === 'string' && obj.lastUsedAt.trim() ? obj.lastUsedAt : null;
 
+  const spec = sanitizeTemplateSpec(flangeType, obj.spec as Record<string, unknown>);
   const vMat =
-    isVMaterialFlangeType(flangeType) &&
+    isVMaterialFlangeType(flangeType, spec as unknown as AnyFlangeParams) &&
     (obj.vMaterial === 'default' || obj.vMaterial === 'electro' || obj.vMaterial === 'hot-dip')
       ? (obj.vMaterial as VMaterial)
       : undefined;
 
-  const spec = sanitizeTemplateSpec(flangeType, obj.spec as Record<string, unknown>);
   const note = typeof obj.note === 'string' && obj.note.trim() ? obj.note.trim() : undefined;
 
   const record: DrawingTemplateRecord = {

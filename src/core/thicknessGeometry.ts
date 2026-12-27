@@ -9,6 +9,7 @@ import type {
   Phase1FlangeId,
   RectFlangeId,
   RectGeometryMode,
+  StandaloneBarId,
   ValidationMessage,
 } from './types';
 
@@ -75,6 +76,10 @@ export function isRectFlangeId(id: Phase1FlangeId): id is RectFlangeId {
 
 export function isAccessoryId(id: Phase1FlangeId): id is AccessoryId {
   return id === 'tai-treo-v' || id === 'tai-treo-u' || id === 'tai-treo-tuy-chon';
+}
+
+export function isStandaloneBarId(id: Phase1FlangeId): id is StandaloneBarId {
+  return id === 'thanh-v-u';
 }
 
 export function isV80x30Spec(wingA: number, wingB: number): boolean {

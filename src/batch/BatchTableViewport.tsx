@@ -33,6 +33,7 @@ import {
   DEFAULT_BEND_NOTCH,
   DEFAULT_MARK_CONFIG,
   isRectFlangeId,
+  isStandaloneBarId,
 } from '../core/thicknessGeometry';
 import type {
   BatchFlangeItem,
@@ -45,6 +46,7 @@ import type {
   TaiTreoTuyChonParams,
   TaiTreoUParams,
   TaiTreoVParams,
+  ThanhVUParams,
   VanhVTronParams,
   VMaterial,
 } from '../core/types';
@@ -84,6 +86,11 @@ const FLANGE_GROUP_PRESETS: Array<{ id: ProductAddPresetId; label: string }> = [
   { id: 'vanh-v-tron', label: 'Vành V tròn' },
 ];
 
+const BAR_GROUP_PRESETS: Array<{ id: ProductAddPresetId; label: string }> = [
+  { id: 'thanh-v', label: 'Thanh V rời' },
+  { id: 'thanh-u', label: 'Thanh U rời' },
+];
+
 const ACCESSORY_GROUP_PRESETS: Array<{ id: ProductAddPresetId; label: string }> = [
   { id: 'tai-treo-v', label: 'Tai V' },
   { id: 'tai-treo-u', label: 'Tai U' },
@@ -97,6 +104,8 @@ const ALL_PRODUCT_PRESETS: Array<{ id: ProductAddPresetId; label: string }> = [
   { id: 'bich-v8', label: 'V8' },
   { id: 'bich-v-tuy-chon', label: 'Bích V tùy chọn' },
   { id: 'bich-u-vuong', label: 'Bích U' },
+  { id: 'thanh-v', label: 'Thanh V rời' },
+  { id: 'thanh-u', label: 'Thanh U rời' },
   { id: 'vanh-v-tron', label: 'Vành V tròn' },
   { id: 'tai-treo-v', label: 'Tai V' },
   { id: 'tai-treo-u', label: 'Tai U' },
@@ -145,6 +154,19 @@ function summarizeShapeCell(item: BatchFlangeItem): { primary: string; secondary
       secondary: u.closedCorners ? 'Kín 4 góc' : 'Hở 4 góc',
     };
   }
+  if (item.flangeType === 'thanh-v-u') {
+    const b = item.params as ThanhVUParams;
+    if (b.barShape === 'u') {
+      return {
+        primary: `U${formatCleanNumber(b.wingA)}×${formatCleanNumber(b.wingB)}×G${formatCleanNumber(b.lipG)}`,
+        secondary: 'Thanh U rời',
+      };
+    }
+    return {
+      primary: `V${formatCleanNumber(b.wingA)}×${formatCleanNumber(b.wingB)}`,
+      secondary: 'Thanh V rời',
+    };
+  }
   if (item.flangeType === 'vanh-v-tron') {
     const c = item.params as VanhVTronParams;
     return {
@@ -176,15 +198,16 @@ function summarizeHoleCell(item: BatchFlangeItem): {
   disabled?: boolean;
   highlight?: boolean;
 } {
-  if (isRectFlangeId(item.flangeType)) {
-    const rp = item.params as BichVParams;
+  if (isRectFlangeId(item.flangeType) || isStandaloneBarId(item.flangeType)) {
+    const isBar = isStandaloneBarId(item.flangeType);
+    const rp = item.params as BichVParams | ThanhVUParams;
     if (!rp.holes.enabled) {
       return { primary: 'Không đột lỗ', disabled: true };
     }
     const specTxt = formatHoleSpecShort(rp.holes.bodyHole);
     const badges: string[] = [];
     if (rp.holes.cornerHolesOnly) {
-      badges.push('Chỉ 4 lỗ góc');
+      badges.push(isBar ? 'Chỉ 2 lỗ góc' : 'Chỉ 4 lỗ góc');
     } else {
       const minMaxTxt = formatEdgeMinMaxShort(rp.holes.edgeMin, rp.holes.edgeMax);
       if (rp.holes.mode === 'center-out') {
@@ -208,7 +231,7 @@ function summarizeHoleCell(item: BatchFlangeItem): {
     }
     const customEdges = hasActiveCustomEdgeHoles(rp.holes);
     if (customEdges) {
-      badges.push('Sửa từng cạnh');
+      badges.push(isBar ? 'Sửa lỗ tự do' : 'Sửa từng cạnh');
     }
     return {
       primary: specTxt,
@@ -258,6 +281,25 @@ function summarizeFabCell(item: BatchFlangeItem): { primary: string; secondary?:
       sub.push('Tắt khấu chấn');
     }
     return { primary: conn, secondary: sub.join(' · ') };
+  }
+  if (item.flangeType === 'thanh-v-u') {
+    const bp = item.params as ThanhVUParams;
+    const conn =
+      bp.rivet?.mode === 'rivet'
+        ? `Tán Ø${formatCleanNumber(bp.rivet.diameter)}`
+        : 'Hàn';
+    const sub: string[] = [];
+    const chL = bp.endChamfers?.left?.enabled;
+    const chR = bp.endChamfers?.right?.enabled;
+    if (chL && chR) sub.push('Vát 2 đầu');
+    else if (chL) sub.push('Vát trái');
+    else if (chR) sub.push('Vát phải');
+    const nCount = bp.freeNotches?.length ?? 0;
+    if (nCount > 0) sub.push(`${nCount} khấu`);
+    if (!(bp.bendNotch ?? DEFAULT_BEND_NOTCH).enabled) {
+      sub.push('Tắt khấu chấn');
+    }
+    return { primary: conn, secondary: sub.length > 0 ? sub.join(' · ') : 'Thanh phẳng' };
   }
   if (item.flangeType === 'vanh-v-tron') {
     const cp = item.params as VanhVTronParams;
@@ -469,7 +511,7 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
     const fresh = createParamsFromProductPreset(nextPreset, globalSettings);
     onUpdateItem(item.id, (prev) => {
       const nextMeta = { ...prev.meta };
-      if (!isVMaterialFlangeType(fresh.flangeType)) {
+      if (!isVMaterialFlangeType(fresh.flangeType, fresh.params)) {
         delete nextMeta.vMaterial;
       }
       return {
@@ -506,7 +548,7 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
             </span>
           </div>
 
-          {/* Nút + Thêm dòng dạng menu 2 nhóm (10 sản phẩm) */}
+          {/* Nút + Thêm dòng dạng menu 3 nhóm */}
           <div ref={addMenuRef} className="relative">
             <button
               type="button"
@@ -533,6 +575,25 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
                         setAddDropdownOpen(false);
                       }}
                       className="rounded-md border border-slate-700/80 bg-slate-900/90 px-2 py-1.5 text-left text-[11px] font-medium text-slate-100 hover:border-sky-500 hover:bg-sky-950/60"
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="border-t border-slate-800 px-2 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-wider text-amber-400">
+                  Thanh V / Thanh U rời
+                </div>
+                <div className="mb-2 grid grid-cols-2 gap-1">
+                  {BAR_GROUP_PRESETS.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => {
+                        onAddPreset(p.id);
+                        setAddDropdownOpen(false);
+                      }}
+                      className="rounded-md border border-slate-700/80 bg-slate-900/90 px-2 py-1.5 text-left text-[11px] font-medium text-slate-100 hover:border-amber-500 hover:bg-amber-950/50"
                     >
                       {p.label}
                     </button>
@@ -778,6 +839,8 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
                 const presetId = getProductPresetFromItem(item);
 
                 const rp = isRect ? (item.params as BichVParams) : null;
+                const barP =
+                  item.flangeType === 'thanh-v-u' ? (item.params as ThanhVUParams) : null;
                 const cp = item.flangeType === 'vanh-v-tron' ? (item.params as VanhVTronParams) : null;
                 const tv = item.flangeType === 'tai-treo-v' ? (item.params as TaiTreoVParams) : null;
                 const tu = item.flangeType === 'tai-treo-u' ? (item.params as TaiTreoUParams) : null;
@@ -879,7 +942,7 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
                       </div>
                     </td>
 
-                    {/* 4. Sản phẩm (10 lựa chọn) */}
+                    {/* 4. Sản phẩm (12 lựa chọn) */}
                     <td className="whitespace-nowrap px-1.5 py-1.5">
                       <select
                         value={presetId}
@@ -972,7 +1035,7 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
 
                     {/* 8. Vật Liệu V */}
                     <td className="whitespace-nowrap px-1.5 py-1.5">
-                      {isVMaterialFlangeType(item.flangeType) ? (
+                      {isVMaterialFlangeType(item.flangeType, item.params) ? (
                         <select
                           value={item.meta.vMaterial ?? 'default'}
                           onChange={(e) => {
@@ -1032,6 +1095,25 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
                             }
                             className={`${CELL_INPUT} !w-[58px]`}
                           />
+                        </div>
+                      )}
+                      {barP && (
+                        <div className="flex items-center gap-1">
+                          <NumericDraftInput
+                            value={barP.L}
+                            min={40}
+                            max={12000}
+                            ariaLabel={`Dài phôi L mục ${item.meta.itemNo || idx + 1}`}
+                            onCommit={(v) =>
+                              v !== null &&
+                              onUpdateItem(item.id, (prev) => ({
+                                ...prev,
+                                params: { ...(prev.params as ThanhVUParams), L: v },
+                              }))
+                            }
+                            className={`${CELL_INPUT} !w-[76px]`}
+                          />
+                          <span className="text-[10px] text-slate-500">mm</span>
                         </div>
                       )}
                       {cp && (
