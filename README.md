@@ -13,7 +13,7 @@ Web App CAD độc lập thiết kế **Bích V vuông**, **Bích U vuông** và
   - Quản lý **Batch LSX**: thêm/sửa/nhân bản/xóa, dán hàng loạt từ Excel / Google Sheets, xuất lẻ (`V<LSX>-<Muc>-<DDMM>`) hoặc xuất gộp cả LSX (`V<LSX>-<DDMM>`).
 
 ## Kiến trúc & Lệnh phát triển
-Xem chi tiết tại [`AGENTS.md`](./AGENTS.md), [`docs/SPEC.md`](./docs/SPEC.md) và [`SYNC_FOR_GEMINI.md`](./SYNC_FOR_GEMINI.md).
+Xem chi tiết tại [`AGENTS.md`](./AGENTS.md), [`docs/SPEC.md`](./docs/SPEC.md) và [`SYNC_FOR_GEMINI_BICHV.md`](./SYNC_FOR_GEMINI_BICHV.md).
 
 ```bash
 npm install

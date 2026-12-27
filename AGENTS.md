@@ -31,7 +31,7 @@
 ## Phần B — Đặc thù riêng của dự án này
 
 - **Tên dự án & Nhóm:** **EUS-BichV** — thuộc họ *Kỹ thuật CAD/CNC* (Web App CAD độc lập phục vụ xưởng **EUSTEEL Hải Phòng**, thiết kế và xuất phôi cắt CNC `.DXF` `AC1021` + bản vẽ đột xưởng `.PDF` A4 ngang + mô phỏng 3D thời gian thực).
-- **File đồng bộ:** `SYNC_FOR_GEMINI.md`
+- **File đồng bộ:** `SYNC_FOR_GEMINI_BICHV.md`
 - **Bản đồ file lõi:**
   - `src/core/rectFlangeBase.ts` — Lõi dựng hình học bích chữ nhật (Bích V, Bích U, bù trừ độ dày `t`).
   - `src/core/thicknessGeometry.ts` & `src/core/holeDistribution.ts` — Hình học theo độ dày tôn `t` và thuật toán chia lỗ đối xứng.

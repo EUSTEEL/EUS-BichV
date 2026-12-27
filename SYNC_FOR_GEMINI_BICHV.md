@@ -1,9 +1,9 @@
-# SYNC_FOR_GEMINI.md — Trạng thái & Đồng bộ Dự án Auto Bích V by VietEUSHP (EUS-BichV)
+# SYNC_FOR_GEMINI_BICHV.md — Trạng thái & Đồng bộ Dự án Auto Bích V by VietEUSHP (EUS-BichV)
 
 ## 1. Tổng quan & Kiến trúc 3 lớp
 - **Repository:** `https://github.com/EUSTEEL/EUS-BichV`
-- **Trang chính (Production):** `https://eusteel.github.io/EUS-BichV/` (nhánh `main` → deploy root `gh-pages` với `--base=/EUS-BichV/`)
-- **Preview URL:** `https://eusteel.github.io/EUS-BichV/preview/` (thư mục `preview/` trên `gh-pages`, luôn giữ nguyên khi deploy trang chính)
+- **Trang chính (Production):** `https://eusteel.github.io/EUS-BichV/` (chỉ phát hành khi có lệnh → build bắt buộc `--base=/EUS-BichV/` + kiểm tra `dist/index.html` → deploy gốc `gh-pages`, giữ nguyên `.nojekyll` & `preview/`)
+- **Preview URL:** `https://eusteel.github.io/EUS-BichV/preview/` (luôn đi kèm `git push origin main` + build `--base=/EUS-BichV/preview/` → chỉ cập nhật `preview/` trên `gh-pages`; xem skill `eus-bichv-gh-pages-deploy`)
 - **Đơn vị sử dụng:** Xưởng cơ khí & ống gió EUSTEEL Hải Phòng.
 - **Công nghệ:** React + TypeScript + Vite + TailwindCSS + Three.js (`3D`) + `@tarikjabiri/dxf` (`AC1021`) + `jsPDF` (nhúng offline Roboto Unicode + Logo EUS B&W) + Vitest.
 - **Luật import một chiều nghiêm ngặt (khóa bằng unit test):**
