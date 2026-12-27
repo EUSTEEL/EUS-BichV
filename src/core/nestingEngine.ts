@@ -72,6 +72,71 @@ export interface NestingInputItem {
   computed: ComputedFlangeResult;
 }
 
+/** Ngưỡng độ dày tối đa dùng chế độ Tôn cuộn (mm): t <= 1.5 mm dùng Tôn cuộn, t > 1.5 mm dùng Tôn tấm rời */
+export const COIL_MAX_THICKNESS_MM = 1.5;
+/** Khổ rộng Tôn cuộn mặc định (mm) */
+export const DEFAULT_COIL_WIDTH_MM = 1200;
+/** Chiều dài cắt tối đa 1 đoạn Tôn cuộn (mm) */
+export const DEFAULT_COIL_MAX_LENGTH_MM = 6000;
+/** Khổ Tôn tấm rời mặc định khi chưa chọn khổ tấm rời riêng (mm) */
+export const DEFAULT_FLAT_SHEET_WIDTH_MM = 1250;
+export const DEFAULT_FLAT_SHEET_LENGTH_MM = 3200;
+
+export interface GroupSheetSpec {
+  isCoil: boolean;
+  sheetWidth: number;
+  sheetLength: number;
+}
+
+/** Kiểm tra độ dày có thuộc nhóm Tôn cuộn (t <= 1.5 mm) hay không */
+export function isCoilThickness(thickness: number): boolean {
+  return Number.isFinite(thickness) && thickness <= COIL_MAX_THICKNESS_MM + 1e-6;
+}
+
+/**
+ * Tự động xác định chế độ (Tôn cuộn vs Tôn tấm rời) và khổ tôn áp dụng cho 1 nhóm độ dày:
+ * - Nhóm `t <= 1.5 mm`: luôn dùng chế độ Tôn cuộn, khổ `1200 × 6000 mm` (hoặc khổ rộng cuộn đang cài đặt, dài tối đa `6000 mm`).
+ * - Nhóm `t > 1.5 mm` (`2, 3, 4, 5 mm`): luôn dùng chế độ Tôn tấm rời (`1250 × 3200` / `830 × 3200` đang chọn).
+ */
+export function resolveGroupSheetSpec(
+  thickness: number,
+  config: NestingSheetConfig,
+): GroupSheetSpec {
+  const cfgW = Math.max(100, config.sheetWidth);
+  const cfgL = Math.max(100, config.sheetLength);
+
+  if (isCoilThickness(thickness)) {
+    const coilW =
+      cfgL >= DEFAULT_COIL_MAX_LENGTH_MM
+        ? cfgW
+        : Math.max(100, config.coilSheetWidth ?? DEFAULT_COIL_WIDTH_MM);
+    return {
+      isCoil: true,
+      sheetWidth: coilW,
+      sheetLength: DEFAULT_COIL_MAX_LENGTH_MM,
+    };
+  }
+
+  if (cfgL < DEFAULT_COIL_MAX_LENGTH_MM) {
+    return {
+      isCoil: false,
+      sheetWidth: cfgW,
+      sheetLength: cfgL,
+    };
+  }
+
+  const flatW = Math.max(100, config.flatSheetWidth ?? DEFAULT_FLAT_SHEET_WIDTH_MM);
+  const flatL = Math.min(
+    DEFAULT_COIL_MAX_LENGTH_MM - 1,
+    Math.max(100, config.flatSheetLength ?? DEFAULT_FLAT_SHEET_LENGTH_MM),
+  );
+  return {
+    isCoil: false,
+    sheetWidth: flatW,
+    sheetLength: flatL,
+  };
+}
+
 export function resolveNestingRotationMode(config: NestingSheetConfig): NestingRotationMode {
   if (
     config.rotationMode === '0' ||
@@ -716,6 +781,8 @@ interface SingleSheetBuildCtx {
   thickness: number;
   sheetL: number;
   sheetW: number;
+  /** true khi đang xếp cho nhóm Tôn cuộn (t <= 1.5 mm) */
+  isCoilMode: boolean;
   margin: number;
   gap: number;
   rectGap: number;
@@ -843,6 +910,45 @@ function groupRectParts(
     const t0 = getRotatedTemplate(sample, 0, tplCache);
     groups.push({
       templateKey,
+      sourceItemId: sample.sourceItemId,
+      parts: [...parts],
+      sample,
+      w0: t0.w,
+      h0: t0.h,
+      hasNotch: t0.polyAreaMm2 < t0.w * t0.h - 200,
+      totalArea: parts.reduce((s, p) => s + p.areaMm2, 0),
+    });
+  }
+  return groups;
+}
+
+/** Khóa hình học chuẩn hóa theo (dài × rộng × khuyết ngàm) để gom đồng nhất các thanh cùng loại (VD outer-1 + outer-2, inner-1 + inner-2) */
+function makeRectGeomKey(normW: number, normH: number, hasNotch: boolean): string {
+  const longSide = Math.max(normW, normH);
+  const shortSide = Math.min(normW, normH);
+  return `${Math.round(longSide * 2)}x${Math.round(shortSide * 2)}:${hasNotch ? 'N' : 'R'}`;
+}
+
+/** Gom các thanh chữ nhật theo cùng hình học biên ngoài (phục vụ đóng khối đồng nhất & đếm chính xác số thanh còn lại trên Tôn cuộn) */
+function groupRectPartsByGeom(
+  rectParts: RawNestPart[],
+  tplCache: Map<string, RotatedTemplateCache>,
+): RectPartGroup[] {
+  const map = new Map<string, RawNestPart[]>();
+  for (const rp of rectParts) {
+    const t0 = getRotatedTemplate(rp, 0, tplCache);
+    const hasNotch = t0.polyAreaMm2 < t0.w * t0.h - 200;
+    const gKey = makeRectGeomKey(t0.w, t0.h, hasNotch);
+    const list = map.get(gKey);
+    if (list) list.push(rp);
+    else map.set(gKey, [rp]);
+  }
+  const groups: RectPartGroup[] = [];
+  for (const [geomKey, parts] of map.entries()) {
+    const sample = parts[0];
+    const t0 = getRotatedTemplate(sample, 0, tplCache);
+    groups.push({
+      templateKey: geomKey,
       sourceItemId: sample.sourceItemId,
       parts: [...parts],
       sample,
@@ -2792,6 +2898,21 @@ function buildSingleSheetCleanCandidates(
 
       const nextX = getNextBlockX(b, ctx, true);
       const availX = cleanCoord(ctx.sheetL - ctx.margin - nextX);
+      const hasHorizBase = b.blocks.some((blk) => blk.baseKind === 'horiz');
+
+      if (ctx.isCoilMode && hasHorizBase) {
+        if (rem.length === 1) {
+          if (t90.w < t0.w && nextX + t90.w <= ctx.sheetL - ctx.margin + SHEET_BOUND_EPS) {
+            placeRectPartsVerticalClean(b, ctx, rem);
+          } else {
+            placeRectPartsHorizontalClean(b, ctx, rem, false);
+          }
+        } else {
+          // Tôn cuộn: sau các khối ngang chính, chỉ đóng tiếp cột ngang đầy (hoặc ngang vừa đủ); CẤM nhét đứng lẻ khi còn >= 2 thanh
+          placeRectPartsHorizontalClean(b, ctx, rem, true);
+        }
+        continue;
+      }
 
       if (vertNeedX <= horizNeedX + 0.5 || horizNeedX > availX + SHEET_BOUND_EPS) {
         const placedV = placeRectPartsVerticalClean(b, ctx, rem);
@@ -3060,19 +3181,40 @@ function buildSingleSheetCleanCandidates(
 
     // Các thanh khuyết chưa đặt được (VD thanh quá dài không đứng được trong nhánh `vert`)
     const remNotchParts = notchParts.filter((p) => !placedNotch.has(p.uid));
-    const remGroups = [...plainGroups, ...groupRectParts(remNotchParts, ctx.tplCache)].sort(
-      (a, gB) => gB.totalArea - a.totalArea || gB.w0 - a.w0,
-    );
+    const remRawParts = [...plainGroups.flatMap((g) => g.parts), ...remNotchParts];
+    const remGroups = (
+      ctx.isCoilMode
+        ? groupRectPartsByGeom(remRawParts, ctx.tplCache)
+        : [...plainGroups, ...groupRectParts(remNotchParts, ctx.tplCache)]
+    ).sort((a, gB) => gB.totalArea - a.totalArea || gB.w0 - a.w0);
 
     for (const g of remGroups) {
       let rem = g.parts;
-      const onTop = tryFillTopStripHorizClean(b, ctx, rem, true);
+      const onTop = tryFillTopStripHorizClean(b, ctx, rem, !ctx.isCoilMode);
       if (onTop > 0) rem = rem.slice(onTop);
       if (rem.length === 0) continue;
 
       const t0 = getRotatedTemplate(g.sample, 0, ctx.tplCache);
       const t90 = getRotatedTemplate(g.sample, 90, ctx.tplCache);
       const canStand = canFitAtAngle(t90, ctx.usableL, ctx.usableW);
+      const hasHorizBase = b.blocks.some((blk) => blk.baseKind === 'horiz');
+
+      if (ctx.isCoilMode && hasHorizBase) {
+        // Trên Tôn cuộn sau các khối ngang chính: đóng các cột ngang ĐẦY trước
+        const phFull = placeRectPartsHorizontalClean(b, ctx, rem, true);
+        const remAfterFull = rem.slice(phFull);
+        if (remAfterFull.length === 1) {
+          const nextX = getNextBlockX(b, ctx, true);
+          if (canStand && t90.w < t0.w && nextX + t90.w <= ctx.sheetL - ctx.margin + SHEET_BOUND_EPS) {
+            placeRectPartsVerticalClean(b, ctx, remAfterFull);
+          } else if (nextX + t0.w <= ctx.sheetL - ctx.margin + SHEET_BOUND_EPS) {
+            placeRectPartsHorizontalClean(b, ctx, remAfterFull, false);
+          }
+        }
+        // Nếu vẫn còn >= 2 thanh cùng loại: NGẮT SẠCH tại X_end, CẤM nhét thanh xoay đứng lẻ vào đuôi!
+        continue;
+      }
+
       if (canStand) {
         const gGap = ctx.rectGap;
         const vertTiers = Math.max(1, Math.floor((ctx.usableW + gGap + SHEET_BOUND_EPS) / (t90.h + gGap)));
@@ -3090,7 +3232,7 @@ function buildSingleSheetCleanCandidates(
         }
       }
       const ph = placeRectPartsHorizontalClean(b, ctx, rem, false);
-      if (ph < rem.length && canStand) {
+      if (ph < rem.length && canStand && (!ctx.isCoilMode || rem.length - ph === 1)) {
         placeRectPartsVerticalClean(b, ctx, rem.slice(ph));
       }
     }
@@ -3158,6 +3300,249 @@ function buildSingleSheetCleanCandidates(
         candidates.push(runSmartNotchChain('vert'));
       }
     }
+  }
+
+  return candidates;
+}
+
+/**
+ * Sinh các ứng viên tối ưu riêng cho Tôn cuộn (`t <= 1.5 mm`, dài tối đa 6000 mm):
+ * - Gom đồng nhất các thanh cùng hình học biên ngoài (VD outer-1 + outer-2, inner-1 + inner-2).
+ * - Đóng các khối/hàng đồng nhất đầy bám đáy `Y = 0` và ngắt sạch tại `X_end` (dồn phần dư về các tấm sau/tấm cuối).
+ * - Tại khoảng dư đuôi `[X_end .. 6000]` sau các khối ngang chính: CẤM nhét thanh xoay đứng lẻ nếu loại thanh còn `>= 2` thanh;
+ *   chỉ cho phép nhét gọn vào đuôi khi loại thanh đó còn duy nhất `1` thanh cuối cùng và lọt gọn trong `6000 mm`.
+ * - Khi là tấm cuối chỉ còn các thanh thừa ít: tự chọn ngang/đứng cho tổng chiều dài cắt thực `X_end` ngắn nhất.
+ */
+function buildCoilSheetCandidates(
+  remaining: RawNestPart[],
+  ctx: SingleSheetBuildCtx,
+): SingleSheetBuilder[] {
+  const candidates = buildSingleSheetCleanCandidates(remaining, ctx);
+  const mode = ctx.effectiveMode;
+  if (mode === '90') {
+    return candidates;
+  }
+
+  const rectParts = remaining.filter(
+    (p) => p.part.nestingKind === 'rect-bar' && !p.part.coEdgeBlocked,
+  );
+  if (rectParts.length === 0) {
+    return candidates;
+  }
+
+  const arcParts = remaining.filter((p) => p.part.nestingKind === 'circular-arc');
+  const accessoryParts = remaining.filter((p) => p.part.nestingKind === 'accessory-rect');
+  const otherParts = remaining.filter(
+    (p) =>
+      !(p.part.nestingKind === 'rect-bar' && !p.part.coEdgeBlocked) &&
+      p.part.nestingKind !== 'circular-arc' &&
+      p.part.nestingKind !== 'accessory-rect',
+  );
+
+  const geomGroups = groupRectPartsByGeom(rectParts, ctx.tplCache);
+  const allow90 = mode === '0-90' || mode === 'smart';
+
+  const runCoilCleanCut = (opts: {
+    sortBy: 'width' | 'area';
+    useNotchChain: boolean;
+    stopAfterPrimary: boolean;
+    allowPartialHorizIfFitsAll: boolean;
+  }): SingleSheetBuilder => {
+    const b = createSingleSheetBuilder(ctx);
+    const ordered = [...geomGroups].sort((a, gB) =>
+      opts.sortBy === 'area'
+        ? gB.totalArea - a.totalArea || gB.w0 - a.w0
+        : gB.w0 - a.w0 || gB.totalArea - a.totalArea,
+    );
+
+    const notchParts: RawNestPart[] = [];
+    const nonNotchGroups: RectPartGroup[] = [];
+    for (const g of ordered) {
+      if (opts.useNotchChain && mode === 'smart' && g.hasNotch) {
+        notchParts.push(...g.parts);
+      } else {
+        nonNotchGroups.push(g);
+      }
+    }
+
+    const leftovers: RectPartGroup[] = [];
+
+    // Pha 1a: Chuỗi lồng ngàm liên hoàn (khi smart + có thanh khuyết ngàm)
+    if (notchParts.length > 0) {
+      const placedNotch = placeNotchChainHorizBlocks(b, ctx, notchParts, Infinity);
+      const remNotch = notchParts.filter((p) => !placedNotch.has(p.uid));
+      if (remNotch.length > 0) {
+        leftovers.push(...groupRectPartsByGeom(remNotch, ctx.tplCache));
+      }
+    }
+
+    // Pha 1b: Đóng các cột ngang ĐẦY (đủ hàng theo sheetWidth) bám đáy Y = 0
+    for (const g of nonNotchGroups) {
+      if (opts.stopAfterPrimary && b.blocks.length > 0) {
+        leftovers.push(g);
+        continue;
+      }
+      const placedFull = placeRectPartsHorizontalClean(b, ctx, g.parts, true);
+      if (placedFull < g.parts.length) {
+        leftovers.push({ ...g, parts: g.parts.slice(placedFull) });
+      }
+    }
+
+    // Pha 2: Thử lấp dải trống đỉnh phẳng (không làm tăng X_end)
+    const afterTop: RectPartGroup[] = [];
+    for (const g of leftovers) {
+      let rem = g.parts;
+      if (b.blocks.length > 0) {
+        const onTop = tryFillTopStripHorizClean(b, ctx, rem, false);
+        if (onTop > 0) rem = rem.slice(onTop);
+      }
+      if (rem.length > 0) {
+        afterTop.push({ ...g, parts: rem });
+      }
+    }
+
+    // Pha 3: Xử lý phần dư còn lại
+    const hasBaseBlocks = b.blocks.length > 0;
+    if (!hasBaseBlocks) {
+      // Tấm cuối chuyên gom thanh thừa (chưa có khối ngang lớn nào ở trước): chọn ngang/đứng ngắn X_end nhất
+      for (const g of afterTop) {
+        const t0 = getRotatedTemplate(g.sample, 0, ctx.tplCache);
+        const t90 = getRotatedTemplate(g.sample, 90, ctx.tplCache);
+        const canStand = allow90 && canFitAtAngle(t90, ctx.usableL, ctx.usableW);
+        if (canStand) {
+          const gGap = ctx.rectGap;
+          const vertTiers = Math.max(
+            1,
+            Math.floor((ctx.usableW + gGap + SHEET_BOUND_EPS) / (t90.h + gGap)),
+          );
+          const vertCols = Math.ceil(g.parts.length / vertTiers);
+          const vertNeedX = vertCols * t90.w + Math.max(0, vertCols - 1) * gGap;
+          const perHoriz = Math.max(
+            1,
+            Math.floor((ctx.usableW + gGap + SHEET_BOUND_EPS) / (t0.h + gGap)),
+          );
+          const horizCols = Math.ceil(g.parts.length / perHoriz);
+          const horizNeedX = horizCols * t0.w + Math.max(0, horizCols - 1) * gGap;
+          if (vertNeedX < horizNeedX - 0.5) {
+            const pv = placeRectPartsVerticalClean(b, ctx, g.parts);
+            if (pv < g.parts.length) {
+              placeRectPartsHorizontalClean(b, ctx, g.parts.slice(pv), false);
+            }
+            continue;
+          }
+        }
+        placeRectPartsHorizontalClean(b, ctx, g.parts, false);
+      }
+    } else {
+      // Đã có khối đồng nhất ở phía trước dừng tại X_end:
+      // 1) Ngoại lệ duy nhất: nhóm chỉ còn ĐÚNG 1 thanh cuối cùng và lọt gọn trong 6000 mm -> cho phép nhét gọn vào đuôi
+      const multiRem: RectPartGroup[] = [];
+      for (const g of afterTop) {
+        if (g.parts.length === 1) {
+          const t0 = getRotatedTemplate(g.sample, 0, ctx.tplCache);
+          const t90 = getRotatedTemplate(g.sample, 90, ctx.tplCache);
+          const nextX = getNextBlockX(b, ctx, true);
+          const canStand = allow90 && canFitAtAngle(t90, ctx.usableL, ctx.usableW);
+          if (canStand && t90.w < t0.w && nextX + t90.w <= ctx.sheetL - ctx.margin + SHEET_BOUND_EPS) {
+            placeRectPartsVerticalClean(b, ctx, g.parts);
+            continue;
+          }
+          if (
+            opts.allowPartialHorizIfFitsAll &&
+            nextX + t0.w <= ctx.sheetL - ctx.margin + SHEET_BOUND_EPS
+          ) {
+            placeRectPartsHorizontalClean(b, ctx, g.parts, false);
+            continue;
+          }
+          multiRem.push(g);
+        } else {
+          multiRem.push(g);
+        }
+      }
+
+      // 2) Nếu allowPartialHorizIfFitsAll và TOÀN BỘ nhóm >= 2 còn lại đều lọt gọn theo chiều NGANG (0°):
+      //    đóng ngang nốt để kết thúc đơn (TUYỆT ĐỐI không xoay đứng lẻ vào đuôi!)
+      if (opts.allowPartialHorizIfFitsAll && multiRem.length > 0) {
+        let simX = getNextBlockX(b, ctx, true);
+        let allFitHoriz = true;
+        for (const g of multiRem) {
+          const t0 = getRotatedTemplate(g.sample, 0, ctx.tplCache);
+          const perHoriz = Math.max(
+            1,
+            Math.floor((ctx.usableW + ctx.rectGap + SHEET_BOUND_EPS) / (t0.h + ctx.rectGap)),
+          );
+          const cols = Math.ceil(g.parts.length / perHoriz);
+          const needW = cols * t0.w + Math.max(0, cols - 1) * ctx.rectGap;
+          if (simX + needW > ctx.sheetL - ctx.margin + SHEET_BOUND_EPS) {
+            allFitHoriz = false;
+            break;
+          }
+          simX = cleanCoord(simX + needW + ctx.rectGap);
+        }
+        if (allFitHoriz) {
+          for (const g of multiRem) {
+            placeRectPartsHorizontalClean(b, ctx, g.parts, false);
+          }
+        }
+      }
+    }
+
+    placeNonRectPartsOnSheet(b, ctx, arcParts, otherParts, accessoryParts);
+    return b;
+  };
+
+  const hasAnyNotch = geomGroups.some((g) => g.hasNotch);
+  candidates.push(
+    runCoilCleanCut({
+      sortBy: 'width',
+      useNotchChain: false,
+      stopAfterPrimary: false,
+      allowPartialHorizIfFitsAll: false,
+    }),
+    runCoilCleanCut({
+      sortBy: 'width',
+      useNotchChain: false,
+      stopAfterPrimary: false,
+      allowPartialHorizIfFitsAll: true,
+    }),
+    runCoilCleanCut({
+      sortBy: 'area',
+      useNotchChain: false,
+      stopAfterPrimary: false,
+      allowPartialHorizIfFitsAll: false,
+    }),
+  );
+  if (geomGroups.length > 1) {
+    candidates.push(
+      runCoilCleanCut({
+        sortBy: 'width',
+        useNotchChain: false,
+        stopAfterPrimary: true,
+        allowPartialHorizIfFitsAll: false,
+      }),
+    );
+  }
+  if (mode === 'smart' && hasAnyNotch) {
+    candidates.push(
+      runCoilCleanCut({
+        sortBy: 'width',
+        useNotchChain: true,
+        stopAfterPrimary: false,
+        allowPartialHorizIfFitsAll: false,
+      }),
+      runCoilCleanCut({
+        sortBy: 'width',
+        useNotchChain: true,
+        stopAfterPrimary: false,
+        allowPartialHorizIfFitsAll: true,
+      }),
+      runCoilCleanCut({
+        sortBy: 'width',
+        useNotchChain: true,
+        stopAfterPrimary: true,
+        allowPartialHorizIfFitsAll: false,
+      }),
+    );
   }
 
   return candidates;
@@ -3499,13 +3884,210 @@ function packBestSingleSheet(
   return buildSinglePartFallback(remaining, ctx);
 }
 
+interface CoilSheetScore {
+  tailVertSplitPenalty: number;
+  vertOnHorizPenalty: number;
+  fitsAllRemaining: boolean;
+  xEndMm: number;
+  coilEffectiveUtil: number;
+  usedAreaMm2: number;
+  floorPenalty: number;
+  avgCenterYRatio: number;
+}
+
+/**
+ * Đánh giá ứng viên 1 tấm Tôn cuộn (`t <= 1.5 mm`):
+ * - Khóa cứng `tailVertSplitPenalty`: cấm nhét thanh xoay đứng `90°` vào khoảng dư đuôi `[X_end .. 6000]`
+ *   sau các khối ngang chính khi loại thanh đó còn `>= 2` thanh (chỉ cho phép ngoại lệ còn duy nhất `1` thanh cuối cùng).
+ * - Tối ưu mật độ thực trong vùng cắt `usedAreaMm2 / (X_end × sheetW)` và tổng chiều dài cuộn tiêu thụ `sum(X_end)`.
+ */
+function evaluateCoilSheetCandidate(
+  b: SingleSheetBuilder,
+  remaining: RawNestPart[],
+  ctx: SingleSheetBuildCtx,
+  remainingGeomCount: Map<string, number>,
+): CoilSheetScore {
+  const ws = b.ws;
+  const fitsAllRemaining = b.placedUids.size >= remaining.length;
+
+  if (ws.occupied.length === 0) {
+    return {
+      tailVertSplitPenalty: 99999,
+      vertOnHorizPenalty: 99999,
+      fitsAllRemaining: false,
+      xEndMm: ctx.sheetL,
+      coilEffectiveUtil: 0,
+      usedAreaMm2: 0,
+      floorPenalty: 99999,
+      avgCenterYRatio: 1,
+    };
+  }
+
+  const baseScore = evaluateSingleSheetCandidate(b, remaining.length, ctx.sheetL, ctx.sheetW);
+  const xEndMm = Math.max(1, baseScore.xEndMm);
+  const coilEffectiveUtil = Math.min(1.05, ws.usedAreaMm2 / Math.max(1, xEndMm * ctx.sheetW));
+
+  // Kiểm tra riêng lỗi đứng leo lên lưng ngang (luôn cấm tuyệt đối, tách khỏi lỗi lồng chéo 2 mục cùng hàng)
+  let vertOnHorizPenalty = 0;
+  const rectPls = ws.placements.filter((p) => p.coEdgeEligible);
+  const horizRects = rectPls.filter((p) => Math.abs(p.rotationDeg % 180) < 1e-3);
+  const vertRects = rectPls.filter((p) => Math.abs((p.rotationDeg % 180) - 90) < 1e-3);
+  for (const vp of vertRects) {
+    if (vp.y <= 0.5) continue;
+    for (const hp of horizRects) {
+      if (hp.y + hp.placedHeight <= vp.y + 0.5) {
+        const overlapX =
+          Math.min(vp.x + vp.placedWidth, hp.x + hp.placedWidth) - Math.max(vp.x, hp.x);
+        if (overlapX > 1) {
+          vertOnHorizPenalty += 1000;
+          break;
+        }
+      }
+    }
+  }
+
+  // Kiểm tra vi phạm nhét thanh xoay đứng lẻ ở đuôi sau các khối ngang bám đáy Y = 0
+  let tailVertSplitPenalty = 0;
+  const rectSpecs = ws.placementSpecs.filter((_, idx) => ws.placements[idx]?.coEdgeEligible);
+  const horizFloorSpecs = rectSpecs.filter(
+    (sp) => Math.abs(sp.tpl.angleDeg % 180) < 1e-3 && sp.y <= 0.5,
+  );
+
+  if (horizFloorSpecs.length > 0) {
+    let minHorizFloorRightX = Infinity;
+    for (const sp of horizFloorSpecs) {
+      const rx = sp.x + sp.tpl.w;
+      if (rx < minHorizFloorRightX) minHorizFloorRightX = rx;
+    }
+
+    const placedGeomCount = new Map<string, number>();
+    const vertTailGeomCount = new Map<string, number>();
+
+    for (const sp of rectSpecs) {
+      const t0 = getRotatedTemplate(sp.raw, 0, ctx.tplCache);
+      const hasNotch = t0.polyAreaMm2 < t0.w * t0.h - 200;
+      const gk = makeRectGeomKey(t0.w, t0.h, hasNotch);
+      placedGeomCount.set(gk, (placedGeomCount.get(gk) ?? 0) + 1);
+
+      const isVert = Math.abs((sp.tpl.angleDeg % 180) - 90) < 1e-3;
+      if (isVert && sp.x >= minHorizFloorRightX - 1) {
+        vertTailGeomCount.set(gk, (vertTailGeomCount.get(gk) ?? 0) + 1);
+      }
+    }
+
+    for (const [gk, placedVertTail] of vertTailGeomCount.entries()) {
+      const totalRem = remainingGeomCount.get(gk) ?? placedVertTail;
+      const placedTotal = placedGeomCount.get(gk) ?? placedVertTail;
+      const unplaced = Math.max(0, totalRem - placedTotal);
+      // Nếu trước khi nhét đứng vào đuôi, loại thanh này còn >= 2 thanh -> CẤM nhét đứng vào đuôi!
+      if (placedVertTail + unplaced >= 2) {
+        tailVertSplitPenalty += 10000 * (placedVertTail + unplaced);
+      }
+    }
+  }
+
+  return {
+    tailVertSplitPenalty,
+    vertOnHorizPenalty,
+    fitsAllRemaining,
+    xEndMm: baseScore.xEndMm,
+    coilEffectiveUtil,
+    usedAreaMm2: ws.usedAreaMm2,
+    floorPenalty: baseScore.floorPenalty,
+    avgCenterYRatio: baseScore.avgCenterYRatio,
+  };
+}
+
+/** So sánh 2 ứng viên Tôn cuộn (trả < 0 nếu a tốt hơn b) */
+function compareCoilSheetScores(a: CoilSheetScore, b: CoilSheetScore): number {
+  if (a.tailVertSplitPenalty !== b.tailVertSplitPenalty) {
+    return a.tailVertSplitPenalty - b.tailVertSplitPenalty;
+  }
+  if (a.vertOnHorizPenalty !== b.vertOnHorizPenalty) {
+    return a.vertOnHorizPenalty - b.vertOnHorizPenalty;
+  }
+
+  // Khi cả 2 đều sạch khóa đuôi: ưu tiên gom trọn trong 1 tấm duy nhất (tấm cuối), không cắt đôi đơn ngắn vô ích
+  if (a.fitsAllRemaining !== b.fitsAllRemaining) {
+    return a.fitsAllRemaining ? -1 : 1;
+  }
+
+  if (a.fitsAllRemaining && b.fitsAllRemaining) {
+    if (Math.abs(a.xEndMm - b.xEndMm) > 0.5) {
+      return a.xEndMm - b.xEndMm;
+    }
+    if (a.floorPenalty !== b.floorPenalty) {
+      return a.floorPenalty - b.floorPenalty;
+    }
+    return a.avgCenterYRatio - b.avgCenterYRatio;
+  }
+
+  // Cả 2 đều là tấm cuộn giữa: ưu tiên mật độ thực vùng cắt 0..X_end cao nhất, sau đó diện tích phôi lớn hơn (ít lần ngắt cuộn)
+  if (Math.abs(a.coilEffectiveUtil - b.coilEffectiveUtil) > 0.005) {
+    return b.coilEffectiveUtil - a.coilEffectiveUtil;
+  }
+  if (Math.abs(a.usedAreaMm2 - b.usedAreaMm2) > 100) {
+    return b.usedAreaMm2 - a.usedAreaMm2;
+  }
+  if (Math.abs(a.xEndMm - b.xEndMm) > 0.5) {
+    return a.xEndMm - b.xEndMm;
+  }
+  if (a.floorPenalty !== b.floorPenalty) {
+    return a.floorPenalty - b.floorPenalty;
+  }
+  return a.avgCenterYRatio - b.avgCenterYRatio;
+}
+
+/**
+ * Xếp tối ưu 1 đoạn/tấm Tôn cuộn (`t <= 1.5 mm`) trên rổ phôi còn lại `remaining`:
+ * sinh các ứng viên Tôn cuộn → chấm điểm tối ưu `sum(X_end)` & mật độ thực vùng cắt → kiểm định đa giác thật 100%.
+ */
+function packBestCoilSheet(
+  remaining: RawNestPart[],
+  ctx: SingleSheetBuildCtx,
+): SingleSheetBuilder {
+  const rawCandidates = buildCoilSheetCandidates(remaining, ctx).filter(
+    (c) => c.placedUids.size > 0,
+  );
+
+  const remainingGeomCount = new Map<string, number>();
+  for (const rp of remaining) {
+    if (rp.part.nestingKind === 'rect-bar' && !rp.part.coEdgeBlocked) {
+      const t0 = getRotatedTemplate(rp, 0, ctx.tplCache);
+      const hasNotch = t0.polyAreaMm2 < t0.w * t0.h - 200;
+      const gk = makeRectGeomKey(t0.w, t0.h, hasNotch);
+      remainingGeomCount.set(gk, (remainingGeomCount.get(gk) ?? 0) + 1);
+    }
+  }
+
+  const scored = rawCandidates.map((cand) => ({
+    cand,
+    score: evaluateCoilSheetCandidate(cand, remaining, ctx, remainingGeomCount),
+  }));
+
+  scored.sort((a, b) => compareCoilSheetScores(a.score, b.score));
+
+  for (const entry of scored) {
+    if (validateWorkingSheets([entry.cand.ws], ctx.margin, ctx.gap, ctx.coEdge)) {
+      return entry.cand;
+    }
+  }
+
+  return buildSinglePartFallback(remaining, ctx);
+}
+
 /**
  * Thuật toán Trải tấm (Nesting) cho toàn bộ danh sách đa LSX:
- * 1) Gom nhóm chặt chẽ theo Độ dày tôn (`t`).
+ * 1) Gom nhóm chặt chẽ theo Độ dày tôn (`t`) và tự động gán khổ theo độ dày:
+ *    - `t <= 1.5 mm`: chế độ Tôn cuộn (`1200 × 6000 mm` hoặc khổ rộng cuộn đang cài đặt, dài tối đa `6000 mm`).
+ *    - `t > 1.5 mm`: chế độ Tôn tấm rời (`1250 × 3200` / `830 × 3200` đang chọn).
  * 2) Nhân bản theo `Số lượng` từng mục (gồm cả Tai treo V/U/Tùy chọn xếp chung cùng độ dày t).
- * 3) Phát hiện phôi vượt khổ tôn & gợi ý số đoạn chia `k` theo chiều L.
- * 4) Xếp tuần tự từng tấm trên rổ phôi còn lại theo kiến trúc Khối cột / Dải sạch + chấm điểm 4 tầng,
- *    hỗ trợ ghi đè chế độ xoay riêng từng tấm (`sheetOrientationOverrides` theo `${thickness}:${groupIndex}`).
+ * 3) Phát hiện phôi vượt khổ tôn theo đúng khổ từng nhóm độ dày & gợi ý số đoạn chia `k` theo chiều L.
+ * 4) Xếp tuần tự từng tấm trên rổ phôi còn lại:
+ *    - Tôn cuộn (`t <= 1.5 mm`): tối ưu `sum(X_end)` & mật độ thực vùng cắt `0..X_end`, ngắt sạch tại `X_end`,
+ *      cấm nhét đứng lẻ ở đuôi khi còn `>= 2` thanh cùng loại.
+ *    - Tôn tấm rời (`t > 1.5 mm`): giữ nguyên kiến trúc Khối cột / Dải sạch + chấm điểm 4 tầng.
+ *    Cả 2 chế độ đều hỗ trợ ghi đè chế độ xoay riêng từng tấm (`sheetOrientationOverrides`).
  * 5) Tách bạch hoàn toàn cờ khắc laser DXF `laserMarkEnabled` với nhãn số mục PDF `pdfLabel`.
  */
 export function computeNestingLayout(
@@ -3525,8 +4107,6 @@ export function computeNestingLayout(
   const remnantCutEnabled = config.remnantCutEnabled !== false;
   const remnantMinShortMm = Math.max(20, config.remnantMinShortMm ?? 100);
   const remnantMinLongMm = Math.max(remnantMinShortMm, config.remnantMinLongMm ?? 500);
-  const usableL = Math.max(10, sheetL - 2 * margin);
-  const usableW = Math.max(10, sheetW - 2 * margin);
 
   const overrideValues = Object.values(config.sheetOrientationOverrides ?? {});
   const anyModeAllows90 =
@@ -3537,7 +4117,10 @@ export function computeNestingLayout(
   const tagMap = resolveNestingTagMap(items);
   const tplCache = new Map<string, RotatedTemplateCache>();
 
-  const groups = new Map<string, { thickness: number; parts: RawNestPart[] }>();
+  const groups = new Map<
+    string,
+    { thickness: number; spec: GroupSheetSpec; parts: RawNestPart[] }
+  >();
   const oversizeMap = new Map<string, OversizePartAlert>();
 
   let partUidSeq = 1;
@@ -3545,9 +4128,15 @@ export function computeNestingLayout(
     const thk = Number(item.thickness.toFixed(2));
     const key = String(thk);
     if (!groups.has(key)) {
-      groups.set(key, { thickness: thk, parts: [] });
+      groups.set(key, {
+        thickness: thk,
+        spec: resolveGroupSheetSpec(thk, config),
+        parts: [],
+      });
     }
     const group = groups.get(key)!;
+    const grpUsableL = Math.max(10, group.spec.sheetLength - 2 * margin);
+    const grpUsableW = Math.max(10, group.spec.sheetWidth - 2 * margin);
     const itemQty = Math.max(1, Math.round(item.quantity));
     const fallbackTag = tagMap.get(item.id) ?? (item.itemNo.trim() || String(itemIdx + 1));
 
@@ -3556,14 +4145,20 @@ export function computeNestingLayout(
       const isAccessory = part.nestingKind === 'accessory-rect';
       const allowAny90 = anyModeAllows90 || isAccessory;
 
-      const fits0 = norm.w <= usableL + SHEET_BOUND_EPS && norm.h <= usableW + SHEET_BOUND_EPS;
-      const fits90 = allowAny90 && norm.h <= usableL + SHEET_BOUND_EPS && norm.w <= usableW + SHEET_BOUND_EPS;
+      const fits0 = norm.w <= grpUsableL + SHEET_BOUND_EPS && norm.h <= grpUsableW + SHEET_BOUND_EPS;
+      const fits90 =
+        allowAny90 &&
+        norm.h <= grpUsableL + SHEET_BOUND_EPS &&
+        norm.w <= grpUsableW + SHEET_BOUND_EPS;
       let fitsDiagonal = false;
       if (!fits0 && !fits90 && anyModeAllowsSmart) {
         for (const ang of [15, 30, 45, 60, 75]) {
           const rotC = norm.contours.map((c) => rotatePolylineDeg(c, ang));
           const rb = computePolylinesBBox(rotC);
-          if (rb.maxX - rb.minX <= usableL + SHEET_BOUND_EPS && rb.maxY - rb.minY <= usableW + SHEET_BOUND_EPS) {
+          if (
+            rb.maxX - rb.minX <= grpUsableL + SHEET_BOUND_EPS &&
+            rb.maxY - rb.minY <= grpUsableW + SHEET_BOUND_EPS
+          ) {
             fitsDiagonal = true;
             break;
           }
@@ -3580,8 +4175,8 @@ export function computeNestingLayout(
             flangeType: item.flangeType,
             partLabel: part.label,
             barLength: norm.w,
-            usableSheetLength: usableL,
-            recommendedSplits: Math.max(2, Math.ceil(totalLen / usableL)),
+            usableSheetLength: grpUsableL,
+            recommendedSplits: Math.max(2, Math.ceil(totalLen / grpUsableL)),
           });
         }
         continue;
@@ -3630,24 +4225,33 @@ export function computeNestingLayout(
   for (const grp of sortedGroups) {
     if (grp.parts.length === 0) continue;
 
+    const grpSheetW = grp.spec.sheetWidth;
+    const grpSheetL = grp.spec.sheetLength;
+    const grpIsCoil = grp.spec.isCoil;
+    const grpUsableL = Math.max(10, grpSheetL - 2 * margin);
+    const grpUsableW = Math.max(10, grpSheetW - 2 * margin);
+
     let remaining = [...grp.parts];
     let groupIndex = 1;
     let groupUsedArea = 0;
+    let groupTotalDenomArea = 0;
+    let groupTotalCoilLengthMm = 0;
     let groupPartsCount = 0;
-    const totalSheetArea = sheetL * sheetW;
+    const fullSheetArea = grpSheetL * grpSheetW;
     const maxSheetsGuard = grp.parts.length + 2;
 
     while (remaining.length > 0 && groupIndex <= maxSheetsGuard) {
       const sheetRot = resolveSheetRotationMode(config, grp.thickness, groupIndex);
       const ctx: SingleSheetBuildCtx = {
         thickness: grp.thickness,
-        sheetL,
-        sheetW,
+        sheetL: grpSheetL,
+        sheetW: grpSheetW,
+        isCoilMode: grpIsCoil,
         margin,
         gap,
         rectGap,
-        usableL,
-        usableW,
+        usableL: grpUsableL,
+        usableW: grpUsableW,
         coEdge: config.coEdge,
         laserMarkEnabled,
         effectiveMode: sheetRot.mode,
@@ -3655,12 +4259,9 @@ export function computeNestingLayout(
         smartCache,
       };
 
-      const bestSheet = packBestSingleSheet(
-        remaining,
-        ctx,
-        remnantMinShortMm,
-        remnantMinLongMm,
-      );
+      const bestSheet = grpIsCoil
+        ? packBestCoilSheet(remaining, ctx)
+        : packBestSingleSheet(remaining, ctx, remnantMinShortMm, remnantMinLongMm);
 
       if (bestSheet.placedUids.size === 0) {
         break;
@@ -3670,12 +4271,7 @@ export function computeNestingLayout(
       // Gắn lỗ đột & nét khắc MARK 1 lần duy nhất cho tấm đã chốt
       finalizeSheetPlacements(ws, laserMarkEnabled);
 
-      const util = Math.min(100, (ws.usedAreaMm2 / Math.max(1, totalSheetArea)) * 100);
-      groupUsedArea += ws.usedAreaMm2;
-      groupPartsCount += ws.placements.length;
-      totalPartsPlaced += ws.placements.length;
-
-      const remnantPlan = computeSheetRemnantPlan({
+      const rawRemnantPlan = computeSheetRemnantPlan({
         sheetLength: ws.sheetLength,
         sheetWidth: ws.sheetWidth,
         placements: ws.placements,
@@ -3686,16 +4282,59 @@ export function computeNestingLayout(
         minLongMm: remnantMinLongMm,
       });
 
+      let maxPlacedRightX = 0;
+      for (const pl of ws.placements) {
+        const rx = pl.x + pl.placedWidth;
+        if (rx > maxPlacedRightX) maxPlacedRightX = rx;
+      }
+      const effectiveCutLengthMm = cleanCoord(
+        Math.min(
+          ws.sheetLength,
+          rawRemnantPlan.mainCutX !== null ? rawRemnantPlan.mainCutX : maxPlacedRightX,
+        ),
+      );
+
+      // Với Tôn cuộn: vùng ngoài X_end là phần cuộn chưa cắt, KHÔNG tính là tôn thừa (nhưng vẫn giữ mainCutX & đường cắt đứt main-y)
+      const remnantPlan = grpIsCoil
+        ? (() => {
+            const innerRemnants = rawRemnantPlan.remnants.filter((r) => r.kind !== 'right-main');
+            const innerArea = innerRemnants.reduce((s, r) => s + r.areaMm2, 0);
+            return {
+              ...rawRemnantPlan,
+              remnants: innerRemnants,
+              totalRemnantAreaMm2: cleanCoord(innerArea),
+            };
+          })()
+        : rawRemnantPlan;
+
+      const effectiveCutArea = Math.max(1, effectiveCutLengthMm * ws.sheetWidth);
+      const effectiveUtil = Math.min(100, (ws.usedAreaMm2 / effectiveCutArea) * 100);
+      const sheetDenomArea = grpIsCoil ? effectiveCutArea : fullSheetArea;
+      const util = grpIsCoil
+        ? effectiveUtil
+        : Math.min(100, (ws.usedAreaMm2 / Math.max(1, fullSheetArea)) * 100);
+
+      groupUsedArea += ws.usedAreaMm2;
+      groupTotalDenomArea += sheetDenomArea;
+      if (grpIsCoil) {
+        groupTotalCoilLengthMm += effectiveCutLengthMm;
+      }
+      groupPartsCount += ws.placements.length;
+      totalPartsPlaced += ws.placements.length;
+
       allSheets.push({
         sheetIndex: globalSheetNumber++,
         groupIndex,
         thickness: ws.thickness,
         sheetLength: ws.sheetLength,
         sheetWidth: ws.sheetWidth,
+        isCoilMode: grpIsCoil,
+        effectiveCutLengthMm,
+        effectiveUtilizationPct: Number(effectiveUtil.toFixed(1)),
         placements: ws.placements,
         utilizationPct: Number(util.toFixed(1)),
         usedAreaMm2: Math.round(ws.usedAreaMm2),
-        totalAreaMm2: Math.round(totalSheetArea),
+        totalAreaMm2: Math.round(sheetDenomArea),
         remnantPlan,
         orientationKey: sheetRot.key,
         effectiveRotationMode: sheetRot.mode,
@@ -3708,8 +4347,8 @@ export function computeNestingLayout(
 
     const sheetsInGroup = groupIndex - 1;
     const avgUtil =
-      sheetsInGroup > 0
-        ? Math.min(100, (groupUsedArea / (sheetsInGroup * totalSheetArea)) * 100)
+      sheetsInGroup > 0 && groupTotalDenomArea > 0
+        ? Math.min(100, (groupUsedArea / groupTotalDenomArea) * 100)
         : 0;
 
     groupSummaries.push({
@@ -3717,6 +4356,10 @@ export function computeNestingLayout(
       sheetCount: sheetsInGroup,
       partCount: groupPartsCount,
       avgUtilizationPct: Number(avgUtil.toFixed(1)),
+      isCoilMode: grpIsCoil,
+      sheetWidth: grpSheetW,
+      sheetLength: grpSheetL,
+      ...(grpIsCoil ? { totalCoilLengthMm: cleanCoord(groupTotalCoilLengthMm) } : {}),
     });
   }
 

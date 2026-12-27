@@ -300,6 +300,36 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
     return sumTot > 0 ? Number(((sumUsed / sumTot) * 100).toFixed(1)) : 0;
   }, [nesting.sheets]);
 
+  const handleUpdateSheetSize = (nextW: number, nextL: number) => {
+    const safeW = Math.max(200, nextW);
+    const safeL = Math.max(500, nextL);
+    if (safeL >= 6000) {
+      const prevFlatW =
+        config.sheetLength < 6000 ? config.sheetWidth : config.flatSheetWidth;
+      const prevFlatL =
+        config.sheetLength < 6000 ? config.sheetLength : config.flatSheetLength;
+      onChangeConfig({
+        ...config,
+        sheetWidth: safeW,
+        sheetLength: safeL,
+        coilSheetWidth: safeW,
+        ...(prevFlatW ? { flatSheetWidth: prevFlatW } : {}),
+        ...(prevFlatL ? { flatSheetLength: prevFlatL } : {}),
+      });
+    } else {
+      const prevCoilW =
+        config.sheetLength >= 6000 ? config.sheetWidth : config.coilSheetWidth;
+      onChangeConfig({
+        ...config,
+        sheetWidth: safeW,
+        sheetLength: safeL,
+        flatSheetWidth: safeW,
+        flatSheetLength: safeL,
+        ...(prevCoilW ? { coilSheetWidth: prevCoilW } : {}),
+      });
+    }
+  };
+
   return (
     <div className="flex h-full w-full flex-col bg-[#0f172a] text-slate-100">
       {/* Thanh ngang 1 dòng duy nhất: Cấu hình tấm tôn */}
@@ -315,13 +345,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                 <button
                   key={preset.id}
                   type="button"
-                  onClick={() =>
-                    onChangeConfig({
-                      ...config,
-                      sheetWidth: preset.sheetWidth,
-                      sheetLength: preset.sheetLength,
-                    })
-                  }
+                  onClick={() => handleUpdateSheetSize(preset.sheetWidth, preset.sheetLength)}
                   className={`rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
                     active
                       ? 'bg-sky-600 text-white'
@@ -342,9 +366,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
               min={200}
               max={4000}
               ariaLabel="Bề rộng khổ tôn"
-              onCommit={(v) =>
-                v !== null && onChangeConfig({ ...config, sheetWidth: Math.max(200, v) })
-              }
+              onCommit={(v) => v !== null && handleUpdateSheetSize(v, config.sheetLength)}
               className="w-16 rounded border border-slate-700 bg-slate-800 px-1.5 py-1 text-center font-medium tabular-nums text-white focus:border-sky-500 focus:outline-none"
             />
             <span className="text-slate-500">×</span>
@@ -353,9 +375,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
               min={500}
               max={15000}
               ariaLabel="Chiều dài khổ tôn"
-              onCommit={(v) =>
-                v !== null && onChangeConfig({ ...config, sheetLength: Math.max(500, v) })
-              }
+              onCommit={(v) => v !== null && handleUpdateSheetSize(config.sheetWidth, v)}
               className="w-20 rounded border border-slate-700 bg-slate-800 px-1.5 py-1 text-center font-medium tabular-nums text-white focus:border-sky-500 focus:outline-none"
             />
           </div>
@@ -543,17 +563,38 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
       {/* Thanh gom nhóm theo độ dày t + chuyển tấm + nút zoom */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900/70 px-3 py-1.5 text-[11px]">
         <div className="flex flex-wrap items-center gap-2">
-          {/* Tóm tắt gom nhóm độ dày */}
+          {/* Tóm tắt gom nhóm độ dày — hiện rõ Tôn cuộn (t <= 1.5mm) vs Tôn tấm (t > 1.5mm) & khổ thực tế */}
           <div className="flex flex-wrap items-center gap-1.5">
-            {nesting.groupSummaries.map((grp) => (
-              <span
-                key={`thk-${grp.thickness}`}
-                className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800/90 px-2 py-0.5 font-semibold text-slate-200"
-              >
-                <Layers className="h-3 w-3 text-sky-400" />
-                Tôn t={formatCleanNumber(grp.thickness)}mm: {grp.sheetCount} tấm ({grp.avgUtilizationPct}%)
-              </span>
-            ))}
+            {nesting.groupSummaries.map((grp) => {
+              const grpW = grp.sheetWidth ?? config.sheetWidth;
+              const grpL = grp.sheetLength ?? config.sheetLength;
+              const isCoilGrp = Boolean(grp.isCoilMode);
+              const totalCoilM = ((grp.totalCoilLengthMm ?? 0) / 1000).toFixed(2);
+              return (
+                <span
+                  key={`thk-${grp.thickness}`}
+                  className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-semibold ${
+                    isCoilGrp
+                      ? 'border-amber-500/50 bg-amber-950/40 text-amber-100'
+                      : 'border-slate-700 bg-slate-800/90 text-slate-200'
+                  }`}
+                >
+                  <Layers className={`h-3 w-3 ${isCoilGrp ? 'text-amber-400' : 'text-sky-400'}`} />
+                  {isCoilGrp ? (
+                    <>
+                      Tôn cuộn t={formatCleanNumber(grp.thickness)}mm ({formatCleanNumber(grpW)}×
+                      {formatCleanNumber(grpL)}): {grp.sheetCount} tấm · Tổng {totalCoilM} m (
+                      {grp.avgUtilizationPct}%)
+                    </>
+                  ) : (
+                    <>
+                      Tôn tấm t={formatCleanNumber(grp.thickness)}mm ({formatCleanNumber(grpW)}×
+                      {formatCleanNumber(grpL)}): {grp.sheetCount} tấm ({grp.avgUtilizationPct}%)
+                    </>
+                  )}
+                </span>
+              );
+            })}
           </div>
 
           <span className="hidden text-slate-700 sm:inline">|</span>
@@ -563,6 +604,10 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
             {nesting.sheets.map((sh, idx) => {
               const active = idx === selectedSheetIdx;
               const shMode = sh.effectiveRotationMode ?? globalRotationMode;
+              const shCoilCut =
+                sh.isCoilMode && sh.effectiveCutLengthMm && sh.effectiveCutLengthMm > 0
+                  ? sh.effectiveCutLengthMm
+                  : null;
               return (
                 <button
                   key={sh.sheetIndex}
@@ -574,7 +619,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                   title={
                     sh.hasOrientationOverride
                       ? `Tấm ${sh.sheetIndex} đang dùng chế độ xoay riêng: ${ROTATION_SHORT_LABEL[shMode]}`
-                      : `Tấm ${sh.sheetIndex} · Xoay: ${ROTATION_SHORT_LABEL[shMode]}`
+                      : `Tấm ${sh.sheetIndex} · ${sh.isCoilMode ? 'Tôn cuộn' : 'Tôn tấm'} · Xoay: ${ROTATION_SHORT_LABEL[shMode]}`
                   }
                   className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-medium transition-colors ${
                     active
@@ -587,8 +632,9 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                   )}
                   <span>Tấm {sh.sheetIndex}</span>
                   <span className="font-normal opacity-80">
-                    (t{formatCleanNumber(sh.thickness)} · {sh.utilizationPct}% ·{' '}
-                    {ROTATION_SHORT_LABEL[shMode]})
+                    (t{formatCleanNumber(sh.thickness)}
+                    {shCoilCut ? ` · Cắt ${formatCleanNumber(shCoilCut)}mm` : ''} ·{' '}
+                    {sh.utilizationPct}% · {ROTATION_SHORT_LABEL[shMode]})
                   </span>
                 </button>
               );
@@ -673,20 +719,77 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                 vectorEffect="non-scaling-stroke"
               />
 
-              {/* Kích thước phủ bì khổ tôn */}
+              {/* Vùng Phần cuộn chưa cắt [X_end .. sheetL] (chỉ Tôn cuộn, không tính là tôn thừa) */}
+              {activeSheet.isCoilMode &&
+                activeSheet.effectiveCutLengthMm &&
+                activeSheet.effectiveCutLengthMm < sheetL - 1 &&
+                (() => {
+                  const xCut = activeSheet.effectiveCutLengthMm;
+                  const uncutW = sheetL - xCut;
+                  const topLeft = mapPt(xCut, sheetW);
+                  const center = mapPt(xCut + uncutW / 2, sheetW / 2);
+                  const lbl = `Phần cuộn chưa cắt (${formatCleanNumber(uncutW)} mm)`;
+                  const fz = Math.max(
+                    16,
+                    Math.min(36, (uncutW * 0.8) / Math.max(10, lbl.length * 0.56), sheetW * 0.14),
+                  );
+                  return (
+                    <g className="pointer-events-none select-none">
+                      <rect
+                        x={topLeft.x}
+                        y={topLeft.y}
+                        width={uncutW}
+                        height={sheetW}
+                        fill="rgba(148, 163, 184, 0.08)"
+                      />
+                      {uncutW >= 220 && (
+                        <text
+                          x={center.x}
+                          y={center.y + fz * 0.35}
+                          fill="#94a3b8"
+                          fontSize={fz}
+                          fontWeight={600}
+                          textAnchor="middle"
+                        >
+                          {lbl}
+                        </text>
+                      )}
+                    </g>
+                  );
+                })()}
+
+              {/* Kích thước phủ bì khổ tôn / chiều dài cắt thực Tôn cuộn */}
               <text
                 x={padX + sheetL / 2}
                 y={padY - dimFont * 0.6}
-                fill="#4ade80"
+                fill={activeSheet.isCoilMode ? '#fcd34d' : '#4ade80'}
                 fontSize={dimFont}
                 fontWeight={700}
                 textAnchor="middle"
               >
-                Tấm #{activeSheet.sheetIndex}/{nesting.sheets.length} · Tôn t={formatCleanNumber(activeSheet.thickness)}mm ·{' '}
-                {formatCleanNumber(sheetL)} × {formatCleanNumber(sheetW)} mm · Xoay:{' '}
-                {ROTATION_SHORT_LABEL[activeRotationMode]}
+                Tấm #{activeSheet.sheetIndex}/{nesting.sheets.length} ·{' '}
+                {activeSheet.isCoilMode ? 'Tôn cuộn' : 'Tôn tấm'} t=
+                {formatCleanNumber(activeSheet.thickness)}mm · {formatCleanNumber(sheetW)} ×{' '}
+                {formatCleanNumber(sheetL)} mm
+                {activeSheet.isCoilMode && activeSheet.effectiveCutLengthMm
+                  ? ` · Cắt thực ${formatCleanNumber(activeSheet.effectiveCutLengthMm)} mm (${activeSheet.utilizationPct}%)`
+                  : ''}{' '}
+                · Xoay: {ROTATION_SHORT_LABEL[activeRotationMode]}
                 {activeHasOverride ? ' (Riêng)' : ''}
               </text>
+              {activeSheet.isCoilMode && activeSheet.effectiveCutLengthMm && (
+                <text
+                  x={padX + activeSheet.effectiveCutLengthMm / 2}
+                  y={padY + sheetW + dimFont * 1.15}
+                  fill="#fbbf24"
+                  fontSize={dimFont * 0.88}
+                  fontWeight={700}
+                  textAnchor="middle"
+                >
+                  Cắt thực: {formatCleanNumber(activeSheet.effectiveCutLengthMm)} mm (Hiệu suất vùng cắt:{' '}
+                  {activeSheet.utilizationPct}%)
+                </text>
+              )}
               <text
                 x={padX - dimFont * 0.55}
                 y={padY + sheetW / 2}
@@ -758,7 +861,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                 );
               })}
 
-              {/* 3. Các mảng tôn thừa & đường cắt khoanh tách tôn thừa */}
+              {/* 3a. Các mảng tôn thừa thực đạt ngưỡng tái sử dụng */}
               {activeSheet.remnantPlan?.enabled && activeSheet.remnantPlan.remnants.length > 0 && (
                 <g className="pointer-events-none select-none">
                   {activeSheet.remnantPlan.remnants.map((rem) => {
@@ -797,6 +900,12 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                       </g>
                     );
                   })}
+                </g>
+              )}
+
+              {/* 3b. Các đường cắt khoanh tách tôn thừa & đường cắt đứt Tôn cuộn tại X_end */}
+              {activeSheet.remnantPlan && activeSheet.remnantPlan.cutLines.length > 0 && (
+                <g className="pointer-events-none select-none">
                   {activeSheet.remnantPlan.cutLines.map((rc) => {
                     const p1 = mapPt(rc.x1, rc.y1);
                     const p2 = mapPt(rc.x2, rc.y2);
@@ -842,6 +951,15 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
           <span className="text-white">Đường cắt &amp; lỗ</span>
           <span className="text-slate-600">·</span>
           <span className="text-orange-300">Số cam: nhãn in PDF</span>
+          {activeSheet?.isCoilMode && activeSheet.effectiveCutLengthMm && (
+            <>
+              <span className="text-slate-600">·</span>
+              <span className="font-semibold text-amber-300">
+                Cắt thực: {formatCleanNumber(activeSheet.effectiveCutLengthMm)} mm (
+                {activeSheet.utilizationPct}%)
+              </span>
+            </>
+          )}
           {activeSheet?.remnantPlan?.enabled && activeSheet.remnantPlan.remnants.length > 0 && (
             <>
               <span className="text-slate-600">·</span>

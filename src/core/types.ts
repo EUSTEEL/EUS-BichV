@@ -753,6 +753,12 @@ export interface NestingSheetConfig {
   sheetWidth: number;
   /** Chiều dài khổ tôn (trục X, mm), mặc định 3200 */
   sheetLength: number;
+  /** Lưu ngầm bề rộng khổ tấm rời đang chọn (cho nhóm t > 1.5 mm khi người dùng chọn khổ cuộn) */
+  flatSheetWidth?: number;
+  /** Lưu ngầm chiều dài khổ tấm rời đang chọn (cho nhóm t > 1.5 mm khi người dùng chọn khổ cuộn) */
+  flatSheetLength?: number;
+  /** Lưu ngầm bề rộng khổ tôn cuộn đang cài đặt (cho nhóm t <= 1.5 mm, mặc định 1200 mm) */
+  coilSheetWidth?: number;
   /** Lề 4 mép tấm tôn (mm), mặc định 3 */
   margin: number;
   /** Khe hở giữa các phôi (mm), mặc định 3 */
@@ -863,8 +869,14 @@ export interface NestedSheet {
   thickness: number;
   sheetLength: number;
   sheetWidth: number;
+  /** true nếu tấm thuộc nhóm Tôn cuộn (t <= 1.5 mm); false nếu thuộc Tôn tấm rời (t > 1.5 mm) */
+  isCoilMode?: boolean;
+  /** Chiều dài cắt thực X_end trên tấm (mm) */
+  effectiveCutLengthMm?: number;
+  /** Tỷ lệ tận dụng thực trên vùng cắt 0..X_end (0..100%) */
+  effectiveUtilizationPct?: number;
   placements: NestedPartPlacement[];
-  /** Tỷ lệ tận dụng diện tích tôn (0..100%) */
+  /** Tỷ lệ tận dụng diện tích tôn (0..100%; với Tôn cuộn là hiệu suất thực trên vùng cắt 0..X_end) */
   utilizationPct: number;
   usedAreaMm2: number;
   totalAreaMm2: number;
@@ -894,6 +906,14 @@ export interface NestingGroupSummary {
   sheetCount: number;
   partCount: number;
   avgUtilizationPct: number;
+  /** true nếu nhóm chạy theo chế độ Tôn cuộn (t <= 1.5 mm) */
+  isCoilMode?: boolean;
+  /** Bề rộng khổ tôn thực tế áp dụng cho nhóm này (mm) */
+  sheetWidth?: number;
+  /** Chiều dài khổ tôn thực tế áp dụng cho nhóm này (mm) */
+  sheetLength?: number;
+  /** Tổng chiều dài cuộn tiêu thụ sum(X_end) (mm) của nhóm Tôn cuộn */
+  totalCoilLengthMm?: number;
 }
 
 export interface NestingResult {

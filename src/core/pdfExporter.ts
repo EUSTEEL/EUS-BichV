@@ -1646,12 +1646,19 @@ function drawNestingSheetPage(
   const hdrTextX = mx + 2.0 + logoW + 2.6;
   const hdrRightX = pageW - mx - 2.4;
 
-  // Hàng chính (lớn & đậm nhất): ĐỘ DÀY | KHỔ TÔN | FILE DXF
+  // Hàng chính (lớn & đậm nhất): ĐỘ DÀY | KHỔ TÔN | FILE CNC
+  const isCoilSheet = Boolean(sheet.isCoilMode);
+  const coilCutLenMm =
+    isCoilSheet && sheet.effectiveCutLengthMm && sheet.effectiveCutLengthMm > 0
+      ? sheet.effectiveCutLengthMm
+      : null;
   const badgeY = my + 1.3;
   const badgeH = 7.4;
   const badgeBaselineY = badgeY + 5.35;
   const thkText = `ĐỘ DÀY: ${formatCleanNumber(sheet.thickness)}mm`;
-  const sizeText = `KHỔ: ${formatCleanNumber(sheet.sheetWidth)} × ${formatCleanNumber(sheet.sheetLength)} mm`;
+  const sizeText = coilCutLenMm
+    ? `CUỘN: ${formatCleanNumber(sheet.sheetWidth)} × Cắt ${formatCleanNumber(coilCutLenMm)} mm`
+    : `KHỔ: ${formatCleanNumber(sheet.sheetWidth)} × ${formatCleanNumber(sheet.sheetLength)} mm`;
   const fileText = `FILE: ${cncFilename}`;
 
   doc.setFont(FONT_NAME, 'bold');
@@ -1673,7 +1680,7 @@ function drawNestingSheetPage(
   doc.rect(sizeX, badgeY, sizeW, badgeH, 'D');
   doc.text(sizeText, sizeX + padBadgeX, badgeBaselineY);
 
-  // Khung 3: TÊN FILE DXF (tự co cỡ chữ nếu tên quá dài, không tràn mép phải)
+  // Khung 3: TÊN FILE CNC (tự co cỡ chữ nếu tên quá dài, không tràn mép phải)
   const fileX = sizeX + sizeW + gapBadge;
   const maxFileBoxW = Math.max(40, hdrRightX - fileX);
   let fileFont = 12.2;
@@ -1687,7 +1694,7 @@ function drawNestingSheetPage(
   doc.text(fileText, fileX + padBadgeX, badgeY + 5.25);
 
   // Hàng phụ (cỡ chữ nhỏ gọn): LSX · Tấm #k/N · cấu hình · Tận dụng
-  const rotMode = resolveNestingRotationMode(nesting.config);
+  const rotMode = sheet.effectiveRotationMode ?? resolveNestingRotationMode(nesting.config);
   const rotStr =
     rotMode === '0'
       ? 'Xếp 0°'
@@ -1701,7 +1708,10 @@ function drawNestingSheetPage(
     remCount > 0
       ? ((sheet.remnantPlan?.totalRemnantAreaMm2 ?? 0) / 1_000_000).toFixed(2)
       : '';
-  const modeStr = `${nesting.config.coEdge ? 'Cắt Trùng Đường 0mm' : `Khe ${nesting.config.gap}mm`} · ${rotStr}${remCount > 0 ? ` · Tôn thừa: ${remCount} mảng (${remAreaM2} m²)` : ''}`;
+  const coilRangeStr = coilCutLenMm
+    ? `Tôn cuộn ${formatCleanNumber(sheet.sheetWidth)}×${formatCleanNumber(sheet.sheetLength)}mm · `
+    : '';
+  const modeStr = `${coilRangeStr}${nesting.config.coEdge ? 'Cắt Trùng Đường 0mm' : `Khe ${nesting.config.gap}mm`} · ${rotStr}${remCount > 0 ? ` · Tôn thừa: ${remCount} mảng (${remAreaM2} m²)` : ''}`;
   doc.setFont(FONT_NAME, 'normal');
   doc.setFontSize(7.8);
   doc.setTextColor(0, 0, 0);
@@ -1714,7 +1724,9 @@ function drawNestingSheetPage(
   doc.setFont(FONT_NAME, 'bold');
   doc.setFontSize(8.4);
   doc.text(
-    `Tận dụng: ${sheet.utilizationPct}% (${sheet.placements.length} phôi)`,
+    coilCutLenMm
+      ? `Tận dụng (0..${formatCleanNumber(coilCutLenMm)}): ${sheet.utilizationPct}% (${sheet.placements.length} phôi)`
+      : `Tận dụng: ${sheet.utilizationPct}% (${sheet.placements.length} phôi)`,
     hdrRightX,
     my + 13.0,
     { align: 'right' },
@@ -1748,17 +1760,48 @@ function drawNestingSheetPage(
   doc.setLineWidth(0.5);
   doc.rect(ox, oy, sw, sh, 'FD');
 
-  // Dim khổ tấm tôn
-  drawHorizontalDim(
-    doc,
-    ox,
-    ox + sw,
-    oy,
-    oy,
-    oy - 3.6,
-    `${formatCleanNumber(sheet.sheetLength)} mm`,
-    8.5,
-  );
+  // Với Tôn cuộn: phân vùng phần cuộn chưa cắt [X_end .. sheetLength] bằng nền xám rất nhạt (không tính tôn thừa)
+  if (coilCutLenMm !== null && coilCutLenMm < sheet.sheetLength - 1) {
+    const xCutPdf = mapX(coilCutLenMm);
+    const uncutW = sheet.sheetLength - coilCutLenMm;
+    const uncutWPdf = uncutW * scale;
+    doc.setFillColor(242, 242, 242);
+    doc.rect(xCutPdf, oy + 0.25, Math.max(0, uncutWPdf - 0.25), Math.max(0, sh - 0.5), 'F');
+    if (uncutWPdf >= 18) {
+      const uncutLbl = `Cuộn chưa cắt (${formatCleanNumber(uncutW)} mm)`;
+      const fzUncut = Math.max(5.5, Math.min(9.0, (uncutWPdf * 1.9) / Math.max(8, uncutLbl.length * 0.52)));
+      doc.setFont(FONT_NAME, 'normal');
+      doc.setFontSize(fzUncut);
+      doc.setTextColor(70, 70, 70);
+      doc.text(uncutLbl, xCutPdf + uncutWPdf / 2, oy + sh / 2 + fzUncut * 0.13, { align: 'center' });
+      doc.setTextColor(0, 0, 0);
+    }
+  }
+
+  // Dim khổ tấm tôn (Tôn cuộn ghi rõ đoạn cắt thực 0..X_end so với chiều dài khung cuộn)
+  if (coilCutLenMm !== null) {
+    drawHorizontalDim(
+      doc,
+      ox,
+      mapX(coilCutLenMm),
+      oy,
+      oy,
+      oy - 3.6,
+      `Cắt thực: ${formatCleanNumber(coilCutLenMm)} mm`,
+      8.5,
+    );
+  } else {
+    drawHorizontalDim(
+      doc,
+      ox,
+      ox + sw,
+      oy,
+      oy,
+      oy - 3.6,
+      `${formatCleanNumber(sheet.sheetLength)} mm`,
+      8.5,
+    );
+  }
   drawVerticalDim(
     doc,
     oy,
@@ -1846,16 +1889,17 @@ function drawNestingSheetPage(
     }
   }
 
-  // 4. Vẽ đường cắt khoanh tách tôn thừa & nhãn kích thước từng mảng tôn thừa (100% Đen Trắng)
-  if (sheet.remnantPlan?.enabled && sheet.remnantPlan.remnants.length > 0) {
+  // 4. Vẽ đường cắt khoanh tách tôn thừa / cắt đứt cuộn X_end & nhãn kích thước từng mảng tôn thừa thực (100% Đen Trắng)
+  if (sheet.remnantPlan && sheet.remnantPlan.cutLines.length > 0) {
     doc.setDrawColor(0, 0, 0);
-    doc.setLineWidth(0.32);
+    doc.setLineWidth(0.38);
     doc.setLineDashPattern([2.4, 1.5], 0);
     for (const rc of sheet.remnantPlan.cutLines) {
       doc.line(mapX(rc.x1), mapY(rc.y1), mapX(rc.x2), mapY(rc.y2));
     }
     doc.setLineDashPattern([], 0);
-
+  }
+  if (sheet.remnantPlan?.enabled && sheet.remnantPlan.remnants.length > 0) {
     for (const rem of sheet.remnantPlan.remnants) {
       const rwPdf = rem.width * scale;
       const rhPdf = rem.height * scale;
@@ -1877,7 +1921,11 @@ function drawNestingSheetPage(
   doc.setFontSize(7.5);
   doc.setTextColor(0, 0, 0);
   const grpLine = nesting.groupSummaries
-    .map((g) => `Độ Dày ${formatCleanNumber(g.thickness)}mm: ${g.sheetCount} tấm (${g.avgUtilizationPct}%)`)
+    .map((g) =>
+      g.isCoilMode
+        ? `Tôn cuộn ${formatCleanNumber(g.thickness)}mm: ${g.sheetCount} tấm · Tổng ${((g.totalCoilLengthMm ?? 0) / 1000).toFixed(2)} m (${g.avgUtilizationPct}%)`
+        : `Tôn tấm ${formatCleanNumber(g.thickness)}mm: ${g.sheetCount} tấm (${g.avgUtilizationPct}%)`,
+    )
     .join('  |  ');
   doc.text(`Tổng hợp: ${grpLine}`, mx, pageH - 2.6);
   doc.text(`Trang ${pageIdx + 1} / ${totalPages}`, pageW - mx, pageH - 2.6, { align: 'right' });

@@ -487,11 +487,23 @@ function isMainCutoffReleaseOp(
 }
 
 /**
+ * Xác định tấm có chạy chế độ cắt đứt Tôn cuộn (`Y: 0.0 → sheetWidth + 2.0`) hay không:
+ * - Ưu tiên cờ tường minh `sheet.isCoilMode` do lõi Trải tấm gán theo độ dày (`t <= 1.5 mm` = true, `t > 1.5 mm` = false).
+ * - Tương thích ngược với đối tượng `NestedSheet` dựng tay không gán `isCoilMode`: xét `thickness <= 1.5` & `sheetLength >= 6000`.
+ */
+export function isCoilNestingSheet(sheet: NestedSheet): boolean {
+  if (typeof sheet.isCoilMode === 'boolean') {
+    return sheet.isCoilMode;
+  }
+  return sheet.thickness <= 1.5 + 1e-6 && sheet.sheetLength >= COIL_MIN_SHEET_LENGTH_MM;
+}
+
+/**
  * Xuất file `.CNC` hoàn chỉnh cho ĐÚNG 1 TẤM TÔN Trải tấm:
- * - Hệ trục Bodor: `X: 0 → X_max` dọc tấm, `Y: 0 → sheetWidth` ngang khổ tôn (riêng cắt đứt 6m `Y: 0.0 → 1202.0`).
+ * - Hệ trục Bodor: `X: 0 → X_max` dọc tấm, `Y: 0 → sheetWidth` ngang khổ tôn (riêng cắt đứt Tôn cuộn `Y: 0.0 → sheetWidth + 2.0`).
  * - Giữ trọn chu trình cuốn chiếu từng cột `Trái → Phải`: trọn bộ lỗ từng thanh (zíc-zắc, cung `G02/G03`)
  *   → đường chia ngang & bậc chữ T giữ neo → đường đứng chốt cột gom mượt Khấu Chấn V `1×2 mm`
- *   → nhánh tôn thừa Kiểu B (0 cắt đè 4 mép ngoài) → đường cắt đứt cuối tấm 6m ở bước cuối cùng.
+ *   → nhánh tôn thừa Kiểu B (0 cắt đè 4 mép ngoài) → đường cắt đứt cuối tấm cuộn ở bước cuối cùng.
  * - Tuyệt đối không xuất nét khắc `MARK` vào file `.CNC`.
  */
 export function exportNestingSheetToCnc(
@@ -500,7 +512,7 @@ export function exportNestingSheetToCnc(
 ): CncSheetExportResult {
   const plan = buildSheetCutPlan(sheet, coEdge);
   const maxY = roundCnc1(sheet.sheetWidth);
-  const isCoil = sheet.sheetLength >= COIL_MIN_SHEET_LENGTH_MM;
+  const isCoil = isCoilNestingSheet(sheet);
   const mainCutX = sheet.remnantPlan?.mainCutX ?? null;
   const cutoffYHigh = isCoil ? resolveCoilCutoffYHigh(sheet.sheetWidth) : maxY;
 
@@ -724,10 +736,16 @@ export function buildNestingSheetCncPreviewData(
     getSheetFlangeTypes(sheet),
   );
 
+  const isCoil = isCoilNestingSheet(sheet);
+  const subtitle =
+    isCoil && sheet.effectiveCutLengthMm
+      ? `Tôn cuộn ${sheet.sheetWidth}×${sheet.sheetLength} mm · Cắt thực ${Math.round(sheet.effectiveCutLengthMm * 10) / 10} mm · ${sheet.placements.length} chi tiết · Hiệu suất ${sheet.utilizationPct}%`
+      : `${sheet.sheetLength}×${sheet.sheetWidth} mm · ${sheet.placements.length} chi tiết · Hiệu suất ${sheet.utilizationPct}%`;
+
   return {
     id: `nesting-sheet-${sheet.sheetIndex}`,
-    title: `Tấm #${sheet.sheetIndex} · t=${sheet.thickness}mm`,
-    subtitle: `${sheet.sheetLength}×${sheet.sheetWidth} mm · ${sheet.placements.length} chi tiết · Hiệu suất ${sheet.utilizationPct}%`,
+    title: `Tấm #${sheet.sheetIndex} · t=${sheet.thickness}mm${isCoil ? ' (Tôn cuộn)' : ''}`,
+    subtitle,
     filename,
     dxfFallbackFilename,
     exportFormat: 'cnc',

@@ -104,7 +104,7 @@ describe('Chặng 1 TDD — Xuất .CNC tôn cuộn Bodor, Gỡ MARK, Tên file 
     const p = createDefaultBichVParams();
     p.L = 800;
     p.W = 500;
-    p.thickness = 2;
+    p.thickness = 1.5;
     p.holes.enabled = true;
     p.holes.bodyHole.shape = 'oval';
     p.holes.cornerHole.shape = 'round';
@@ -118,7 +118,7 @@ describe('Chặng 1 TDD — Xuất .CNC tôn cuộn Bodor, Gỡ MARK, Tên file 
           lsx: '10500',
           itemNo: '1',
           flangeType: 'bich-v-vuong',
-          thickness: 2,
+          thickness: 1.5,
           quantity: 2,
           computed,
         },
@@ -308,7 +308,7 @@ describe('Chặng 1 TDD — Xuất .CNC tôn cuộn Bodor, Gỡ MARK, Tên file 
           lsx: '10502',
           itemNo: '1',
           flangeType: 'bich-v-vuong',
-          thickness: 2,
+          thickness: 1.5,
           quantity: 3,
           computed,
         },
@@ -558,5 +558,109 @@ describe('Chặng 1 TDD — Xuất .CNC tôn cuộn Bodor, Gỡ MARK, Tên file 
       'utf8',
     );
     expect(edgeModalSrc).not.toContain('selectVisibleStepIndices');
+  });
+
+  it('[CNC-5] Đơn hỗn hợp t = 1.5 mm + t = 2.0 mm: nhóm 1.5mm tự tách Tôn cuộn 1200×6000 & cắt đứt X_end (Y: 0.0 → sheetWidth+2.0), nhóm 2.0mm luôn Tôn tấm rời & KHÔNG cắt đứt cuộn, UI đồng bộ tiếng Việt', () => {
+    const p15 = createDefaultBichVParams();
+    p15.L = 900;
+    p15.W = 600;
+    p15.thickness = 1.5;
+
+    const p20 = createDefaultBichVParams();
+    p20.L = 900;
+    p20.W = 600;
+    p20.thickness = 2;
+
+    const mixedItems = [
+      {
+        id: 'mix-15',
+        lsx: '10990',
+        itemNo: '1',
+        flangeType: 'bich-v-vuong' as const,
+        thickness: 1.5,
+        quantity: 3,
+        computed: computeBichV(p15),
+      },
+      {
+        id: 'mix-20',
+        lsx: '10990',
+        itemNo: '2',
+        flangeType: 'bich-v-vuong' as const,
+        thickness: 2,
+        quantity: 2,
+        computed: computeBichV(p20),
+      },
+    ];
+
+    // Khi đang chọn khổ tấm rời 830×3200: t=1.5 tự sang Tôn cuộn 1200×6000; t=2.0 giữ nguyên 830×3200
+    const nestFromFlat = computeNestingLayout(mixedItems, {
+      ...DEFAULT_NESTING_CONFIG,
+      sheetWidth: 830,
+      sheetLength: 3200,
+      gap: 0,
+      coEdge: true,
+      remnantCutEnabled: true,
+    });
+
+    const coilSheets = nestFromFlat.sheets.filter((s) => s.thickness === 1.5);
+    const flatSheets = nestFromFlat.sheets.filter((s) => s.thickness === 2);
+    expect(coilSheets.length).toBeGreaterThanOrEqual(1);
+    expect(flatSheets.length).toBeGreaterThanOrEqual(1);
+
+    for (const sh of coilSheets) {
+      expect(sh.isCoilMode).toBe(true);
+      expect(sh.sheetWidth).toBe(1200);
+      expect(sh.sheetLength).toBe(6000);
+      expect(sh.effectiveCutLengthMm).toBeGreaterThan(0);
+      const cnc = exportNestingSheetToCnc(sh, true);
+      expect(cnc.stats.hasCoilCutoff).toBe(true);
+      const last = cnc.contours[cnc.contours.length - 1];
+      expect(last.startPoint.y).toBe(0);
+      expect(last.endPoint.y).toBe(1202);
+    }
+
+    for (const sh of flatSheets) {
+      expect(sh.isCoilMode).toBe(false);
+      expect(sh.sheetWidth).toBe(830);
+      expect(sh.sheetLength).toBe(3200);
+      const cnc = exportNestingSheetToCnc(sh, true);
+      expect(cnc.stats.hasCoilCutoff).toBe(false);
+      expect(cnc.stats.maxY).toBeLessThanOrEqual(830);
+    }
+
+    // Khi cài khổ cuộn rộng 1250×6000: t=1.5 dùng cuộn 1250×6000 cắt đứt Y: 0.0 → 1252.0; t=2.0 tự về tấm rời 1250×3200 & KHÔNG cắt đứt cuộn
+    const nestFromCoilWide = computeNestingLayout(mixedItems, {
+      ...DEFAULT_NESTING_CONFIG,
+      sheetWidth: 1250,
+      sheetLength: 6000,
+      gap: 0,
+      coEdge: true,
+      remnantCutEnabled: true,
+    });
+    const wideCoilSheet = nestFromCoilWide.sheets.find((s) => s.thickness === 1.5)!;
+    const autoFlatSheet = nestFromCoilWide.sheets.find((s) => s.thickness === 2)!;
+    expect(wideCoilSheet.isCoilMode).toBe(true);
+    expect(wideCoilSheet.sheetWidth).toBe(1250);
+    expect(wideCoilSheet.sheetLength).toBe(6000);
+    const wideCoilCnc = exportNestingSheetToCnc(wideCoilSheet, true);
+    expect(wideCoilCnc.stats.hasCoilCutoff).toBe(true);
+    expect(wideCoilCnc.contours[wideCoilCnc.contours.length - 1].endPoint.y).toBe(1252);
+
+    expect(autoFlatSheet.isCoilMode).toBe(false);
+    expect(autoFlatSheet.sheetWidth).toBe(1250);
+    expect(autoFlatSheet.sheetLength).toBe(3200);
+    const autoFlatCnc = exportNestingSheetToCnc(autoFlatSheet, true);
+    expect(autoFlatCnc.stats.hasCoilCutoff).toBe(false);
+    expect(autoFlatCnc.stats.maxY).toBeLessThanOrEqual(1250);
+
+    // Kiểm tra NestingViewport hiển thị Tôn cuộn vs Tôn tấm rõ ràng và giữ 100% tiếng Việt phổ thông
+    const nestSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/core/components/NestingViewport.tsx'),
+      'utf8',
+    );
+    expect(nestSrc).toContain('Tôn cuộn');
+    expect(nestSrc).toContain('Tôn tấm');
+    expect(nestSrc).toContain('Phần cuộn chưa cắt');
+    expect(nestSrc).toContain('Cắt thực');
   });
 });
