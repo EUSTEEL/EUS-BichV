@@ -1174,109 +1174,45 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
         {/* Header */}
         <div className="flex shrink-0 items-center justify-between border-b border-slate-800 bg-[#0B0F16] px-4 py-2">
           <div className="flex items-center gap-2">
-            <SlidersHorizontal className="h-4 w-4 text-sky-400" />
+            <SlidersHorizontal className="h-4 w-4 text-sky-400" aria-hidden="true" />
             <div>
               <h2 className="text-sm font-semibold text-white">
-                {isSingleBar ? 'Sửa lỗ tự do trên thanh' : 'Sửa lỗ từng cạnh / Tự do'}
+                {isSingleBar ? 'Sửa lỗ tự do trên thanh' : 'Sửa lỗ từng cạnh và tự do'}
               </h2>
               <p className="text-[11px] text-slate-400">
                 {isSingleBar
-                  ? 'Chỉnh tọa độ từng lỗ (X, bước ΔX, tim Y, cỡ lỗ) trực tiếp trên thanh · đồng bộ 2D / Phôi 2D / 3D / PDF / cắt CNC'
-                  : 'Chọn cặp cạnh hoặc từng cạnh bên trái · Chỉnh quy luật riêng hoặc tọa độ từng lỗ bên phải (đồng bộ 2D / Phôi 2D / 3D / PDF / cắt CNC)'}
+                  ? 'Chỉnh tọa độ từng lỗ (X, bước ΔX, tim Y, cỡ lỗ) trực tiếp trên thanh · Đồng bộ 2D, Phôi 2D, 3D, PDF và cắt CNC'
+                  : 'Chọn cạnh ở cột phải hoặc bấm trực tiếp trên sơ đồ · Chỉnh quy luật riêng hoặc tọa độ từng lỗ (đồng bộ 2D, Phôi 2D, 3D, PDF và cắt CNC)'}
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-md p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+            className="rounded-md p-1.5 text-slate-400 transition-colors hover:bg-slate-800 hover:text-white"
             title="Đóng (ESC)"
+            aria-label="Đóng hộp thoại sửa lỗ"
           >
-            <X className="h-4 w-4" />
+            <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
 
-        {/* Body 2 cột: Trái bản vẽ rộng ~65–70%+, Phải tùy chọn cố định gọn 390px cuộn dọc độc lập */}
-        <div className="grid min-h-0 flex-1 grid-cols-1 divide-y divide-slate-800 lg:grid-cols-[minmax(0,1fr)_390px] lg:divide-x lg:divide-y-0">
-          {/* === CỘT TRÁI: CHỌN CẠNH + SƠ ĐỒ 4 CẠNH / 1 THANH + DIM TỨC THÌ === */}
+        {/* Body 2 cột: Trái bản vẽ rộng toàn khung, Phải 540px sát bảng tọa độ đọc rõ 100% chữ số */}
+        <div className="grid min-h-0 flex-1 grid-cols-1 divide-y divide-slate-800 lg:grid-cols-[minmax(0,1fr)_540px] lg:divide-x lg:divide-y-0">
+          {/* === CỘT TRÁI: SƠ ĐỒ 4 CẠNH HOẶC 1 THANH + DIM TỨC THÌ (KHÓA CỨNG SVG) === */}
           <div className="flex min-h-0 flex-col gap-2 overflow-hidden bg-[#0D1219] p-3">
-            {/* Bộ chọn nhanh cặp cạnh & từng cạnh (chỉ hiện với Bích 4 cạnh) */}
-            {!isSingleBar ? (
-              <div className="shrink-0 space-y-1.5">
-                <div className="grid grid-cols-2 gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setSelection('pair-outer')}
-                    className={`rounded-lg border px-2.5 py-1.5 text-left text-[11px] font-medium transition-colors ${
-                      selection === 'pair-outer'
-                        ? 'border-sky-400 bg-sky-600/25 text-sky-200'
-                        : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
-                    }`}
-                  >
-                    <div>2 Cạnh phủ</div>
-                    <div className="text-[10px] text-slate-400">
-                      {outerAxis === 'L' ? 'Trên & Dưới' : 'Trái & Phải'}
-                    </div>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSelection('pair-inner')}
-                    className={`rounded-lg border px-2.5 py-1.5 text-left text-[11px] font-medium transition-colors ${
-                      selection === 'pair-inner'
-                        ? 'border-sky-400 bg-sky-600/25 text-sky-200'
-                        : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
-                    }`}
-                  >
-                    <div>2 Cạnh lọt lòng</div>
-                    <div className="text-[10px] text-slate-400">
-                      {outerAxis === 'L' ? 'Trái & Phải' : 'Trên & Dưới'}
-                    </div>
-                  </button>
-                </div>
-
-                <div className="grid grid-cols-4 gap-1">
-                  {(['top', 'bottom', 'left', 'right'] as RectEdgeKey[]).map((e) => {
-                    const active = selection === e;
-                    const roleLbl = outerEdges.includes(e) ? 'Phủ' : 'Lọt';
-                    return (
-                      <button
-                        key={e}
-                        type="button"
-                        onClick={() => setSelection(e)}
-                        className={`flex items-center justify-between rounded border px-2 py-1 text-[11px] font-medium transition-colors ${
-                          active
-                            ? 'border-amber-400 bg-amber-500/20 text-amber-200'
-                            : isEdgeSelected(e)
-                              ? 'border-sky-500/60 bg-sky-950/50 text-sky-200'
-                              : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
-                        }`}
-                      >
-                        <span className="inline-flex items-center gap-1.5">
-                          <span className={`h-2 w-2 rounded-full ${getEdgeStatusColor(e)}`} />
-                          {RECT_EDGE_LABELS[e]}
-                        </span>
-                        <span className="text-[9.5px] text-slate-400">
-                          {roleLbl}·{edgeHoleCounts[e]}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
+            {isSingleBar && barDrawing && (
+              <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-sky-500/40 bg-sky-950/35 px-3 py-1.5 text-[11px]">
+                <span className="font-semibold text-sky-200">
+                  {barDrawing.barShape === 'u'
+                    ? `Thanh U ${formatCleanNumber(barDrawing.wingA)}×${formatCleanNumber(barDrawing.wingB)}×${formatCleanNumber(barDrawing.lipG)}`
+                    : `Thanh V ${formatCleanNumber(barDrawing.wingA)}×${formatCleanNumber(barDrawing.wingB)}`}
+                  {' · '}L = {formatCleanNumber(barDrawing.L)} mm
+                </span>
+                <span className="text-slate-300">
+                  Hiện có <strong className="text-amber-300">{barDrawing.holes.length} lỗ</strong> trên cánh B
+                </span>
               </div>
-            ) : (
-              barDrawing && (
-                <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-sky-500/40 bg-sky-950/35 px-3 py-1.5 text-[11px]">
-                  <span className="font-semibold text-sky-200">
-                    {barDrawing.barShape === 'u'
-                      ? `Thanh U ${formatCleanNumber(barDrawing.wingA)}×${formatCleanNumber(barDrawing.wingB)}×${formatCleanNumber(barDrawing.lipG)}`
-                      : `Thanh V ${formatCleanNumber(barDrawing.wingA)}×${formatCleanNumber(barDrawing.wingB)}`}
-                    {' · '}L = {formatCleanNumber(barDrawing.L)} mm
-                  </span>
-                  <span className="text-slate-300">
-                    Hiện có <strong className="text-amber-300">{barDrawing.holes.length} lỗ</strong> trên cánh B
-                  </span>
-                </div>
-              )
             )}
 
             {/* Sơ đồ 4 cạnh / 1 thanh + DIM tức thì có Zoom & Pan 1:1 mượt */}
@@ -1653,53 +1589,114 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
             )}
           </div>
 
-          {/* === CỘT PHẢI: CHẾ ĐỘ SỬA LỖ (cố định gọn ~390px, cuộn dọc độc lập) === */}
-          <div className="flex min-h-0 flex-col gap-3 overflow-y-auto p-3.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="text-xs font-semibold text-white">
-                {isSingleBar ? (
-                  <>
-                    Đang chỉnh: <span className="text-sky-300">Cánh đột lỗ B</span>{' '}
-                    <span className="text-[11px] font-normal text-slate-400">
-                      (dài {formatCleanNumber(primaryBarLen)} mm)
-                    </span>
-                  </>
-                ) : (
-                  <>
+          {/* === CỘT PHẢI: CHỌN CẠNH + CHẾ ĐỘ SỬA LỖ + BẢNG TỌA ĐỘ (540px RỘNG RÕ SỐ) === */}
+          <div className="flex min-h-0 flex-col gap-2.5 overflow-y-auto bg-[#111720] p-3.5">
+            {/* Bộ chọn nhanh cặp cạnh & từng cạnh — đặt ngay đầu cột phải sát bảng tọa độ (tự ẩn khi chế độ 1 thanh) */}
+            {!isSingleBar ? (
+              <div className="shrink-0 space-y-1.5 rounded-lg border border-slate-800 bg-[#0D1219] p-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-xs font-semibold text-white">
                     Đang chỉnh:{' '}
                     <span className="text-sky-300">
-                      {targetEdges.map((e) => RECT_EDGE_LABELS[e]).join(' & ')}
+                      {targetEdges.map((e) => RECT_EDGE_LABELS[e]).join(' và ')}
                     </span>{' '}
                     <span className="text-[11px] font-normal text-slate-400">
                       ({primaryIsOuter ? 'Cạnh phủ' : 'Cạnh lọt lòng'} · dài{' '}
                       {formatCleanNumber(primaryBarLen)} mm)
                     </span>
-                  </>
-                )}
-              </div>
-              {!isSingleBar && targetEdges.length === 1 && (
-                <button
-                  type="button"
-                  onClick={handleCopyToOppositeEdge}
-                  className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[10.5px] font-medium text-slate-200 hover:border-sky-500/60 hover:text-white"
-                  title="Sao chép cấu hình cạnh này sang cạnh đối diện"
-                >
-                  <Copy className="h-3 w-3" />
-                  Chép sang cạnh {RECT_EDGE_LABELS[getOppositeEdge(primaryEdge)]}
-                </button>
-              )}
-            </div>
+                  </div>
+                  {targetEdges.length === 1 && (
+                    <button
+                      type="button"
+                      onClick={handleCopyToOppositeEdge}
+                      className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2 py-0.5 text-[10.5px] font-medium text-slate-200 transition-colors hover:border-sky-500/60 hover:text-white"
+                      title="Sao chép cấu hình cạnh này sang cạnh đối diện"
+                    >
+                      <Copy className="h-3 w-3" aria-hidden="true" />
+                      Chép sang {RECT_EDGE_LABELS[getOppositeEdge(primaryEdge)]}
+                    </button>
+                  )}
+                </div>
 
-            {/* Tab chế độ */}
-            <div className={`grid gap-1.5 ${isSingleBar ? 'grid-cols-2' : 'grid-cols-3'}`}>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setSelection('pair-outer')}
+                    className={`rounded-md border px-2.5 py-1.5 text-center text-[11px] font-medium transition-colors ${
+                      selection === 'pair-outer'
+                        ? 'border-sky-400 bg-sky-600/25 text-sky-100'
+                        : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                    }`}
+                  >
+                    <span>2 Cạnh phủ</span>{' '}
+                    <span className="text-[10.5px] text-slate-400">
+                      ({outerAxis === 'L' ? 'Trên · Dưới' : 'Trái · Phải'})
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelection('pair-inner')}
+                    className={`rounded-md border px-2.5 py-1.5 text-center text-[11px] font-medium transition-colors ${
+                      selection === 'pair-inner'
+                        ? 'border-sky-400 bg-sky-600/25 text-sky-100'
+                        : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                    }`}
+                  >
+                    <span>2 Cạnh lọt lòng</span>{' '}
+                    <span className="text-[10.5px] text-slate-400">
+                      ({outerAxis === 'L' ? 'Trái · Phải' : 'Trên · Dưới'})
+                    </span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-4 gap-1">
+                  {(['top', 'bottom', 'left', 'right'] as RectEdgeKey[]).map((e) => {
+                    const active = selection === e;
+                    const roleLbl = outerEdges.includes(e) ? 'Phủ' : 'Lọt';
+                    return (
+                      <button
+                        key={e}
+                        type="button"
+                        onClick={() => setSelection(e)}
+                        className={`flex items-center justify-between rounded border px-2 py-1 text-[11px] font-medium transition-colors ${
+                          active
+                            ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                            : isEdgeSelected(e)
+                              ? 'border-sky-500/60 bg-sky-950/50 text-sky-200'
+                              : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                        }`}
+                      >
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className={`h-2 w-2 rounded-full ${getEdgeStatusColor(e)}`} />
+                          {RECT_EDGE_LABELS[e]}
+                        </span>
+                        <span className="font-mono text-[10px] text-slate-400">
+                          {roleLbl}·{edgeHoleCounts[e]}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : (
+              <div className="text-xs font-semibold text-white">
+                Đang chỉnh: <span className="text-sky-300">Cánh đột lỗ B</span>{' '}
+                <span className="text-[11px] font-normal text-slate-400">
+                  (dài {formatCleanNumber(primaryBarLen)} mm)
+                </span>
+              </div>
+            )}
+
+            {/* Tab chế độ — nằm gọn 1 dòng trên 540px */}
+            <div className={`grid shrink-0 gap-1.5 ${isSingleBar ? 'grid-cols-2' : 'grid-cols-3'}`}>
               {(
                 isSingleBar
                   ? [
-                      { id: 'inherit', lbl: 'Theo quy luật chung' },
+                      { id: 'inherit', lbl: 'Quy luật chung' },
                       { id: 'free', lbl: 'Tự do hoàn toàn' },
                     ]
                   : [
-                      { id: 'inherit', lbl: 'Theo quy luật chung' },
+                      { id: 'inherit', lbl: 'Quy luật chung' },
                       { id: 'rule', lbl: 'Quy luật riêng' },
                       { id: 'free', lbl: 'Tự do hoàn toàn' },
                     ]
@@ -1708,12 +1705,12 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
                   key={tab.id}
                   type="button"
                   onClick={() => switchMode(tab.id as EdgeHoleOverrideMode)}
-                  className={`rounded-lg border px-2 py-1.5 text-[11px] font-medium transition-colors ${
+                  className={`whitespace-nowrap rounded-lg border px-2.5 py-1.5 text-[11.5px] font-semibold transition-colors ${
                     activeMode === tab.id
                       ? tab.id === 'free'
                         ? 'border-amber-400 bg-amber-600 text-white'
                         : 'border-sky-400 bg-sky-600 text-white'
-                      : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                      : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800 hover:text-white'
                   }`}
                 >
                   {tab.lbl}
@@ -1736,7 +1733,7 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
                     </>
                   ) : (
                     <>
-                      Chọn <strong className="text-sky-300">Quy luật riêng</strong> để đổi riêng kiểu chia / cỡ lỗ / tim Y, hoặc chọn{' '}
+                      Chọn <strong className="text-sky-300">Quy luật riêng</strong> để đổi riêng kiểu chia, cỡ lỗ hoặc tim Y, hoặc chọn{' '}
                       <strong className="text-amber-300">Tự do hoàn toàn</strong> để chỉnh tọa độ từng lỗ một.
                     </>
                   )}
@@ -1903,7 +1900,7 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
                     <HoleSpecEditor
                       theme="dark"
                       compact
-                      title="Hình dạng & Cỡ lỗ cạnh này"
+                      title="Hình dạng và cỡ lỗ cạnh này"
                       value={activeRule.bodyHole}
                       eusStandardOval={globalSettings.holes.ovalSizes.D8}
                       quickSmallRoundSizes={[4, 5, 6]}
@@ -1924,36 +1921,36 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
             {/* CHẾ ĐỘ 3: TỰ DO HOÀN TOÀN */}
             {activeMode === 'free' && (
               <div className="flex min-h-0 flex-1 flex-col gap-2">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={handleLoadFromCurrent}
-                    className="inline-flex items-center gap-1 rounded border border-sky-500/50 bg-sky-500/15 px-2 py-1 text-[10.5px] font-medium text-sky-200 hover:bg-sky-500/25"
-                  >
-                    <Download className="h-3 w-3" />
-                    Lấy từ lỗ hiện có
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleAddFreeHole}
-                    className="inline-flex items-center gap-1 rounded border border-emerald-500/50 bg-emerald-500/15 px-2 py-1 text-[10.5px] font-medium text-emerald-200 hover:bg-emerald-500/25"
-                  >
-                    <Plus className="h-3 w-3" />
-                    Thêm lỗ
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleSymmetrizeFreeHoles}
-                    className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[10.5px] font-medium text-slate-200 hover:bg-slate-700"
-                    title="Phản chiếu nửa đầu thanh sang nửa cuối qua tâm"
-                  >
-                    <FlipHorizontal2 className="h-3 w-3" />
-                    Cân đối xứng
-                  </button>
-                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={handleLoadFromCurrent}
+                      className="inline-flex items-center gap-1 rounded border border-sky-500/50 bg-sky-500/15 px-2.5 py-1 text-[11px] font-medium text-sky-200 transition-colors hover:bg-sky-500/25"
+                    >
+                      <Download className="h-3 w-3" aria-hidden="true" />
+                      Lấy từ lỗ hiện có
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleAddFreeHole}
+                      className="inline-flex items-center gap-1 rounded border border-emerald-500/50 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-medium text-emerald-200 transition-colors hover:bg-emerald-500/25"
+                    >
+                      <Plus className="h-3 w-3" aria-hidden="true" />
+                      Thêm lỗ
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleSymmetrizeFreeHoles}
+                      className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] font-medium text-slate-200 transition-colors hover:bg-slate-700"
+                      title="Phản chiếu nửa đầu thanh sang nửa cuối qua tâm"
+                    >
+                      <FlipHorizontal2 className="h-3 w-3" aria-hidden="true" />
+                      Cân đối xứng
+                    </button>
+                  </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-[#0D1219] px-2.5 py-1.5 text-[11px]">
-                  <label className="inline-flex cursor-pointer items-center gap-1.5 text-slate-200">
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-medium text-slate-200">
                     <input
                       type="checkbox"
                       checked={freeSymmetric}
@@ -1962,11 +1959,15 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
                     />
                     <span>Đối xứng 2 đầu</span>
                   </label>
-                  <div className="inline-flex rounded border border-slate-700 bg-slate-900 p-0.5 text-[10.5px]">
+                </div>
+
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-[#0D1219] px-2.5 py-1.5 text-[11px]">
+                  <span className="text-slate-400">Kiểu nhập tọa độ:</span>
+                  <div className="inline-flex rounded border border-slate-700 bg-[#0B0E14] p-0.5 text-[11px]">
                     <button
                       type="button"
                       onClick={() => setFreeInputMode('cumulative')}
-                      className={`rounded px-2 py-0.5 font-medium ${
+                      className={`rounded px-2.5 py-0.5 font-medium transition-colors ${
                         freeInputMode === 'cumulative'
                           ? 'bg-sky-600 text-white'
                           : 'text-slate-400 hover:text-white'
@@ -1977,7 +1978,7 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
                     <button
                       type="button"
                       onClick={() => setFreeInputMode('step')}
-                      className={`rounded px-2 py-0.5 font-medium ${
+                      className={`rounded px-2.5 py-0.5 font-medium transition-colors ${
                         freeInputMode === 'step'
                           ? 'bg-sky-600 text-white'
                           : 'text-slate-400 hover:text-white'
@@ -1988,24 +1989,24 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
                   </div>
                 </div>
 
-                {/* Bảng chỉnh từng lỗ */}
-                <div className="min-h-[160px] flex-1 overflow-y-auto rounded-lg border border-slate-800 bg-[#0D1219]">
+                {/* Bảng chỉnh từng lỗ — rộng rãi trên cột 540px, đọc rõ 100% 2 ô Oval 10×14 */}
+                <div className="min-h-[180px] flex-1 overflow-y-auto rounded-lg border border-slate-800 bg-[#0D1219]">
                   {activeFreeHoles.length === 0 ? (
-                    <div className="flex h-32 items-center justify-center text-xs text-slate-500">
-                      Chưa có lỗ nào — bấm "Lấy từ lỗ hiện có" hoặc "+ Thêm lỗ".
+                    <div className="flex h-32 items-center justify-center text-xs text-slate-400">
+                      Chưa có lỗ nào — bấm &ldquo;Lấy từ lỗ hiện có&rdquo; hoặc &ldquo;Thêm lỗ&rdquo;.
                     </div>
                   ) : (
-                    <table className="w-full text-left text-[11px]">
-                      <thead className="sticky top-0 bg-slate-950/95 text-[10px] uppercase text-slate-400">
+                    <table className="w-full table-fixed text-left text-[11.5px]">
+                      <thead className="sticky top-0 z-10 bg-[#0A0E14] text-[10px] font-semibold uppercase tracking-wide text-slate-400">
                         <tr>
-                          <th className="px-2 py-1.5">#</th>
-                          <th className="px-1.5 py-1.5">
-                            {freeInputMode === 'cumulative' ? 'X từ đầu thanh' : 'Bước ΔX'}
+                          <th className="w-8 px-2 py-2">#</th>
+                          <th className="w-[100px] px-1.5 py-2">
+                            {freeInputMode === 'cumulative' ? 'Tọa độ X' : 'Bước ΔX'}
                           </th>
-                          <th className="px-1.5 py-1.5">Dạng</th>
-                          <th className="px-1.5 py-1.5">Kích thước (mm)</th>
-                          <th className="px-1.5 py-1.5">Tim Y</th>
-                          <th className="px-1.5 py-1.5 text-center">Xóa</th>
+                          <th className="w-[82px] px-1.5 py-2">Dạng lỗ</th>
+                          <th className="px-1.5 py-2">Kích thước (mm)</th>
+                          <th className="w-[68px] px-1.5 py-2">Tim Y</th>
+                          <th className="w-10 px-1.5 py-2 text-center">Xóa</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-800/80">
@@ -2033,17 +2034,22 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
                               }
                             >
                               <td
-                                className={`px-2 py-1 font-mono text-[10.5px] ${
+                                className={`px-2 py-1.5 font-mono text-[11px] ${
                                   isRowActive ? 'font-bold text-amber-300' : 'text-slate-400'
                                 }`}
                               >
                                 {idx + 1}
                               </td>
-                              <td className="w-24 px-1.5 py-1">
+                              <td className="px-1.5 py-1.5">
                                 <NumericDraftInput
                                   value={freeInputMode === 'cumulative' ? fromStart : stepVal}
                                   min={1}
                                   max={primaryBarLen - 1}
+                                  ariaLabel={
+                                    freeInputMode === 'cumulative'
+                                      ? `Tọa độ X lỗ ${idx + 1}`
+                                      : `Bước ΔX lỗ ${idx + 1}`
+                                  }
                                   onCommit={(v) => {
                                     if (v === null) return;
                                     if (freeInputMode === 'cumulative') {
@@ -2058,12 +2064,13 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
                                       handleStepChangeAt(idx, v);
                                     }
                                   }}
-                                  className={INPUT_CLS}
+                                  className={`${INPUT_CLS} text-right`}
                                 />
                               </td>
-                              <td className="w-20 px-1.5 py-1">
+                              <td className="px-1.5 py-1.5">
                                 <select
                                   value={h.spec.shape}
+                                  aria-label={`Dạng lỗ ${idx + 1}`}
                                   onChange={(e) => {
                                     const shape = e.target.value as 'oval' | 'round';
                                     handleUpdateFreeHoleAt(idx, (cur) => ({
@@ -2077,14 +2084,15 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
                                   <option value="round">Tròn</option>
                                 </select>
                               </td>
-                              <td className="px-1.5 py-1">
+                              <td className="px-1.5 py-1.5">
                                 {h.spec.shape === 'round' ? (
-                                  <div className="flex items-center gap-1">
-                                    <span className="text-[10px] text-slate-400">Ø</span>
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="text-[11px] text-slate-400">Ø</span>
                                     <NumericDraftInput
                                       value={h.spec.diameter}
                                       min={2}
                                       max={60}
+                                      ariaLabel={`Đường kính lỗ ${idx + 1}`}
                                       onCommit={(d) =>
                                         d !== null &&
                                         handleUpdateFreeHoleAt(idx, (cur) => ({
@@ -2092,15 +2100,16 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
                                           spec: { ...cur.spec, shape: 'round', diameter: d },
                                         }))
                                       }
-                                      className={INPUT_CLS}
+                                      className={`${INPUT_CLS} text-right`}
                                     />
                                   </div>
                                 ) : (
-                                  <div className="flex items-center gap-1">
+                                  <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-1.5">
                                     <NumericDraftInput
                                       value={h.spec.ovalWidth}
                                       min={2}
                                       max={40}
+                                      ariaLabel={`Rộng oval lỗ ${idx + 1}`}
                                       onCommit={(w) =>
                                         w !== null &&
                                         handleUpdateFreeHoleAt(idx, (cur) => ({
@@ -2113,13 +2122,14 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
                                           },
                                         }))
                                       }
-                                      className={INPUT_CLS}
+                                      className={`${INPUT_CLS} min-w-[48px] text-right`}
                                     />
-                                    <span className="text-[10px] text-slate-500">×</span>
+                                    <span className="text-[11px] text-slate-500">×</span>
                                     <NumericDraftInput
                                       value={h.spec.ovalLength}
                                       min={2}
                                       max={80}
+                                      ariaLabel={`Dài oval lỗ ${idx + 1}`}
                                       onCommit={(l) =>
                                         l !== null &&
                                         handleUpdateFreeHoleAt(idx, (cur) => ({
@@ -2131,16 +2141,17 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
                                           },
                                         }))
                                       }
-                                      className={INPUT_CLS}
+                                      className={`${INPUT_CLS} min-w-[48px] text-right`}
                                     />
                                   </div>
                                 )}
                               </td>
-                              <td className="w-16 px-1.5 py-1">
+                              <td className="px-1.5 py-1.5">
                                 <NumericDraftInput
                                   value={h.edgeOffsetY ?? activeHoleEdgeOffset}
                                   min={2}
                                   max={Math.max(4, activeWingB - 2)}
+                                  ariaLabel={`Tim Y lỗ ${idx + 1}`}
                                   onCommit={(y) =>
                                     y !== null &&
                                     handleUpdateFreeHoleAt(idx, (cur) => ({
@@ -2148,17 +2159,18 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
                                       edgeOffsetY: y,
                                     }))
                                   }
-                                  className={INPUT_CLS}
+                                  className={`${INPUT_CLS} text-right`}
                                 />
                               </td>
-                              <td className="px-1.5 py-1 text-center">
+                              <td className="px-1.5 py-1.5 text-center">
                                 <button
                                   type="button"
                                   onClick={() => handleDeleteFreeHoleAt(idx)}
-                                  className="rounded p-1 text-slate-400 hover:bg-red-900/50 hover:text-red-300"
+                                  className="rounded p-1 text-slate-400 transition-colors hover:bg-red-900/50 hover:text-red-300"
                                   title="Xóa lỗ này"
+                                  aria-label={`Xóa lỗ ${idx + 1}`}
                                 >
-                                  <Trash2 className="h-3.5 w-3.5" />
+                                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                                 </button>
                               </td>
                             </tr>
@@ -2170,10 +2182,10 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
                 </div>
 
                 {tailRemain !== null && (
-                  <div className="flex items-center justify-between text-[10.5px] text-slate-400">
+                  <div className="flex shrink-0 items-center justify-between gap-2 whitespace-nowrap text-[11px] text-slate-400">
                     <span>
                       Mốc 0 = đầu thanh ({formatCleanNumber(primaryBarStart)} mm) · Dài thanh{' '}
-                      {formatCleanNumber(primaryBarLen)} mm
+                      <strong className="text-slate-200">{formatCleanNumber(primaryBarLen)} mm</strong>
                     </span>
                     <span>
                       Dư cuối thanh:{' '}
@@ -2188,7 +2200,7 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
 
         {/* Footer */}
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-slate-800 bg-[#0B0F16] px-4 py-2.5 text-xs">
-          <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-300">
+          <div className="flex flex-wrap items-center gap-3 text-[11.5px] text-slate-300">
             <span>
               Tổng: <strong className="text-sky-300">{draftComputed.summary.totalBoltHoles} lỗ</strong>
             </span>
@@ -2206,15 +2218,15 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
             <button
               type="button"
               onClick={handleResetAllEdges}
-              className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-3 py-1.5 text-[11px] font-medium text-slate-200 hover:bg-slate-700"
+              className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-3 py-1.5 text-[11.5px] font-medium text-slate-200 transition-colors hover:bg-slate-700"
             >
-              <RotateCcw className="h-3.5 w-3.5" />
+              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
               Về quy luật chung
             </button>
             <button
               type="button"
               onClick={onClose}
-              className="rounded-md border border-slate-700 px-3 py-1.5 text-[11px] font-medium text-slate-300 hover:bg-slate-800"
+              className="rounded-md border border-slate-700 px-3 py-1.5 text-[11.5px] font-medium text-slate-300 transition-colors hover:bg-slate-800 hover:text-white"
             >
               Hủy
             </button>
@@ -2227,9 +2239,9 @@ export const EdgeHoleEditorModal: React.FC<EdgeHoleEditorModalProps> = ({
                 });
                 onClose();
               }}
-              className="inline-flex items-center gap-1.5 rounded-md bg-sky-600 px-4 py-1.5 text-[11px] font-semibold text-white hover:bg-sky-500"
+              className="inline-flex items-center gap-1.5 rounded-md bg-sky-600 px-4 py-1.5 text-[11.5px] font-semibold text-white transition-colors hover:bg-sky-500"
             >
-              <Save className="h-3.5 w-3.5" />
+              <Save className="h-3.5 w-3.5" aria-hidden="true" />
               Áp dụng
             </button>
           </div>

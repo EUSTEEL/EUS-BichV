@@ -15,6 +15,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
+import { getProductDisplayLabel } from '../drawingWizard';
 import { polylineToSvgPath } from '../geometry2d';
 import { formatCleanNumber } from '../holeDistribution';
 import {
@@ -31,28 +32,15 @@ import type {
   NestingRotationMode,
   NestingSheetConfig,
   OversizePartAlert,
-  Phase1FlangeId,
   SheetOrientationOverridesMap,
   SheetSizePreset,
 } from '../types';
 import { NumericDraftInput } from './NumericDraftInput';
 
-const SHORT_TYPE_LABEL: Record<Phase1FlangeId, string> = {
-  'bich-v-vuong': 'V Chuẩn',
-  'bich-v8': 'V8',
-  'bich-u-vuong': 'Bích U',
-  'vanh-v-tron': 'Vành Tròn',
-  'bich-v-tuy-chon': 'V Tự Chọn',
-  'thanh-v-u': 'Thanh V/U',
-  'tai-treo-v': 'Tai V',
-  'tai-treo-u': 'Tai U',
-  'tai-treo-tuy-chon': 'Tai TC',
-};
-
 const ROTATION_SHORT_LABEL: Record<NestingRotationMode, string> = {
   '0': '0°',
   '90': '90°',
-  '0-90': '0°/90°',
+  '0-90': '0°–90°',
   smart: 'Thông minh',
 };
 
@@ -331,12 +319,12 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
   };
 
   return (
-    <div className="flex h-full w-full flex-col bg-[#0f172a] text-slate-100">
-      {/* Thanh ngang 1 dòng duy nhất: Cấu hình tấm tôn */}
-      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-slate-800 bg-slate-900/95 px-3 py-1.5 text-xs">
-        <div className="flex flex-wrap items-center gap-2">
+    <div className="flex h-full w-full flex-col bg-[#0B0E14] text-slate-100">
+      {/* Thanh 1: Khổ tôn & Chiến lược cắt — luôn gọn 1 dòng ngay ở 1366px */}
+      <div className="flex shrink-0 flex-nowrap items-center justify-between gap-2 overflow-x-auto border-b border-slate-800 bg-[#111720] px-3 py-1.5 text-xs">
+        <div className="flex shrink-0 items-center gap-2">
           {/* Preset khổ tôn */}
-          <div className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800/80 p-0.5">
+          <div className="inline-flex shrink-0 items-center gap-0.5 rounded-lg border border-slate-700/90 bg-[#0B0E14] p-0.5">
             {sheetPresets.map((preset) => {
               const active =
                 config.sheetWidth === preset.sheetWidth &&
@@ -346,10 +334,10 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                   key={preset.id}
                   type="button"
                   onClick={() => handleUpdateSheetSize(preset.sheetWidth, preset.sheetLength)}
-                  className={`rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
+                  className={`whitespace-nowrap rounded-md px-2 py-1 text-[11px] font-medium tabular-nums transition-colors ${
                     active
                       ? 'bg-sky-600 text-white'
-                      : 'text-slate-300 hover:bg-slate-700 hover:text-white'
+                      : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                   }`}
                 >
                   {preset.label}
@@ -359,7 +347,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
           </div>
 
           {/* Nhập tự do Rộng × Dài */}
-          <div className="flex items-center gap-1 text-[11px] text-slate-300">
+          <div className="flex shrink-0 items-center gap-1 text-[11px] text-slate-300">
             <span>Khổ:</span>
             <NumericDraftInput
               value={config.sheetWidth}
@@ -367,7 +355,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
               max={4000}
               ariaLabel="Bề rộng khổ tôn"
               onCommit={(v) => v !== null && handleUpdateSheetSize(v, config.sheetLength)}
-              className="w-16 rounded border border-slate-700 bg-slate-800 px-1.5 py-1 text-center font-medium tabular-nums text-white focus:border-sky-500 focus:outline-none"
+              className="w-16 rounded border border-slate-700 bg-[#0B0E14] px-1.5 py-1 text-center font-medium tabular-nums text-white focus:border-sky-400 focus:outline-none"
             />
             <span className="text-slate-500">×</span>
             <NumericDraftInput
@@ -376,138 +364,52 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
               max={15000}
               ariaLabel="Chiều dài khổ tôn"
               onCommit={(v) => v !== null && handleUpdateSheetSize(config.sheetWidth, v)}
-              className="w-20 rounded border border-slate-700 bg-slate-800 px-1.5 py-1 text-center font-medium tabular-nums text-white focus:border-sky-500 focus:outline-none"
+              className="w-20 rounded border border-slate-700 bg-[#0B0E14] px-1.5 py-1 text-center font-medium tabular-nums text-white focus:border-sky-400 focus:outline-none"
             />
           </div>
 
           {/* Khe hở giữa các phôi (mép tôn tự khóa 0 mm theo máy cắt Bodor tự dò mép) */}
-          <div className="flex items-center gap-1.5 text-[11px] text-slate-300">
-            <span>Khe</span>
+          <div className="flex shrink-0 items-center gap-1.5 text-[11px] text-slate-300">
+            <span>Khe:</span>
             <NumericDraftInput
               value={config.gap}
               min={0}
               max={50}
               ariaLabel="Khe hở giữa các phôi"
               onCommit={(v) => v !== null && onChangeConfig({ ...config, gap: Math.max(0, v) })}
-              className="w-11 rounded border border-slate-700 bg-slate-800 px-1 py-1 text-center font-semibold tabular-nums text-white focus:border-sky-500 focus:outline-none"
+              className="w-11 rounded border border-slate-700 bg-[#0B0E14] px-1 py-1 text-center font-semibold tabular-nums text-white focus:border-sky-400 focus:outline-none"
             />
+            <span className="text-slate-400">mm</span>
           </div>
+        </div>
 
-          {/* Cắt Trùng Đường 0 mm */}
+        {/* Công tắc Cắt trùng đường & Tách tôn thừa */}
+        <div className="flex shrink-0 items-center gap-2">
           <button
             type="button"
             onClick={() => onChangeConfig({ ...config, coEdge: !config.coEdge })}
             title="Xếp sát 0 mm cho thanh thẳng và tự khử trùng đoạn biên chung để máy laser chỉ cắt 1 lần"
-            className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
+            className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors ${
               config.coEdge
-                ? 'border-emerald-500 bg-emerald-950/70 text-emerald-300'
-                : 'border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700'
+                ? 'border-emerald-500/70 bg-emerald-950/60 text-emerald-200'
+                : 'border-slate-700 bg-slate-800/90 text-slate-300 hover:bg-slate-700 hover:text-white'
             }`}
           >
-            <Scissors className="h-3 w-3" />
-            Cắt Trùng Đường (0mm)
+            <Scissors className="h-3 w-3" aria-hidden="true" />
+            <span>Cắt Trùng Đường (0 mm)</span>
           </button>
 
-          {/* Cụm xoay áp dụng riêng cho tấm đang xem (0° | 90° | 0°/90° | Xoay thông minh + Áp dụng tất cả) */}
-          <div className="inline-flex flex-wrap items-center gap-1 rounded-md border border-slate-700/90 bg-slate-800/60 px-1.5 py-0.5">
-            {activeSheet && (
-              <span
-                title={
-                  activeHasOverride
-                    ? `Tấm #${activeSheet.sheetIndex} đang dùng chế độ xoay riêng (${ROTATION_SHORT_LABEL[activeRotationMode]})`
-                    : `Đang chỉnh chế độ xoay cho Tấm #${activeSheet.sheetIndex} (các tấm trước giữ nguyên, tấm sau tự tính phần còn lại)`
-                }
-                className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-semibold ${
-                  activeHasOverride
-                    ? 'bg-amber-500/20 text-amber-200 ring-1 ring-amber-400/50'
-                    : 'bg-slate-900/70 text-slate-300'
-                }`}
-              >
-                <span>Tấm #{activeSheet.sheetIndex}</span>
-                {activeHasOverride && <span className="text-[9.5px] text-amber-300">· Riêng</span>}
-              </span>
-            )}
-
-            <div className="inline-flex items-center rounded border border-slate-700 bg-slate-900/80 p-0.5">
-              {(
-                [
-                  { id: '0', lbl: '0°', title: 'Xếp thẳng 0° theo chiều dài tấm tôn cho tấm đang xem' },
-                  {
-                    id: '90',
-                    lbl: '90°',
-                    title: 'Xoay phôi đứng 90° theo bề rộng tấm tôn cho tấm đang xem',
-                  },
-                  {
-                    id: '0-90',
-                    lbl: '0°/90°',
-                    title: 'Tự chọn 0° hoặc 90° thẳng hàng gọn nhất cho tấm đang xem',
-                  },
-                ] as Array<{ id: NestingRotationMode; lbl: string; title: string }>
-              ).map((rm) => {
-                const active = activeRotationMode === rm.id;
-                return (
-                  <button
-                    key={rm.id}
-                    type="button"
-                    title={rm.title}
-                    onClick={() => handleSelectSheetRotation(rm.id)}
-                    className={`inline-flex items-center gap-0.5 rounded px-2 py-0.5 text-[11px] font-medium transition-colors ${
-                      active
-                        ? 'bg-sky-600 text-white shadow-xs'
-                        : 'text-slate-300 hover:bg-slate-700 hover:text-white'
-                    }`}
-                  >
-                    {rm.id === '90' && <RotateCw className="h-3 w-3" />}
-                    <span>{rm.lbl}</span>
-                  </button>
-                );
-              })}
-            </div>
-
-            <button
-              type="button"
-              onClick={() =>
-                handleSelectSheetRotation(activeRotationMode === 'smart' ? '0' : 'smart')
-              }
-              title="Xoay thông minh tối ưu tôn thừa cho tấm đang xem: tự chọn 0°/90°, lồng ngược 180° ăn khớp ngàm & đầu vát, xếp chéo Vành tròn nhiều góc & điền Tai Treo vào khe trống."
-              className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-semibold transition-colors ${
-                activeRotationMode === 'smart'
-                  ? 'border-amber-400 bg-amber-500/20 text-amber-200 shadow-xs'
-                  : 'border-slate-700 bg-slate-900/70 text-slate-300 hover:bg-slate-700'
-              }`}
-            >
-              <Sparkles className="h-3.5 w-3.5 text-amber-300" />
-              <span>Xoay thông minh</span>
-            </button>
-
-            {nesting.sheets.length > 0 && (
-              <button
-                type="button"
-                onClick={handleApplyRotationToAllSheets}
-                title={`Áp dụng chế độ xoay "${ROTATION_SHORT_LABEL[activeRotationMode]}" của tấm đang xem cho tất cả các tấm`}
-                className={`rounded border px-2 py-0.5 text-[10.5px] font-medium transition-colors ${
-                  activeHasOverride || hasAnyOverride
-                    ? 'border-sky-400/70 bg-sky-500/20 text-sky-200 hover:bg-sky-500/30'
-                    : 'border-slate-700 bg-slate-900/70 text-slate-400 hover:bg-slate-700 hover:text-slate-200'
-                }`}
-              >
-                Áp dụng tất cả
-              </button>
-            )}
-          </div>
-
-          {/* Công tắc Đường cắt khoanh tách tôn thừa thông minh — MẶC ĐỊNH BẬT */}
           <button
             type="button"
             onClick={() => onChangeConfig({ ...config, remnantCutEnabled: !remnantEnabled })}
             title="Tự động tạo đường cắt thẳng vuông góc tách mảng tôn thừa đạt chuẩn tái sử dụng (không cắt đè 4 mép ngoài tấm tôn)"
-            className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+            className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
               remnantEnabled
-                ? 'border-teal-400 bg-teal-500/20 text-teal-200 shadow-xs'
-                : 'border-slate-700 bg-slate-800 text-slate-400 hover:bg-slate-700 hover:text-slate-200'
+                ? 'border-teal-400/75 bg-teal-950/60 text-teal-200 shadow-xs'
+                : 'border-slate-700 bg-slate-800/90 text-slate-400 hover:bg-slate-700 hover:text-slate-200'
             }`}
           >
-            <Crop className="h-3.5 w-3.5" />
+            <Crop className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Tách tôn thừa: {remnantEnabled ? 'BẬT' : 'TẮT'}</span>
           </button>
         </div>
@@ -515,163 +417,255 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
 
       {/* Khu vực chính 2 cột: Trái = Tấm tôn Nesting | Phải = Cột chọn mục & Xuất file */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[#0D1117]">
           {/* Cảnh báo đỏ phôi vượt khổ tôn + nút 1-click Tự chia chiều L */}
-      {nesting.oversizeAlerts.length > 0 && (
-        <div className="border-b border-red-800/80 bg-red-950/85 px-3 py-2 text-xs text-red-100">
-          <div className="flex items-center gap-2 font-semibold text-red-200">
-            <AlertTriangle className="h-4 w-4 shrink-0 text-red-400" />
-            <span>
-              Phát hiện {nesting.oversizeAlerts.length} mục vượt khổ tôn ({formatCleanNumber(config.sheetWidth)} ×{' '}
-              {formatCleanNumber(config.sheetLength)} mm):
-            </span>
-          </div>
-          <div className="mt-1.5 flex flex-wrap gap-2">
-            {nesting.oversizeAlerts.map((alert) => {
-              const isRect = alert.flangeType !== 'vanh-v-tron';
-              return (
-                <div
-                  key={alert.itemId}
-                  className="flex flex-wrap items-center gap-2 rounded-lg border border-red-700/80 bg-red-900/50 px-2.5 py-1.5"
-                >
-                  <span>
-                    <strong>{alert.itemNo ? `Mục ${alert.itemNo}` : alert.partLabel}</strong>: dài{' '}
-                    <strong className="text-white">{formatCleanNumber(alert.barLength)} mm</strong> &gt; dài hữu dụng{' '}
-                    {formatCleanNumber(alert.usableSheetLength)} mm
-                  </span>
-                  {isRect ? (
-                    <button
-                      type="button"
-                      onClick={() => onAutoSplitOversize(alert)}
-                      className="inline-flex items-center gap-1 rounded-md bg-amber-500 px-2.5 py-1 text-[11px] font-semibold text-slate-950 shadow-xs hover:bg-amber-400"
+          {nesting.oversizeAlerts.length > 0 && (
+            <div className="shrink-0 border-b border-red-800/80 bg-red-950/85 px-3 py-2 text-xs text-red-100">
+              <div className="flex items-center gap-2 font-semibold text-red-200">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-red-400" aria-hidden="true" />
+                <span>
+                  Phát hiện {nesting.oversizeAlerts.length} mục vượt khổ tôn ({formatCleanNumber(config.sheetWidth)} ×{' '}
+                  {formatCleanNumber(config.sheetLength)} mm):
+                </span>
+              </div>
+              <div className="mt-1.5 flex flex-wrap gap-2">
+                {nesting.oversizeAlerts.map((alert) => {
+                  const isRect = alert.flangeType !== 'vanh-v-tron';
+                  return (
+                    <div
+                      key={alert.itemId}
+                      className="flex flex-wrap items-center gap-2 rounded-lg border border-red-700/80 bg-red-900/50 px-2.5 py-1.5"
                     >
-                      <SplitSquareHorizontal className="h-3.5 w-3.5" />
-                      Tự chia chiều L theo khổ tôn (Chia {alert.recommendedSplits})
-                    </button>
-                  ) : (
-                    <span className="text-[11px] text-amber-200">
-                      → Tăng số mảnh chia Lego (2 / 3 / 4 mảnh) ở mục này
-                    </span>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
+                      <span>
+                        <strong>{alert.itemNo ? `Mục ${alert.itemNo}` : alert.partLabel}</strong>: dài{' '}
+                        <strong className="text-white">{formatCleanNumber(alert.barLength)} mm</strong> &gt; dài hữu dụng{' '}
+                        {formatCleanNumber(alert.usableSheetLength)} mm
+                      </span>
+                      {isRect ? (
+                        <button
+                          type="button"
+                          onClick={() => onAutoSplitOversize(alert)}
+                          className="inline-flex items-center gap-1 rounded-md bg-amber-500 px-2.5 py-1 text-[11px] font-semibold text-slate-950 shadow-xs hover:bg-amber-400"
+                        >
+                          <SplitSquareHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+                          Tự chia chiều L theo khổ tôn (Chia {alert.recommendedSplits})
+                        </button>
+                      ) : (
+                        <span className="text-[11px] text-amber-200">
+                          → Tăng số mảnh chia Lego (2, 3 hoặc 4 mảnh) ở mục này
+                        </span>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
-      {/* Thanh gom nhóm theo độ dày t + chuyển tấm + nút zoom */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900/70 px-3 py-1.5 text-[11px]">
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Tóm tắt gom nhóm độ dày — hiện rõ Tôn cuộn (t <= 1.5mm) vs Tôn tấm (t > 1.5mm) & khổ thực tế */}
-          <div className="flex flex-wrap items-center gap-1.5">
-            {nesting.groupSummaries.map((grp) => {
-              const grpW = grp.sheetWidth ?? config.sheetWidth;
-              const grpL = grp.sheetLength ?? config.sheetLength;
-              const isCoilGrp = Boolean(grp.isCoilMode);
-              const totalCoilM = ((grp.totalCoilLengthMm ?? 0) / 1000).toFixed(2);
-              return (
-                <span
-                  key={`thk-${grp.thickness}`}
-                  className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-semibold ${
-                    isCoilGrp
-                      ? 'border-amber-500/50 bg-amber-950/40 text-amber-100'
-                      : 'border-slate-700 bg-slate-800/90 text-slate-200'
+          {/* Thanh 2: Trái cuộn ngang riêng (Gom độ dày + Tab tấm) | Phải neo cứng (Xoay Tấm #N + Áp dụng tất cả + Zoom) */}
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-800 bg-[#0E131B] px-3 py-1.5 text-[11px]">
+            {/* Vùng cuộn ngang độc lập — không làm vỡ bố cục khi Tôn cuộn có 10–15 tấm */}
+            <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto pb-0.5">
+              {/* Tóm tắt gom nhóm độ dày — hiện rõ Tôn cuộn (t <= 1.5mm) vs Tôn tấm (t > 1.5mm) & khổ thực tế */}
+              {nesting.groupSummaries.map((grp) => {
+                const grpW = grp.sheetWidth ?? config.sheetWidth;
+                const grpL = grp.sheetLength ?? config.sheetLength;
+                const isCoilGrp = Boolean(grp.isCoilMode);
+                const totalCoilM = ((grp.totalCoilLengthMm ?? 0) / 1000).toFixed(2);
+                return (
+                  <span
+                    key={`thk-${grp.thickness}`}
+                    className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border px-2 py-0.5 font-semibold ${
+                      isCoilGrp
+                        ? 'border-amber-500/50 bg-amber-950/40 text-amber-100'
+                        : 'border-slate-700 bg-slate-800/90 text-slate-200'
+                    }`}
+                  >
+                    <Layers className={`h-3 w-3 ${isCoilGrp ? 'text-amber-400' : 'text-sky-400'}`} aria-hidden="true" />
+                    {isCoilGrp ? (
+                      <>
+                        Tôn cuộn t={formatCleanNumber(grp.thickness)}mm ({formatCleanNumber(grpW)}×
+                        {formatCleanNumber(grpL)}): {grp.sheetCount} tấm · Tổng {totalCoilM} m (
+                        {grp.avgUtilizationPct}%)
+                      </>
+                    ) : (
+                      <>
+                        Tôn tấm t={formatCleanNumber(grp.thickness)}mm ({formatCleanNumber(grpW)}×
+                        {formatCleanNumber(grpL)}): {grp.sheetCount} tấm ({grp.avgUtilizationPct}%)
+                      </>
+                    )}
+                  </span>
+                );
+              })}
+
+              {nesting.sheets.length > 0 && (
+                <span className="shrink-0 text-slate-700">|</span>
+              )}
+
+              {/* Tabs chọn tấm tôn */}
+              {nesting.sheets.map((sh, idx) => {
+                const active = idx === selectedSheetIdx;
+                const shMode = sh.effectiveRotationMode ?? globalRotationMode;
+                const shCoilCut =
+                  sh.isCoilMode && sh.effectiveCutLengthMm && sh.effectiveCutLengthMm > 0
+                    ? sh.effectiveCutLengthMm
+                    : null;
+                return (
+                  <button
+                    key={sh.sheetIndex}
+                    type="button"
+                    onClick={() => {
+                      setSelectedSheetIdx(idx);
+                      setHoveredPart(null);
+                    }}
+                    title={
+                      sh.hasOrientationOverride
+                        ? `Tấm ${sh.sheetIndex} đang dùng chế độ xoay riêng: ${ROTATION_SHORT_LABEL[shMode]}`
+                        : `Tấm ${sh.sheetIndex} · ${sh.isCoilMode ? 'Tôn cuộn' : 'Tôn tấm'} · Xoay: ${ROTATION_SHORT_LABEL[shMode]}`
+                    }
+                    className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border px-2 py-0.5 font-medium transition-colors ${
+                      active
+                        ? 'border-sky-400 bg-sky-600 text-white'
+                        : 'border-slate-700 bg-slate-800/90 text-slate-300 hover:bg-slate-700 hover:text-white'
+                    }`}
+                  >
+                    {sh.hasOrientationOverride && (
+                      <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
+                    )}
+                    <span>Tấm {sh.sheetIndex}</span>
+                    <span className="font-normal opacity-85 tabular-nums">
+                      (t{formatCleanNumber(sh.thickness)}
+                      {shCoilCut ? ` · Cắt ${formatCleanNumber(shCoilCut)}mm` : ''} ·{' '}
+                      {sh.utilizationPct}% · {ROTATION_SHORT_LABEL[shMode]})
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Cụm neo cứng bên phải: Xoay Tấm #N + Áp dụng tất cả + Zoom */}
+            <div className="flex shrink-0 items-center gap-1.5 border-l border-slate-800 pl-2">
+              <div className="inline-flex shrink-0 items-center gap-1 rounded-md border border-slate-700/90 bg-[#131B26] px-1.5 py-0.5">
+                {activeSheet && (
+                  <span
+                    title={
+                      activeHasOverride
+                        ? `Tấm #${activeSheet.sheetIndex} đang dùng chế độ xoay riêng (${ROTATION_SHORT_LABEL[activeRotationMode]})`
+                        : `Đang chỉnh chế độ xoay cho Tấm #${activeSheet.sheetIndex}`
+                    }
+                    className={`inline-flex items-center gap-1 whitespace-nowrap rounded px-1.5 py-0.5 text-[10.5px] font-semibold ${
+                      activeHasOverride
+                        ? 'bg-amber-500/20 text-amber-200 ring-1 ring-amber-400/50'
+                        : 'text-slate-300'
+                    }`}
+                  >
+                    <span>Xoay Tấm #{activeSheet.sheetIndex}</span>
+                    {activeHasOverride && <span className="text-[9.5px] text-amber-300">· Riêng</span>}
+                  </span>
+                )}
+
+                <div className="inline-flex items-center rounded border border-slate-700 bg-[#0B0E14] p-0.5">
+                  {(
+                    [
+                      { id: '0', lbl: '0°', title: 'Xếp thẳng 0° theo chiều dài tấm tôn cho tấm đang xem' },
+                      {
+                        id: '90',
+                        lbl: '90°',
+                        title: 'Xoay phôi đứng 90° theo bề rộng tấm tôn cho tấm đang xem',
+                      },
+                      {
+                        id: '0-90',
+                        lbl: '0°–90°',
+                        title: 'Tự chọn 0° hoặc 90° thẳng hàng gọn nhất cho tấm đang xem',
+                      },
+                    ] as Array<{ id: NestingRotationMode; lbl: string; title: string }>
+                  ).map((rm) => {
+                    const active = activeRotationMode === rm.id;
+                    return (
+                      <button
+                        key={rm.id}
+                        type="button"
+                        title={rm.title}
+                        onClick={() => handleSelectSheetRotation(rm.id)}
+                        className={`inline-flex items-center gap-0.5 whitespace-nowrap rounded px-1.5 py-0.5 text-[10.5px] font-medium transition-colors ${
+                          active
+                            ? 'bg-sky-600 text-white shadow-xs'
+                            : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                        }`}
+                      >
+                        {rm.id === '90' && <RotateCw className="h-3 w-3" aria-hidden="true" />}
+                        <span>{rm.lbl}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleSelectSheetRotation(activeRotationMode === 'smart' ? '0' : 'smart')
+                  }
+                  title="Xoay thông minh tối ưu tôn thừa cho tấm đang xem: tự chọn 0° hoặc 90°, lồng ngược 180° ăn khớp ngàm và đầu vát, xếp chéo Vành tròn và điền Tai Treo vào khe trống."
+                  className={`inline-flex items-center gap-1 whitespace-nowrap rounded border px-1.5 py-0.5 text-[10.5px] font-semibold transition-colors ${
+                    activeRotationMode === 'smart'
+                      ? 'border-amber-400 bg-amber-500/20 text-amber-200 shadow-xs'
+                      : 'border-slate-700 bg-[#0B0E14] text-slate-300 hover:bg-slate-800'
                   }`}
                 >
-                  <Layers className={`h-3 w-3 ${isCoilGrp ? 'text-amber-400' : 'text-sky-400'}`} />
-                  {isCoilGrp ? (
-                    <>
-                      Tôn cuộn t={formatCleanNumber(grp.thickness)}mm ({formatCleanNumber(grpW)}×
-                      {formatCleanNumber(grpL)}): {grp.sheetCount} tấm · Tổng {totalCoilM} m (
-                      {grp.avgUtilizationPct}%)
-                    </>
-                  ) : (
-                    <>
-                      Tôn tấm t={formatCleanNumber(grp.thickness)}mm ({formatCleanNumber(grpW)}×
-                      {formatCleanNumber(grpL)}): {grp.sheetCount} tấm ({grp.avgUtilizationPct}%)
-                    </>
-                  )}
-                </span>
-              );
-            })}
-          </div>
+                  <Sparkles className="h-3 w-3 text-amber-300" aria-hidden="true" />
+                  <span>Thông minh</span>
+                </button>
 
-          <span className="hidden text-slate-700 sm:inline">|</span>
+                {nesting.sheets.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleApplyRotationToAllSheets}
+                    title={`Áp dụng chế độ xoay "${ROTATION_SHORT_LABEL[activeRotationMode]}" của tấm đang xem cho tất cả các tấm`}
+                    className={`whitespace-nowrap rounded border px-1.5 py-0.5 text-[10.5px] font-medium transition-colors ${
+                      activeHasOverride || hasAnyOverride
+                        ? 'border-sky-400/70 bg-sky-500/20 text-sky-200 hover:bg-sky-500/30'
+                        : 'border-slate-700 bg-[#0B0E14] text-slate-300 hover:bg-slate-800 hover:text-white'
+                    }`}
+                  >
+                    Áp dụng tất cả
+                  </button>
+                )}
+              </div>
 
-          {/* Tabs chọn tấm tôn */}
-          <div className="flex flex-wrap items-center gap-1">
-            {nesting.sheets.map((sh, idx) => {
-              const active = idx === selectedSheetIdx;
-              const shMode = sh.effectiveRotationMode ?? globalRotationMode;
-              const shCoilCut =
-                sh.isCoilMode && sh.effectiveCutLengthMm && sh.effectiveCutLengthMm > 0
-                  ? sh.effectiveCutLengthMm
-                  : null;
-              return (
+              <div className="flex shrink-0 items-center gap-1">
                 <button
-                  key={sh.sheetIndex}
+                  type="button"
+                  onClick={() => setZoom((z) => Math.min(12, z * 1.25))}
+                  className="rounded border border-slate-700 bg-slate-800/90 p-1 text-slate-200 transition-colors hover:bg-slate-700"
+                  title="Phóng to"
+                  aria-label="Phóng to"
+                >
+                  <ZoomIn className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setZoom((z) => Math.max(0.4, z * 0.8))}
+                  className="rounded border border-slate-700 bg-slate-800/90 p-1 text-slate-200 transition-colors hover:bg-slate-700"
+                  title="Thu nhỏ"
+                  aria-label="Thu nhỏ"
+                >
+                  <ZoomOut className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+                <button
                   type="button"
                   onClick={() => {
-                    setSelectedSheetIdx(idx);
-                    setHoveredPart(null);
+                    setZoom(1);
+                    setPan({ x: 0, y: 0 });
                   }}
-                  title={
-                    sh.hasOrientationOverride
-                      ? `Tấm ${sh.sheetIndex} đang dùng chế độ xoay riêng: ${ROTATION_SHORT_LABEL[shMode]}`
-                      : `Tấm ${sh.sheetIndex} · ${sh.isCoilMode ? 'Tôn cuộn' : 'Tôn tấm'} · Xoay: ${ROTATION_SHORT_LABEL[shMode]}`
-                  }
-                  className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-medium transition-colors ${
-                    active
-                      ? 'border-sky-500 bg-sky-700 text-white'
-                      : 'border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700'
-                  }`}
+                  className="inline-flex items-center gap-1 rounded border border-sky-500/60 bg-sky-600 px-2 py-0.5 text-[11px] font-semibold text-white transition-colors hover:bg-sky-500"
+                  title="Vừa khung nhìn"
                 >
-                  {sh.hasOrientationOverride && (
-                    <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
-                  )}
-                  <span>Tấm {sh.sheetIndex}</span>
-                  <span className="font-normal opacity-80">
-                    (t{formatCleanNumber(sh.thickness)}
-                    {shCoilCut ? ` · Cắt ${formatCleanNumber(shCoilCut)}mm` : ''} ·{' '}
-                    {sh.utilizationPct}% · {ROTATION_SHORT_LABEL[shMode]})
-                  </span>
+                  <Maximize2 className="h-3 w-3" aria-hidden="true" />
+                  <span>Fit</span>
                 </button>
-              );
-            })}
+              </div>
+            </div>
           </div>
-        </div>
-
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={() => setZoom((z) => Math.min(12, z * 1.25))}
-            className="rounded border border-slate-700 bg-slate-800 p-1 text-slate-200 hover:bg-slate-700"
-            title="Phóng to"
-          >
-            <ZoomIn className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => setZoom((z) => Math.max(0.4, z * 0.8))}
-            className="rounded border border-slate-700 bg-slate-800 p-1 text-slate-200 hover:bg-slate-700"
-            title="Thu nhỏ"
-          >
-            <ZoomOut className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setZoom(1);
-              setPan({ x: 0, y: 0 });
-            }}
-            className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2 py-0.5 text-[11px] text-slate-200 hover:bg-slate-700"
-            title="Vừa khung nhìn"
-          >
-            <Maximize2 className="h-3 w-3" /> Fit
-          </button>
-        </div>
-      </div>
 
       {/* Vùng vẽ tấm tôn tương tác */}
       <div
@@ -987,20 +981,20 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
         </div>
 
         {/* Cột dọc cố định bên phải: Phạm vi + Bộ lọc + Danh sách mục + Nút xuất ghim đáy */}
-        <aside className="flex w-[290px] shrink-0 flex-col border-l border-slate-800 bg-[#111720] text-xs">
-          {/* Chọn chế độ 1 mục / Hàng loạt */}
-          <div className="shrink-0 border-b border-slate-800 p-2.5">
-            <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-medium text-slate-300">
-              <Filter className="h-3.5 w-3.5 text-emerald-400" />
+        <aside className="flex w-[280px] shrink-0 flex-col border-l border-slate-800 bg-[#131922] text-xs">
+          {/* Chọn chế độ 1 mục hoặc Hàng loạt */}
+          <div className="shrink-0 border-b border-slate-800 bg-[#0E131B] p-2.5">
+            <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold text-slate-200">
+              <Filter className="h-3.5 w-3.5 text-sky-400" aria-hidden="true" />
               <span>Phạm vi Trải tấm</span>
             </div>
-            <div className="grid grid-cols-2 gap-1 rounded-lg border border-slate-700 bg-slate-950 p-0.5">
+            <div className="grid grid-cols-2 gap-1 rounded-lg border border-slate-700/90 bg-[#0B0E14] p-0.5">
               <button
                 type="button"
                 onClick={() => onChangeScope('single')}
                 className={`rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
                   scope === 'single'
-                    ? 'bg-emerald-600 text-white shadow-xs'
+                    ? 'bg-sky-600 text-white shadow-xs'
                     : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                 }`}
               >
@@ -1011,7 +1005,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                 onClick={() => onChangeScope('batch')}
                 className={`rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
                   scope === 'batch'
-                    ? 'bg-emerald-600 text-white shadow-xs'
+                    ? 'bg-sky-600 text-white shadow-xs'
                     : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                 }`}
               >
@@ -1025,11 +1019,11 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
             {scope === 'batch' ? (
               <>
                 {batchItems.length > 0 && (
-                  <div className="shrink-0 space-y-1.5 border-b border-slate-800 bg-slate-900/60 p-2.5 text-[11px]">
+                  <div className="shrink-0 space-y-1.5 border-b border-slate-800 bg-[#0E131B]/80 p-2.5 text-[11px]">
                     <div className="flex items-center justify-between text-slate-300">
                       <span>Đã chọn xếp tấm</span>
                       <span className="font-semibold text-emerald-300 tabular-nums">
-                        {selectedBatchIds.length} / {batchItems.length}
+                        {selectedBatchIds.length} trong {batchItems.length}
                       </span>
                     </div>
                     <div className="grid grid-cols-2 gap-1.5">
@@ -1037,7 +1031,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                         value={filterLsx}
                         onChange={(e) => setFilterLsx(e.target.value)}
                         aria-label="Lọc theo LSX"
-                        className="rounded border border-slate-700 bg-slate-900 px-1.5 py-1 text-[11px] font-medium text-slate-200 focus:border-sky-500 focus:outline-none"
+                        className="rounded border border-slate-700 bg-[#0B0E14] px-1.5 py-1 text-[11px] font-medium text-slate-200 focus:border-sky-400 focus:outline-none"
                       >
                         <option value="ALL">Tất cả LSX</option>
                         {uniqueLsxList.map((code) => (
@@ -1051,7 +1045,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                         value={filterThickness}
                         onChange={(e) => setFilterThickness(e.target.value)}
                         aria-label="Lọc theo Độ Dày"
-                        className="rounded border border-slate-700 bg-slate-900 px-1.5 py-1 text-[11px] font-medium text-slate-200 focus:border-sky-500 focus:outline-none"
+                        className="rounded border border-slate-700 bg-[#0B0E14] px-1.5 py-1 text-[11px] font-medium text-slate-200 focus:border-sky-400 focus:outline-none"
                       >
                         <option value="ALL">Mọi Độ Dày</option>
                         {uniqueThicknessList.map((thk) => (
@@ -1069,7 +1063,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                           filteredBatchItems.forEach((it) => next.add(it.id));
                           onChangeSelectedBatchIds(Array.from(next));
                         }}
-                        className="rounded border border-sky-600/50 bg-sky-950/60 px-2 py-1 text-[10.5px] font-medium text-sky-300 hover:bg-sky-900"
+                        className="rounded border border-sky-500/50 bg-sky-500/15 px-2 py-1 text-[10.5px] font-medium text-sky-200 transition-colors hover:bg-sky-500/25"
                       >
                         Chọn lọc ({filteredBatchItems.length})
                       </button>
@@ -1081,7 +1075,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                             selectedBatchIds.filter((id) => !removeSet.has(id)),
                           );
                         }}
-                        className="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[10.5px] font-medium text-slate-300 hover:bg-slate-700"
+                        className="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[10.5px] font-medium text-slate-200 transition-colors hover:bg-slate-700"
                       >
                         Bỏ chọn
                       </button>
@@ -1089,20 +1083,21 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                   </div>
                 )}
 
-                <div className="flex-1 space-y-1 overflow-y-auto p-2">
+                <div className="flex-1 space-y-1.5 overflow-y-auto p-2">
                   {batchItems.length === 0 ? (
                     <div className="rounded-lg border border-amber-500/40 bg-amber-950/35 p-2.5 text-[11px] leading-relaxed text-amber-200">
                       Vẽ Hàng Loạt đang trống — hãy chọn thông số ở cột trái và bấm{' '}
-                      <strong>"Lưu vẽ hàng loạt"</strong>, hoặc nhập Excel tại Vẽ Hàng Loạt.
+                      <strong>&ldquo;Lưu vẽ hàng loạt&rdquo;</strong>, hoặc nhập Excel tại Vẽ Hàng Loạt.
                     </div>
                   ) : filteredBatchItems.length === 0 ? (
                     <div className="p-2 text-center text-[11px] text-slate-400">
-                      Không có mục nào khớp bộ lọc LSX / Độ Dày hiện tại.
+                      Không có mục nào khớp bộ lọc LSX và Độ Dày hiện tại.
                     </div>
                   ) : (
                     filteredBatchItems.map((it) => {
                       const checked = selectedBatchIds.includes(it.id);
                       const code = (it.meta.lsx ?? defaultLsx).trim();
+                      const productLbl = getProductDisplayLabel(it.flangeType, it.params);
                       const dimText =
                         'L' in it.params && 'W' in it.params
                           ? `${formatCleanNumber(it.params.L)}×${formatCleanNumber(it.params.W)}`
@@ -1114,10 +1109,10 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                       return (
                         <label
                           key={it.id}
-                          className={`flex cursor-pointer items-center gap-2 rounded-md border px-2 py-1.5 text-[11px] transition-colors ${
+                          className={`flex cursor-pointer items-center gap-2 rounded-lg border px-2 py-1.5 text-[11px] transition-colors ${
                             checked
-                              ? 'border-emerald-500/60 bg-emerald-950/50 text-emerald-100'
-                              : 'border-slate-800 bg-slate-900/70 text-slate-400 hover:border-slate-700'
+                              ? 'border-emerald-500/55 bg-emerald-950/35 text-emerald-100'
+                              : 'border-slate-800 bg-[#0E131B] text-slate-400 hover:border-slate-700'
                           }`}
                         >
                           <input
@@ -1136,20 +1131,24 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                           />
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center justify-between gap-1">
-                              <span className="truncate font-medium text-slate-100">
-                                {SHORT_TYPE_LABEL[it.flangeType]}
-                              </span>
-                              <span className="shrink-0 font-semibold text-emerald-300 tabular-nums">
+                              <div className="flex min-w-0 items-center gap-1">
+                                {it.meta.itemNo && (
+                                  <span className="shrink-0 rounded bg-amber-500/20 px-1 py-0.2 font-mono text-[10px] font-bold text-amber-200">
+                                    {it.meta.itemNo}
+                                  </span>
+                                )}
+                                <span className="truncate font-semibold text-slate-100">
+                                  {productLbl}
+                                </span>
+                              </div>
+                              <span className="shrink-0 rounded bg-slate-800 px-1.5 py-0.2 text-[10.5px] font-semibold text-emerald-300 tabular-nums">
                                 ×{it.meta.quantity}
                               </span>
                             </div>
-                            <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-slate-400 tabular-nums">
+                            <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10.5px] text-slate-300 tabular-nums">
                               {code && <span className="font-mono text-sky-300">{code}</span>}
-                              {it.meta.itemNo && (
-                                <span className="text-amber-300">#{it.meta.itemNo}</span>
-                              )}
-                              <span className="text-slate-300">{dimText}</span>
-                              <span>t{formatCleanNumber(it.params.thickness)}</span>
+                              <span>{dimText}</span>
+                              <span className="text-slate-400">t{formatCleanNumber(it.params.thickness)}</span>
                             </div>
                           </div>
                         </label>
@@ -1159,15 +1158,15 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                 </div>
               </>
             ) : (
-              <div className="p-3 text-[11px] text-slate-400">
-                <p className="leading-relaxed text-slate-300">
+              <div className="p-3 text-[11.5px] text-slate-300">
+                <p className="leading-relaxed">
                   Đang trải tấm cho <strong className="text-white">1 mục hiện tại</strong> trên Bản Vẽ.
                 </p>
                 {batchItems.length > 0 && (
                   <button
                     type="button"
                     onClick={() => onChangeScope('batch')}
-                    className="mt-2.5 w-full rounded-md border border-emerald-500/50 bg-emerald-950/50 px-2.5 py-1.5 text-[11px] font-medium text-emerald-200 hover:bg-emerald-900/60"
+                    className="mt-2.5 w-full rounded-md border border-sky-500/50 bg-sky-500/15 px-2.5 py-1.5 text-[11px] font-medium text-sky-200 transition-colors hover:bg-sky-500/25"
                   >
                     Chuyển sang Hàng loạt ({batchItems.length} mục)
                   </button>
@@ -1176,39 +1175,41 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
             )}
           </div>
 
-          {/* Cụm nút Xuất .ZIP / .CNC / PDF ghim đáy cột phải */}
-          <div className="shrink-0 space-y-1.5 border-t border-slate-800 bg-[#0D1117] p-2.5">
+          {/* Cụm nút Xuất ZIP, CNC và PDF ghim đáy cột phải — nén gọn 2 hàng */}
+          <div className="shrink-0 space-y-1.5 border-t border-slate-800 bg-[#0E131B] p-2.5">
             <button
               type="button"
               disabled={totalUsedSheets === 0}
               onClick={onDownloadAllZip}
-              className="flex w-full items-center justify-center gap-1.5 rounded-md bg-sky-600 px-2.5 py-2 text-[11.5px] font-medium text-white shadow-xs hover:bg-sky-500 disabled:opacity-40"
-              title="Xem trước tất cả tấm & tải gói .ZIP chứa file .CNC từng tấm tôn"
+              className="flex w-full items-center justify-center gap-1.5 rounded-md bg-sky-600 px-2.5 py-2 text-[11.5px] font-semibold text-white shadow-xs transition-colors hover:bg-sky-500 disabled:opacity-40"
+              title="Xem trước tất cả tấm và tải gói ZIP chứa file CNC từng tấm tôn"
             >
-              <Archive className="h-3.5 w-3.5" />
-              Xem &amp; Tải .ZIP ({totalUsedSheets} tấm)
+              <Archive className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Tải gói ZIP cắt CNC ({totalUsedSheets} tấm)</span>
             </button>
-            {activeSheet && (
+            <div className={`grid gap-1.5 ${activeSheet ? 'grid-cols-2' : 'grid-cols-1'}`}>
+              {activeSheet && (
+                <button
+                  type="button"
+                  onClick={() => onDownloadSheetCnc(activeSheet)}
+                  className="flex items-center justify-center gap-1 whitespace-nowrap rounded-md border border-slate-700 bg-slate-800 px-2 py-1.5 text-[11px] font-medium text-slate-100 transition-colors hover:bg-slate-700"
+                  title="Xem trước và tải file cắt CNC cho tấm đang xem"
+                >
+                  <Download className="h-3.5 w-3.5 text-sky-400" aria-hidden="true" />
+                  <span>CNC Tấm #{activeSheet.sheetIndex}</span>
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => onDownloadSheetCnc(activeSheet)}
-                className="flex w-full items-center justify-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-[11px] font-medium text-slate-100 hover:bg-slate-700"
-                title="Xem trước & tải file cắt .CNC cho tấm đang xem"
+                disabled={totalUsedSheets === 0}
+                onClick={onExportNestingPdf}
+                className="flex items-center justify-center gap-1 whitespace-nowrap rounded-md border border-slate-700 bg-slate-800 px-2 py-1.5 text-[11px] font-medium text-amber-200 transition-colors hover:bg-slate-700 disabled:opacity-40"
+                title="Xem trước bản vẽ Trải tấm PDF A4 Đen-Trắng và tải file"
               >
-                <Download className="h-3.5 w-3.5 text-sky-400" />
-                Xem &amp; Tải .CNC Tấm #{activeSheet.sheetIndex}
+                <FileText className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
+                <span>Xuất PDF</span>
               </button>
-            )}
-            <button
-              type="button"
-              disabled={totalUsedSheets === 0}
-              onClick={onExportNestingPdf}
-              className="flex w-full items-center justify-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-[11px] font-medium text-slate-100 hover:bg-slate-700 disabled:opacity-40"
-              title="Xem trước bản vẽ Trải tấm PDF A4 Đen-Trắng & tải file"
-            >
-              <FileText className="h-3.5 w-3.5 text-amber-300" />
-              Xem &amp; Xuất PDF
-            </button>
+            </div>
           </div>
         </aside>
       </div>

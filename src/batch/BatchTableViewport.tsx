@@ -20,7 +20,6 @@ import { extractBranchRoot, type BulkEditPatch } from '../core/batchOperations';
 import { NumericDraftInput } from '../core/components/NumericDraftInput';
 import {
   createParamsFromProductPreset,
-  getProductDisplayLabel,
   getProductPresetFromItem,
   isVMaterialFlangeType,
 } from '../core/drawingWizard';
@@ -535,29 +534,31 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
 
   return (
     <div className="flex h-full flex-col overflow-hidden bg-[#0B0E14] text-slate-100">
-      {/* Toolbar Vẽ Hàng Loạt */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-[#111720] px-3 py-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-2">
-            <Layers className="h-4 w-4 text-sky-400" />
-            <h2 className="text-xs font-semibold uppercase tracking-wide text-white">
+      {/* Toolbar Vẽ Hàng Loạt — 1 hàng duy nhất, tiết chế màu sắc */}
+      <div className="flex shrink-0 flex-nowrap items-center justify-between gap-2 overflow-x-auto border-b border-slate-800 bg-[#111720] px-3 py-1.5">
+        <div className="flex shrink-0 items-center gap-1.5">
+          <div className="flex items-center gap-1.5 pr-1">
+            <Layers className="h-4 w-4 text-sky-400" aria-hidden="true" />
+            <h2 className="whitespace-nowrap text-xs font-semibold uppercase tracking-wide text-white">
               Vẽ Hàng Loạt
             </h2>
-            <span className="rounded bg-slate-800 px-2 py-0.5 text-[11px] font-medium text-sky-300 tabular-nums">
-              {items.length} mục · {totalUnits} chi tiết
+            <span className="whitespace-nowrap rounded bg-slate-800 px-2 py-0.5 text-[11px] font-medium text-sky-300 tabular-nums">
+              {items.length} mục · {totalUnits} bộ
             </span>
           </div>
+
+          <div className="h-5 w-px bg-slate-800" />
 
           {/* Nút + Thêm dòng dạng menu 3 nhóm */}
           <div ref={addMenuRef} className="relative">
             <button
               type="button"
               onClick={() => setAddDropdownOpen((v) => !v)}
-              className="inline-flex items-center gap-1.5 rounded-md bg-sky-600 px-2.5 py-1.5 text-[11px] font-semibold text-white shadow-xs hover:bg-sky-500"
+              className="inline-flex items-center gap-1 whitespace-nowrap rounded-md bg-sky-600 px-2.5 py-1 text-[11.5px] font-semibold text-white shadow-xs transition-colors hover:bg-sky-500"
             >
-              <Plus className="h-3.5 w-3.5" />
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Thêm dòng</span>
-              <ChevronDown className="h-3.5 w-3.5" />
+              <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
 
             {addDropdownOpen && (
@@ -582,7 +583,7 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
                 </div>
 
                 <div className="border-t border-slate-800 px-2 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-wider text-amber-400">
-                  Thanh V / Thanh U rời
+                  Thanh V và Thanh U rời
                 </div>
                 <div className="mb-2 grid grid-cols-2 gap-1">
                   {BAR_GROUP_PRESETS.map((p) => (
@@ -626,31 +627,37 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
             <button
               type="button"
               onClick={onOpenTemplates}
-              className="inline-flex items-center gap-1.5 rounded-md border border-amber-500/60 bg-amber-950/50 px-2.5 py-1.5 text-[11px] font-semibold text-amber-200 hover:bg-amber-900/70"
+              className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-slate-700 bg-slate-800/90 px-2.5 py-1 text-[11.5px] font-medium text-slate-100 transition-colors hover:border-amber-500/60 hover:text-amber-200"
               title="Mở Mẫu hay dùng để thêm nhanh nhiều mục cùng quy cách"
             >
-              <Bookmark className="h-3.5 w-3.5 text-amber-300" />
-              <span>+ Từ mẫu</span>
+              <Bookmark className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
+              <span>Từ mẫu</span>
             </button>
           )}
 
-          {/* Nút Sửa hàng loạt (Hạng mục [4]) */}
+          {/* Nút Sửa hàng loạt — nổi bật rõ khi đang tích chọn >= 1 mục */}
           <button
             type="button"
             disabled={items.length === 0}
             onClick={() => setBulkModalOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-md border border-indigo-500/70 bg-indigo-950/60 px-2.5 py-1.5 text-[11px] font-semibold text-indigo-100 hover:bg-indigo-900/70 disabled:cursor-not-allowed disabled:opacity-40"
+            className={`inline-flex items-center gap-1 whitespace-nowrap rounded-md border px-2.5 py-1 text-[11.5px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+              selectedIds.length > 0
+                ? 'border-sky-400 bg-sky-600/25 text-sky-100 ring-1 ring-sky-400/40 hover:bg-sky-600/40'
+                : 'border-slate-700 bg-slate-800/90 text-slate-200 hover:border-slate-500 hover:text-white'
+            }`}
             title="Sửa đồng loạt các trường được tích chọn cho các mục đang tích hoặc tất cả các mục"
           >
-            <SlidersHorizontal className="h-3.5 w-3.5 text-indigo-300" />
+            <SlidersHorizontal
+              className={`h-3.5 w-3.5 ${selectedIds.length > 0 ? 'text-sky-300' : 'text-slate-400'}`}
+              aria-hidden="true"
+            />
             <span>
-              Sửa hàng loạt
-              {selectedIds.length > 0 ? ` (${selectedIds.length})` : ''}
+              Sửa hàng loạt{selectedIds.length > 0 ? ` (${selectedIds.length})` : ''}
             </span>
           </button>
 
           {/* Nhập file Excel thật (.xlsx, .xls, .csv) */}
-          <div className="inline-flex items-center overflow-hidden rounded-md border border-emerald-500/60 bg-emerald-950/50">
+          <div className="inline-flex shrink-0 items-center overflow-hidden rounded-md border border-slate-700 bg-slate-800/90">
             <input
               ref={excelInputRef}
               type="file"
@@ -662,17 +669,17 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
               type="button"
               disabled={importing}
               onClick={() => excelInputRef.current?.click()}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-900/70 disabled:opacity-50"
+              className="inline-flex items-center gap-1 whitespace-nowrap px-2.5 py-1 text-[11.5px] font-medium text-slate-100 transition-colors hover:bg-slate-700 disabled:opacity-50"
               title="Nhập trực tiếp từ file Excel (.xlsx, .xls, .csv)"
             >
-              <FileSpreadsheet className="h-3.5 w-3.5" />
+              <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
               <span>{importing ? 'Đang nhập...' : 'Nhập Excel'}</span>
             </button>
             <select
               value={excelMode}
               onChange={(e) => setExcelMode(e.target.value as 'append' | 'replace')}
               aria-label="Chế độ nhập Excel"
-              className="border-l border-emerald-500/40 bg-slate-900/90 px-1.5 py-1.5 text-[10px] font-medium text-emerald-300 focus:outline-none"
+              className="border-l border-slate-700 bg-[#0D1117] px-1.5 py-1 text-[10.5px] font-medium text-emerald-300 focus:outline-none"
             >
               <option value="append">+ Nối tiếp</option>
               <option value="replace">Thay bảng</option>
@@ -681,85 +688,84 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
         </div>
 
         {/* Cụm xóa & xuất DXF / PDF */}
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1.5">
           <button
             type="button"
             disabled={selectedIds.length === 0}
             onClick={() =>
               setConfirmDelete({ mode: 'selected', count: selectedIds.length })
             }
-            className="inline-flex items-center gap-1 rounded-md border border-red-500/60 bg-red-950/60 px-2.5 py-1.5 text-[11px] font-medium text-red-200 hover:bg-red-900/70 disabled:cursor-not-allowed disabled:opacity-40"
+            className={`inline-flex items-center gap-1 whitespace-nowrap rounded-md border px-2 py-1 text-[11.5px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-35 ${
+              selectedIds.length > 0
+                ? 'border-red-500/65 bg-red-950/60 text-red-200 hover:bg-red-900/70'
+                : 'border-slate-700 bg-slate-800/80 text-slate-400'
+            }`}
           >
-            <Trash2 className="h-3.5 w-3.5" />
-            Xóa đã chọn ({selectedIds.length})
+            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Xóa chọn ({selectedIds.length})</span>
           </button>
           <button
             type="button"
             disabled={items.length === 0}
             onClick={() => setConfirmDelete({ mode: 'all', count: items.length })}
-            className="inline-flex items-center gap-1 rounded-md border border-rose-500/60 bg-rose-950/60 px-2.5 py-1.5 text-[11px] font-medium text-rose-200 hover:bg-rose-900/70 disabled:cursor-not-allowed disabled:opacity-40"
+            className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-slate-700 bg-slate-800/80 px-2 py-1 text-[11.5px] font-medium text-slate-300 transition-colors hover:border-red-500/50 hover:text-red-200 disabled:cursor-not-allowed disabled:opacity-35"
           >
-            <Trash2 className="h-3.5 w-3.5" />
-            Xóa hết
+            <span>Xóa hết</span>
           </button>
+
+          <div className="h-5 w-px bg-slate-800" />
+
           <button
             type="button"
             disabled={items.length === 0}
             onClick={onOpenDxfBatch}
-            className="inline-flex items-center gap-1.5 rounded-md border border-yellow-500/60 bg-yellow-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-yellow-200 hover:bg-yellow-500/25 disabled:opacity-40"
+            className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-yellow-500/55 bg-yellow-500/15 px-2.5 py-1 text-[11.5px] font-semibold text-yellow-200 transition-colors hover:bg-yellow-500/25 disabled:opacity-40"
           >
-            <Download className="h-3.5 w-3.5" />
-            Xem &amp; Tải DXF ({items.length})
+            <Download className="h-3.5 w-3.5 text-yellow-300" aria-hidden="true" />
+            <span>DXF ({items.length})</span>
           </button>
           <button
             type="button"
             disabled={items.length === 0}
             onClick={onOpenPdfBatch}
-            className="inline-flex items-center gap-1.5 rounded-md border border-sky-500/60 bg-sky-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-sky-200 hover:bg-sky-500/25 disabled:opacity-40"
+            className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-sky-500/60 bg-sky-600/20 px-2.5 py-1 text-[11.5px] font-semibold text-sky-200 transition-colors hover:bg-sky-600/35 disabled:opacity-40"
           >
-            <FileText className="h-3.5 w-3.5" />
-            Xem &amp; Xuất PDF ({items.length})
+            <FileText className="h-3.5 w-3.5 text-sky-300" aria-hidden="true" />
+            <span>PDF ({items.length})</span>
           </button>
         </div>
       </div>
 
-      {/* Thanh trạng thái gọn khi đang tích chọn >= 1 dòng */}
+      {/* Thanh trạng thái gọn khi đang tích chọn >= 1 dòng (không lặp nút Sửa hàng loạt) */}
       {selectedIds.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-sky-500/30 bg-sky-950/30 px-3 py-1.5 text-[11px]">
-          <div className="flex items-center gap-2">
-            <span className="font-semibold text-sky-300">
-              Đang tích chọn {selectedIds.length} / {items.length} mục
-            </span>
-            <button
-              type="button"
-              onClick={() => setBulkModalOpen(true)}
-              className="inline-flex items-center gap-1 rounded border border-indigo-400/70 bg-indigo-600/35 px-2.5 py-0.5 font-semibold text-indigo-100 hover:bg-indigo-600/55"
-            >
-              <SlidersHorizontal className="h-3 w-3" />
-              Mở Sửa hàng loạt cho {selectedIds.length} mục này
-            </button>
-          </div>
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-sky-500/30 bg-[#102033] px-3 py-1 text-[11.5px]">
+          <span className="font-medium text-sky-200">
+            Đang chọn <strong className="text-white tabular-nums">{selectedIds.length}</strong> trong{' '}
+            <span className="tabular-nums">{items.length}</span> mục · Bấm{' '}
+            <strong className="text-sky-300">Sửa hàng loạt</strong> hoặc{' '}
+            <strong className="text-red-200">Xóa chọn</strong> ở thanh trên.
+          </span>
           <button
             type="button"
             onClick={() => setSelectedIds([])}
-            className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[10.5px] text-slate-300 hover:bg-slate-800 hover:text-white"
+            className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[11px] font-medium text-slate-200 transition-colors hover:bg-slate-800 hover:text-white"
           >
             Bỏ chọn tất cả
           </button>
         </div>
       )}
 
-      {/* Bảng danh sách gọn tối ưu */}
+      {/* Bảng danh sách gọn tối ưu — vừa khít 1440px, nền đặc cho cột sticky */}
       <div ref={tableHostRef} className="flex-1 overflow-auto">
         {items.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center p-8 text-center">
             <div className="max-w-md rounded-2xl border border-slate-800 bg-[#111720] p-6 shadow-xl">
-              <Layers className="mx-auto mb-3 h-9 w-9 text-sky-400" />
+              <Layers className="mx-auto mb-3 h-9 w-9 text-sky-400" aria-hidden="true" />
               <h3 className="text-sm font-semibold text-white">
                 Danh sách Vẽ Hàng Loạt đang trống (0 mục)
               </h3>
               <p className="mt-1.5 text-xs leading-relaxed text-slate-400">
-                Chọn thông số vẽ ở cột trái rồi bấm <span className="font-semibold text-sky-300">Lưu vẽ hàng loạt</span>, hoặc bấm <span className="font-semibold text-emerald-300">+ Thêm dòng</span> / <span className="font-semibold text-amber-300">+ Từ mẫu</span> / <span className="font-semibold text-emerald-300">Nhập Excel</span> ở thanh công cụ phía trên.
+                Chọn thông số vẽ ở cột trái rồi bấm <span className="font-semibold text-sky-300">Lưu vẽ hàng loạt</span>, hoặc bấm <span className="font-semibold text-emerald-300">+ Thêm dòng</span>, <span className="font-semibold text-amber-300">Từ mẫu</span> hay <span className="font-semibold text-emerald-300">Nhập Excel</span> ở thanh công cụ phía trên.
               </p>
               <div className="mt-4 flex flex-wrap justify-center gap-2">
                 <button
@@ -767,26 +773,26 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
                   onClick={() => onAddPreset('v4')}
                   className="inline-flex items-center gap-1 rounded-md bg-sky-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-sky-500"
                 >
-                  <Plus className="h-3.5 w-3.5" />
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                   Thêm nhanh V4
                 </button>
                 {onOpenTemplates && (
                   <button
                     type="button"
                     onClick={onOpenTemplates}
-                    className="inline-flex items-center gap-1 rounded-md border border-amber-500/60 bg-amber-950/60 px-3 py-1.5 text-xs font-medium text-amber-200 hover:bg-amber-900"
+                    className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-amber-200 hover:bg-slate-700"
                   >
-                    <Bookmark className="h-3.5 w-3.5" />
-                    + Từ mẫu
+                    <Bookmark className="h-3.5 w-3.5" aria-hidden="true" />
+                    Từ mẫu
                   </button>
                 )}
                 <button
                   type="button"
                   onClick={() => excelInputRef.current?.click()}
-                  className="inline-flex items-center gap-1 rounded-md border border-emerald-500/60 bg-emerald-950/60 px-3 py-1.5 text-xs font-medium text-emerald-200 hover:bg-emerald-900"
+                  className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-emerald-200 hover:bg-slate-700"
                 >
-                  <FileSpreadsheet className="h-3.5 w-3.5" />
-                  Nhập Excel (.xlsx/.csv)
+                  <FileSpreadsheet className="h-3.5 w-3.5" aria-hidden="true" />
+                  Nhập Excel (.xlsx, .csv)
                 </button>
               </div>
             </div>
@@ -812,14 +818,14 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
                 <th className="whitespace-nowrap px-1.5 py-2">Sản phẩm</th>
                 <th className="whitespace-nowrap px-1.5 py-2">Chiều quay</th>
                 <th className="whitespace-nowrap px-1.5 py-2">Hệ bích</th>
-                <th className="whitespace-nowrap px-1.5 py-2">Độ Dày</th>
+                <th className="whitespace-nowrap px-1.5 py-2">Dày</th>
                 <th className="whitespace-nowrap px-1.5 py-2">Vật Liệu V</th>
-                <th className="whitespace-nowrap px-1.5 py-2">L×W / Ø / Tai</th>
+                <th className="whitespace-nowrap px-1.5 py-2">Kích thước</th>
                 <th className="whitespace-nowrap px-1.5 py-2">SL</th>
-                <th className="whitespace-nowrap px-1.5 py-2">Cạnh / Dáng</th>
-                <th className="whitespace-nowrap px-1.5 py-2">Lỗ đột &amp; Tim lỗ</th>
-                <th className="whitespace-nowrap px-1.5 py-2">Gia Công &amp; Chia</th>
-                <th className="w-[132px] max-w-[140px] whitespace-nowrap px-1.5 py-2">Ghi chú</th>
+                <th className="whitespace-nowrap px-1.5 py-2">Cạnh và dáng</th>
+                <th className="whitespace-nowrap px-1.5 py-2">Lỗ đột</th>
+                <th className="whitespace-nowrap px-1.5 py-2">Gia công</th>
+                <th className="w-[106px] max-w-[114px] whitespace-nowrap px-1.5 py-2">Ghi chú</th>
                 <th className="sticky right-0 z-30 whitespace-nowrap border-l border-slate-800 bg-[#111720] px-2 py-2 text-center">
                   Thao tác
                 </th>
@@ -854,27 +860,39 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
                 const fabSummary = summarizeFabCell(item);
                 const noteText = (item.meta.note ?? '').trim();
 
+                // Màu nền hex ĐẶC 100% (không bán trong suốt) để cột sticky trái & phải không bao giờ bị xuyên chữ
+                const solidRowBg = isEditingRow
+                  ? 'bg-[#112438]'
+                  : checked
+                    ? 'bg-[#162231]'
+                    : branchInfo.isBranch
+                      ? 'bg-[#0E1C1A]'
+                      : 'bg-[#0D1117]';
+                const rowHoverCls = isEditingRow
+                  ? ''
+                  : checked
+                    ? ''
+                    : branchInfo.isBranch
+                      ? 'hover:bg-[#132623]'
+                      : 'hover:bg-[#141B25]';
+
                 return (
                   <tr
                     key={item.id}
                     data-branch-row={branchInfo.isBranch ? 'true' : undefined}
-                    className={`transition-colors ${
-                      isEditingRow
-                        ? 'bg-sky-950/35'
-                        : checked
-                          ? 'bg-slate-800/60'
-                          : branchInfo.isBranch
-                            ? 'bg-emerald-950/25 hover:bg-emerald-950/40'
-                            : 'bg-[#0D1117] hover:bg-slate-900/70'
-                    }`}
+                    className={`group transition-colors ${solidRowBg} ${rowHoverCls}`}
                   >
                     {/* 1. # */}
                     <td
-                      className={`sticky left-0 z-10 whitespace-nowrap border-r border-slate-800 bg-inherit px-2 py-1.5 ${
-                        branchInfo.isBranch ? 'border-l-2 border-l-emerald-400' : ''
-                      }`}
+                      className={`sticky left-0 z-10 whitespace-nowrap border-r border-slate-800 px-2 py-1.5 ${solidRowBg} ${
+                        !isEditingRow && !checked
+                          ? branchInfo.isBranch
+                            ? 'group-hover:bg-[#132623]'
+                            : 'group-hover:bg-[#141B25]'
+                          : ''
+                      } ${branchInfo.isBranch ? 'border-l-2 border-l-emerald-400' : ''}`}
                     >
-                      <label className="inline-flex cursor-pointer items-center gap-1.5 font-mono font-medium text-slate-300">
+                      <label className="inline-flex cursor-pointer items-center gap-1.5 font-mono font-medium text-slate-200">
                         <input
                           type="checkbox"
                           checked={checked}
@@ -906,12 +924,12 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
                           value={item.meta.lsx ?? ''}
                           onChange={(e) => handleLsxChange(idx, e.target.value)}
                           placeholder="LSX"
-                          className={`${CELL_INPUT} !w-[76px]`}
+                          className={`${CELL_INPUT} !w-[64px]`}
                         />
                       )}
                     </td>
 
-                    {/* 3. Số mục + nút + Nhánh đặt gọn ngay cạnh */}
+                    {/* 3. Số mục + nút icon thêm nhánh gọn */}
                     <td className="whitespace-nowrap px-1.5 py-1.5">
                       <div className="flex items-center gap-1">
                         <input
@@ -924,7 +942,7 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
                             }))
                           }
                           placeholder={String(idx + 1)}
-                          className={`${CELL_INPUT} !w-[54px] ${
+                          className={`${CELL_INPUT} !w-[46px] ${
                             branchInfo.isBranch
                               ? '!border-emerald-500/50 !text-emerald-200 font-semibold'
                               : ''
@@ -933,16 +951,16 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
                         <button
                           type="button"
                           onClick={() => handleClickAddBranch(item.id)}
-                          className="inline-flex shrink-0 items-center gap-0.5 rounded border border-emerald-500/50 bg-emerald-950/60 px-1.5 py-1 text-[10px] font-semibold text-emerald-200 hover:bg-emerald-900/80"
-                          title="Tạo nhánh kế tiếp (5 → 5.1 → 5.2...) ngay bên dưới, giữ nguyên quy cách & SL"
+                          aria-label={`Thêm nhánh kế tiếp cho mục ${item.meta.itemNo || idx + 1}`}
+                          className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded border border-emerald-500/45 bg-emerald-950/50 text-emerald-300 transition-colors hover:border-emerald-400 hover:bg-emerald-900/70"
+                          title="Tạo nhánh kế tiếp (5 → 5.1 → 5.2...) ngay bên dưới, giữ nguyên quy cách và số lượng"
                         >
-                          <GitBranchPlus className="h-3 w-3" />
-                          <span>+ Nhánh</span>
+                          <GitBranchPlus className="h-3.5 w-3.5" aria-hidden="true" />
                         </button>
                       </div>
                     </td>
 
-                    {/* 4. Sản phẩm (12 lựa chọn) */}
+                    {/* 4. Sản phẩm (12 lựa chọn — bỏ dòng lặp mờ bên dưới) */}
                     <td className="whitespace-nowrap px-1.5 py-1.5">
                       <select
                         value={presetId}
@@ -950,7 +968,7 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
                           handleProductSwitch(item, e.target.value as ProductAddPresetId)
                         }
                         aria-label="Sản phẩm"
-                        className={`${CELL_SELECT} !w-auto min-w-[104px]`}
+                        className={`${CELL_SELECT} !w-auto min-w-[96px]`}
                       >
                         {ALL_PRODUCT_PRESETS.map((opt) => (
                           <option key={opt.id} value={opt.id}>
@@ -958,9 +976,6 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
                           </option>
                         ))}
                       </select>
-                      <div className="mt-0.5 truncate text-[9.5px] text-slate-500">
-                        {getProductDisplayLabel(item.flangeType, item.params)}
-                      </div>
                     </td>
 
                     {/* 5. Chiều quay */}
@@ -977,6 +992,7 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
                               },
                             }))
                           }
+                          aria-label="Chiều quay"
                           className={`${CELL_SELECT} !w-auto`}
                         >
                           <option value="outward">Quay Ngoài</option>
@@ -1003,6 +1019,7 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
                               },
                             }))
                           }
+                          aria-label="Hệ bích"
                           className={`${CELL_SELECT} !w-auto`}
                         >
                           <option value="normal">Thường</option>
@@ -1022,6 +1039,7 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
                         value={item.params.thickness}
                         min={0.5}
                         max={20}
+                        ariaLabel={`Độ dày mục ${item.meta.itemNo || idx + 1}`}
                         onCommit={(v) =>
                           v !== null &&
                           onUpdateItem(item.id, (prev) => ({
@@ -1029,7 +1047,7 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
                             params: { ...prev.params, thickness: v },
                           }))
                         }
-                        className={`${CELL_INPUT} !w-[48px]`}
+                        className={`${CELL_INPUT} !w-[44px] text-right`}
                       />
                     </td>
 
@@ -1062,7 +1080,7 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
                       )}
                     </td>
 
-                    {/* 9. L×W / Ø / Tai (gắn data-branch-focus-id để + Nhánh tự focus ô đầu) */}
+                    {/* 9. Kích thước (gắn data-branch-focus-id để + Nhánh tự focus ô đầu) */}
                     <td className="whitespace-nowrap px-1.5 py-1.5" data-branch-focus-id={item.id}>
                       {rp && (
                         <div className="flex items-center gap-1">
@@ -1078,7 +1096,7 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
                                 params: { ...(prev.params as BichVParams), L: v },
                               }))
                             }
-                            className={`${CELL_INPUT} !w-[58px]`}
+                            className={`${CELL_INPUT} !w-[52px]`}
                           />
                           <span className="text-slate-500">×</span>
                           <NumericDraftInput
@@ -1093,7 +1111,7 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
                                 params: { ...(prev.params as BichVParams), W: v },
                               }))
                             }
-                            className={`${CELL_INPUT} !w-[58px]`}
+                            className={`${CELL_INPUT} !w-[48px]`}
                           />
                         </div>
                       )}
@@ -1111,9 +1129,9 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
                                 params: { ...(prev.params as ThanhVUParams), L: v },
                               }))
                             }
-                            className={`${CELL_INPUT} !w-[76px]`}
+                            className={`${CELL_INPUT} !w-[72px]`}
                           />
-                          <span className="text-[10px] text-slate-500">mm</span>
+                          <span className="text-[10px] text-slate-400">mm</span>
                         </div>
                       )}
                       {cp && (
@@ -1130,9 +1148,9 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
                                 params: { ...(prev.params as VanhVTronParams), dIn: v },
                               }))
                             }
-                            className={`${CELL_INPUT} !w-[58px]`}
+                            className={`${CELL_INPUT} !w-[52px]`}
                           />
-                          <span className="text-slate-500">/</span>
+                          <span className="text-slate-500">·</span>
                           <NumericDraftInput
                             value={cp.rimWidth}
                             min={15}
@@ -1145,7 +1163,7 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
                                 params: { ...(prev.params as VanhVTronParams), rimWidth: v },
                               }))
                             }
-                            className={`${CELL_INPUT} !w-[52px]`}
+                            className={`${CELL_INPUT} !w-[46px]`}
                           />
                         </div>
                       )}
@@ -1163,7 +1181,7 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
                                 params: { ...(prev.params as TaiTreoVParams), L1: v },
                               }))
                             }
-                            className={`${CELL_INPUT} !w-[54px]`}
+                            className={`${CELL_INPUT} !w-[48px]`}
                           />
                           <NumericDraftInput
                             value={(tv ?? tu ?? ttc)!.W}
@@ -1177,7 +1195,7 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
                                 params: { ...(prev.params as TaiTreoVParams), W: v },
                               }))
                             }
-                            className={`${CELL_INPUT} !w-[54px]`}
+                            className={`${CELL_INPUT} !w-[48px]`}
                           />
                         </div>
                       )}
@@ -1190,6 +1208,7 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
                         min={1}
                         max={9999}
                         integer
+                        ariaLabel={`Số lượng mục ${item.meta.itemNo || idx + 1}`}
                         onCommit={(v) =>
                           v !== null &&
                           onUpdateItem(item.id, (prev) => ({
@@ -1197,21 +1216,21 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
                             meta: { ...prev.meta, quantity: Math.max(1, Math.round(v)) },
                           }))
                         }
-                        className={`${CELL_INPUT} !w-[46px]`}
+                        className={`${CELL_INPUT} !w-[42px] text-right`}
                       />
                     </td>
 
-                    {/* 11. Cạnh / Dáng — Nút tóm tắt mở Hộp chỉnh trực quan */}
+                    {/* 11. Cạnh và dáng — Nút tóm tắt mở Hộp chỉnh trực quan */}
                     <td className="whitespace-nowrap px-1.5 py-1.5">
                       <button
                         type="button"
                         onClick={() =>
                           setSpecModalState({ open: true, itemId: item.id, section: 'shape' })
                         }
-                        title="Bấm để mở hộp chỉnh Cạnh / Dáng đầy đủ"
-                        className="group flex w-full flex-col items-start rounded border border-slate-700/90 bg-slate-900/90 px-2 py-1 text-left transition-colors hover:border-sky-500/80 hover:bg-sky-950/40"
+                        title="Bấm để mở hộp chỉnh Cạnh và dáng đầy đủ"
+                        className="group/btn flex w-full flex-col items-start rounded border border-slate-700/90 bg-slate-900/90 px-2 py-1 text-left transition-colors hover:border-sky-500/80 hover:bg-sky-950/40"
                       >
-                        <span className="text-[11px] font-semibold text-slate-100 group-hover:text-sky-200">
+                        <span className="text-[11px] font-semibold text-slate-100 group-hover/btn:text-sky-200">
                           {shapeSummary.primary}
                         </span>
                         {shapeSummary.secondary && (
@@ -1222,15 +1241,15 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
                       </button>
                     </td>
 
-                    {/* 12. Lỗ đột & Tim lỗ — Nút tóm tắt mở Hộp chỉnh trực quan */}
+                    {/* 12. Lỗ đột — Nút tóm tắt mở Hộp chỉnh trực quan */}
                     <td className="whitespace-nowrap px-1.5 py-1.5">
                       <button
                         type="button"
                         onClick={() =>
                           setSpecModalState({ open: true, itemId: item.id, section: 'holes' })
                         }
-                        title="Bấm để mở hộp chỉnh Đột lỗ, Chia lỗ, Lỗ tùy chọn, Tim lỗ & Sửa từng cạnh"
-                        className={`group flex w-full flex-col items-start rounded border px-2 py-1 text-left transition-colors ${
+                        title="Bấm để mở hộp chỉnh Đột lỗ, Chia lỗ, Lỗ tùy chọn, Tim lỗ và Sửa từng cạnh"
+                        className={`group/btn flex w-full flex-col items-start rounded border px-2 py-1 text-left transition-colors ${
                           holeSummary.disabled
                             ? 'border-amber-500/40 bg-amber-950/25 hover:border-amber-400'
                             : holeSummary.highlight
@@ -1242,7 +1261,7 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
                           className={`text-[11px] font-semibold ${
                             holeSummary.disabled
                               ? 'text-amber-300'
-                              : 'text-slate-100 group-hover:text-sky-200'
+                              : 'text-slate-100 group-hover/btn:text-sky-200'
                           }`}
                         >
                           {holeSummary.primary}
@@ -1255,17 +1274,17 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
                       </button>
                     </td>
 
-                    {/* 13. Gia Công & Chia đoạn — Nút tóm tắt mở Hộp chỉnh trực quan */}
+                    {/* 13. Gia công — Nút tóm tắt mở Hộp chỉnh trực quan */}
                     <td className="whitespace-nowrap px-1.5 py-1.5">
                       <button
                         type="button"
                         onClick={() =>
                           setSpecModalState({ open: true, itemId: item.id, section: 'fabrication' })
                         }
-                        title="Bấm để mở hộp chỉnh Gia Công, Cạnh phủ, Chia đoạn & Khấu Chấn"
-                        className="group flex w-full flex-col items-start rounded border border-slate-700/90 bg-slate-900/90 px-2 py-1 text-left transition-colors hover:border-emerald-500/80 hover:bg-emerald-950/35"
+                        title="Bấm để mở hộp chỉnh Gia Công, Cạnh phủ, Chia đoạn và Khấu Chấn"
+                        className="group/btn flex w-full flex-col items-start rounded border border-slate-700/90 bg-slate-900/90 px-2 py-1 text-left transition-colors hover:border-emerald-500/80 hover:bg-emerald-950/35"
                       >
-                        <span className="text-[11px] font-semibold text-emerald-200 group-hover:text-emerald-100">
+                        <span className="text-[11px] font-semibold text-emerald-200 group-hover/btn:text-emerald-100">
                           {fabSummary.primary}
                         </span>
                         {fabSummary.secondary && (
@@ -1276,8 +1295,8 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
                       </button>
                     </td>
 
-                    {/* 14. Ghi chú — thu gọn ~132px, hover xem đủ, click mở hộp xem/sửa đầy đủ */}
-                    <td className="w-[132px] max-w-[140px] px-1.5 py-1.5">
+                    {/* 14. Ghi chú — thu gọn ~106px, hover xem đủ, click mở hộp xem/sửa đầy đủ */}
+                    <td className="w-[106px] max-w-[114px] px-1.5 py-1.5">
                       <button
                         type="button"
                         onClick={() =>
@@ -1289,17 +1308,18 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
                             draft: item.meta.note ?? '',
                           })
                         }
-                        title={noteText || 'Bấm để thêm / xem đầy đủ ghi chú'}
-                        className="flex w-full max-w-[136px] items-center gap-1 rounded border border-slate-700/80 bg-slate-900 px-1.5 py-1 text-left text-[11px] transition-colors hover:border-sky-500/70"
+                        title={noteText || 'Bấm để thêm hoặc xem đầy đủ ghi chú'}
+                        className="flex w-full max-w-[110px] items-center gap-1 rounded border border-slate-700/80 bg-slate-900 px-1.5 py-1 text-left text-[11px] transition-colors hover:border-sky-500/70"
                       >
                         <MessageSquareText
                           className={`h-3 w-3 shrink-0 ${
-                            noteText ? 'text-amber-300' : 'text-slate-600'
+                            noteText ? 'text-amber-300' : 'text-slate-500'
                           }`}
+                          aria-hidden="true"
                         />
                         <span
                           className={`min-w-0 flex-1 truncate ${
-                            noteText ? 'text-slate-200' : 'italic text-slate-600'
+                            noteText ? 'text-slate-200' : 'italic text-slate-500'
                           }`}
                         >
                           {noteText || 'Ghi chú...'}
@@ -1307,8 +1327,16 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
                       </button>
                     </td>
 
-                    {/* 15. Thao tác: Sửa trên Bản Vẽ | Lưu mẫu | Nhân bản | Xóa */}
-                    <td className="sticky right-0 z-10 whitespace-nowrap border-l border-slate-800 bg-inherit px-2 py-1.5">
+                    {/* 15. Thao tác: nền hex ĐẶC 100% chống xuyên chữ */}
+                    <td
+                      className={`sticky right-0 z-10 whitespace-nowrap border-l border-slate-800 px-2 py-1.5 ${solidRowBg} ${
+                        !isEditingRow && !checked
+                          ? branchInfo.isBranch
+                            ? 'group-hover:bg-[#132623]'
+                            : 'group-hover:bg-[#141B25]'
+                          : ''
+                      }`}
+                    >
                       <div className="flex items-center justify-center gap-1">
                         <button
                           type="button"
@@ -1319,34 +1347,38 @@ export const BatchTableViewport: React.FC<BatchTableViewportProps> = ({
                               : 'text-sky-300 hover:bg-sky-500/20'
                           }`}
                           title="Mở mục này trên Bản Vẽ để sửa chi tiết"
+                          aria-label="Mở trên Bản Vẽ"
                         >
-                          <Pencil className="h-3.5 w-3.5" />
+                          <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                         </button>
                         {onSaveItemAsTemplate && (
                           <button
                             type="button"
                             onClick={() => onSaveItemAsTemplate(item)}
-                            className="rounded p-1 text-amber-300 hover:bg-amber-500/20"
+                            className="rounded p-1 text-amber-300 transition-colors hover:bg-amber-500/20"
                             title="Lưu quy cách dòng này làm Mẫu hay dùng"
+                            aria-label="Lưu làm mẫu"
                           >
-                            <BookmarkPlus className="h-3.5 w-3.5" />
+                            <BookmarkPlus className="h-3.5 w-3.5" aria-hidden="true" />
                           </button>
                         )}
                         <button
                           type="button"
                           onClick={() => onDuplicate(item.id)}
-                          className="rounded p-1 text-slate-300 hover:bg-slate-700"
+                          className="rounded p-1 text-slate-300 transition-colors hover:bg-slate-700"
                           title="Nhân bản dòng mới xuống cuối danh sách"
+                          aria-label="Nhân bản dòng"
                         >
-                          <Copy className="h-3.5 w-3.5" />
+                          <Copy className="h-3.5 w-3.5" aria-hidden="true" />
                         </button>
                         <button
                           type="button"
                           onClick={() => onRemove(item.id)}
-                          className="rounded p-1 text-red-400 hover:bg-red-500/20"
+                          className="rounded p-1 text-red-400 transition-colors hover:bg-red-500/20"
                           title="Xóa dòng"
+                          aria-label="Xóa dòng"
                         >
-                          <Trash2 className="h-3.5 w-3.5" />
+                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                         </button>
                       </div>
                     </td>

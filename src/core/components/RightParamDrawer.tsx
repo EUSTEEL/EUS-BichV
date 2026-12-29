@@ -103,11 +103,11 @@ const SummaryAccordion: React.FC<SummaryAccordionProps> = ({
 }) => {
   const borderCls = isOpen
     ? isNextPrompt
-      ? 'border-sky-400 bg-[#111720] ring-1 ring-sky-400/40'
-      : 'border-sky-500/70 bg-[#111720]'
+      ? 'border-sky-400 bg-[#111722] ring-1 ring-sky-400/40'
+      : 'border-sky-500/75 bg-[#111722]'
     : completed
-      ? 'border-slate-700/80 bg-[#111720]/85 hover:border-slate-500'
-      : 'border-slate-800 bg-[#0F1318] opacity-80';
+      ? 'border-slate-800/90 bg-[#0F141D] hover:border-slate-600'
+      : 'border-slate-800/80 bg-[#0D1219]';
 
   return (
     <div className={`rounded-lg border transition-colors ${borderCls}`}>
@@ -120,28 +120,27 @@ const SummaryAccordion: React.FC<SummaryAccordionProps> = ({
           <span
             className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[9.5px] font-semibold ${
               completed
-                ? 'border border-emerald-500/50 bg-emerald-500/20 text-emerald-300'
+                ? 'border border-emerald-500/55 bg-emerald-500/20 text-emerald-300'
                 : isOpen
                   ? 'border border-sky-400 bg-sky-500/25 text-sky-300'
-                  : 'border border-slate-700 bg-slate-800 text-slate-500'
+                  : 'border border-slate-700 bg-slate-800 text-slate-400'
             }`}
           >
-            {completed ? <Check className="h-2.5 w-2.5" /> : '•'}
+            {completed ? <Check className="h-2.5 w-2.5" aria-hidden="true" /> : '•'}
           </span>
-          <span className="shrink-0 font-medium text-slate-300">{title}</span>
-          <span className="text-slate-500">:</span>
+          <span className="shrink-0 font-medium text-slate-300">{title}:</span>
           <span
             className={`truncate ${
-              summaryValue ? 'font-medium text-sky-300' : 'font-normal italic text-slate-500'
+              summaryValue ? 'font-semibold text-sky-300' : 'font-normal italic text-slate-400'
             }`}
           >
             {summaryValue ?? 'Chưa chọn'}
           </span>
         </div>
         {isOpen ? (
-          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-sky-400" aria-hidden="true" />
         ) : (
-          <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+          <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true" />
         )}
       </button>
 
@@ -151,6 +150,37 @@ const SummaryAccordion: React.FC<SummaryAccordionProps> = ({
     </div>
   );
 };
+
+type DrawerStepGroupId = 'spec' | 'dims' | 'holes';
+
+const DRAWER_STEP_GROUP_META: Record<DrawerStepGroupId, { label: string }> = {
+  spec: { label: '1. Quy cách và vật liệu' },
+  dims: { label: '2. Kích thước và gia công' },
+  holes: { label: '3. Đột lỗ và nâng cao' },
+};
+
+function getDrawerStepGroup(stepId: WizardStepId): DrawerStepGroupId {
+  if (
+    stepId === 'dimensions' ||
+    stepId === 'segments' ||
+    stepId === 'fabrication' ||
+    stepId === 'tailRivets'
+  ) {
+    return 'dims';
+  }
+  if (stepId === 'holes' || stepId === 'holeType' || stepId === 'outerBar' || stepId === 'holePosition') {
+    return 'holes';
+  }
+  return 'spec';
+}
+
+function formatCompactDrawerSummary(stepId: WizardStepId, raw: string | null): string | null {
+  if (!raw) return null;
+  if (stepId === 'holeType') {
+    return raw.replace(/^Tiêu chuẩn EUS \(([^)]+)\)/, '$1');
+  }
+  return raw;
+}
 
 function getProductGroup(choice: ProductChoiceId | null): 'rect' | 'bar' | 'circ' | 'tai' | null {
   if (!choice) return null;
@@ -452,9 +482,9 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
         type="button"
         onClick={onToggleCollapse}
         title="Mở bảng chọn thông số thiết kế"
-        className="fixed left-3 top-14 z-30 inline-flex items-center gap-1.5 rounded-lg border border-sky-500/60 bg-slate-900/95 px-3 py-2 text-xs font-semibold text-sky-300 shadow-2xl hover:bg-slate-800 hover:text-white"
+        className="fixed left-3 top-12 z-30 inline-flex items-center gap-1.5 rounded-lg border border-sky-500/60 bg-slate-900/95 px-3 py-1.5 text-xs font-semibold text-sky-300 shadow-2xl hover:bg-slate-800 hover:text-white"
       >
-        <ChevronRight className="h-4 w-4" />
+        <ChevronRight className="h-4 w-4" aria-hidden="true" />
         <span>Thông số</span>
       </button>
     );
@@ -463,68 +493,63 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
   return (
     <aside
       ref={drawerRef}
-      className="z-20 flex h-full w-[340px] shrink-0 flex-col border-r border-slate-700/80 bg-[#141920] text-slate-100 shadow-2xl select-none"
+      className="z-20 flex h-full w-[316px] shrink-0 flex-col border-r border-slate-800 bg-[#131922] text-slate-100 shadow-2xl select-none"
     >
-      {/* === PHẦN TRÊN CỐ ĐỊNH: Tiêu đề + Nút Vẽ lại + Ngẫu nhiên + Thu gọn + Hàng LSX | Số mục | Số lượng === */}
-      <div className="shrink-0 space-y-2 border-b border-slate-800 bg-[#0F1318] p-2.5">
-        <div className="flex items-center justify-between gap-1.5">
-          <div className="flex min-w-0 items-center gap-1.5">
+      {/* === PHẦN TRÊN CỐ ĐỊNH: Tiêu đề rõ ràng + Vẽ lại + Icon Ngẫu nhiên + Thu gọn + Hàng LSX | Số mục | Số lượng === */}
+      <div className="shrink-0 space-y-2 border-b border-slate-800 bg-[#0E131B] p-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-1 items-center gap-1.5">
             <span
               className={`h-2 w-2 shrink-0 rounded-full ${
                 isEditing ? 'bg-amber-400' : readyToSave ? 'bg-emerald-400' : 'bg-sky-400'
               }`}
             />
-            <span className="truncate text-xs font-semibold text-white">
+            <span className="truncate text-[12.5px] font-semibold text-white">
               {isEditing
-                ? `Sửa ${state.itemNo.trim() ? `Mục ${state.itemNo.trim()}` : 'mục đã lưu'}`
+                ? `Đang sửa ${state.itemNo.trim() ? `Mục ${state.itemNo.trim()}` : 'mục đã lưu'}`
                 : 'Chọn thông số vẽ'}
             </span>
-            {isEditing && (
-              <button
-                type="button"
-                onClick={onCancelEdit}
-                className="shrink-0 rounded border border-slate-600 bg-slate-800 px-1.5 py-0.5 text-[10px] font-medium text-slate-300 hover:bg-slate-700 hover:text-white"
-                title="Hủy sửa và quay về tạo mới trắng"
-              >
-                + Tạo mới
-              </button>
-            )}
           </div>
 
           <div className="flex shrink-0 items-center gap-1">
             <button
               type="button"
-              onClick={onResetCurrent}
-              title="Xóa thông số mục hiện tại để chọn vẽ lại (không ảnh hưởng Vẽ Hàng Loạt)"
-              className="inline-flex items-center gap-1 rounded border border-slate-600 bg-slate-800/90 px-2 py-1 text-[10.5px] font-medium text-slate-200 hover:border-sky-500/60 hover:text-white"
+              onClick={isEditing ? onCancelEdit : onResetCurrent}
+              title={
+                isEditing
+                  ? 'Hủy sửa mục hiện tại và quay về tạo mới trắng'
+                  : 'Xóa thông số mục hiện tại để chọn vẽ lại (không ảnh hưởng Vẽ Hàng Loạt)'
+              }
+              className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800/90 px-2 py-1 text-[10.5px] font-medium text-slate-200 transition-colors hover:border-sky-500/60 hover:text-white"
             >
-              <RotateCcw className="h-3 w-3" />
+              <RotateCcw className="h-3 w-3" aria-hidden="true" />
               <span>Vẽ lại</span>
             </button>
             <button
               type="button"
               onClick={onRandomize}
-              title="Sinh ngẫu nhiên 1 sản phẩm hợp lệ để xem nhanh / kiểm thử"
-              className="inline-flex items-center gap-1 rounded border border-amber-500/50 bg-amber-500/15 px-2 py-1 text-[10.5px] font-medium text-amber-200 hover:bg-amber-500/25"
+              title="Sinh ngẫu nhiên 1 sản phẩm hợp lệ để xem nhanh"
+              aria-label="Sinh mẫu ngẫu nhiên"
+              className="rounded border border-slate-700 bg-slate-800/90 p-1 text-amber-300 transition-colors hover:border-amber-500/60 hover:bg-amber-500/15"
             >
-              <Dices className="h-3.5 w-3.5" />
-              <span>Ngẫu nhiên</span>
+              <Dices className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
             <button
               type="button"
               onClick={onToggleCollapse}
               title="Thu gọn cột thông số để xem 100% chiều ngang bản vẽ"
-              className="rounded border border-slate-700 bg-slate-800 p-1 text-slate-300 hover:bg-slate-700 hover:text-white"
+              aria-label="Thu gọn cột thông số"
+              className="rounded border border-slate-700 bg-slate-800 p-1 text-slate-300 transition-colors hover:bg-slate-700 hover:text-white"
             >
-              <PanelLeftClose className="h-3.5 w-3.5" />
+              <PanelLeftClose className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
           </div>
         </div>
 
         {/* Hàng 3 ô cố định: LSX | Số mục | Số lượng */}
-        <div className="grid grid-cols-[1.2fr_1fr_0.9fr] gap-1.5">
+        <div className="grid grid-cols-[1.25fr_0.95fr_0.85fr] gap-1.5">
           <div>
-            <label className="mb-0.5 block text-[10px] font-medium uppercase text-slate-400">
+            <label className="mb-0.5 block text-[10px] font-semibold uppercase tracking-wide text-slate-400">
               LSX
             </label>
             <input
@@ -535,11 +560,11 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
               onChange={(e) =>
                 onChangeState((prev) => ({ ...prev, lsx: e.target.value }))
               }
-              className="w-full rounded border border-slate-600 bg-slate-900 px-2 py-1 font-mono text-xs font-medium text-sky-300 placeholder:text-slate-600 focus:border-sky-400 focus:outline-none"
+              className="w-full rounded border border-slate-700 bg-[#0B0E14] px-2 py-1 font-mono text-xs font-semibold text-sky-300 placeholder:text-slate-600 focus:border-sky-400 focus:outline-none"
             />
           </div>
           <div>
-            <label className="mb-0.5 block text-[10px] font-medium uppercase text-slate-400">
+            <label className="mb-0.5 block text-[10px] font-semibold uppercase tracking-wide text-slate-400">
               Số mục
             </label>
             <input
@@ -550,11 +575,11 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
               onChange={(e) =>
                 onChangeState((prev) => ({ ...prev, itemNo: e.target.value }))
               }
-              className="w-full rounded border border-slate-600 bg-slate-900 px-2 py-1 text-xs font-medium text-white placeholder:text-slate-600 focus:border-sky-400 focus:outline-none"
+              className="w-full rounded border border-slate-700 bg-[#0B0E14] px-2 py-1 font-mono text-xs font-semibold text-white placeholder:text-slate-600 focus:border-sky-400 focus:outline-none"
             />
           </div>
           <div>
-            <label className="mb-0.5 block text-[10px] font-medium uppercase text-slate-400">
+            <label className="mb-0.5 block text-[10px] font-semibold uppercase tracking-wide text-slate-400">
               Số lượng
             </label>
             <NumericDraftInput
@@ -569,13 +594,13 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
               onCommit={(q) =>
                 onChangeState((prev) => ({ ...prev, quantity: Math.max(1, q ?? 1) }))
               }
-              className="w-full rounded border border-slate-600 bg-slate-900 px-2 py-1 text-right text-xs font-medium tabular-nums text-emerald-300 focus:border-sky-400 focus:outline-none"
+              className="w-full rounded border border-slate-700 bg-[#0B0E14] px-2 py-1 text-right font-mono text-xs font-semibold tabular-nums text-emerald-300 focus:border-sky-400 focus:outline-none"
             />
           </div>
         </div>
       </div>
 
-      {/* === PHẦN GIỮA CUỘN DỌC: TRÌNH CHỌN TUẦN TỰ TỪ TRÊN XUỐNG DƯỚI === */}
+      {/* === PHẦN GIỮA CUỘN DỌC: TRÌNH CHỌN TUẦN TỰ PHÂN 3 NHÓM RÕ RÀNG === */}
       <div className="flex-1 space-y-1.5 overflow-y-auto p-2.5">
         {/* Banner validation trực tiếp nếu có cảnh báo/lỗi */}
         {computed && computed.messages.length > 0 && (
@@ -591,20 +616,34 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                       : 'border-sky-500/50 bg-sky-950/60 text-sky-200'
                 }`}
               >
-                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 <span>{m.message}</span>
               </div>
             ))}
           </div>
         )}
 
-        {/* Render tất cả bước bắt buộc theo thứ tự */}
-        {reqSteps.map((stepId) => {
+        {/* Render tất cả bước bắt buộc theo thứ tự — tự gắn nhãn 3 nhóm thị giác */}
+        {reqSteps.map((stepId, stepIdx) => {
           const completed = isStepCompleted(state, stepId);
           const isOpen = state.expandedStep === stepId;
           const isNextPrompt = nextIncomplete === stepId;
-          const summaryVal = formatStepSummaryValue(state, stepId);
+          const summaryVal = formatCompactDrawerSummary(
+            stepId,
+            formatStepSummaryValue(state, stepId),
+          );
+          const grpId = getDrawerStepGroup(stepId);
+          const showGroupHeader =
+            stepIdx === 0 || getDrawerStepGroup(reqSteps[stepIdx - 1]) !== grpId;
+          const grpSteps = showGroupHeader
+            ? reqSteps.filter((id) => getDrawerStepGroup(id) === grpId)
+            : [];
+          const grpDoneCount = showGroupHeader
+            ? grpSteps.filter((id) => isStepCompleted(state, id)).length
+            : 0;
+          const grpAllDone = showGroupHeader && grpSteps.length > 0 && grpDoneCount === grpSteps.length;
 
+          const stepNode = ((): React.ReactNode => {
           if (stepId === 'product') {
             return (
               <SummaryAccordion
@@ -3448,13 +3487,39 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
           }
 
           return null;
+          })();
+
+          if (!stepNode) return null;
+          return (
+            <React.Fragment key={stepId}>
+              {showGroupHeader && (
+                <div
+                  className={`flex items-center justify-between px-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400 ${
+                    stepIdx > 0 ? 'mt-2 border-t border-slate-800/90 pt-2' : 'pt-0.5'
+                  }`}
+                >
+                  <span>{DRAWER_STEP_GROUP_META[grpId].label}</span>
+                  <span
+                    className={`font-mono text-[10px] ${
+                      grpAllDone ? 'text-emerald-300' : 'text-slate-400'
+                    }`}
+                  >
+                    {grpAllDone
+                      ? `Đủ (${grpSteps.length})`
+                      : `Còn ${grpSteps.length - grpDoneCount}`}
+                  </span>
+                </div>
+              )}
+              {stepNode}
+            </React.Fragment>
+          );
         })}
 
         {/* === CÁC MỤC TÙY CHỌN MẶC ĐỊNH HỢP LỆ (CHỈ HIỆN SAU KHI ĐỦ BƯỚC BẮT BUỘC) === */}
         {readyToPreview && fType && (isRectOrBar || fType === 'vanh-v-tron') && (
-          <div className="space-y-1.5 border-t border-slate-800 pt-2">
-            <div className="px-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-              Tùy chỉnh nâng cao (bấm để mở)
+          <div className="space-y-1.5 border-t border-slate-800/90 pt-2">
+            <div className="px-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+              Tùy chỉnh nâng cao
             </div>
 
             {/* 1. CẠNH PHỦ (chỉ Bích vuông) */}
@@ -3691,11 +3756,11 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
         )}
       </div>
 
-      {/* === PHẦN ĐÁY CỐ ĐỊNH: Ghi chú thêm + Đúng 1 nút Lưu vẽ hàng loạt / Cập nhật mục === */}
-      <div className="shrink-0 space-y-2 border-t border-slate-800 bg-[#0F1318] p-2.5">
+      {/* === PHẦN ĐÁY CỐ ĐỊNH: Ghi chú thêm + Nút Lưu vẽ hàng loạt và Lưu làm mẫu === */}
+      <div className="shrink-0 space-y-2 border-t border-slate-800 bg-[#0E131B] p-2.5">
         <div>
-          <label className="mb-1 block text-[10.5px] font-medium text-slate-400">
-            Ghi chú thêm <span className="font-normal text-slate-500">(tùy chọn)</span>
+          <label className="mb-1 block text-[10.5px] font-medium text-slate-300">
+            Ghi chú thêm <span className="font-normal text-slate-400">(tùy chọn)</span>
           </label>
           <input
             type="text"
@@ -3705,7 +3770,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
             onChange={(e) =>
               onChangeState((prev) => ({ ...prev, note: e.target.value }))
             }
-            className="w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-400 focus:outline-none"
+            className="w-full rounded border border-slate-700 bg-[#0B0E14] px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-400 focus:outline-none"
           />
         </div>
 
@@ -3722,7 +3787,7 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
                 : 'cursor-not-allowed border border-slate-700 bg-slate-800/80 text-slate-500'
             }`}
           >
-            <Save className="h-3.5 w-3.5" />
+            <Save className="h-3.5 w-3.5" aria-hidden="true" />
             <span>{isEditing ? 'Cập nhật mục' : 'Lưu vẽ hàng loạt'}</span>
           </button>
 
@@ -3731,24 +3796,24 @@ export const RightParamDrawer: React.FC<RightParamDrawerProps> = ({
               type="button"
               disabled={!readyToSave}
               onClick={onSaveAsTemplate}
-              title="Lưu quy cách đang chọn làm Mẫu hay dùng (không lưu cứng L×W / ĐK trong / SL)"
+              title="Lưu quy cách đang chọn làm Mẫu hay dùng (không lưu cứng kích thước và số lượng)"
               className={`inline-flex shrink-0 items-center justify-center gap-1 rounded-lg border px-2.5 py-2 text-xs font-semibold transition-colors ${
                 readyToSave
-                  ? 'border-amber-500/60 bg-amber-950/60 text-amber-200 hover:bg-amber-900/70'
+                  ? 'border-slate-700 bg-slate-800/95 text-amber-200 hover:border-amber-500/60 hover:bg-slate-800'
                   : 'cursor-not-allowed border-slate-700 bg-slate-800/70 text-slate-500'
               }`}
             >
-              <BookmarkPlus className="h-3.5 w-3.5" />
+              <BookmarkPlus className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
               <span>Lưu làm mẫu</span>
             </button>
           )}
         </div>
 
         {!readyToSave && (
-          <p className="text-center text-[10px] text-slate-500">
+          <p className="text-center text-[10.5px] text-slate-400">
             {readyToPreview
-              ? 'Đã dựng hình xem trước — chọn xong Đột Lỗ để mở khóa Lưu & Xuất PDF/DXF.'
-              : 'Vui lòng chọn đủ các mục từ trên xuống để dựng hình & lưu.'}
+              ? 'Đã dựng hình xem trước — chọn xong Đột Lỗ để mở khóa Lưu và Xuất PDF, DXF.'
+              : 'Vui lòng chọn đủ các mục từ trên xuống để dựng hình và lưu.'}
           </p>
         )}
       </div>

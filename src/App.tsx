@@ -1886,125 +1886,148 @@ export const App: React.FC = () => {
 
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#0B0E14] text-slate-100">
-      {/* === HEADER 1 DÒNG DUY NHẤT (GỌN ĐẸP TỪ 1366PX TRỞ LÊN) === */}
-      <header className="z-30 flex h-14 shrink-0 items-center justify-between gap-1.5 overflow-x-auto border-b border-slate-800 bg-[#111720] px-2.5 text-sm 2xl:gap-2.5 2xl:px-3.5">
-        {/* TRÁI: Thương hiệu */}
-        <div className="flex shrink-0 items-center gap-2 2xl:gap-2.5">
-          <div className="flex h-8 shrink-0 items-center justify-center rounded-md border border-slate-700/70 bg-white/95 px-1.5 py-0.5 shadow-sm 2xl:px-2">
+      {/* === HEADER 44PX KIỂU TAB GẠCH CHÂN CAD GỌN SẮC NÉT === */}
+      <header className="z-30 flex h-11 shrink-0 items-stretch justify-between gap-2 overflow-x-auto border-b border-slate-800 bg-[#0E131B] px-3 text-xs">
+        {/* TRÁI: Thương hiệu (giữ nguyên tên đầy đủ) */}
+        <div className="flex shrink-0 items-center gap-2">
+          <div className="flex h-7 shrink-0 items-center justify-center rounded border border-slate-700/80 bg-white/95 px-1.5 py-0.5 shadow-xs">
             <img
               src={eusLogo}
               alt="EUS"
-              className="h-5 w-auto object-contain 2xl:h-6"
+              className="h-4 w-auto object-contain"
             />
           </div>
-          <span className="whitespace-nowrap text-[13px] font-semibold tracking-tight text-slate-100 2xl:text-sm">
+          <span className="whitespace-nowrap text-[12.5px] font-semibold tracking-tight text-slate-100">
             Auto Bích V by VietEUSHP
           </span>
         </div>
 
-        {/* GIỮA: Bản Vẽ | Phôi 2D | 3D · Vẽ Hàng Loạt (N) | Trải tấm | Lịch sử vẽ | Mẫu hay dùng */}
-        <div className="flex shrink-0 items-center gap-1.5 2xl:gap-2.5">
-          <div className="inline-flex shrink-0 items-center rounded-lg border border-sky-500/35 bg-slate-900/95 p-0.5 shadow-sm 2xl:p-1">
-            {(
-              [
-                { id: 'cad', label: 'Bản Vẽ', icon: <PencilRuler className="h-3.5 w-3.5 2xl:h-4 2xl:w-4" /> },
-                { id: 'cnc2d', label: 'Phôi 2D', icon: <Compass className="h-3.5 w-3.5 2xl:h-4 2xl:w-4" /> },
-                { id: '3d', label: '3D', icon: <Box className="h-3.5 w-3.5 2xl:h-4 2xl:w-4" /> },
-              ] as Array<{ id: ViewportTab; label: string; icon: React.ReactNode }>
-            ).map((tab) => {
-              const active = viewportTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => handleSwitchWorkspaceTab(tab.id)}
-                  className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 py-1.5 text-[12px] font-medium transition-colors 2xl:gap-1.5 2xl:px-3 2xl:text-[13px] ${
-                    active
-                      ? 'bg-sky-600 text-white shadow-xs'
-                      : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                  }`}
-                >
-                  {tab.icon}
-                  <span>{tab.label}</span>
-                </button>
-              );
-            })}
-          </div>
+        {/* GIỮA: Tab gạch chân CAD — Thiết kế (Bản Vẽ · Phôi 2D · 3D) | Sản xuất (Vẽ Hàng Loạt · Trải tấm) */}
+        <nav className="flex shrink-0 items-stretch gap-0.5" aria-label="Chuyển không gian làm việc">
+          {(
+            [
+              { id: 'cad', label: 'Bản Vẽ', icon: <PencilRuler className="h-3.5 w-3.5" aria-hidden="true" /> },
+              { id: 'cnc2d', label: 'Phôi 2D', icon: <Compass className="h-3.5 w-3.5" aria-hidden="true" /> },
+              { id: '3d', label: '3D', icon: <Box className="h-3.5 w-3.5" aria-hidden="true" /> },
+            ] as Array<{ id: ViewportTab; label: string; icon: React.ReactNode }>
+          ).map((tab) => {
+            const active = viewportTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                aria-current={active ? 'page' : undefined}
+                onClick={() => handleSwitchWorkspaceTab(tab.id)}
+                className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-3 text-[12px] transition-colors ${
+                  active
+                    ? 'border-sky-400 bg-sky-500/10 font-semibold text-white'
+                    : 'border-transparent font-medium text-slate-400 hover:bg-slate-800/60 hover:text-slate-100'
+                }`}
+              >
+                {tab.icon}
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
 
-          <div className="h-6 w-px shrink-0 bg-slate-800" />
+          <div className="mx-1.5 my-2.5 w-px shrink-0 bg-slate-800" />
 
-          <div className="inline-flex shrink-0 items-center gap-0.5 rounded-lg border border-slate-700/80 bg-slate-900/80 p-0.5 2xl:gap-1 2xl:p-1">
-            <button
-              type="button"
-              onClick={() => handleSwitchWorkspaceTab('table')}
-              className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 py-1.5 text-[12px] font-medium transition-colors 2xl:gap-1.5 2xl:px-3 2xl:text-[13px] ${
+          <button
+            type="button"
+            aria-current={viewportTab === 'table' ? 'page' : undefined}
+            onClick={() => handleSwitchWorkspaceTab('table')}
+            className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-3 text-[12px] transition-colors ${
+              viewportTab === 'table'
+                ? 'border-sky-400 bg-sky-500/10 font-semibold text-white'
+                : 'border-transparent font-medium text-slate-400 hover:bg-slate-800/60 hover:text-slate-100'
+            }`}
+          >
+            <ListChecks className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Vẽ Hàng Loạt</span>
+            <span
+              className={`rounded-full px-1.5 py-0.2 text-[10.5px] font-semibold tabular-nums ${
                 viewportTab === 'table'
-                  ? 'bg-indigo-600 text-white shadow-xs'
-                  : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                  ? 'bg-sky-500/25 text-sky-200'
+                  : 'bg-slate-800 text-sky-300'
               }`}
             >
-              <ListChecks className="h-3.5 w-3.5 2xl:h-4 2xl:w-4" />
-              <span>Vẽ Hàng Loạt ({items.length})</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleSwitchWorkspaceTab('nesting')}
-              className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 py-1.5 text-[12px] font-medium transition-colors 2xl:gap-1.5 2xl:px-3 2xl:text-[13px] ${
-                viewportTab === 'nesting'
-                  ? 'bg-emerald-600 text-white shadow-xs'
-                  : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-              }`}
-            >
-              <Layers className="h-3.5 w-3.5 2xl:h-4 2xl:w-4" />
-              <span>Trải tấm</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setHistoryModalOpen(true)}
-              className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 py-1.5 text-[12px] font-medium transition-colors 2xl:gap-1.5 2xl:px-3 2xl:text-[13px] ${
-                historyModalOpen
-                  ? 'bg-sky-600 text-white shadow-xs'
-                  : 'text-slate-200 hover:bg-slate-800 hover:text-white'
-              }`}
-              title={
-                historyStorageStatus?.activeBackend === 'pc-folder' && historyStorageStatus.folderName
-                  ? `Lịch sử vẽ — Thư mục lưu trên máy tính: ${historyStorageStatus.folderName}`
-                  : 'Mở danh sách Lịch sử vẽ đã lưu'
-              }
-            >
-              <History className="h-3.5 w-3.5 text-sky-300 2xl:h-4 2xl:w-4" />
-              <span>Lịch sử vẽ</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleOpenTemplatesModal(false)}
-              className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 py-1.5 text-[12px] font-medium transition-colors 2xl:gap-1.5 2xl:px-3 2xl:text-[13px] ${
-                templatesModalOpen
-                  ? 'bg-amber-600 text-white shadow-xs'
-                  : 'text-amber-200 hover:bg-slate-800 hover:text-white'
-              }`}
-              title={
-                historyStorageStatus?.activeBackend === 'pc-folder' && historyStorageStatus.folderName
-                  ? `Mẫu hay dùng — Thư mục lưu trên máy tính: ${historyStorageStatus.folderName}\\${TEMPLATE_SUBDIR_NAME}`
-                  : 'Mở danh sách Mẫu hay dùng để vẽ 1 mục hoặc vẽ hàng loạt nhanh'
-              }
-            >
-              <Bookmark className="h-3.5 w-3.5 text-amber-300 2xl:h-4 2xl:w-4" />
-              <span>Mẫu hay dùng</span>
-            </button>
-          </div>
-        </div>
+              {items.length}
+            </span>
+          </button>
 
-        {/* PHẢI: Lưu lịch sử · PDF · DXF · Cài đặt */}
-        <div className="flex shrink-0 items-center gap-1.5 2xl:gap-2">
+          <button
+            type="button"
+            aria-current={viewportTab === 'nesting' ? 'page' : undefined}
+            onClick={() => handleSwitchWorkspaceTab('nesting')}
+            className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-3 text-[12px] transition-colors ${
+              viewportTab === 'nesting'
+                ? 'border-sky-400 bg-sky-500/10 font-semibold text-white'
+                : 'border-transparent font-medium text-slate-400 hover:bg-slate-800/60 hover:text-slate-100'
+            }`}
+          >
+            <Layers className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Trải tấm</span>
+          </button>
+        </nav>
+
+        {/* PHẢI: Kho lưu trữ (Lịch sử vẽ · Mẫu hay dùng · Cài đặt) | Đầu ra (Lưu lịch sử · PDF · DXF) */}
+        <div className="flex shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setHistoryModalOpen(true)}
+            className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 py-1 text-[11.5px] font-medium transition-colors ${
+              historyModalOpen
+                ? 'bg-slate-800 text-white'
+                : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+            }`}
+            title={
+              historyStorageStatus?.activeBackend === 'pc-folder' && historyStorageStatus.folderName
+                ? `Lịch sử vẽ — Thư mục lưu trên máy tính: ${historyStorageStatus.folderName}`
+                : 'Mở danh sách Lịch sử vẽ đã lưu'
+            }
+          >
+            <History className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+            <span>Lịch sử vẽ</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleOpenTemplatesModal(false)}
+            className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 py-1 text-[11.5px] font-medium transition-colors ${
+              templatesModalOpen
+                ? 'bg-slate-800 text-white'
+                : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+            }`}
+            title={
+              historyStorageStatus?.activeBackend === 'pc-folder' && historyStorageStatus.folderName
+                ? `Mẫu hay dùng — Thư mục lưu trên máy tính: ${historyStorageStatus.folderName}\\${TEMPLATE_SUBDIR_NAME}`
+                : 'Mở danh sách Mẫu hay dùng để vẽ 1 mục hoặc vẽ hàng loạt nhanh'
+            }
+          >
+            <Bookmark className="h-3.5 w-3.5 text-amber-300/90" aria-hidden="true" />
+            <span>Mẫu hay dùng</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSettingsModal({ open: true, initialTab: 'geometry' })}
+            className="inline-flex shrink-0 items-center justify-center rounded-md p-1.5 text-slate-300 transition-colors hover:bg-slate-800 hover:text-white"
+            title="Cài đặt hệ thống (Bù trừ lắp ghép, Lỗ đột, Trải tấm, PDF, Lịch sử vẽ)"
+            aria-label="Cài đặt hệ thống"
+          >
+            <Settings className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+
+          <div className="mx-0.5 h-5 w-px shrink-0 bg-slate-800" />
+
           <button
             type="button"
             disabled={pdfModalEntries.length === 0 || savingHistory}
             onClick={handleManualSaveHistory}
-            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-indigo-500/70 bg-indigo-600/25 px-2.5 py-1.5 text-[12px] font-semibold text-indigo-100 hover:bg-indigo-600/40 disabled:cursor-not-allowed disabled:opacity-40 2xl:gap-1.5 2xl:px-3 2xl:text-[13px]"
+            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-slate-700 bg-slate-800/90 px-2.5 py-1 text-[11.5px] font-medium text-slate-100 transition-colors hover:border-slate-500 hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
             title="Lưu lịch sử vẽ hiện tại thành File Vẽ"
           >
-            <Save className="h-3.5 w-3.5 text-indigo-300 2xl:h-4 2xl:w-4" />
+            <Save className="h-3.5 w-3.5 text-sky-300" aria-hidden="true" />
             <span>{savingHistory ? 'Đang lưu...' : 'Lưu lịch sử'}</span>
           </button>
 
@@ -2013,34 +2036,24 @@ export const App: React.FC = () => {
               <button
                 type="button"
                 onClick={handleHeaderPdfClick}
-                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-slate-700 bg-slate-800/90 px-2.5 py-1.5 text-[12px] font-medium text-amber-200 hover:border-amber-500/60 hover:bg-slate-800 2xl:gap-1.5 2xl:px-3 2xl:text-[13px]"
-                title="Mở cửa sổ xem trước & xuất PDF A4 Đen-Trắng"
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md bg-sky-600 px-2.5 py-1 text-[11.5px] font-semibold text-white transition-colors hover:bg-sky-500"
+                title="Mở cửa sổ xem trước và xuất PDF A4 Đen-Trắng"
               >
-                <FileText className="h-3.5 w-3.5 text-amber-300 2xl:h-4 2xl:w-4" />
+                <FileText className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>PDF</span>
               </button>
 
               <button
                 type="button"
                 onClick={handleHeaderDxfClick}
-                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-yellow-500/60 bg-yellow-500/15 px-2.5 py-1.5 text-[12px] font-medium text-yellow-200 hover:bg-yellow-500/25 2xl:gap-1.5 2xl:px-3 2xl:text-[13px]"
-                title="Mở cửa sổ xem trước & tải file DXF AC1021 chuẩn Bodor"
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-yellow-500/55 bg-yellow-500/15 px-2.5 py-1 text-[11.5px] font-semibold text-yellow-200 transition-colors hover:bg-yellow-500/25"
+                title="Mở cửa sổ xem trước và tải file DXF AC1021 chuẩn Bodor"
               >
-                <Download className="h-3.5 w-3.5 text-yellow-300 2xl:h-4 2xl:w-4" />
+                <Download className="h-3.5 w-3.5 text-yellow-300" aria-hidden="true" />
                 <span>DXF</span>
               </button>
             </>
           )}
-
-          <button
-            type="button"
-            onClick={() => setSettingsModal({ open: true, initialTab: 'geometry' })}
-            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-slate-700 bg-slate-800/90 px-2.5 py-1.5 text-[12px] font-medium text-slate-200 hover:border-slate-500 hover:bg-slate-800 2xl:gap-1.5 2xl:px-3 2xl:text-[13px]"
-            title="Cài đặt hệ thống (Bù trừ lắp ghép, Lỗ đột, Trải tấm, PDF, Lịch sử vẽ)"
-          >
-            <Settings className="h-3.5 w-3.5 text-sky-400 2xl:h-4 2xl:w-4" />
-            <span>Cài đặt</span>
-          </button>
         </div>
       </header>
 

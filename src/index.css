@@ -23,7 +23,7 @@
     font-weight: 600;
   }
 
-  /* Thanh cuộn mảnh, gọn kiểu ứng dụng kỹ thuật */
+  /* Thanh cuộn mảnh, đồng bộ nền tối ứng dụng kỹ thuật CAD/CNC */
   ::-webkit-scrollbar {
     width: 6px;
     height: 6px;
@@ -32,10 +32,18 @@
     background: transparent;
   }
   ::-webkit-scrollbar-thumb {
-    background: #cbd5e1;
+    background: #334155;
     border-radius: 9999px;
   }
   ::-webkit-scrollbar-thumb:hover {
-    background: #94a3b8;
+    background: #475569;
+  }
+
+  button:focus-visible,
+  select:focus-visible,
+  input:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid #38bdf8;
+    outline-offset: 1px;
   }
 }

@@ -158,29 +158,36 @@ export const BatchDock: React.FC<BatchDockProps> = ({
   }
 
   return (
-    <aside className="z-20 flex h-full w-[272px] shrink-0 flex-col border-l border-slate-700/80 bg-[#141920] text-xs text-slate-100 select-none">
+    <aside className="z-20 flex h-full w-[236px] shrink-0 flex-col border-l border-slate-800 bg-[#131922] text-xs text-slate-100 select-none">
       {/* Header cố định */}
-      <div className="shrink-0 space-y-2 border-b border-slate-800 bg-[#0F1318] p-2.5">
+      <div className="shrink-0 space-y-2 border-b border-slate-800 bg-[#0E131B] p-2.5">
         <div className="flex items-center justify-between gap-1.5">
-          <button
-            type="button"
-            onClick={onOpenBatchTab}
-            className="inline-flex min-w-0 items-center gap-1.5 rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-semibold text-slate-100 hover:border-sky-500 hover:text-sky-300"
-            title="Mở bảng Vẽ Hàng Loạt đầy đủ"
-          >
-            <ListChecks className="h-3.5 w-3.5 shrink-0 text-sky-400" />
-            <span className="truncate">Danh sách ({items.length})</span>
-          </button>
+          <div className="flex min-w-0 items-center gap-1.5">
+            <ListChecks className="h-3.5 w-3.5 shrink-0 text-sky-400" aria-hidden="true" />
+            <span className="truncate text-[12px] font-semibold text-slate-100">
+              Danh sách <span className="font-mono text-sky-300">({items.length})</span>
+            </span>
+          </div>
 
-          <button
-            type="button"
-            onClick={onToggleCollapse}
-            title="Thu gọn cột danh sách để mở rộng khung bản vẽ"
-            aria-label="Thu gọn cột danh sách mục"
-            className="rounded border border-slate-700 bg-slate-800 p-1 text-slate-300 hover:bg-slate-700 hover:text-white"
-          >
-            <PanelRightClose className="h-3.5 w-3.5" />
-          </button>
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              onClick={onOpenBatchTab}
+              className="rounded border border-slate-700 bg-slate-800/90 px-1.5 py-0.5 text-[10.5px] font-medium text-slate-200 transition-colors hover:border-sky-500/70 hover:text-sky-200"
+              title="Mở bảng Vẽ Hàng Loạt đầy đủ"
+            >
+              Bảng ↗
+            </button>
+            <button
+              type="button"
+              onClick={onToggleCollapse}
+              title="Thu gọn cột danh sách để mở rộng khung bản vẽ"
+              aria-label="Thu gọn cột danh sách mục"
+              className="rounded border border-slate-700 bg-slate-800 p-1 text-slate-300 transition-colors hover:bg-slate-700 hover:text-white"
+            >
+              <PanelRightClose className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
         </div>
 
         {/* Hàng 2 nút thao tác nhanh */}
@@ -188,10 +195,10 @@ export const BatchDock: React.FC<BatchDockProps> = ({
           <button
             type="button"
             onClick={onNewBlank}
-            className="inline-flex items-center justify-center gap-1 rounded-md border border-sky-500/60 bg-sky-950/60 px-2 py-1 text-[11px] font-medium text-sky-200 hover:bg-sky-900"
+            className="inline-flex items-center justify-center gap-1 rounded-md border border-sky-500/50 bg-sky-500/15 px-2 py-1 text-[11px] font-medium text-sky-200 transition-colors hover:bg-sky-500/25"
             title="Đưa cột trái về trạng thái trống để vẽ mục mới"
           >
-            <Plus className="h-3.5 w-3.5" />
+            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Tạo mới</span>
           </button>
 
@@ -206,10 +213,10 @@ export const BatchDock: React.FC<BatchDockProps> = ({
             type="button"
             disabled={importing}
             onClick={() => fileInputRef.current?.click()}
-            className="inline-flex items-center justify-center gap-1 rounded-md border border-emerald-500/60 bg-emerald-950/60 px-2 py-1 text-[11px] font-medium text-emerald-200 hover:bg-emerald-900 disabled:opacity-50"
+            className="inline-flex items-center justify-center gap-1 rounded-md border border-slate-700 bg-slate-800/90 px-2 py-1 text-[11px] font-medium text-slate-200 transition-colors hover:border-emerald-500/60 hover:text-emerald-200 disabled:opacity-50"
             title="Nhập danh sách từ file Excel (.xlsx, .xls, .csv)"
           >
-            <FileSpreadsheet className="h-3.5 w-3.5" />
+            <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
             <span>{importing ? 'Đang đọc...' : 'Nhập Excel'}</span>
           </button>
         </div>
@@ -218,9 +225,9 @@ export const BatchDock: React.FC<BatchDockProps> = ({
       {/* Danh sách thẻ dọc có cuộn */}
       <div className="min-h-0 flex-1 overflow-y-auto p-2">
         {items.length === 0 ? (
-          <div className="flex h-full flex-col items-center justify-center rounded-lg border border-dashed border-slate-800 bg-[#0F1318]/60 p-4 text-center text-[11px] leading-relaxed text-slate-500">
+          <div className="flex h-full flex-col items-center justify-center rounded-lg border border-dashed border-slate-800 bg-[#0E131B]/70 p-4 text-center text-[11px] leading-relaxed text-slate-400">
             Chưa có mục nào trong danh sách. Chọn thông số ở cột trái rồi bấm{' '}
-            <span className="font-semibold text-slate-300">&ldquo;Lưu vẽ hàng loạt&rdquo;</span>.
+            <span className="font-semibold text-slate-200">&ldquo;Lưu vẽ hàng loạt&rdquo;</span>.
           </div>
         ) : (
           <div className="space-y-1.5">
@@ -240,23 +247,23 @@ export const BatchDock: React.FC<BatchDockProps> = ({
                   }}
                   className={`group relative rounded-lg border transition-colors ${
                     isEditing
-                      ? 'border-sky-400 bg-sky-600/20 ring-1 ring-sky-400/45'
-                      : 'border-slate-800 bg-[#0F1318] hover:border-slate-600 hover:bg-slate-900/90'
+                      ? 'border-sky-400 bg-sky-500/15 ring-1 ring-sky-400/40'
+                      : 'border-slate-800 bg-[#0E131B] hover:border-slate-600 hover:bg-slate-900/90'
                   }`}
                 >
                   <button
                     type="button"
                     onClick={() => onSelectEditItem(item.id)}
                     className="block w-full px-2.5 py-2 pr-7 text-left"
-                    title="Bấm để mở xem & sửa mục này (hoặc dùng phím ↑ / ↓, ← / →)"
+                    title="Bấm để mở xem và sửa mục này (hoặc dùng phím mũi tên ↑ ↓)"
                   >
                     <div className="flex items-center justify-between gap-1.5">
                       <div className="flex min-w-0 items-center gap-1">
-                        <span className="font-mono text-[10px] font-medium text-slate-500">
+                        <span className="font-mono text-[10.5px] font-medium text-slate-400">
                           #{idx + 1}
                         </span>
                         {itemNo && (
-                          <span className="rounded bg-amber-500/20 px-1.5 py-0.2 font-mono text-[10.5px] font-bold text-amber-300">
+                          <span className="rounded bg-amber-500/20 px-1.5 py-0.2 font-mono text-[10.5px] font-bold text-amber-200">
                             {itemNo}
                           </span>
                         )}
@@ -264,15 +271,15 @@ export const BatchDock: React.FC<BatchDockProps> = ({
                           {productLbl}
                         </span>
                       </div>
-                      <span className="shrink-0 rounded bg-slate-800 px-1.5 py-0.2 text-[10px] font-semibold tabular-nums text-emerald-300">
+                      <span className="shrink-0 rounded bg-slate-800 px-1.5 py-0.2 text-[10.5px] font-semibold tabular-nums text-emerald-300">
                         ×{item.meta.quantity}
                       </span>
                     </div>
 
-                    <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[10.5px] text-slate-300 tabular-nums">
+                    <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-slate-200 tabular-nums">
                       <span>{formatDockDims(item)}</span>
                       <span className="text-slate-600">·</span>
-                      <span className="text-slate-400">t{formatCleanNumber(item.params.thickness)}</span>
+                      <span className="text-slate-300">t{formatCleanNumber(item.params.thickness)}</span>
                       {(item.meta.vMaterial === 'electro' || item.meta.vMaterial === 'hot-dip') && (
                         <span
                           className="rounded bg-sky-500/20 px-1 text-[9.5px] font-medium text-sky-200"
@@ -292,7 +299,7 @@ export const BatchDock: React.FC<BatchDockProps> = ({
 
                     {note && (
                       <div
-                        className="mt-0.5 truncate text-[10px] text-slate-400"
+                        className="mt-0.5 truncate text-[10.5px] text-slate-300"
                         title={note}
                       >
                         {note}
@@ -306,10 +313,11 @@ export const BatchDock: React.FC<BatchDockProps> = ({
                       e.stopPropagation();
                       onRemoveItem(item.id);
                     }}
-                    className="absolute right-1.5 top-1.5 rounded p-1 text-slate-500 opacity-60 hover:bg-red-500/20 hover:text-red-300 group-hover:opacity-100"
+                    className="absolute right-1.5 top-1.5 rounded p-1 text-slate-400 opacity-70 transition-colors hover:bg-red-500/20 hover:text-red-300 group-hover:opacity-100"
                     title="Xóa mục khỏi Vẽ Hàng Loạt"
+                    aria-label="Xóa mục"
                   >
-                    <Trash2 className="h-3 w-3" />
+                    <Trash2 className="h-3 w-3" aria-hidden="true" />
                   </button>
                 </div>
               );
@@ -318,27 +326,17 @@ export const BatchDock: React.FC<BatchDockProps> = ({
         )}
       </div>
 
-      {/* Footer cố định */}
-      <div className="shrink-0 space-y-1 border-t border-slate-800 bg-[#0F1318] px-2.5 py-2 text-[10.5px] text-slate-400">
-        <div className="flex items-center justify-between">
-          <span>
-            <strong className="text-slate-200 tabular-nums">{items.length}</strong> mục · Tổng SL{' '}
-            <strong className="text-emerald-300 tabular-nums">{totalQty}</strong>
-          </span>
-          <button
-            type="button"
-            onClick={onOpenBatchTab}
-            className="font-medium text-sky-400 hover:text-sky-300"
-          >
-            Bảng đầy đủ →
-          </button>
-        </div>
-        <div className="text-[10px] text-slate-500">
-          Phím <kbd className="rounded border border-slate-700 bg-slate-800 px-1 text-slate-300">↑</kbd>{' '}
-          <kbd className="rounded border border-slate-700 bg-slate-800 px-1 text-slate-300">↓</kbd> /{' '}
-          <kbd className="rounded border border-slate-700 bg-slate-800 px-1 text-slate-300">←</kbd>{' '}
-          <kbd className="rounded border border-slate-700 bg-slate-800 px-1 text-slate-300">→</kbd> duyệt nhanh từng mục
-        </div>
+      {/* Footer cố định gọn — không lặp nút mở bảng */}
+      <div className="shrink-0 flex items-center justify-between gap-2 border-t border-slate-800 bg-[#0E131B] px-2.5 py-2 text-[11px] text-slate-300">
+        <span>
+          <strong className="text-white tabular-nums">{items.length}</strong> mục · SL{' '}
+          <strong className="text-emerald-300 tabular-nums">{totalQty}</strong>
+        </span>
+        <span className="flex items-center gap-1 text-[10.5px] text-slate-400">
+          <kbd className="rounded border border-slate-700 bg-slate-800 px-1 text-slate-200">↑</kbd>
+          <kbd className="rounded border border-slate-700 bg-slate-800 px-1 text-slate-200">↓</kbd>
+          <span>duyệt</span>
+        </span>
       </div>
     </aside>
   );
