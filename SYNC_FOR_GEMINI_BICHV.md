@@ -45,7 +45,7 @@
 ## 4. Trạng thái các Đợt
 - **Mốc v2.2 – v2.9 Production (nền tảng):** 10 sản phẩm, `Vật Liệu V`, `Chỉ có lỗ góc`, chia lỗ `Từ tâm ra biên`, Modal `Sửa lỗ từng cạnh / Tự do`, Bích U `Kín 4 góc ngoài` + Khấu Chấn V, Trải tấm `.CNC` / `.ZIP (.CNC)` + PDF B&W, tiền tố 4 mã, `+ Nhánh`, `Sửa hàng loạt`, Lịch sử vẽ, `Mẫu hay dùng`, bản vá A1–A8 + B1–B5, DXF Layer 0 ACI 2 + BLOCK Co-Edge, đại tu Khối cột / Dải sạch & Xoay riêng từng tấm.
 - **Mốc v2.10 Production:** Sản phẩm mới `Thanh V / Thanh U rời` (`standaloneBarBase.ts`, `src/flanges/thanh-v-u/`) + chuột phải tách thanh từ cạnh Bích V/U (`extractStandaloneBarsFromRectEdge`).
-- **Mốc v2.11 Preview (đã lên `main` `a23d9b4` & `/preview/` `839d98d`, CHƯA phát hành trang chính):**
+- **Mốc v2.11 Production (mới nhất — đã phát hành trang chính & đồng bộ `main`):**
   1. Tách khổ tự động theo độ dày (`t ≤ 1.5 mm` → Tôn cuộn `1200×6000` + cắt đứt `X_end` `Y: 0.0 → sheetWidth+2.0` trong `.CNC`; `t > 1.5 mm` → Tôn tấm rời `1250×3200`/`830×3200`, không cắt đứt kiểu cuộn).
   2. Lõi xếp Tôn cuộn tối ưu `sum(X_end)` & mật độ thực vùng cắt `0..X_end`, khóa đuôi cấm nhét thanh đứng lẻ khi còn `>= 2` thanh (ngoại lệ còn đúng `1` thanh cuối).
   3. Hiển thị trực quan Tôn cuộn trên `NestingViewport.tsx` & `pdfExporter.ts` (khổ từng nhóm `Tôn cuộn` vs `Tôn tấm`, `Cắt thực X_end`, hiệu suất `0..X_end`, tổng mét cuộn, vùng `Phần cuộn chưa cắt`).
@@ -53,9 +53,9 @@
   - `npm run check:hooks`: 0 vi phạm (**88 file `src/`**).
   - `npx tsc --noEmit`: 0 lỗi.
   - `npm test`: **27 file test / 177 test PASS 100%** (thêm 5 test TDD mới cho Tôn cuộn V8 `1500×800`, `1400×700`, ngoại lệ 1 thanh cuối & đơn hỗn hợp `1.5 mm + 2.0 mm`).
-  - `npm run build` & `npm run build:preview`: Thành công sạch lỗi.
+  - `npm run build` & build trang chính `--base=/EUS-BichV/`: Thành công sạch lỗi.
 
 ## 5. Mục tiêu Đợt tiếp theo
-1. Kiểm thử thực tế bản Preview v2.11 (Tôn cuộn `1.5 mm` & đơn hỗn hợp `1.5 + 2.0 mm`) và phát hành trang chính khi chốt.
-2. **`Cài đặt → Từ khóa Vẽ nhanh`** & **`Lịch sử vẽ (Google Sheet)`**: tự dựng Bích V từ mô tả ngắn và đồng bộ metadata LSX.
+1. **`Cài đặt → Từ khóa Vẽ nhanh`:** Nhập 1 đoạn chữ mô tả nhanh để tự dựng Bích V.
+2. **`Cài đặt → Lịch sử vẽ (Google Sheet)`:** Đồng bộ metadata LSX đã lưu lên Google Sheet riêng.
 3. **Xếp tấm tự do (Free-form Nesting):** Kéo thả, xoay tay và tối ưu phôi tự do trên tấm tôn.
