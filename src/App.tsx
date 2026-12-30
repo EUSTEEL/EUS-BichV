@@ -234,11 +234,18 @@ export const App: React.FC = () => {
     breakPageOnLsxChange: globalSettings.output.pdfBreakOnLsxChange,
   }));
 
-  const [nestingConfig, setNestingConfig] = useState<NestingSheetConfig>(() =>
-    createNestingConfigFromSettings(globalSettings),
+  const [nestingConfig, setNestingConfig] = useState<NestingSheetConfig>(() => ({
+    ...createNestingConfigFromSettings(globalSettings),
+    rotationMode: 'smart',
+    smartRotate: true,
+    sheetOrientationOverrides: undefined,
+  }));
+  const [nestingScope, setNestingScope] = useState<'single' | 'batch'>(() =>
+    items.length > 0 ? 'batch' : 'single',
   );
-  const [nestingScope, setNestingScope] = useState<'single' | 'batch'>('single');
-  const [selectedNestingIds, setSelectedNestingIds] = useState<string[]>([]);
+  const [selectedNestingIds, setSelectedNestingIds] = useState<string[]>(() =>
+    items.map((it) => it.id),
+  );
   const seenNestingIdsRef = useRef<Set<string>>(new Set());
 
   const [showDuct3D, setShowDuct3D] = useState(true);
@@ -1525,6 +1532,14 @@ export const App: React.FC = () => {
 
   const handleSwitchWorkspaceTab = (tab: ViewportTab) => {
     setSmartMenu(null);
+    if (tab === 'nesting' && viewportTab !== 'nesting') {
+      if (items.length > 0) {
+        setNestingScope('batch');
+        setSelectedNestingIds(items.map((it) => it.id));
+      } else {
+        setNestingScope('single');
+      }
+    }
     setViewportTab(tab);
   };
 

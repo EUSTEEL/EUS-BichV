@@ -14,6 +14,7 @@ import {
   Maximize2,
   PanelLeftClose,
   PanelLeftOpen,
+  RotateCcw,
   RotateCw,
   Scissors,
   Sparkles,
@@ -26,6 +27,7 @@ import { polylineToSvgPath } from '../geometry2d';
 import { formatCleanNumber } from '../holeDistribution';
 import {
   makeSheetOrientationKey,
+  makeThicknessSizeKey,
   resolveNestingRotationMode,
   SHEET_SIZE_PRESETS,
 } from '../nestingEngine';
@@ -39,6 +41,7 @@ import type {
   NestingSheetConfig,
   OversizePartAlert,
   SheetOrientationOverridesMap,
+  SheetSizeOverridesByThicknessMap,
   SheetSizePreset,
 } from '../types';
 import { NumericDraftInput } from './NumericDraftInput';
@@ -135,13 +138,15 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
-      if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+      const isPrev = e.key === 'ArrowUp' || e.key === 'ArrowLeft';
+      const isNext = e.key === 'ArrowDown' || e.key === 'ArrowRight';
+      if (!isPrev && !isNext) return;
       if (isEditableOrModal(e.target) || isEditableOrModal(document.activeElement)) return;
       if (document.querySelector('[role="dialog"], [aria-modal="true"]')) return;
 
       e.preventDefault();
       setSelectedSheetIdx((cur) => {
-        const next = e.key === 'ArrowUp' ? Math.max(0, cur - 1) : Math.min(total - 1, cur + 1);
+        const next = isPrev ? Math.max(0, cur - 1) : Math.min(total - 1, cur + 1);
         return next;
       });
       setHoveredPart(null);
@@ -234,6 +239,19 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
       rotationMode: activeRotationMode,
       smartRotate: activeRotationMode === 'smart',
       sheetOrientationOverrides: undefined,
+    });
+  };
+
+  const handleResetSheetRotationToGlobal = () => {
+    if (!activeOrientationKey || !config.sheetOrientationOverrides) return;
+    const nextOverrides: SheetOrientationOverridesMap = {
+      ...config.sheetOrientationOverrides,
+    };
+    delete nextOverrides[activeOrientationKey];
+    const hasEntries = Object.keys(nextOverrides).length > 0;
+    onChangeConfig({
+      ...config,
+      sheetOrientationOverrides: hasEntries ? nextOverrides : undefined,
     });
   };
 
@@ -333,9 +351,37 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
     return sumTot > 0 ? Number(((sumUsed / sumTot) * 100).toFixed(1)) : 0;
   }, [nesting.sheets]);
 
+  const displaySheetWidth = activeSheet?.sheetWidth ?? config.sheetWidth;
+  const displaySheetLength = activeSheet?.sheetLength ?? config.sheetLength;
+
   const handleUpdateSheetSize = (nextW: number, nextL: number) => {
     const safeW = Math.max(200, nextW);
     const safeL = Math.max(500, nextL);
+    const nextOverridesByThk: SheetSizeOverridesByThicknessMap = {
+      ...(config.sheetSizeOverridesByThickness ?? {}),
+    };
+    if (activeSheet) {
+      nextOverridesByThk[makeThicknessSizeKey(activeSheet.thickness)] = {
+        sheetWidth: safeW,
+        sheetLength: safeL,
+      };
+    } else if (nesting.groupSummaries.length === 1) {
+      nextOverridesByThk[makeThicknessSizeKey(nesting.groupSummaries[0].thickness)] = {
+        sheetWidth: safeW,
+        sheetLength: safeL,
+      };
+    } else if (Object.keys(nextOverridesByThk).length > 0) {
+      for (const key of Object.keys(nextOverridesByThk)) {
+        nextOverridesByThk[key] = { sheetWidth: safeW, sheetLength: safeL };
+      }
+    } else if (uniqueThicknessList.length === 1) {
+      nextOverridesByThk[makeThicknessSizeKey(uniqueThicknessList[0])] = {
+        sheetWidth: safeW,
+        sheetLength: safeL,
+      };
+    }
+    const hasSizeOverrides = Object.keys(nextOverridesByThk).length > 0;
+
     if (safeL >= 6000) {
       const prevFlatW =
         config.sheetLength < 6000 ? config.sheetWidth : config.flatSheetWidth;
@@ -348,6 +394,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
         coilSheetWidth: safeW,
         ...(prevFlatW ? { flatSheetWidth: prevFlatW } : {}),
         ...(prevFlatL ? { flatSheetLength: prevFlatL } : {}),
+        sheetSizeOverridesByThickness: hasSizeOverrides ? nextOverridesByThk : undefined,
       });
     } else {
       const prevCoilW =
@@ -359,21 +406,22 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
         flatSheetWidth: safeW,
         flatSheetLength: safeL,
         ...(prevCoilW ? { coilSheetWidth: prevCoilW } : {}),
+        sheetSizeOverridesByThickness: hasSizeOverrides ? nextOverridesByThk : undefined,
       });
     }
   };
 
   return (
     <div className="flex h-full w-full flex-col bg-[#0B0E14] text-slate-100">
-      {/* Thanh 1: Khổ tôn & Chiến lược cắt — luôn gọn 1 dòng ngay ở 1366px */}
-      <div className="flex shrink-0 flex-nowrap items-center justify-between gap-2 overflow-x-auto border-b border-slate-800 bg-[#111720] px-3 py-1.5 text-xs">
+      {/* Thanh 1: Khổ tôn & Chiến lược cắt — dồn gọn bên trái ngay sau ô Khe */}
+      <div className="flex shrink-0 flex-nowrap items-center justify-start gap-2 overflow-x-auto border-b border-slate-800 bg-[#111720] px-3 py-1.5 text-xs">
         <div className="flex shrink-0 items-center gap-2">
           {/* Preset khổ tôn */}
           <div className="inline-flex shrink-0 items-center gap-0.5 rounded-lg border border-slate-700/90 bg-[#0B0E14] p-0.5">
             {sheetPresets.map((preset) => {
               const active =
-                config.sheetWidth === preset.sheetWidth &&
-                config.sheetLength === preset.sheetLength;
+                Math.abs(displaySheetWidth - preset.sheetWidth) < 0.5 &&
+                Math.abs(displaySheetLength - preset.sheetLength) < 0.5;
               return (
                 <button
                   key={preset.id}
@@ -391,24 +439,24 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
             })}
           </div>
 
-          {/* Nhập tự do Rộng × Dài */}
+          {/* Nhập tự do Rộng × Dài — luôn đồng bộ theo khổ thực của tấm đang mở */}
           <div className="flex shrink-0 items-center gap-1 text-[11px] text-slate-300">
             <span>Khổ:</span>
             <NumericDraftInput
-              value={config.sheetWidth}
+              value={displaySheetWidth}
               min={200}
               max={4000}
               ariaLabel="Bề rộng khổ tôn"
-              onCommit={(v) => v !== null && handleUpdateSheetSize(v, config.sheetLength)}
+              onCommit={(v) => v !== null && handleUpdateSheetSize(v, displaySheetLength)}
               className="w-16 rounded border border-slate-700 bg-[#0B0E14] px-1.5 py-1 text-center font-medium tabular-nums text-white focus:border-sky-400 focus:outline-none"
             />
             <span className="text-slate-500">×</span>
             <NumericDraftInput
-              value={config.sheetLength}
+              value={displaySheetLength}
               min={500}
               max={15000}
               ariaLabel="Chiều dài khổ tôn"
-              onCommit={(v) => v !== null && handleUpdateSheetSize(config.sheetWidth, v)}
+              onCommit={(v) => v !== null && handleUpdateSheetSize(displaySheetWidth, v)}
               className="w-20 rounded border border-slate-700 bg-[#0B0E14] px-1.5 py-1 text-center font-medium tabular-nums text-white focus:border-sky-400 focus:outline-none"
             />
           </div>
@@ -426,10 +474,10 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
             />
             <span className="text-slate-400">mm</span>
           </div>
-        </div>
 
-        {/* Công tắc Cắt trùng đường & Tách tôn thừa */}
-        <div className="flex shrink-0 items-center gap-2">
+          <span className="h-4 w-px shrink-0 bg-slate-700/90" aria-hidden="true" />
+
+          {/* Công tắc Cắt trùng đường & Tách tôn thừa nằm liền ngay sau ô Khe */}
           <button
             type="button"
             onClick={() => onChangeConfig({ ...config, coEdge: !config.coEdge })}
@@ -488,7 +536,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                   setHoveredPart(null);
                 }}
                 aria-label="Tấm trước"
-                title="Tấm trước (Mũi tên lên)"
+                title="Tấm trước (Mũi tên lên hoặc trái)"
                 className="rounded border border-slate-700 bg-[#0E131B] p-1 text-slate-200 transition-colors hover:bg-slate-800 disabled:opacity-35"
               >
                 <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
@@ -511,7 +559,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                   setHoveredPart(null);
                 }}
                 aria-label="Tấm sau"
-                title="Tấm sau (Mũi tên xuống)"
+                title="Tấm sau (Mũi tên xuống hoặc phải)"
                 className="rounded border border-slate-700 bg-[#0E131B] p-1 text-slate-200 transition-colors hover:bg-slate-800 disabled:opacity-35"
               >
                 <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
@@ -639,8 +687,12 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                         }
                         className={`w-full rounded-md border px-2 py-1.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-sky-400 ${
                           active
-                            ? 'border-sky-400/80 border-l-2 border-l-sky-400 bg-sky-500/15 text-white shadow-xs'
-                            : 'border-slate-800 bg-[#0E131B] text-slate-300 hover:border-slate-700 hover:bg-slate-800/75 hover:text-white'
+                            ? sh.hasOrientationOverride
+                              ? 'border-amber-400/90 border-l-2 border-l-amber-400 bg-amber-500/15 text-white shadow-xs'
+                              : 'border-sky-400/80 border-l-2 border-l-sky-400 bg-sky-500/15 text-white shadow-xs'
+                            : sh.hasOrientationOverride
+                              ? 'border-amber-500/55 bg-amber-950/25 text-slate-200 hover:border-amber-400/80 hover:bg-amber-950/40 hover:text-white'
+                              : 'border-slate-800 bg-[#0E131B] text-slate-300 hover:border-slate-700 hover:bg-slate-800/75 hover:text-white'
                         }`}
                       >
                         <div className="flex items-center justify-between gap-1.5">
@@ -654,6 +706,11 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                             <span className="truncate text-[11.5px] font-semibold">
                               Tấm #{sh.sheetIndex}
                             </span>
+                            {sh.hasOrientationOverride && (
+                              <span className="shrink-0 whitespace-nowrap rounded bg-amber-500/25 px-1 py-0.5 text-[9.5px] font-semibold leading-none text-amber-200 ring-1 ring-amber-400/55">
+                                Xoay riêng
+                              </span>
+                            )}
                           </div>
                           <span className={`shrink-0 text-[11px] font-semibold tabular-nums ${utilColorClass}`}>
                             {sh.utilizationPct}%
@@ -673,9 +730,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                                 : 'bg-slate-800/90 text-slate-300'
                             }`}
                           >
-                            {sh.hasOrientationOverride
-                              ? `Riêng · ${ROTATION_SHORT_LABEL[shMode]}`
-                              : ROTATION_SHORT_LABEL[shMode]}
+                            {ROTATION_SHORT_LABEL[shMode]}
                           </span>
                         </div>
                       </button>
@@ -685,12 +740,12 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
               )}
             </div>
 
-            {/* Chân cột: Bộ đếm N của M + gợi ý phím mũi tên ↑ ↓ */}
+            {/* Chân cột: Bộ đếm N của M + gợi ý 4 phím mũi tên */}
             <div className="flex shrink-0 items-center justify-between gap-2 border-t border-slate-800 bg-[#0E131B] px-2.5 py-1.5 text-[11px] text-slate-300">
               <span aria-live="polite" className="font-semibold text-slate-100 tabular-nums">
                 {totalUsedSheets > 0 ? `${selectedSheetIdx + 1} của ${totalUsedSheets}` : '0 của 0'}
               </span>
-              <span className="whitespace-nowrap text-[10px] text-slate-400">↑ ↓ đổi tấm</span>
+              <span className="whitespace-nowrap text-[10px] text-slate-400">↑ ↓ ← → đổi tấm</span>
             </div>
           </aside>
         )}
@@ -702,8 +757,8 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
               <div className="flex items-center gap-2 font-semibold text-red-200">
                 <AlertTriangle className="h-4 w-4 shrink-0 text-red-400" aria-hidden="true" />
                 <span>
-                  Phát hiện {nesting.oversizeAlerts.length} mục vượt khổ tôn ({formatCleanNumber(config.sheetWidth)} ×{' '}
-                  {formatCleanNumber(config.sheetLength)} mm):
+                  Phát hiện {nesting.oversizeAlerts.length} mục vượt khổ tôn ({formatCleanNumber(displaySheetWidth)} ×{' '}
+                  {formatCleanNumber(displaySheetLength)} mm):
                 </span>
               </div>
               <div className="mt-1.5 flex flex-wrap gap-2">
@@ -740,7 +795,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
             </div>
           )}
 
-          {/* Thanh 2 trên bản vẽ gọn 1 dòng: Bộ chuyển tấm trước sau + Xoay Tấm #N + Áp dụng tất cả + Phóng to Thu nhỏ Vừa khung */}
+          {/* Thanh 2 trên bản vẽ gọn 1 dòng: Bộ chuyển tấm trước sau + Xoay Tấm #N + Về mặc định chung + Áp dụng tất cả + Phóng to Thu nhỏ Vừa khung */}
           <div className="flex shrink-0 flex-nowrap items-center justify-between gap-2 overflow-x-auto border-b border-slate-800 bg-[#0E131B] px-3 py-1.5 text-[11px]">
             {/* Trái: Bộ chuyển tấm trước sau */}
             <div className="flex shrink-0 items-center gap-1">
@@ -752,7 +807,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                   setHoveredPart(null);
                 }}
                 aria-label="Tấm trước"
-                title="Tấm trước (Mũi tên lên)"
+                title="Tấm trước (Mũi tên lên hoặc trái)"
                 className="inline-flex items-center gap-0.5 rounded border border-slate-700 bg-slate-800/90 px-1.5 py-0.5 text-[11px] font-medium text-slate-200 transition-colors hover:bg-slate-700 hover:text-white disabled:opacity-35"
               >
                 <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
@@ -779,7 +834,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                   setHoveredPart(null);
                 }}
                 aria-label="Tấm sau"
-                title="Tấm sau (Mũi tên xuống)"
+                title="Tấm sau (Mũi tên xuống hoặc phải)"
                 className="inline-flex items-center gap-0.5 rounded border border-slate-700 bg-slate-800/90 px-1.5 py-0.5 text-[11px] font-medium text-slate-200 transition-colors hover:bg-slate-700 hover:text-white disabled:opacity-35"
               >
                 <span>Sau</span>
@@ -787,9 +842,15 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
               </button>
             </div>
 
-            {/* Phải: Xoay Tấm #N + Áp dụng tất cả + Phóng to Thu nhỏ Vừa khung */}
+            {/* Phải: Xoay Tấm #N + Về mặc định chung + Áp dụng tất cả + Phóng to Thu nhỏ Vừa khung */}
             <div className="flex shrink-0 items-center gap-1.5">
-              <div className="inline-flex shrink-0 items-center gap-1 rounded-md border border-slate-700/90 bg-[#131B26] px-1.5 py-0.5">
+              <div
+                className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-0.5 transition-colors ${
+                  activeHasOverride
+                    ? 'border-amber-400/90 bg-amber-950/35 ring-1 ring-amber-400/40'
+                    : 'border-slate-700/90 bg-[#131B26]'
+                }`}
+              >
                 {activeSheet && (
                   <span
                     title={
@@ -799,12 +860,21 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                     }
                     className={`inline-flex items-center gap-1 whitespace-nowrap rounded px-1.5 py-0.5 text-[10.5px] font-semibold ${
                       activeHasOverride
-                        ? 'bg-amber-500/20 text-amber-200 ring-1 ring-amber-400/50'
+                        ? 'bg-amber-500/25 text-amber-100 ring-1 ring-amber-400/60'
                         : 'text-slate-300'
                     }`}
                   >
-                    <span>Xoay Tấm #{activeSheet.sheetIndex}</span>
-                    {activeHasOverride && <span className="text-[9.5px] text-amber-300">· Riêng</span>}
+                    {activeHasOverride && (
+                      <span
+                        className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400"
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span>
+                      {activeHasOverride
+                        ? `Đang xoay riêng Tấm #${activeSheet.sheetIndex}`
+                        : `Xoay Tấm #${activeSheet.sheetIndex}`}
+                    </span>
                   </span>
                 )}
 
@@ -859,6 +929,18 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                   <Sparkles className="h-3 w-3 text-amber-300" aria-hidden="true" />
                   <span>Thông minh</span>
                 </button>
+
+                {nesting.sheets.length > 0 && activeHasOverride && (
+                  <button
+                    type="button"
+                    onClick={handleResetSheetRotationToGlobal}
+                    title={`Bỏ xoay riêng Tấm #${activeSheet?.sheetIndex ?? ''} và dùng lại chế độ chung (${ROTATION_SHORT_LABEL[globalRotationMode]})`}
+                    className="inline-flex items-center gap-1 whitespace-nowrap rounded border border-amber-400/75 bg-amber-500/20 px-1.5 py-0.5 text-[10.5px] font-semibold text-amber-100 transition-colors hover:bg-amber-500/30"
+                  >
+                    <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                    <span>Về mặc định chung</span>
+                  </button>
+                )}
 
                 {nesting.sheets.length > 0 && (
                   <button

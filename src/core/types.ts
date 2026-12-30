@@ -748,6 +748,12 @@ export interface PdfExportOptions {
 /** Bản đồ ghi đè chế độ xoay riêng cho từng tấm tôn (khóa `${thickness}:${groupIndex}`, VD "2:1", "2:2") */
 export type SheetOrientationOverridesMap = Record<string, NestingRotationMode>;
 
+/** Bản đồ ghi đè khổ tôn thủ công theo nhóm độ dày (khóa `${Number(thickness.toFixed(2))}`, VD "1.5", "2") */
+export type SheetSizeOverridesByThicknessMap = Record<
+  string,
+  { sheetWidth: number; sheetLength: number }
+>;
+
 export interface NestingSheetConfig {
   /** Bề rộng khổ tôn (trục Y, mm), mặc định 1250 */
   sheetWidth: number;
@@ -759,6 +765,8 @@ export interface NestingSheetConfig {
   flatSheetLength?: number;
   /** Lưu ngầm bề rộng khổ tôn cuộn đang cài đặt (cho nhóm t <= 1.5 mm, mặc định 1200 mm) */
   coilSheetWidth?: number;
+  /** Ghi đè khổ tôn thủ công theo từng nhóm độ dày (khóa `${Number(thickness.toFixed(2))}`); nhóm chưa ghi đè giữ mặc định tự tách */
+  sheetSizeOverridesByThickness?: SheetSizeOverridesByThicknessMap;
   /** Lề 4 mép tấm tôn (mm), mặc định 3 */
   margin: number;
   /** Khe hở giữa các phôi (mm), mặc định 3 */

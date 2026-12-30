@@ -13,6 +13,7 @@ import {
   computeNestingLayout,
   DEFAULT_NESTING_CONFIG,
   makeSheetOrientationKey,
+  makeThicknessSizeKey,
 } from '../src/core/nestingEngine';
 import { exportNestingPdfBlob } from '../src/core/pdfExporter';
 import type { NestedSheet, NestingRotationMode } from '../src/core/types';
@@ -2145,5 +2146,222 @@ describe('TDD Row-First Bottom-Up, Chống Lõm / Gom Tôn Thừa & Cột Trái 
     expect(nestViewportSrc).not.toMatch(/from\s+['"]\.\.\/.*(flanges|batch)/);
     expect(engineSrc).not.toMatch(/from\s+['"]\.\.\/.*(flanges|batch)/);
   });
+
+  it('22. Đổi khổ tôn thủ công theo nhóm độ dày (sheetSizeOverridesByThickness): 1.5 mm (6000 → 3200 tắt cắt đứt cuộn, 3200 → 6000 bật lại) & 2 mm (1250×3200 → 830×3200 và 1200×6000 vẫn tắt cuộn)', () => {
+    const u15 = makeBichUCoil(1500, 800, 1.5);
+    const u20 = makeBichUCoil(1400, 700, 2);
+
+    const item15 = {
+      id: 'ov-size-15',
+      lsx: '60022',
+      itemNo: '1',
+      flangeType: 'bich-u-vuong' as const,
+      thickness: 1.5,
+      quantity: 10, // 40 thanh
+      computed: u15,
+    };
+    const item20 = {
+      id: 'ov-size-20',
+      lsx: '60022',
+      itemNo: '2',
+      flangeType: 'bich-u-vuong' as const,
+      thickness: 2,
+      quantity: 6, // 24 thanh
+      computed: u20,
+    };
+
+    const key15 = makeThicknessSizeKey(1.5);
+    const key20 = makeThicknessSizeKey(2);
+    expect(key15).toBe('1.5');
+    expect(key20).toBe('2');
+
+    // (a) 1.5 mm mặc định tự tách → Tôn cuộn 1200 × 6000, có cắt đứt cuộn
+    const nest15Default = computeNestingLayout([item15], {
+      ...DEFAULT_NESTING_CONFIG,
+      rotationMode: 'smart',
+      smartRotate: true,
+    });
+    expect(nest15Default.totalPartsPlaced).toBe(40);
+    expect(nest15Default.sheets.length).toBeGreaterThanOrEqual(1);
+    expect(nest15Default.groupSummaries[0].isCoilMode).toBe(true);
+    expect(nest15Default.groupSummaries[0].sheetWidth).toBe(1200);
+    expect(nest15Default.groupSummaries[0].sheetLength).toBe(6000);
+    expect(nest15Default.groupSummaries[0].totalCoilLengthMm).toBeGreaterThan(0);
+    for (const sh of nest15Default.sheets) {
+      expect(sh.sheetWidth).toBe(1200);
+      expect(sh.sheetLength).toBe(6000);
+      expect(sh.isCoilMode).toBe(true);
+      const cnc = exportNestingSheetToCnc(sh, true);
+      expect(cnc.stats.hasCoilCutoff).toBe(true);
+    }
+
+    // (b) 1.5 mm ghi đè thủ công sang 1250 × 3200 → xếp lại NGAY trên 1250 × 3200 & TẮT cắt đứt cuộn
+    const nest15Flat = computeNestingLayout([item15], {
+      ...DEFAULT_NESTING_CONFIG,
+      sheetWidth: 1250,
+      sheetLength: 3200,
+      rotationMode: 'smart',
+      smartRotate: true,
+      sheetSizeOverridesByThickness: {
+        [key15]: { sheetWidth: 1250, sheetLength: 3200 },
+      },
+    });
+    expect(nest15Flat.totalPartsPlaced).toBe(40);
+    expect(nest15Flat.sheets.length).toBeGreaterThanOrEqual(2);
+    expect(nest15Flat.groupSummaries[0].isCoilMode).toBe(false);
+    expect(nest15Flat.groupSummaries[0].sheetWidth).toBe(1250);
+    expect(nest15Flat.groupSummaries[0].sheetLength).toBe(3200);
+    expect(nest15Flat.groupSummaries[0].totalCoilLengthMm).toBeUndefined();
+    for (const sh of nest15Flat.sheets) {
+      expect(sh.sheetWidth).toBe(1250);
+      expect(sh.sheetLength).toBe(3200);
+      expect(sh.isCoilMode).toBe(false);
+      assertSheetPolygonValid(sh, true, 0);
+      const cnc = exportNestingSheetToCnc(sh, true);
+      expect(cnc.stats.hasCoilCutoff).toBe(false);
+      expect(cnc.stats.maxY).toBeLessThanOrEqual(1250.5);
+    }
+
+    // (c) 1.5 mm đổi ngược lại sang 1200 × 6000 → bật lại chế độ Tôn cuộn
+    const nest15BackToCoil = computeNestingLayout([item15], {
+      ...DEFAULT_NESTING_CONFIG,
+      sheetWidth: 1200,
+      sheetLength: 6000,
+      rotationMode: 'smart',
+      smartRotate: true,
+      sheetSizeOverridesByThickness: {
+        [key15]: { sheetWidth: 1200, sheetLength: 6000 },
+      },
+    });
+    expect(nest15BackToCoil.totalPartsPlaced).toBe(40);
+    expect(nest15BackToCoil.groupSummaries[0].isCoilMode).toBe(true);
+    expect(nest15BackToCoil.sheets.every((sh) => sh.isCoilMode === true)).toBe(true);
+    expect(exportNestingSheetToCnc(nest15BackToCoil.sheets[0], true).stats.hasCoilCutoff).toBe(true);
+
+    // (d) 2 mm mặc định 1250 × 3200 → ghi đè sang 830 × 3200 xếp lại NGAY đúng khổ 830 × 3200
+    const nest20Default = computeNestingLayout([item20], {
+      ...DEFAULT_NESTING_CONFIG,
+      rotationMode: 'smart',
+      smartRotate: true,
+    });
+    expect(nest20Default.sheets[0].sheetWidth).toBe(1250);
+    expect(nest20Default.sheets[0].sheetLength).toBe(3200);
+    expect(nest20Default.sheets[0].isCoilMode).toBe(false);
+
+    const nest20Narrow = computeNestingLayout([item20], {
+      ...DEFAULT_NESTING_CONFIG,
+      sheetWidth: 830,
+      sheetLength: 3200,
+      rotationMode: 'smart',
+      smartRotate: true,
+      sheetSizeOverridesByThickness: {
+        [key20]: { sheetWidth: 830, sheetLength: 3200 },
+      },
+    });
+    expect(nest20Narrow.totalPartsPlaced).toBe(24);
+    expect(nest20Narrow.groupSummaries[0].sheetWidth).toBe(830);
+    expect(nest20Narrow.groupSummaries[0].sheetLength).toBe(3200);
+    expect(nest20Narrow.groupSummaries[0].isCoilMode).toBe(false);
+    for (const sh of nest20Narrow.sheets) {
+      expect(sh.sheetWidth).toBe(830);
+      expect(sh.sheetLength).toBe(3200);
+      expect(sh.isCoilMode).toBe(false);
+      assertSheetPolygonValid(sh, true, 0);
+    }
+
+    // (e) 2 mm ghi đè sang 1200 × 6000 → xếp theo 1200 × 6000 nhưng isCoilMode VẪN TẮT (chỉ bật khi t <= 1.5 mm)
+    const nest20Long = computeNestingLayout([item20], {
+      ...DEFAULT_NESTING_CONFIG,
+      sheetWidth: 1200,
+      sheetLength: 6000,
+      rotationMode: 'smart',
+      smartRotate: true,
+      sheetSizeOverridesByThickness: {
+        [key20]: { sheetWidth: 1200, sheetLength: 6000 },
+      },
+    });
+    expect(nest20Long.totalPartsPlaced).toBe(24);
+    expect(nest20Long.groupSummaries[0].sheetWidth).toBe(1200);
+    expect(nest20Long.groupSummaries[0].sheetLength).toBe(6000);
+    expect(nest20Long.groupSummaries[0].isCoilMode).toBe(false);
+    for (const sh of nest20Long.sheets) {
+      expect(sh.isCoilMode).toBe(false);
+      expect(exportNestingSheetToCnc(sh, true).stats.hasCoilCutoff).toBe(false);
+    }
+
+    // (f) Đơn hỗn hợp 1.5 mm + 2 mm: chỉ ghi đè nhóm 2 mm sang 830 × 3200, nhóm 1.5 mm vẫn tự giữ 1200 × 6000
+    const nestMixed = computeNestingLayout([item15, item20], {
+      ...DEFAULT_NESTING_CONFIG,
+      sheetWidth: 830,
+      sheetLength: 3200,
+      rotationMode: 'smart',
+      smartRotate: true,
+      sheetSizeOverridesByThickness: {
+        [key20]: { sheetWidth: 830, sheetLength: 3200 },
+      },
+    });
+    const grp15 = nestMixed.groupSummaries.find((g) => Math.abs(g.thickness - 1.5) < 1e-6)!;
+    const grp20 = nestMixed.groupSummaries.find((g) => Math.abs(g.thickness - 2) < 1e-6)!;
+    expect(grp15.sheetWidth).toBe(1200);
+    expect(grp15.sheetLength).toBe(6000);
+    expect(grp15.isCoilMode).toBe(true);
+    expect(grp20.sheetWidth).toBe(830);
+    expect(grp20.sheetLength).toBe(3200);
+    expect(grp20.isCoilMode).toBe(false);
+  });
+
+  it('23. Giao diện Trải tấm & mặc định App.tsx: đủ 4 phím mũi tên, 2 công tắc kéo về sau ô Khe, mặc định mở Hàng loạt + Xoay thông minh, làm rõ Xoay riêng & Về mặc định chung', () => {
+    const nestViewportSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/core/components/NestingViewport.tsx'),
+      'utf8',
+    );
+    const appSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8');
+
+    // [1] Đồng bộ khổ tôn theo tấm đang mở & ghi đè theo nhóm độ dày
+    expect(nestViewportSrc).toContain('displaySheetWidth');
+    expect(nestViewportSrc).toContain('displaySheetLength');
+    expect(nestViewportSrc).toContain('sheetSizeOverridesByThickness');
+    expect(nestViewportSrc).toContain('makeThicknessSizeKey');
+
+    // [2] Hỗ trợ đủ 4 phím mũi tên đổi tấm
+    expect(nestViewportSrc).toContain('ArrowUp');
+    expect(nestViewportSrc).toContain('ArrowDown');
+    expect(nestViewportSrc).toContain('ArrowLeft');
+    expect(nestViewportSrc).toContain('ArrowRight');
+    expect(nestViewportSrc).toContain('↑ ↓ ← → đổi tấm');
+
+    // [3] Thanh 1 dồn gọn bên trái (justify-start), 2 nút Cắt Trùng Đường & Tách tôn thừa liền ngay sau ô Khe
+    const tb1Start = nestViewportSrc.indexOf('Thanh 1:');
+    const tb1End = nestViewportSrc.indexOf('Khu vực chính 3 cột');
+    expect(tb1Start).toBeGreaterThan(-1);
+    expect(tb1End).toBeGreaterThan(tb1Start);
+    const toolbar1Src = nestViewportSrc.slice(tb1Start, tb1End);
+    expect(toolbar1Src).toContain('justify-start');
+    expect(toolbar1Src).not.toContain('justify-between');
+    const idxKhe = toolbar1Src.indexOf('<span>Khe:</span>');
+    const idxDivider = toolbar1Src.indexOf('w-px', idxKhe);
+    const idxCoEdge = toolbar1Src.indexOf('Cắt Trùng Đường (0 mm)', idxDivider);
+    const idxRemnant = toolbar1Src.indexOf('Tách tôn thừa:', idxCoEdge);
+    expect(idxKhe).toBeGreaterThan(-1);
+    expect(idxDivider).toBeGreaterThan(idxKhe);
+    expect(idxCoEdge).toBeGreaterThan(idxDivider);
+    expect(idxRemnant).toBeGreaterThan(idxCoEdge);
+
+    // [4] App.tsx mặc định mở tab Trải tấm: Hàng loạt (khi có mục) + chọn toàn bộ + Xoay thông minh
+    expect(appSrc).toMatch(/useState<NestingSheetConfig>\(\(\) => \(\{[\s\S]{0,220}rotationMode:\s*'smart'[\s\S]{0,80}smartRotate:\s*true/);
+    expect(appSrc).toMatch(/tab === 'nesting'[\s\S]{0,260}setNestingScope\('batch'\)[\s\S]{0,120}setSelectedNestingIds\(items\.map\(\(it\) => it\.id\)\)/);
+    expect(appSrc).toMatch(/tab === 'nesting'[\s\S]{0,360}setNestingScope\('single'\)/);
+
+    // [5] Làm rõ trạng thái xoay riêng trên Thanh 2 và thẻ cột trái
+    expect(nestViewportSrc).toContain('Đang xoay riêng Tấm #');
+    expect(nestViewportSrc).toContain('Về mặc định chung');
+    expect(nestViewportSrc).toContain('handleResetSheetRotationToGlobal');
+    expect(nestViewportSrc).toContain('Xoay riêng');
+
+    // Khóa an toàn: không lộ từ cấm & giữ luật import 1 chiều src/core/*
+    expect(nestViewportSrc).not.toMatch(/SeYoung|G00|\bAPI\b|\bJSON\b/);
+    expect(nestViewportSrc).not.toMatch(/from\s+['"]\.\.\/.*(flanges|batch)/);
+  });
 });
+
 

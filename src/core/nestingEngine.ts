@@ -93,15 +93,37 @@ export function isCoilThickness(thickness: number): boolean {
   return Number.isFinite(thickness) && thickness <= COIL_MAX_THICKNESS_MM + 1e-6;
 }
 
+/** Tạo khóa độ dày chuẩn hóa cho bản đồ ghi đè khổ tôn theo độ dày (`${Number(thickness.toFixed(2))}`, VD "1.5", "2") */
+export function makeThicknessSizeKey(thickness: number): string {
+  return String(Number(thickness.toFixed(2)));
+}
+
 /**
- * Tự động xác định chế độ (Tôn cuộn vs Tôn tấm rời) và khổ tôn áp dụng cho 1 nhóm độ dày:
- * - Nhóm `t <= 1.5 mm`: luôn dùng chế độ Tôn cuộn, khổ `1200 × 6000 mm` (hoặc khổ rộng cuộn đang cài đặt, dài tối đa `6000 mm`).
- * - Nhóm `t > 1.5 mm` (`2, 3, 4, 5 mm`): luôn dùng chế độ Tôn tấm rời (`1250 × 3200` / `830 × 3200` đang chọn).
+ * Xác định chế độ (Tôn cuộn vs Tôn tấm rời) và khổ tôn áp dụng cho 1 nhóm độ dày:
+ * - Nếu người dùng đã ghi đè thủ công trong `sheetSizeOverridesByThickness[thkKey]`: dùng đúng khổ đó,
+ *   và `isCoil` chỉ bật khi `t <= 1.5 mm` VÀ chiều dài thực tế `>= 6000 mm`.
+ * - Nếu chưa ghi đè thủ công: giữ mặc định tự tách (`t <= 1.5 mm` → Tôn cuộn `1200 × 6000`, `t > 1.5 mm` → Tôn tấm rời `1250 × 3200` / `830 × 3200`).
  */
 export function resolveGroupSheetSpec(
   thickness: number,
   config: NestingSheetConfig,
 ): GroupSheetSpec {
+  const thkKey = makeThicknessSizeKey(thickness);
+  const manualOverride = config.sheetSizeOverridesByThickness?.[thkKey];
+  if (
+    manualOverride &&
+    Number.isFinite(manualOverride.sheetWidth) &&
+    Number.isFinite(manualOverride.sheetLength)
+  ) {
+    const ovW = Math.max(100, manualOverride.sheetWidth);
+    const ovL = Math.max(100, manualOverride.sheetLength);
+    return {
+      isCoil: isCoilThickness(thickness) && ovL >= DEFAULT_COIL_MAX_LENGTH_MM,
+      sheetWidth: ovW,
+      sheetLength: ovL,
+    };
+  }
+
   const cfgW = Math.max(100, config.sheetWidth);
   const cfgL = Math.max(100, config.sheetLength);
 
@@ -5366,6 +5388,13 @@ export function computeNestingLayout(
       remnantMinLongMm,
       ...(config.sheetOrientationOverrides
         ? { sheetOrientationOverrides: { ...config.sheetOrientationOverrides } }
+        : {}),
+      ...(config.sheetSizeOverridesByThickness
+        ? {
+            sheetSizeOverridesByThickness: Object.fromEntries(
+              Object.entries(config.sheetSizeOverridesByThickness).map(([k, v]) => [k, { ...v }]),
+            ),
+          }
         : {}),
     },
     sheets: allSheets,
