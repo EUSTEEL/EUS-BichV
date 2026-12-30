@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import JSZip from 'jszip';
 import { describe, expect, it } from 'vitest';
 import {
@@ -1901,3 +1903,247 @@ describe('TDD Tôn cuộn t = 1.5 mm & Tách khổ tự động theo độ dày 
     expect(pdfHead).toContain('%PDF-');
   });
 });
+
+/**
+ * Kiểm định bất biến đơn điệu 2 chiều & 0 hốc lõm giữa tấm:
+ * - Cột sau không cao hơn cột trước (`skyY[j] <= skyY[i] + 5`)
+ * - Hàng trên không dài hơn hàng dưới (`maxRightX(y2) <= maxRightX(y1) + 5`)
+ * - Diện tích hốc rỗng dưới trần đơn điệu (đã trừ khe cắt hợp lệ) <= 4% vùng cắt [0..X_end] × [0..maxY]
+ */
+function assertMonotoneNoConcavity(sheet: NestedSheet, effGap: number, label = ''): void {
+  const boxes = sheet.placements.map((pl) => ({
+    minX: pl.x,
+    maxX: pl.x + pl.placedWidth,
+    minY: pl.y,
+    maxY: pl.y + pl.placedHeight,
+  }));
+  expect(boxes.length, label).toBeGreaterThan(0);
+
+  const dedup = (vals: number[]): number[] => {
+    const sorted = [...vals].sort((a, b) => a - b);
+    const out: number[] = [];
+    for (const v of sorted) {
+      if (out.length === 0 || v - out[out.length - 1] > 0.25) out.push(v);
+    }
+    return out;
+  };
+
+  const xEnd = Math.max(...boxes.map((b) => b.maxX));
+  const yEnd = Math.max(...boxes.map((b) => b.maxY));
+  const xCoords = dedup([0, xEnd, ...boxes.flatMap((b) => [b.minX, b.maxX])]);
+  const yCoords = dedup([0, yEnd, ...boxes.flatMap((b) => [b.minY, b.maxY])]);
+
+  // 1) Cột sau không cao hơn cột trước (skyline giảm dần theo X)
+  const colStrips: Array<{ w: number; skyY: number; coveredY: number; partCount: number }> = [];
+  for (let i = 0; i < xCoords.length - 1; i++) {
+    const w = xCoords[i + 1] - xCoords[i];
+    if (w <= 0.5) continue;
+    const cx = (xCoords[i] + xCoords[i + 1]) / 2;
+    const active = boxes.filter((b) => cx >= b.minX - 0.05 && cx <= b.maxX + 0.05);
+    const skyY = active.length > 0 ? Math.max(...active.map((b) => b.maxY)) : 0;
+    const coveredY = active.reduce((s, b) => s + (b.maxY - b.minY), 0);
+    colStrips.push({ w, skyY, coveredY, partCount: active.length });
+  }
+
+  let prevSkyY = Infinity;
+  for (const st of colStrips) {
+    if (st.w <= 5) continue; // bỏ qua dải khe cắt hẹp <= 5 mm
+    expect(st.skyY, `${label} (cột sau cao hơn cột trước)`).toBeLessThanOrEqual(prevSkyY + 5);
+    prevSkyY = Math.min(prevSkyY, st.skyY);
+  }
+
+  // 2) Hàng trên không dài hơn hàng dưới (biên phải giảm dần theo Y)
+  let prevRightX = Infinity;
+  for (let j = 0; j < yCoords.length - 1; j++) {
+    const h = yCoords[j + 1] - yCoords[j];
+    if (h <= 5) continue; // bỏ qua khe cắt ngang hẹp <= 5 mm
+    const cy = (yCoords[j] + yCoords[j + 1]) / 2;
+    const active = boxes.filter((b) => cy >= b.minY - 0.05 && cy <= b.maxY + 0.05);
+    const rightX = active.length > 0 ? Math.max(...active.map((b) => b.maxX)) : 0;
+    expect(rightX, `${label} (hàng trên dài hơn hàng dưới)`).toBeLessThanOrEqual(prevRightX + 5);
+    prevRightX = Math.min(prevRightX, rightX);
+  }
+
+  // 3) Không có hốc lõm kín giữa tấm dưới trần đơn điệu
+  const monoSky = new Array<number>(colStrips.length).fill(0);
+  let runMax = 0;
+  for (let i = colStrips.length - 1; i >= 0; i--) {
+    runMax = Math.max(runMax, colStrips[i].skyY);
+    monoSky[i] = runMax;
+  }
+  let concavityArea = 0;
+  for (let i = 0; i < colStrips.length; i++) {
+    const st = colStrips[i];
+    if (st.w <= Math.max(5, effGap + 1)) continue;
+    const allowedGapH = Math.max(0, st.partCount) * (effGap + 0.5);
+    const emptyH = Math.max(0, monoSky[i] - st.coveredY - allowedGapH);
+    concavityArea += emptyH * st.w;
+  }
+  const boundingArea = Math.max(1, xEnd * yEnd);
+  expect(concavityArea / boundingArea, `${label} (diện tích hốc lõm giữa tấm)`).toBeLessThanOrEqual(0.04);
+}
+
+describe('TDD Row-First Bottom-Up, Chống Lõm / Gom Tôn Thừa & Cột Trái Danh Sách Tấm', () => {
+  const makeBichUCoil = (L: number, W: number, thickness = 1.5) => {
+    const p = createDefaultBichUParams();
+    p.thickness = thickness;
+    p.orientation = 'outward';
+    p.ductType = 'EI-60';
+    p.wingA = 40;
+    p.wingB = 40;
+    p.lipG = 10; // Tổng bề rộng trải phẳng H = 40 + 40 + 10 = 90 mm
+    p.closedCorners = false;
+    p.L = L;
+    p.W = W;
+    return computeBichU(p);
+  };
+
+  it('19. Kịch bản Tấm #17/17 — 22 thanh Bích U cùng bề rộng H = 90 mm, 11 chiều dài khác nhau trên Tôn cuộn 1200×6000 mm: 0 hốc lõm, tối đa 1 mảng tôn thừa Trên (+ phần cuộn chưa cắt bên Phải) & giảm mạnh X_end', () => {
+    const b1 = makeBichUCoil(2000, 1400, 1.5); // 2×2077 + 2×1397
+    const b2 = makeBichUCoil(1800, 1150, 1.5); // 2×1877 + 2×1147
+    const b3 = makeBichUCoil(1650, 950, 1.5); // 2×1727 + 2×947
+    const b4 = makeBichUCoil(1500, 750, 1.5); // 2×1577 + 2×747
+    const b5 = makeBichUCoil(1250, 550, 1.5); // 2×1327 + 2×547
+    const b6 = makeBichUCoil(950, 500, 1.5);
+    const b6OuterOnly = {
+      ...b6,
+      cncParts: b6.cncParts.filter((c) => c.id.includes('outer') || c.label.includes('phủ')), // 2×1027
+    };
+
+    const itemsSheet17 = [
+      { id: 'u17-1', lsx: '60017', itemNo: '1', flangeType: 'bich-u-vuong' as const, thickness: 1.5, quantity: 1, computed: b1 },
+      { id: 'u17-2', lsx: '60017', itemNo: '2', flangeType: 'bich-u-vuong' as const, thickness: 1.5, quantity: 1, computed: b2 },
+      { id: 'u17-3', lsx: '60017', itemNo: '3', flangeType: 'bich-u-vuong' as const, thickness: 1.5, quantity: 1, computed: b3 },
+      { id: 'u17-4', lsx: '60017', itemNo: '4', flangeType: 'bich-u-vuong' as const, thickness: 1.5, quantity: 1, computed: b4 },
+      { id: 'u17-5', lsx: '60017', itemNo: '5', flangeType: 'bich-u-vuong' as const, thickness: 1.5, quantity: 1, computed: b5 },
+      { id: 'u17-6', lsx: '60017', itemNo: '6', flangeType: 'bich-u-vuong' as const, thickness: 1.5, quantity: 1, computed: b6OuterOnly },
+    ];
+
+    const scenarios: Array<{
+      label: string;
+      coEdge: boolean;
+      gap: number;
+      rot: NestingRotationMode;
+      maxXEnd: number;
+    }> = [
+      { label: 'Tấm #17 smart Co-Edge', coEdge: true, gap: 0, rot: 'smart', maxXEnd: 2750 },
+      { label: 'Tấm #17 smart gap=3', coEdge: false, gap: 3, rot: 'smart', maxXEnd: 2850 },
+      { label: 'Tấm #17 0-90 Co-Edge', coEdge: true, gap: 0, rot: '0-90', maxXEnd: 2750 },
+      { label: 'Tấm #17 0° Co-Edge', coEdge: true, gap: 0, rot: '0', maxXEnd: 2750 },
+    ];
+
+    for (const sc of scenarios) {
+      const nest = computeNestingLayout(itemsSheet17, {
+        ...DEFAULT_NESTING_CONFIG,
+        sheetWidth: 1200,
+        sheetLength: 6000,
+        gap: sc.gap,
+        coEdge: sc.coEdge,
+        rotationMode: sc.rot,
+        smartRotate: sc.rot === 'smart',
+      });
+
+      expect(nest.sheets, sc.label).toHaveLength(1);
+      const sh = nest.sheets[0];
+      expect(sh.placements, sc.label).toHaveLength(22);
+      assertSheetPolygonValid(sh, sc.coEdge, sc.gap);
+      assertNoVerticalOnHorizontal(sh);
+      assertNoMidSheetStepDrop(sh);
+      assertMonotoneNoConcavity(sh, sc.coEdge ? 0 : sc.gap, sc.label);
+
+      // Giảm mạnh chiều dài cắt thực X_end & tăng hiệu suất vùng cắt thực
+      expect(sh.effectiveCutLengthMm, sc.label).toBeGreaterThan(0);
+      expect(sh.effectiveCutLengthMm!, sc.label).toBeLessThanOrEqual(sc.maxXEnd);
+      expect(sh.utilizationPct, sc.label).toBeGreaterThanOrEqual(75);
+
+      // Tôn thừa nội bộ gom sạch về tối đa 1 mảng Trên (cộng phần cuộn chưa cắt bên Phải qua mainCutX)
+      expect(sh.remnantPlan?.mainCutX, sc.label).not.toBeNull();
+      const innerRemnants = sh.remnantPlan?.remnants ?? [];
+      expect(innerRemnants.length, sc.label).toBeLessThanOrEqual(1);
+      for (const rem of innerRemnants) {
+        expect(rem.kind, sc.label).toBe('top-corner');
+      }
+
+      // Xuất .CNC sạch không NaN
+      const cnc = exportNestingSheetToCnc(sh, sc.coEdge);
+      expect(cnc.stats.pierceCount, sc.label).toBeGreaterThan(0);
+      expect(cnc.cncText, sc.label).not.toContain('NaN');
+    }
+  });
+
+  it('20. Tôn tấm rời 1250×3200 mm (t = 2 mm) hỗn hợp Bích U nhiều chiều dài cùng bề rộng H = 90 mm: 0 hốc lõm, tôn thừa gom tối đa 2 mảng lớn (Phải + Trên)', () => {
+    const f1 = makeBichUCoil(1800, 1100, 2); // 2×1877 + 2×1097
+    const f2 = makeBichUCoil(1500, 800, 2); // 2×1577 + 2×797
+    const f3 = makeBichUCoil(1250, 550, 2); // 2×1327 + 2×547
+
+    const flatMixItems = [
+      { id: 'uf-1', lsx: '60020', itemNo: '1', flangeType: 'bich-u-vuong' as const, thickness: 2, quantity: 1, computed: f1 },
+      { id: 'uf-2', lsx: '60020', itemNo: '2', flangeType: 'bich-u-vuong' as const, thickness: 2, quantity: 1, computed: f2 },
+      { id: 'uf-3', lsx: '60020', itemNo: '3', flangeType: 'bich-u-vuong' as const, thickness: 2, quantity: 1, computed: f3 },
+    ];
+
+    for (const sc of [
+      { label: 'tấm rời smart Co-Edge', coEdge: true, gap: 0, rot: 'smart' as const },
+      { label: 'tấm rời 0-90 gap=3', coEdge: false, gap: 3, rot: '0-90' as const },
+      { label: 'tấm rời 0° Co-Edge', coEdge: true, gap: 0, rot: '0' as const },
+    ]) {
+      const nest = computeNestingLayout(flatMixItems, {
+        ...DEFAULT_NESTING_CONFIG,
+        sheetWidth: 1250,
+        sheetLength: 3200,
+        gap: sc.gap,
+        coEdge: sc.coEdge,
+        rotationMode: sc.rot,
+        smartRotate: sc.rot === 'smart',
+      });
+
+      expect(nest.sheets, sc.label).toHaveLength(1);
+      const sh = nest.sheets[0];
+      expect(sh.placements, sc.label).toHaveLength(12);
+      assertSheetPolygonValid(sh, sc.coEdge, sc.gap);
+      assertNoVerticalOnHorizontal(sh);
+      assertNoMidSheetStepDrop(sh);
+      assertMonotoneNoConcavity(sh, sc.coEdge ? 0 : sc.gap, sc.label);
+
+      // Tôn thừa gom sạch về tối đa 2 mảng lớn: Phải (right-main) và Trên (top-corner), 0 hốc giữa (step-pocket)
+      const rems = sh.remnantPlan?.remnants ?? [];
+      expect(rems.length, sc.label).toBeLessThanOrEqual(2);
+      expect(rems.some((r) => r.kind === 'step-pocket'), sc.label).toBe(false);
+    }
+  });
+
+  it('21. Cột trái Danh sách tấm (NestingViewport.tsx): có nút thu gọn, phím mũi tên ↑ ↓ đổi tấm, bộ đếm "của", nhãn tiếng Việt sạch & giữ luật import 1 chiều src/core/*', () => {
+    const nestViewportSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/core/components/NestingViewport.tsx'),
+      'utf8',
+    );
+    const engineSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/core/nestingEngine.ts'),
+      'utf8',
+    );
+
+    // Giao diện cột trái mới + thanh trên bản vẽ gọn 1 dòng + 100% tiếng Việt xưởng sạch
+    expect(nestViewportSrc).toContain('Danh sách tấm');
+    expect(nestViewportSrc).toContain('Thu gọn danh sách tấm');
+    expect(nestViewportSrc).toContain('Mở danh sách tấm');
+    expect(nestViewportSrc).toContain('ArrowUp');
+    expect(nestViewportSrc).toContain('ArrowDown');
+    expect(nestViewportSrc).toContain('Tấm trước');
+    expect(nestViewportSrc).toContain('Tấm sau');
+    expect(nestViewportSrc).toContain('Vừa khung');
+    expect(nestViewportSrc).toContain('của');
+    expect(nestViewportSrc).not.toContain('<span>Fit</span>');
+
+    // Giữ nguyên các nhãn chuẩn xưởng & không lộ từ cấm
+    expect(nestViewportSrc).toContain('Tôn cuộn');
+    expect(nestViewportSrc).toContain('Tôn tấm');
+    expect(nestViewportSrc).toContain('Phần cuộn chưa cắt');
+    expect(nestViewportSrc).toContain('Cắt thực');
+    expect(nestViewportSrc).not.toMatch(/SeYoung|G00|\bAPI\b|\bJSON\b/);
+
+    // Khóa nghiêm luật import 1 chiều src/core/*
+    expect(nestViewportSrc).not.toMatch(/from\s+['"]\.\.\/.*(flanges|batch)/);
+    expect(engineSrc).not.toMatch(/from\s+['"]\.\.\/.*(flanges|batch)/);
+  });
+});
+
