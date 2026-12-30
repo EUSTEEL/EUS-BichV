@@ -43,8 +43,8 @@
    - Header chỉ hiện `PDF` / `DXF` trên tab Bản Vẽ đơn (`Bản Vẽ`, `Phôi 2D`, `3D`), ẩn ở `Vẽ Hàng Loạt` và `Trải tấm`; menu chuột phải Trải tấm không còn hướng xếp thủ công; 100% tiếng Việt phổ thông (không lộ `SeYoung`, `G00`, `API`, `JSON`, `IndexedDB`).
 
 ## 4. Trạng thái các Đợt
-- **Mốc v2.2 – v2.11 Production (đang chạy trên trang chính):** 10 sản phẩm (gồm `Thanh V / Thanh U rời`), `Vật Liệu V`, `Chỉ có lỗ góc`, chia lỗ `Từ tâm ra biên`, Modal `Sửa lỗ từng cạnh / Tự do`, Bích U `Kín 4 góc ngoài` + Khấu Chấn V, Trải tấm `.CNC` / `.ZIP (.CNC)` + PDF B&W, Tách khổ tự động Tôn cuộn `1.5 mm` (`1200×6000` + cắt đứt `X_end`) vs Tôn tấm rời (`1250×3200`/`830×3200`), Khối cột / Dải sạch & Xoay riêng từng tấm.
-- **Đợt v2.12 Preview Online (mới nhất — đã đẩy `main` `dc22d9a` & `/preview/` `0a4b83d`, chờ duyệt phát hành trang chính):**
+- **Mốc v2.2 – v2.11 Production (nền tảng):** 10 sản phẩm (gồm `Thanh V / Thanh U rời`), `Vật Liệu V`, `Chỉ có lỗ góc`, chia lỗ `Từ tâm ra biên`, Modal `Sửa lỗ từng cạnh / Tự do`, Bích U `Kín 4 góc ngoài` + Khấu Chấn V, Trải tấm `.CNC` / `.ZIP (.CNC)` + PDF B&W, Tách khổ tự động Tôn cuộn `1.5 mm` (`1200×6000` + cắt đứt `X_end`) vs Tôn tấm rời (`1250×3200`/`830×3200`), Khối cột / Dải sạch & Xoay riêng từng tấm.
+- **Mốc v2.12 Production (mới nhất — đã phát hành trang chính `071fe14` & đồng bộ `main` `dc22d9a`):**
   1. **UX/UI Workbench CAD/CNC (`d0b434b`):** Gọn Header 44px và tinh gọn Modal sửa lỗ.
   2. **Cột trái `Danh sách tấm` & Row-First chống lõm (`f7d7209`):** Bỏ tab cuộn ngang, dựng cột trái `232px` (thu gọn `40px`, tổng hợp theo nhóm độ dày, thẻ dọc gọn, bộ đếm `N của M`); bổ sung chiến lược Row-First Bottom-Up + ràng buộc đơn điệu chống hốc lõm & gom tôn thừa.
   3. **6 điểm hoàn thiện Trải tấm (`dc22d9a`):** Đổi khổ tôn ngay theo nhóm độ dày (`sheetSizeOverridesByThickness`, đồng bộ preset & 2 ô `Khổ`, `isCoilMode` chỉ bật khi `t ≤ 1.5 mm` & dài `≥ 6000 mm`); hỗ trợ đủ 4 phím mũi tên (`↑ ↓ ← →`) đổi tấm; kéo `Cắt Trùng Đường (0 mm)` & `Tách tôn thừa` về sát sau ô `Khe`; mặc định mở tab `Trải tấm` chọn `Hàng loạt` + tích hết mục + `Xoay thông minh`; làm rõ trạng thái xoay riêng (viền hổ phách `Đang xoay riêng Tấm #N` + nút `Về mặc định chung` + badge `Xoay riêng` ở cột trái).
@@ -52,9 +52,9 @@
   - `npm run check:hooks`: 0 vi phạm (**88 file `src/`**).
   - `npx tsc --noEmit`: 0 lỗi.
   - `npm test`: **27 file test / 182 test PASS 100%** (gồm đủ Test 1–23 TDD Trải tấm).
-  - `npm run build` & `npm run build:preview`: Thành công sạch lỗi; Preview live tại `https://eusteel.github.io/EUS-BichV/preview/`.
+  - `npm run build` & build trang chính `--base=/EUS-BichV/`: Thành công sạch lỗi; đã phát hành tại `https://eusteel.github.io/EUS-BichV/`.
 
 ## 5. Mục tiêu Đợt tiếp theo
-1. Kiểm duyệt bản Preview Online `v2.12` → phát hành trang chính (`https://eusteel.github.io/EUS-BichV/`) khi có lệnh.
-2. **`Cài đặt → Từ khóa Vẽ nhanh`:** Nhập 1 đoạn chữ mô tả nhanh để tự dựng Bích V.
-3. **`Cài đặt → Lịch sử vẽ (Google Sheet)` & Xếp tấm tự do (Free-form Nesting):** Đồng bộ metadata LSX lên Google Sheet và hỗ trợ kéo thả/xoay tay phôi tự do.
+1. **`Cài đặt → Từ khóa Vẽ nhanh`:** Nhập 1 đoạn chữ mô tả nhanh để tự dựng Bích V.
+2. **`Cài đặt → Lịch sử vẽ (Google Sheet)`:** Đồng bộ metadata LSX đã lưu lên Google Sheet riêng.
+3. **Xếp tấm tự do (Free-form Nesting):** Kéo thả, xoay tay và tối ưu phôi tự do trên tấm tôn.
