@@ -3,14 +3,19 @@ import { Download, Layers, Maximize2, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { aciToCssHex, type DxfPreviewSheet } from '../dxfExporter';
 import { polylineToSvgPath } from '../geometry2d';
 import { formatCleanNumber } from '../holeDistribution';
-import type { Dimension2D, DxfLayerColors } from '../types';
+import type { CncGapMarker, Dimension2D, DxfLayerColors } from '../types';
 
 export type DxfPreviewMode = 'single' | 'batch' | 'nesting-sheet' | 'nesting-zip';
+
+export type PreviewSheetItem = DxfPreviewSheet & {
+  gapMarkers?: CncGapMarker[];
+  gapPartCount?: number;
+};
 
 interface DxfPreviewModalProps {
   open: boolean;
   mode: DxfPreviewMode;
-  sheets: DxfPreviewSheet[];
+  sheets: ReadonlyArray<PreviewSheetItem>;
   initialSheetIndex?: number;
   dxfColors: DxfLayerColors;
   includeDim?: boolean;
@@ -32,8 +37,8 @@ function formatTravelLength(mm: number): string {
 
 /**
  * Cửa sổ xem trước file cắt CNC (.CNC cho Trải tấm, .DXF cho Bản Vẽ đơn/gộp):
- * - Nền tối CAD hiển thị trực quan đường cắt, lỗ đột, Cắt Trùng Đường và tôn thừa.
- * - Chế độ Trải tấm hiển thị đầy đủ thông số file .CNC (tên file .cnc, số điểm bắt đầu, hành trình)
+ * - Nền tối CAD hiển thị trực quan đường cắt, lỗ đột, Cắt Trùng Đường, điểm Gap giữ phôi và tôn thừa.
+ * - Chế độ Trải tấm hiển thị đầy đủ thông số file .CNC (tên file .cnc, số điểm bắt đầu, hành trình, đếm thanh có Gap)
  *   kèm 1 nút tải .DXF phụ gọn để mở kiểm tra trên AutoCAD 2021 khi cần.
  */
 export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
@@ -52,6 +57,7 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
   const [sheetIdx, setSheetIdx] = useState(0);
   const [showCut, setShowCut] = useState(true);
   const [showDim, setShowDim] = useState(true);
+  const [showGapMarkers, setShowGapMarkers] = useState(true);
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [isPanning, setIsPanning] = useState(false);
@@ -96,6 +102,8 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
   const isCncMode = sheet?.exportFormat === 'cnc' || mode === 'nesting-sheet' || mode === 'nesting-zip';
   const hasDim = Boolean(sheet && isLayoutMode && includeDim && sheet.dimensions.length > 0);
   const cncStats = sheet?.cncStats;
+  const gapMarkers = sheet?.gapMarkers ?? [];
+  const gapPartCount = sheet?.gapPartCount ?? gapMarkers.length;
 
   const minX = sheet && Number.isFinite(sheet.minX) ? sheet.minX : 0;
   const maxX = sheet && Number.isFinite(sheet.maxX) ? sheet.maxX : 1000;
@@ -262,6 +270,12 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
                     Có cắt đứt cuối tấm 6m
                   </span>
                 )}
+                {gapPartCount > 0 && (
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-rose-500/50 bg-rose-950/60 px-2.5 py-0.5 text-[11px] font-semibold text-rose-200 tabular-nums">
+                    <span className="h-2 w-2 rounded-full bg-rose-400" aria-hidden="true" />
+                    <span>Gap giữ phôi (0.8 mm): {gapPartCount} thanh</span>
+                  </span>
+                )}
               </>
             ) : (
               <span
@@ -293,6 +307,18 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
               />
               <span style={{ color: cutHex }}>Đường cắt</span>
             </label>
+
+            {isCncMode && gapMarkers.length > 0 && (
+              <label className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-semibold text-rose-300">
+                <input
+                  type="checkbox"
+                  checked={showGapMarkers}
+                  onChange={(e) => setShowGapMarkers(e.target.checked)}
+                  className="accent-rose-400"
+                />
+                <span>Điểm Gap giữ phôi</span>
+              </label>
+            )}
 
             {isLayoutMode && onToggleDim ? (
               <label className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-semibold text-cyan-300">
@@ -518,6 +544,43 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
                   </g>
                 )}
 
+                {/* Chấm đánh dấu vị trí Gap giữ phôi 0.8 mm cho thanh hẹp đặt đứng trục Y */}
+                {isCncMode && showGapMarkers && gapMarkers.length > 0 && (() => {
+                  const markerR = Math.max(4.5, Math.min(16, Math.max(spanX, spanY) * 0.0052));
+                  return (
+                    <g>
+                      {gapMarkers.map((gm, gi) => {
+                        const pt = mapPt(gm.x, gm.y);
+                        return (
+                          <g key={`gap-${gi}`}>
+                            <title>
+                              {`Gap giữ phôi ${formatCleanNumber(gm.gapMm, 1)} mm · X ${formatCleanNumber(gm.x, 1)} · Y ${formatCleanNumber(gm.y, 1)} mm`}
+                            </title>
+                            <circle
+                              cx={pt.x}
+                              cy={pt.y}
+                              r={markerR * 1.9}
+                              fill="rgba(244, 63, 94, 0.22)"
+                              stroke="#fb7185"
+                              strokeWidth={1.3}
+                              vectorEffect="non-scaling-stroke"
+                            />
+                            <circle
+                              cx={pt.x}
+                              cy={pt.y}
+                              r={markerR * 0.85}
+                              fill="#f43f5e"
+                              stroke="#090D12"
+                              strokeWidth={1.1}
+                              vectorEffect="non-scaling-stroke"
+                            />
+                          </g>
+                        );
+                      })}
+                    </g>
+                  );
+                })()}
+
                 {/* Layer DIM (chỉ ở chế độ Bản Vẽ đơn / gộp) */}
                 {hasDim && showDim && (
                   <g>{sheet.dimensions.map((d, di) => renderDxfDim(d, di))}</g>
@@ -548,6 +611,14 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
                       Cắt {formatTravelLength(cncStats.totalCutLengthMm)} · Chạy không{' '}
                       {formatTravelLength(cncStats.totalRapidLengthMm)}
                     </span>
+                    {gapPartCount > 0 && (
+                      <>
+                        <span className="text-slate-600">·</span>
+                        <span className="font-semibold text-rose-300 tabular-nums">
+                          {gapPartCount} thanh có Gap giữ phôi 0.8 mm
+                        </span>
+                      </>
+                    )}
                   </>
                 ) : (
                   <>

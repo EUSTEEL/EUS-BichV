@@ -1695,8 +1695,9 @@ function drawNestingSheetPage(
 
   // Hàng phụ (cỡ chữ nhỏ gọn): LSX · Tấm #k/N · cấu hình · Tận dụng
   const rotMode = sheet.effectiveRotationMode ?? resolveNestingRotationMode(nesting.config);
-  const rotStr =
-    rotMode === '0'
+  const rotStr = sheet.isManualEdited
+    ? 'Chỉnh sửa tay 2D'
+    : rotMode === '0'
       ? 'Xếp 0°'
       : rotMode === '90'
         ? 'Xoay 90°'

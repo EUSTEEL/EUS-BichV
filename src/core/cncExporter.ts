@@ -11,11 +11,30 @@ import {
   buildNestingSheetDxfFilename,
   getSheetFlangeTypes,
 } from './fileNaming';
-import { cleanCoord, extractOvalSlotFromPolyline, type ExtractedOvalSlot } from './geometry2d';
-import type { CutPathStep, NestedSheet, NestingResult, Polyline2D } from './types';
+import {
+  cleanCoord,
+  computePolylinesBBox,
+  extractOvalSlotFromPolyline,
+  type ExtractedOvalSlot,
+} from './geometry2d';
+import type {
+  CncGapMarker,
+  CutPathStep,
+  NestedPartPlacement,
+  NestedSheet,
+  NestingResult,
+  Polyline2D,
+  Vertex2D,
+} from './types';
 
 /** Chiều dài tấm tối thiểu để nhận diện khổ tôn cuộn (mm) */
 export const COIL_MIN_SHEET_LENGTH_MM = 6000;
+/** Bề rộng thực tối đa của thanh đặt đứng trục Y được tự động tạo Gap giữ phôi (mm) */
+export const NARROW_BAR_GAP_MAX_WIDTH_MM = 80;
+/** Bề rộng mối Gap giữ phôi chuẩn (dừng cắt sớm 0.8 mm, không thêm điểm đục mồi thứ 2) */
+export const NARROW_BAR_GAP_WIDTH_MM = 0.8;
+/** Ngưỡng lọc đoạn cắt thừa quá ngắn sau khi ngắt né mối Gap (mm) */
+const MIN_PROTECTED_SUBSEGMENT_MM = 0.2;
 
 export interface CncPoint2D {
   x: number;
@@ -34,12 +53,23 @@ export interface CncContour {
   segments: CncSegment[];
   isClosed: boolean;
   isCoilCutoff?: boolean;
+  /** true nếu biên cắt ngoài đã chừa 1 điểm Gap giữ phôi 0.8 mm */
+  hasMicroJoint?: boolean;
+  /** Tọa độ điểm Gap giữ phôi tương ứng (nếu có) */
+  gapMarker?: CncGapMarker;
+}
+
+export interface CncPreviewSheetWithGaps extends DxfPreviewSheet {
+  gapMarkers?: CncGapMarker[];
+  gapPartCount?: number;
 }
 
 export interface CncSheetExportResult {
   cncText: string;
   contours: CncContour[];
-  stats: CncPreviewStatsSummary;
+  stats: CncPreviewStatsSummary & { gapPartCount: number };
+  gapMarkers: CncGapMarker[];
+  gapPartCount: number;
   removedCoEdgeOverlaps: number;
 }
 
@@ -498,9 +528,453 @@ export function isCoilNestingSheet(sheet: NestedSheet): boolean {
   return sheet.thickness <= 1.5 + 1e-6 && sheet.sheetLength >= COIL_MIN_SHEET_LENGTH_MM;
 }
 
+interface VerticalOuterEdge {
+  edgeIdx: number;
+  x: number;
+  yLow: number;
+  yHigh: number;
+  length: number;
+}
+
+function getOuterContour(pl: NestedPartPlacement): Polyline2D | null {
+  if (!pl.contours || pl.contours.length === 0) return null;
+  return pl.contours.find((c) => c.kind !== 'inner-contour') ?? pl.contours[0];
+}
+
+function extractStraightVerticalEdges(poly: Polyline2D, minLength = 4.0): VerticalOuterEdge[] {
+  if (!poly.closed || poly.vertices.length < 4) return [];
+  const verts = poly.vertices;
+  const n = verts.length;
+  const edges: VerticalOuterEdge[] = [];
+  for (let i = 0; i < n; i++) {
+    const a = verts[i];
+    const b = verts[(i + 1) % n];
+    if (Math.abs(a.bulge ?? 0) > 1e-6) continue;
+    if (Math.abs(a.x - b.x) > 0.1) continue;
+    const len = Math.abs(b.y - a.y);
+    if (len < minLength) continue;
+    edges.push({
+      edgeIdx: i,
+      x: roundCnc1((a.x + b.x) / 2),
+      yLow: Math.min(a.y, b.y),
+      yHigh: Math.max(a.y, b.y),
+      length: len,
+    });
+  }
+  return edges;
+}
+
+/**
+ * Kiểm tra 1 phôi trên tấm tôn có thuộc diện tự động tạo `Gap giữ phôi 0.8 mm` hay không:
+ * - Áp dụng cho mọi thanh thẳng có bề rộng thực trên tấm `<= 80 mm` (gồm cả `V40×40` khổ 80 mm & `V30×30` khổ 60 mm)
+ *   khi đặt đứng song song trục Y (`placedHeight > placedWidth`) và có cạnh dọc thẳng dài `>= 4 mm`.
+ * - Không áp dụng cho thanh nằm ngang, `V50×50` (100 mm), `V80×30` (110 mm) hay vành tròn `vanh-v-tron`.
+ */
+export function isNarrowVerticalGapPart(pl: NestedPartPlacement): boolean {
+  if (pl.flangeType === 'vanh-v-tron') return false;
+  const outer = getOuterContour(pl);
+  if (!outer || !outer.closed || outer.vertices.length < 4) return false;
+  const bbox = computePolylinesBBox([outer]);
+  const actualW = bbox.maxX - bbox.minX;
+  const actualH = bbox.maxY - bbox.minY;
+  if (actualW > NARROW_BAR_GAP_MAX_WIDTH_MM + 0.05) return false;
+  if (pl.placedWidth > NARROW_BAR_GAP_MAX_WIDTH_MM + 0.05) return false;
+  if (actualH <= actualW + 0.5) return false;
+  return extractStraightVerticalEdges(outer, 4.0).length > 0;
+}
+
+/**
+ * Mở 1 điểm Gap giữ phôi đúng `gapMm` (`0.8 mm`) ngay tại vị trí `(xE, midY)` trên cạnh thẳng đứng `edgeIdx`:
+ * - Điểm đục mồi đặt tại `midY + dirY * 0.4`, cắt trọn 1 vòng biên ngoài và dừng sớm tại `midY - dirY * 0.4`.
+ * - Giữ nguyên đúng 1 điểm đục mồi duy nhất (không tạo điểm đục thứ 2), bảo toàn 100% cung `bulge`, ngàm & Khấu Chấn V.
+ */
+export function applyMicroJointGapToPolyline(
+  poly: Polyline2D,
+  edgeIdx: number,
+  midY: number,
+  gapMm = NARROW_BAR_GAP_WIDTH_MM,
+  partUid?: string,
+): { openPoly: Polyline2D; marker: CncGapMarker } {
+  const verts = poly.vertices;
+  const n = verts.length;
+  const vA = verts[edgeIdx];
+  const vB = verts[(edgeIdx + 1) % n];
+  const xE = roundCnc1((vA.x + vB.x) / 2);
+  const dirY = vB.y >= vA.y ? 1 : -1;
+  const halfGap = roundCnc1(gapMm / 2);
+  const roundedMidY = roundCnc1(midY);
+  const pStart: Vertex2D = { x: xE, y: roundCnc1(roundedMidY + dirY * halfGap) };
+  const pEnd: Vertex2D = { x: xE, y: roundCnc1(roundedMidY - dirY * halfGap) };
+
+  const rawVerts: Vertex2D[] = [pStart];
+  for (let step = 1; step <= n; step++) {
+    const idx = (edgeIdx + step) % n;
+    const v = verts[idx];
+    if (step === n) {
+      // Đỉnh cuối của vòng là vA; đoạn tiếp theo đi thẳng tới pEnd nên không mang bulge
+      rawVerts.push({ x: v.x, y: v.y });
+    } else {
+      rawVerts.push(
+        v.bulge !== undefined && Math.abs(v.bulge) > 1e-9
+          ? { x: v.x, y: v.y, bulge: v.bulge }
+          : { x: v.x, y: v.y },
+      );
+    }
+  }
+  rawVerts.push(pEnd);
+
+  const dedupVerts: Vertex2D[] = [];
+  for (const rv of rawVerts) {
+    const prev = dedupVerts[dedupVerts.length - 1];
+    if (prev && Math.hypot(rv.x - prev.x, rv.y - prev.y) < 1e-4) {
+      if (rv.bulge !== undefined && Math.abs(rv.bulge) > 1e-9) {
+        dedupVerts[dedupVerts.length - 1] = { ...prev, bulge: rv.bulge };
+      }
+      continue;
+    }
+    dedupVerts.push(rv);
+  }
+
+  return {
+    openPoly: {
+      closed: false,
+      kind: 'outer',
+      vertices: dedupVerts,
+    },
+    marker: {
+      x: xE,
+      y: roundedMidY,
+      gapMm: roundCnc1(gapMm),
+      axis: 'vertical',
+      ...(partUid ? { partUid } : {}),
+    },
+  };
+}
+
+interface SheetGapPreparation {
+  effectiveSheet: NestedSheet;
+  gapReplacementByContour: Map<Polyline2D, { openPoly: Polyline2D; marker: CncGapMarker }>;
+  gapMarkers: CncGapMarker[];
+  gapPartCount: number;
+}
+
+/**
+ * Chuẩn bị kế hoạch Gap giữ phôi cho 1 tấm tôn:
+ * - Tách mọi thanh hẹp đứng trục Y (`<= 80 mm`) ra khỏi `Cắt Trùng Đường` (`coEdgeEligible = false`)
+ *   nhưng vẫn giữ biên kín khi đưa vào `buildSheetCutPlan` để `trimRemnantLinesAgainstStandaloneContours`
+ *   tự trừ sạch đường tách tôn thừa trùng cạnh.
+ * - Chọn cạnh dài đứng tối ưu để đặt đúng 1 điểm Gap `0.8 mm` (tránh cắt đứt cuộn `X_end`, tránh mép ngoài,
+ *   ưu tiên cạnh thoáng hoặc ghép chung điểm Gap nếu 2 thanh hẹp đứng sát nhau ở khe 0 mm).
+ */
+function prepareSheetGapPlan(sheet: NestedSheet): SheetGapPreparation {
+  const isCoil = isCoilNestingSheet(sheet);
+  const mainCutX = sheet.remnantPlan?.mainCutX ?? null;
+  const gapReplacementByContour = new Map<
+    Polyline2D,
+    { openPoly: Polyline2D; marker: CncGapMarker }
+  >();
+  const gapMarkers: CncGapMarker[] = [];
+
+  const gapUidSet = new Set<string>();
+  const verticalSegmentsByUid = new Map<string, VerticalOuterEdge[]>();
+
+  for (const pl of sheet.placements) {
+    const outer = getOuterContour(pl);
+    if (outer) {
+      verticalSegmentsByUid.set(pl.uid, extractStraightVerticalEdges(outer, 1.0));
+    }
+    if (isNarrowVerticalGapPart(pl)) {
+      gapUidSet.add(pl.uid);
+    }
+  }
+
+  if (gapUidSet.size === 0) {
+    return {
+      effectiveSheet: sheet,
+      gapReplacementByContour,
+      gapMarkers,
+      gapPartCount: 0,
+    };
+  }
+
+  const effectivePlacements = sheet.placements.map((pl) =>
+    gapUidSet.has(pl.uid) ? { ...pl, coEdgeEligible: false } : pl,
+  );
+  const effectiveSheet: NestedSheet = {
+    ...sheet,
+    placements: effectivePlacements,
+  };
+
+  const overlapsAnyOtherPartAt = (selfUid: string, xE: number, midY: number): boolean => {
+    for (const [otherUid, segs] of verticalSegmentsByUid.entries()) {
+      if (otherUid === selfUid) continue;
+      for (const s of segs) {
+        if (Math.abs(s.x - xE) <= 0.15 && midY >= s.yLow - 0.6 && midY <= s.yHigh + 0.6) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+
+  const sortedGapPlacements = effectivePlacements
+    .filter((pl) => gapUidSet.has(pl.uid))
+    .sort((a, b) => a.x - b.x || a.y - b.y);
+
+  for (const pl of sortedGapPlacements) {
+    const outer = getOuterContour(pl);
+    if (!outer) continue;
+    const allVerts = extractStraightVerticalEdges(outer, 4.0);
+    if (allVerts.length === 0) continue;
+    const maxLen = Math.max(...allVerts.map((e) => e.length));
+    const longVerts = allVerts.filter((e) => e.length >= maxLen * 0.5);
+
+    interface ScoredCandidate {
+      edge: VerticalOuterEdge;
+      midY: number;
+      rank: number;
+    }
+
+    const candidates: ScoredCandidate[] = [];
+    for (const edge of longVerts) {
+      const midY = roundCnc1((edge.yLow + edge.yHigh) / 2);
+      if (midY - 0.45 <= edge.yLow || midY + 0.45 >= edge.yHigh) continue;
+
+      const isCoilCutoffEdge =
+        isCoil && mainCutX !== null && Math.abs(edge.x - mainCutX) <= 0.15;
+      const isSheetBorderEdge = edge.x <= 0.15 || edge.x >= sheet.sheetLength - 0.15;
+      const overlapsOther = overlapsAnyOtherPartAt(pl.uid, edge.x, midY);
+      const matchesExistingGap = gapMarkers.some(
+        (g) => Math.abs(g.x - edge.x) <= 0.15 && Math.abs(g.y - midY) <= 0.05,
+      );
+      const oppositeTouchesExistingGap = longVerts.some(
+        (other) =>
+          other !== edge &&
+          gapMarkers.some(
+            (g) =>
+              Math.abs(g.x - other.x) <= 0.15 &&
+              g.y >= other.yLow - 0.6 &&
+              g.y <= other.yHigh + 0.6,
+          ),
+      );
+
+      let rank = 6;
+      if (!isCoilCutoffEdge && !isSheetBorderEdge && !overlapsOther && !oppositeTouchesExistingGap) {
+        rank = 1;
+      } else if (!isCoilCutoffEdge && !isSheetBorderEdge && matchesExistingGap) {
+        rank = 2;
+      } else if (!isCoilCutoffEdge && !isSheetBorderEdge && !overlapsOther) {
+        rank = 3;
+      } else if (!isCoilCutoffEdge && !isSheetBorderEdge) {
+        rank = 4;
+      } else if (!isCoilCutoffEdge) {
+        rank = 5;
+      }
+
+      candidates.push({ edge, midY, rank });
+    }
+
+    if (candidates.length === 0) continue;
+    candidates.sort(
+      (a, b) =>
+        a.rank - b.rank ||
+        b.edge.length - a.edge.length ||
+        b.edge.x - a.edge.x,
+    );
+    const chosen = candidates[0];
+    const builtGap = applyMicroJointGapToPolyline(
+      outer,
+      chosen.edge.edgeIdx,
+      chosen.midY,
+      NARROW_BAR_GAP_WIDTH_MM,
+      pl.uid,
+    );
+    gapReplacementByContour.set(outer, builtGap);
+    gapMarkers.push(builtGap.marker);
+  }
+
+  return {
+    effectiveSheet,
+    gapReplacementByContour,
+    gapMarkers,
+    gapPartCount: gapMarkers.length,
+  };
+}
+
+interface ProtectedGapSpan {
+  x: number;
+  yMin: number;
+  yMax: number;
+  ownerContourId: number;
+}
+
+function subtractVerticalSpans(
+  yStart: number,
+  yEnd: number,
+  cuts: Array<[number, number]>,
+): Array<[number, number]> {
+  const goesUp = yEnd >= yStart;
+  const baseLow = Math.min(yStart, yEnd);
+  const baseHigh = Math.max(yStart, yEnd);
+  let rem: Array<[number, number]> = [[baseLow, baseHigh]];
+
+  for (const [cLow, cHigh] of cuts) {
+    const next: Array<[number, number]> = [];
+    for (const [rLow, rHigh] of rem) {
+      if (cHigh <= rLow + 0.05 || cLow >= rHigh - 0.05) {
+        next.push([rLow, rHigh]);
+      } else {
+        if (cLow > rLow + 0.05) next.push([rLow, cLow]);
+        if (cHigh < rHigh - 0.05) next.push([cHigh, rHigh]);
+      }
+    }
+    rem = next;
+  }
+
+  const ordered = goesUp ? rem : [...rem].reverse().map(([a, b]): [number, number] => [b, a]);
+  return ordered.filter(([a, b]) => Math.abs(b - a) >= MIN_PROTECTED_SUBSEGMENT_MM);
+}
+
+/**
+ * Hậu kiểm bảo vệ toàn bộ mối `Gap giữ phôi 0.8 mm` trên mọi contour khác:
+ * - Nếu bất kỳ đoạn thẳng đứng `G01` của thanh kế bên hoặc đường `Co-Edge` nào đi đè ngang qua
+ *   mối nối `[midY - 0.4, midY + 0.4]` tại `x = gap.x`, tự động ngắt né đúng `0.8 mm`.
+ * - Rào chắn G-code sạch: loại bỏ mọi đoạn cắt thừa `< 0.2 mm` sau khi ngắt và bảo đảm 100%
+ *   điểm đục mồi mới nằm tuyệt đối trong `[0..maxY]`.
+ */
+function protectGapsInOtherContours(
+  contours: CncContour[],
+  protectedGaps: ProtectedGapSpan[],
+  maxY: number,
+): CncContour[] {
+  if (protectedGaps.length === 0) return contours;
+
+  const result: CncContour[] = [];
+  let nextId = 1;
+
+  for (const contour of contours) {
+    if (contour.isCoilCutoff || contour.stage === 'hole') {
+      result.push({ ...contour, id: nextId++ });
+      continue;
+    }
+
+    const otherGaps = protectedGaps.filter((g) => g.ownerContourId !== contour.id);
+    if (otherGaps.length === 0) {
+      result.push({ ...contour, id: nextId++ });
+      continue;
+    }
+
+    let wasSplit = false;
+    const subSegmentLists: CncSegment[][] = [];
+    let currentSegs: CncSegment[] = [];
+
+    const flushCurrent = () => {
+      if (currentSegs.length > 0) {
+        subSegmentLists.push(currentSegs);
+        currentSegs = [];
+      }
+    };
+
+    for (const seg of contour.segments) {
+      if (seg.type !== 'G01' || Math.abs(seg.from.x - seg.to.x) > 0.15) {
+        currentSegs.push(seg);
+        continue;
+      }
+
+      const sx = roundCnc1((seg.from.x + seg.to.x) / 2);
+      const sLow = Math.min(seg.from.y, seg.to.y);
+      const sHigh = Math.max(seg.from.y, seg.to.y);
+      const overlappingCuts: Array<[number, number]> = [];
+      for (const g of otherGaps) {
+        if (Math.abs(g.x - sx) <= 0.15 && g.yMax > sLow + 0.05 && g.yMin < sHigh - 0.05) {
+          overlappingCuts.push([g.yMin, g.yMax]);
+        }
+      }
+
+      if (overlappingCuts.length === 0) {
+        currentSegs.push(seg);
+        continue;
+      }
+
+      wasSplit = true;
+      const pieces = subtractVerticalSpans(seg.from.y, seg.to.y, overlappingCuts);
+      if (pieces.length === 0) {
+        flushCurrent();
+        continue;
+      }
+
+      for (let pi = 0; pi < pieces.length; pi++) {
+        const [pFromY, pToY] = pieces[pi];
+        const pieceSeg: CncSegment = {
+          type: 'G01',
+          from: clampSafePtInSheet({ x: sx, y: pFromY }, maxY),
+          to: clampSafePtInSheet({ x: sx, y: pToY }, maxY),
+        };
+        if (Math.hypot(pieceSeg.to.x - pieceSeg.from.x, pieceSeg.to.y - pieceSeg.from.y) < MIN_PROTECTED_SUBSEGMENT_MM) {
+          continue;
+        }
+
+        const connectsToStart =
+          pi === 0 &&
+          Math.hypot(pieceSeg.from.x - seg.from.x, pieceSeg.from.y - seg.from.y) <= 0.08;
+        const connectsToEnd =
+          pi === pieces.length - 1 &&
+          Math.hypot(pieceSeg.to.x - seg.to.x, pieceSeg.to.y - seg.to.y) <= 0.08;
+
+        if (connectsToStart) {
+          currentSegs.push(pieceSeg);
+          if (!connectsToEnd) {
+            flushCurrent();
+          }
+        } else {
+          flushCurrent();
+          if (connectsToEnd) {
+            currentSegs.push(pieceSeg);
+          } else {
+            subSegmentLists.push([pieceSeg]);
+          }
+        }
+      }
+    }
+    flushCurrent();
+
+    if (!wasSplit) {
+      result.push({ ...contour, id: nextId++ });
+      continue;
+    }
+
+    for (const segList of subSegmentLists) {
+      const cleaned = segList.filter((s) => estimateSegmentLength(s) >= MIN_PROTECTED_SUBSEGMENT_MM);
+      if (cleaned.length === 0) continue;
+      const totalLen = cleaned.reduce((sum, s) => sum + estimateSegmentLength(s), 0);
+      if (totalLen < MIN_PROTECTED_SUBSEGMENT_MM) continue;
+      const subContour = enforceSafePierce(
+        makeContour(
+          nextId++,
+          contour.stage,
+          cleaned[0].from,
+          cleaned,
+          false,
+          contour.isCoilCutoff,
+        ),
+        maxY,
+      );
+      if (contour.hasMicroJoint) {
+        subContour.hasMicroJoint = true;
+        subContour.gapMarker = contour.gapMarker;
+      }
+      result.push(subContour);
+    }
+  }
+
+  return result;
+}
+
 /**
  * Xuất file `.CNC` hoàn chỉnh cho ĐÚNG 1 TẤM TÔN Trải tấm:
  * - Hệ trục Bodor: `X: 0 → X_max` dọc tấm, `Y: 0 → sheetWidth` ngang khổ tôn (riêng cắt đứt Tôn cuộn `Y: 0.0 → sheetWidth + 2.0`).
+ * - Tự động tạo đúng 1 điểm `Gap giữ phôi 0.8 mm` ở giữa cạnh dài (không thêm điểm đục mồi thứ 2) và tự tách biên độc lập
+ *   khỏi `Cắt Trùng Đường` cho mọi thanh hẹp `<= 80 mm` đặt đứng dọc trục Y (`V40×40`, `V30×30`...).
  * - Giữ trọn chu trình cuốn chiếu từng cột `Trái → Phải`: trọn bộ lỗ từng thanh (zíc-zắc, cung `G02/G03`)
  *   → đường chia ngang & bậc chữ T giữ neo → đường đứng chốt cột gom mượt Khấu Chấn V `1×2 mm`
  *   → nhánh tôn thừa Kiểu B (0 cắt đè 4 mép ngoài) → đường cắt đứt cuối tấm cuộn ở bước cuối cùng.
@@ -510,13 +984,15 @@ export function exportNestingSheetToCnc(
   sheet: NestedSheet,
   coEdge = false,
 ): CncSheetExportResult {
-  const plan = buildSheetCutPlan(sheet, coEdge);
+  const gapPrep = prepareSheetGapPlan(sheet);
+  const plan = buildSheetCutPlan(gapPrep.effectiveSheet, coEdge);
   const maxY = roundCnc1(sheet.sheetWidth);
   const isCoil = isCoilNestingSheet(sheet);
   const mainCutX = sheet.remnantPlan?.mainCutX ?? null;
   const cutoffYHigh = isCoil ? resolveCoilCutoffYHigh(sheet.sheetWidth) : maxY;
 
-  const contours: CncContour[] = [];
+  let contours: CncContour[] = [];
+  const protectedGaps: ProtectedGapSpan[] = [];
   let cursor: CncPoint2D | null = null;
   let nextId = 1;
   let hasCoilCutoff = false;
@@ -524,7 +1000,7 @@ export function exportNestingSheetToCnc(
   const pushContour = (rawContour: CncContour) => {
     const safe = enforceSafePierce(rawContour, maxY);
     const prev = contours[contours.length - 1];
-    if (prev) {
+    if (prev && !prev.hasMicroJoint && !safe.hasMicroJoint) {
       const merged = tryMergeAdjacentDivider(prev, safe);
       if (merged) {
         contours[contours.length - 1] = merged;
@@ -546,6 +1022,26 @@ export function exportNestingSheetToCnc(
     }
 
     if (op.kind === 'contour') {
+      const gapRep = gapPrep.gapReplacementByContour.get(op.poly);
+      if (gapRep) {
+        const built = buildPolylineSegments(gapRep.openPoly, maxY, cursor);
+        if (built) {
+          const cid = nextId++;
+          const contour = makeContour(cid, 'part-standalone', built.start, built.segments, false);
+          contour.hasMicroJoint = true;
+          contour.gapMarker = gapRep.marker;
+          pushContour(contour);
+          const halfGap = roundCnc1(gapRep.marker.gapMm / 2);
+          protectedGaps.push({
+            x: gapRep.marker.x,
+            yMin: roundCnc1(gapRep.marker.y - halfGap),
+            yMax: roundCnc1(gapRep.marker.y + halfGap),
+            ownerContourId: cid,
+          });
+        }
+        continue;
+      }
+
       const isFinalCoilRelease = isCoil && isMainCutoffReleaseOp(op, mainCutX, sheet.sheetWidth);
       const built = buildPolylineSegments(op.poly, maxY, cursor);
       if (!built) continue;
@@ -646,6 +1142,11 @@ export function exportNestingSheetToCnc(
     );
   }
 
+  // Hậu kiểm bảo vệ toàn bộ mối Gap 0.8 mm khỏi bị thanh kế bên / Co-Edge cắt đứt
+  if (protectedGaps.length > 0) {
+    contours = protectGapsInOtherContours(contours, protectedGaps, maxY);
+  }
+
   // Tính thông số hành trình cắt & chạy không tải thực tế từ danh sách contour cuối cùng
   let totalCutLengthMm = 0;
   let totalRapidLengthMm = 0;
@@ -672,6 +1173,8 @@ export function exportNestingSheetToCnc(
   return {
     cncText,
     contours,
+    gapMarkers: gapPrep.gapMarkers,
+    gapPartCount: gapPrep.gapPartCount,
     removedCoEdgeOverlaps: plan.removedCoEdgeOverlaps,
     stats: {
       pierceCount: contours.length,
@@ -681,6 +1184,7 @@ export function exportNestingSheetToCnc(
       maxX: cleanCoord(roundCnc1(maxXSeen)),
       maxY: cleanCoord(roundCnc1(maxYSeen)),
       hasCoilCutoff,
+      gapPartCount: gapPrep.gapPartCount,
     },
   };
 }
@@ -717,15 +1221,16 @@ export async function exportNestingToCncZip(
 
 /**
  * Tạo dữ liệu xem trước `.CNC` 1:1 cho 1 tấm tôn (hiển thị trong cửa sổ Xem trước Trải tấm
- * cùng đầy đủ thông số: tên file `.cnc`, số điểm bắt đầu, hành trình và tên file `.dxf` phụ).
+ * cùng đầy đủ thông số: tên file `.cnc`, số điểm bắt đầu, hành trình, điểm Gap giữ phôi và tên file `.dxf` phụ).
  */
 export function buildNestingSheetCncPreviewData(
   lsx: string,
   sheet: NestedSheet,
   coEdge = false,
   date: Date = new Date(),
-): DxfPreviewSheet {
-  const plan = buildSheetCutPlan(sheet, coEdge);
+): CncPreviewSheetWithGaps {
+  const gapPrep = prepareSheetGapPlan(sheet);
+  const plan = buildSheetCutPlan(gapPrep.effectiveSheet, coEdge);
   const cncRes = exportNestingSheetToCnc(sheet, coEdge);
   const filename = buildNestingSheetCncFilename(lsx, sheet.sheetIndex);
   const dxfFallbackFilename = buildNestingSheetDxfFilename(
@@ -735,6 +1240,11 @@ export function buildNestingSheetCncPreviewData(
     date,
     getSheetFlangeTypes(sheet),
   );
+
+  const previewCutContours = plan.cutContours.map((poly) => {
+    const rep = gapPrep.gapReplacementByContour.get(poly);
+    return rep ? rep.openPoly : poly;
+  });
 
   const isCoil = isCoilNestingSheet(sheet);
   const subtitle =
@@ -750,13 +1260,15 @@ export function buildNestingSheetCncPreviewData(
     dxfFallbackFilename,
     exportFormat: 'cnc',
     cncStats: cncRes.stats,
+    gapMarkers: cncRes.gapMarkers,
+    gapPartCount: cncRes.gapPartCount,
     minX: 0,
     minY: 0,
     maxX: sheet.sheetLength,
     maxY: sheet.sheetWidth,
     width: sheet.sheetLength,
     height: sheet.sheetWidth,
-    cutContours: plan.cutContours,
+    cutContours: previewCutContours,
     cutHoles: plan.cutHoles,
     markPolylines: [],
     dimensions: [],
@@ -775,7 +1287,7 @@ export function buildNestingCncPreviewSheets(
   lsx: string,
   nesting: NestingResult,
   date: Date = new Date(),
-): DxfPreviewSheet[] {
+): CncPreviewSheetWithGaps[] {
   return nesting.sheets.map((sheet) =>
     buildNestingSheetCncPreviewData(lsx, sheet, nesting.config.coEdge, date),
   );

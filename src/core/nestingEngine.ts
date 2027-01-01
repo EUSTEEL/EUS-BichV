@@ -13,9 +13,14 @@ import {
   samplePolylinePoints,
   translatePolyline,
 } from './geometry2d';
+import {
+  makeManualPartSignature,
+  validatePartsNoCollisionOnSheet,
+} from './nestingEditor';
 import type {
   ComputedFlangeResult,
   FlatPart2D,
+  ManualSheetLayoutsByThicknessMap,
   NestedPartPlacement,
   NestedSheet,
   NestingGroupSummary,
@@ -5132,7 +5137,7 @@ export function computeNestingLayout(
   >();
   const oversizeMap = new Map<string, OversizePartAlert>();
 
-  let partUidSeq = 1;
+  const usedPartUids = new Set<string>();
   items.forEach((item, itemIdx) => {
     const thk = Number(item.thickness.toFixed(2));
     const key = String(thk);
@@ -5195,8 +5200,15 @@ export function computeNestingLayout(
       const area = estimatePartAreaMm2(part, norm.w, norm.h);
       const tplKey = `${item.id}:${part.id}:${norm.w.toFixed(2)}x${norm.h.toFixed(2)}:${norm.contours[0]?.vertices.length ?? 0}`;
       for (let q = 0; q < repeat; q++) {
+        let uid = `${item.id}::${part.id}::${q + 1}`;
+        if (usedPartUids.has(uid)) {
+          let dupSeq = 2;
+          while (usedPartUids.has(`${uid}#${dupSeq}`)) dupSeq++;
+          uid = `${uid}#${dupSeq}`;
+        }
+        usedPartUids.add(uid);
         group.parts.push({
-          uid: `np-${partUidSeq++}`,
+          uid,
           templateKey: tplKey,
           sourceItemId: item.id,
           sourceLsx: (item.lsx ?? '').trim(),
@@ -5240,17 +5252,206 @@ export function computeNestingLayout(
     const grpUsableL = Math.max(10, grpSheetL - 2 * margin);
     const grpUsableW = Math.max(10, grpSheetW - 2 * margin);
 
-    let remaining = [...grp.parts];
+    // Kiểm định an toàn các tấm khóa bố trí tay cho nhóm độ dày này:
+    // chỉ giữ tấm thỏa khớp khổ tôn, khớp partSignature, không mất/trùng phôi và không vi phạm khe cắt hiện tại (gap / coEdge).
+    const thkKey = makeThicknessSizeKey(grp.thickness);
+    const manualGroupOv = config.manualSheetLayouts?.[thkKey];
+    const lockedByGroupIdx = new Map<
+      number,
+      { placements: NestedPartPlacement[]; usedAreaMm2: number }
+    >();
+    const claimedManualUids = new Set<string>();
+
+    if (
+      manualGroupOv &&
+      Math.abs(manualGroupOv.sheetWidth - grpSheetW) <= 0.5 &&
+      Math.abs(manualGroupOv.sheetLength - grpSheetL) <= 0.5 &&
+      manualGroupOv.sheets.length > 0
+    ) {
+      const partByUid = new Map<string, RawNestPart>(grp.parts.map((p) => [p.uid, p]));
+      const sortedLocked = [...manualGroupOv.sheets].sort((a, b) => a.groupIndex - b.groupIndex);
+
+      for (const ms of sortedLocked) {
+        if (
+          ms.placements.length === 0 ||
+          Math.abs(ms.sheetWidth - grpSheetW) > 0.5 ||
+          Math.abs(ms.sheetLength - grpSheetL) > 0.5
+        ) {
+          continue;
+        }
+        const sheetUids = new Set<string>();
+        const wsManual = createWorkingSheet(grp.thickness, grpSheetL, grpSheetW);
+        let sheetValid = true;
+
+        for (const mp of ms.placements) {
+          const raw = partByUid.get(mp.uid);
+          if (!raw || claimedManualUids.has(mp.uid) || sheetUids.has(mp.uid)) {
+            sheetValid = false;
+            break;
+          }
+          if (mp.partSignature) {
+            const expectedSig = makeManualPartSignature(
+              raw.normW,
+              raw.normH,
+              raw.normContours[0]?.vertices.length ?? 0,
+            );
+            if (mp.partSignature !== expectedSig) {
+              sheetValid = false;
+              break;
+            }
+          }
+          if (!Number.isFinite(mp.x) || !Number.isFinite(mp.y) || !Number.isFinite(mp.rotationDeg)) {
+            sheetValid = false;
+            break;
+          }
+
+          const tpl = getRotatedTemplate(raw, mp.rotationDeg, tplCache);
+          if (
+            mp.x < -SHEET_BOUND_EPS ||
+            mp.y < -SHEET_BOUND_EPS ||
+            mp.x + tpl.w > grpSheetL + SHEET_BOUND_EPS ||
+            mp.y + tpl.h > grpSheetW + SHEET_BOUND_EPS
+          ) {
+            sheetValid = false;
+            break;
+          }
+          sheetUids.add(mp.uid);
+          recordPlacement(wsManual, raw, tpl, mp.x, mp.y, laserMarkEnabled);
+        }
+
+        if (!sheetValid || wsManual.placements.length === 0) {
+          continue;
+        }
+
+        finalizeSheetPlacements(wsManual, laserMarkEnabled);
+        // Rào chắn khe cắt: nếu đổi gap / coEdge khiến tấm khóa tay vi phạm va chạm → tự rơi về xếp tự động (0 mất phôi)
+        const noCollision = validatePartsNoCollisionOnSheet(
+          grpSheetL,
+          grpSheetW,
+          wsManual.placements,
+          grp.thickness,
+          { gap, coEdge: config.coEdge },
+        );
+        if (!noCollision) {
+          continue;
+        }
+
+        for (const uid of sheetUids) claimedManualUids.add(uid);
+        lockedByGroupIdx.set(ms.groupIndex, {
+          placements: wsManual.placements,
+          usedAreaMm2: wsManual.usedAreaMm2,
+        });
+      }
+    }
+
+    let remaining = grp.parts.filter((p) => !claimedManualUids.has(p.uid));
     let groupIndex = 1;
     let groupUsedArea = 0;
     let groupTotalDenomArea = 0;
     let groupTotalCoilLengthMm = 0;
     let groupPartsCount = 0;
     const fullSheetArea = grpSheetL * grpSheetW;
-    const maxSheetsGuard = grp.parts.length + 2;
+    const maxSheetsGuard = grp.parts.length + lockedByGroupIdx.size + 2;
 
-    while (remaining.length > 0 && groupIndex <= maxSheetsGuard) {
+    const pushFinalizedSheet = (
+      placements: NestedPartPlacement[],
+      usedAreaMm2: number,
+      sheetRot: { mode: NestingRotationMode; hasOverride: boolean; key: string },
+      isManualEdited: boolean,
+    ) => {
+      const rawRemnantPlan = computeSheetRemnantPlan({
+        sheetLength: grpSheetL,
+        sheetWidth: grpSheetW,
+        placements,
+        enabled: remnantCutEnabled,
+        coEdge: config.coEdge,
+        gap,
+        minShortMm: remnantMinShortMm,
+        minLongMm: remnantMinLongMm,
+      });
+
+      let maxPlacedRightX = 0;
+      for (const pl of placements) {
+        const rx = pl.x + pl.placedWidth;
+        if (rx > maxPlacedRightX) maxPlacedRightX = rx;
+      }
+      const effectiveCutLengthMm = cleanCoord(
+        Math.min(
+          grpSheetL,
+          rawRemnantPlan.mainCutX !== null ? rawRemnantPlan.mainCutX : maxPlacedRightX,
+        ),
+      );
+
+      // Với Tôn cuộn: vùng ngoài X_end là phần cuộn chưa cắt, KHÔNG tính là tôn thừa (nhưng vẫn giữ mainCutX & đường cắt đứt main-y)
+      const remnantPlan = grpIsCoil
+        ? (() => {
+            const innerRemnants = rawRemnantPlan.remnants.filter((r) => r.kind !== 'right-main');
+            const innerArea = innerRemnants.reduce((s, r) => s + r.areaMm2, 0);
+            return {
+              ...rawRemnantPlan,
+              remnants: innerRemnants,
+              totalRemnantAreaMm2: cleanCoord(innerArea),
+            };
+          })()
+        : rawRemnantPlan;
+
+      const effectiveCutArea = Math.max(1, effectiveCutLengthMm * grpSheetW);
+      const effectiveUtil = Math.min(100, (usedAreaMm2 / effectiveCutArea) * 100);
+      const sheetDenomArea = grpIsCoil ? effectiveCutArea : fullSheetArea;
+      const util = grpIsCoil
+        ? effectiveUtil
+        : Math.min(100, (usedAreaMm2 / Math.max(1, fullSheetArea)) * 100);
+
+      groupUsedArea += usedAreaMm2;
+      groupTotalDenomArea += sheetDenomArea;
+      if (grpIsCoil) {
+        groupTotalCoilLengthMm += effectiveCutLengthMm;
+      }
+      groupPartsCount += placements.length;
+      totalPartsPlaced += placements.length;
+
+      allSheets.push({
+        sheetIndex: globalSheetNumber++,
+        groupIndex,
+        thickness: grp.thickness,
+        sheetLength: grpSheetL,
+        sheetWidth: grpSheetW,
+        isCoilMode: grpIsCoil,
+        effectiveCutLengthMm,
+        effectiveUtilizationPct: Number(effectiveUtil.toFixed(1)),
+        placements,
+        utilizationPct: Number(util.toFixed(1)),
+        usedAreaMm2: Math.round(usedAreaMm2),
+        totalAreaMm2: Math.round(sheetDenomArea),
+        remnantPlan,
+        orientationKey: sheetRot.key,
+        effectiveRotationMode: sheetRot.mode,
+        hasOrientationOverride: isManualEdited ? false : sheetRot.hasOverride,
+        ...(isManualEdited ? { isManualEdited: true } : {}),
+      });
+    };
+
+    while ((remaining.length > 0 || lockedByGroupIdx.size > 0) && groupIndex <= maxSheetsGuard) {
       const sheetRot = resolveSheetRotationMode(config, grp.thickness, groupIndex);
+
+      if (lockedByGroupIdx.has(groupIndex)) {
+        const locked = lockedByGroupIdx.get(groupIndex)!;
+        lockedByGroupIdx.delete(groupIndex);
+        pushFinalizedSheet(locked.placements, locked.usedAreaMm2, sheetRot, true);
+        groupIndex++;
+        continue;
+      }
+
+      if (remaining.length === 0 && lockedByGroupIdx.size > 0) {
+        // Xả nốt tấm khóa tay có chỉ số gốc cao hơn khi phần phôi tự do đã xếp xong
+        const nextLockedKey = Math.min(...lockedByGroupIdx.keys());
+        const locked = lockedByGroupIdx.get(nextLockedKey)!;
+        lockedByGroupIdx.delete(nextLockedKey);
+        pushFinalizedSheet(locked.placements, locked.usedAreaMm2, sheetRot, true);
+        groupIndex++;
+        continue;
+      }
+
       const ctx: SingleSheetBuildCtx = {
         thickness: grp.thickness,
         sheetL: grpSheetL,
@@ -5279,76 +5480,7 @@ export function computeNestingLayout(
       const ws = bestSheet.ws;
       // Gắn lỗ đột & nét khắc MARK 1 lần duy nhất cho tấm đã chốt
       finalizeSheetPlacements(ws, laserMarkEnabled);
-
-      const rawRemnantPlan = computeSheetRemnantPlan({
-        sheetLength: ws.sheetLength,
-        sheetWidth: ws.sheetWidth,
-        placements: ws.placements,
-        enabled: remnantCutEnabled,
-        coEdge: config.coEdge,
-        gap,
-        minShortMm: remnantMinShortMm,
-        minLongMm: remnantMinLongMm,
-      });
-
-      let maxPlacedRightX = 0;
-      for (const pl of ws.placements) {
-        const rx = pl.x + pl.placedWidth;
-        if (rx > maxPlacedRightX) maxPlacedRightX = rx;
-      }
-      const effectiveCutLengthMm = cleanCoord(
-        Math.min(
-          ws.sheetLength,
-          rawRemnantPlan.mainCutX !== null ? rawRemnantPlan.mainCutX : maxPlacedRightX,
-        ),
-      );
-
-      // Với Tôn cuộn: vùng ngoài X_end là phần cuộn chưa cắt, KHÔNG tính là tôn thừa (nhưng vẫn giữ mainCutX & đường cắt đứt main-y)
-      const remnantPlan = grpIsCoil
-        ? (() => {
-            const innerRemnants = rawRemnantPlan.remnants.filter((r) => r.kind !== 'right-main');
-            const innerArea = innerRemnants.reduce((s, r) => s + r.areaMm2, 0);
-            return {
-              ...rawRemnantPlan,
-              remnants: innerRemnants,
-              totalRemnantAreaMm2: cleanCoord(innerArea),
-            };
-          })()
-        : rawRemnantPlan;
-
-      const effectiveCutArea = Math.max(1, effectiveCutLengthMm * ws.sheetWidth);
-      const effectiveUtil = Math.min(100, (ws.usedAreaMm2 / effectiveCutArea) * 100);
-      const sheetDenomArea = grpIsCoil ? effectiveCutArea : fullSheetArea;
-      const util = grpIsCoil
-        ? effectiveUtil
-        : Math.min(100, (ws.usedAreaMm2 / Math.max(1, fullSheetArea)) * 100);
-
-      groupUsedArea += ws.usedAreaMm2;
-      groupTotalDenomArea += sheetDenomArea;
-      if (grpIsCoil) {
-        groupTotalCoilLengthMm += effectiveCutLengthMm;
-      }
-      groupPartsCount += ws.placements.length;
-      totalPartsPlaced += ws.placements.length;
-
-      allSheets.push({
-        sheetIndex: globalSheetNumber++,
-        groupIndex,
-        thickness: ws.thickness,
-        sheetLength: ws.sheetLength,
-        sheetWidth: ws.sheetWidth,
-        isCoilMode: grpIsCoil,
-        effectiveCutLengthMm,
-        effectiveUtilizationPct: Number(effectiveUtil.toFixed(1)),
-        placements: ws.placements,
-        utilizationPct: Number(util.toFixed(1)),
-        usedAreaMm2: Math.round(ws.usedAreaMm2),
-        totalAreaMm2: Math.round(sheetDenomArea),
-        remnantPlan,
-        orientationKey: sheetRot.key,
-        effectiveRotationMode: sheetRot.mode,
-        hasOrientationOverride: sheetRot.hasOverride,
-      });
+      pushFinalizedSheet(ws.placements, ws.usedAreaMm2, sheetRot, false);
 
       remaining = remaining.filter((p) => !bestSheet.placedUids.has(p.uid));
       groupIndex++;
@@ -5371,6 +5503,25 @@ export function computeNestingLayout(
       ...(grpIsCoil ? { totalCoilLengthMm: cleanCoord(groupTotalCoilLengthMm) } : {}),
     });
   }
+
+  const clonedManualLayouts: ManualSheetLayoutsByThicknessMap | undefined =
+    config.manualSheetLayouts
+      ? Object.fromEntries(
+          Object.entries(config.manualSheetLayouts).map(([k, v]) => [
+            k,
+            {
+              sheetWidth: v.sheetWidth,
+              sheetLength: v.sheetLength,
+              sheets: v.sheets.map((ms) => ({
+                groupIndex: ms.groupIndex,
+                sheetWidth: ms.sheetWidth,
+                sheetLength: ms.sheetLength,
+                placements: ms.placements.map((mp) => ({ ...mp })),
+              })),
+            },
+          ]),
+        )
+      : undefined;
 
   return {
     config: {
@@ -5396,6 +5547,7 @@ export function computeNestingLayout(
             ),
           }
         : {}),
+      ...(clonedManualLayouts ? { manualSheetLayouts: clonedManualLayouts } : {}),
     },
     sheets: allSheets,
     groupSummaries,

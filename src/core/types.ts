@@ -754,6 +754,44 @@ export type SheetSizeOverridesByThicknessMap = Record<
   { sheetWidth: number; sheetLength: number }
 >;
 
+/** Vị trí khóa bố trí tay của 1 phôi trên tấm tôn sau khi lưu Chỉnh sửa 2D */
+export interface ManualPartPlacementOverride {
+  uid: string;
+  /** Chữ ký kích thước gốc (W×H mm) để tự hủy khóa an toàn nếu phôi bị đổi quy cách */
+  partSignature?: string;
+  x: number;
+  y: number;
+  rotationDeg: number;
+}
+
+/** Một tấm tôn đã khóa bố trí tay độc lập trong nhóm độ dày */
+export interface ManualLockedSheetOverride {
+  groupIndex: number;
+  sheetWidth: number;
+  sheetLength: number;
+  placements: ManualPartPlacementOverride[];
+}
+
+/** Tập tấm khóa bố trí tay theo từng nhóm độ dày */
+export interface ManualThicknessLayoutOverride {
+  sheetWidth: number;
+  sheetLength: number;
+  sheets: ManualLockedSheetOverride[];
+}
+
+/** Bản đồ bố trí tay theo khóa độ dày (`${Number(thickness.toFixed(2))}`) */
+export type ManualSheetLayoutsByThicknessMap = Record<string, ManualThicknessLayoutOverride>;
+
+/** Điểm đánh dấu Gap giữ phôi (mối nối 0.8 mm) cho thanh hẹp đặt đứng dọc trục Y */
+export interface CncGapMarker {
+  x: number;
+  y: number;
+  /** Bề rộng mối giữ chưa cắt (mm), chuẩn 0.8 mm */
+  gapMm: number;
+  axis: 'vertical';
+  partUid?: string;
+}
+
 export interface NestingSheetConfig {
   /** Bề rộng khổ tôn (trục Y, mm), mặc định 1250 */
   sheetWidth: number;
@@ -779,6 +817,8 @@ export interface NestingSheetConfig {
   rotationMode?: NestingRotationMode;
   /** Ghi đè chế độ xoay riêng từng tấm (khóa `${thickness}:${groupIndex}`); tấm không có khóa dùng `rotationMode` chung */
   sheetOrientationOverrides?: SheetOrientationOverridesMap;
+  /** Khóa bố trí tay độc lập từng tấm sau khi lưu Chỉnh sửa 2D (theo khóa độ dày) */
+  manualSheetLayouts?: ManualSheetLayoutsByThicknessMap;
   /** Hướng xếp tấm tôn: 'left-to-right' (mặc định) hoặc 'bottom-to-top' (dồn cột giữ phôi thừa bên phải) */
   packDirection?: NestingPackDirection;
   /** Công tắc khắc số laser MARK vào layer MARK trong DXF (mặc định TẮT, độc lập hoàn toàn với PDF!) */
@@ -896,6 +936,8 @@ export interface NestedSheet {
   effectiveRotationMode?: NestingRotationMode;
   /** true nếu tấm này đang dùng chế độ xoay riêng (ghi đè lên chế độ chung) */
   hasOrientationOverride?: boolean;
+  /** true nếu tấm này đang khóa bố trí tay từ Chỉnh sửa 2D */
+  isManualEdited?: boolean;
 }
 
 export interface OversizePartAlert {
