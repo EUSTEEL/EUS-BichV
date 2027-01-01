@@ -1388,13 +1388,20 @@ function tryFillTopStripHorizClean(
   for (let i = 0; i < b.blocks.length; i++) {
     const blk = b.blocks[i];
     if (blk.baseKind !== 'horiz' && blk.baseKind !== 'vert') continue;
-    // Nếu nhiều khối đứng liên tiếp có cùng topY (sai số <= 0.5 mm), gộp mặt phẳng đỉnh liền mạch
+    // Nếu nhiều khối đứng liên tiếp có cùng topY (sai số <= 0.5 mm), hoặc đơn điệu giảm nhẹ <= 25 mm
+    // mà thanh ngang vẫn đặt lọt gọn ở cao độ prev.topY, gộp mặt phẳng đỉnh liền mạch (không tạo bậc dâng giữa tấm)
     const prev = spans[spans.length - 1];
+    const sameRoofLevel = prev && Math.abs(prev.topY - blk.topY) <= 0.5;
+    const smoothStepDownRoof =
+      prev &&
+      prev.topY > blk.topY + 0.5 &&
+      prev.topY - blk.topY <= 25 &&
+      prev.topY + g + tpl0.h <= ctx.sheetW - ctx.margin + SHEET_BOUND_EPS;
     if (
       prev &&
       prev.baseKind === 'vert' &&
       blk.baseKind === 'vert' &&
-      Math.abs(prev.topY - blk.topY) <= 0.5 &&
+      (sameRoofLevel || smoothStepDownRoof) &&
       Math.abs(blk.x - (prev.x + prev.width) - g) <= 0.5
     ) {
       prev.width = cleanCoord(blk.x + blk.width - prev.x);
@@ -1410,11 +1417,13 @@ function tryFillTopStripHorizClean(
     }
   }
 
-  // Sắp xếp ưu tiên khối đứng bám đáy có đỉnh phẳng rộng, sau đó khối có bề rộng khớp sát nhất
+  // Sắp xếp ưu tiên khối đứng bám đáy theo thứ tự Trái → Phải (tránh phủ dải trần bên phải cao vọt hơn bên trái),
+  // sau đó mới tới khối ngang có bề rộng khớp sát nhất
   spans.sort((a, bSpan) => {
     const aVert = a.baseKind === 'vert' ? 0 : 1;
     const bVert = bSpan.baseKind === 'vert' ? 0 : 1;
     if (aVert !== bVert) return aVert - bVert;
+    if (aVert === 0) return a.x - bSpan.x;
     return Math.abs(a.width - tpl0.w) - Math.abs(bSpan.width - tpl0.w) || a.x - bSpan.x;
   });
 
@@ -1789,6 +1798,7 @@ function placeNotchChainVertBlocks(
   }
 
   const sortedStrips = Array.from(stripBuckets.entries()).sort((a, bS) => bS[0] - a[0]);
+  const plannedCols: MixedVertColumnPlan[] = [];
 
   for (const [, stripParts] of sortedStrips) {
     const pool = [...stripParts].sort(
@@ -1825,45 +1835,40 @@ function placeNotchChainVertBlocks(
       }
     }
 
-    const colWidth = cleanCoord(sample90.w + dxStagger);
+    const estColW = Math.max(20, cleanCoord(sample90.w + dxStagger));
+    const maxColsThisStrip = Math.ceil((ctx.usableL + effGap) / (estColW + effGap)) + 2;
+    let builtInStrip = 0;
 
-    while (used.size < pool.length) {
-      const colX = getNextBlockX(b, ctx, true);
-      if (colX + colWidth > ctx.sheetL - ctx.margin + SHEET_BOUND_EPS) break;
-
+    while (used.size < pool.length && builtInStrip < maxColsThisStrip) {
+      builtInStrip++;
       const firstPart = pool.find((p) => !used.has(p.uid));
       if (!firstPart) break;
 
       const firstTpl = getRotatedTemplate(firstPart, 90, ctx.tplCache);
-      if (!canPlaceWithoutCollision(b.ws, firstTpl, colX, ctx.margin, ctx.margin, ctx.gap, ctx.coEdge, true)) {
-        break;
-      }
-
-      const itemIds = new Set<string>();
-      addPartToBuilder(b, ctx, firstPart, firstTpl, colX, ctx.margin);
+      const col = createMixedVertColumn(firstPart, firstTpl, true);
       used.add(firstPart.uid);
-      placedUids.add(firstPart.uid);
-      itemIds.add(firstPart.sourceItemId);
 
       let prevPart = firstPart;
       let prevTpl = firstTpl;
-      let prevX = colX;
-      let prevY = ctx.margin;
+      let prevDx = 0;
+      let prevYRel = 0;
       let prevAng: 90 | 270 = 90;
-      let colRightX = cleanCoord(colX + firstTpl.w);
-      let colTopY = cleanCoord(ctx.margin + firstTpl.h);
 
       while (used.size < pool.length) {
         const nextAng: 90 | 270 = prevAng === 90 ? 270 : 90;
-        const nextX: number = nextAng === 270 ? cleanCoord(colX + dxStagger) : colX;
-        const dxRel = cleanCoord(nextX - prevX);
+        const nextDx: number = nextAng === 270 ? dxStagger : 0;
+        const dxRel = cleanCoord(nextDx - prevDx);
+        const prev2Top =
+          col.items.length >= 2
+            ? cleanCoord(col.items[col.items.length - 2].yRel + col.items[col.items.length - 2].h + effGap)
+            : 0;
 
         const seenKeys = new Set<string>();
         let bestNext: {
           part: RawNestPart;
           tpl: RotatedTemplateCache;
-          x: number;
-          y: number;
+          dx: number;
+          yRel: number;
           ang: 90 | 270;
           savingMm: number;
           sameKey: boolean;
@@ -1884,68 +1889,59 @@ function placeNotchChainVertBlocks(
             effGap,
             ctx.smartCache,
           );
-          const candY = cleanCoord(prevY + pitchY);
-          if (candY + candTpl.h > ctx.sheetW - ctx.margin + SHEET_BOUND_EPS) continue;
-          if (nextX + candTpl.w > ctx.sheetL - ctx.margin + SHEET_BOUND_EPS) continue;
+          const candYRel = cleanCoord(prevYRel + pitchY);
+          if (candYRel < prev2Top - 0.05) continue;
+          if (candYRel + candTpl.h > ctx.usableW + SHEET_BOUND_EPS) continue;
 
           const savingMm = cleanCoord(prevTpl.h + effGap - pitchY);
           if (!sameKey && savingMm <= 2) continue;
 
-          if (
-            canPlaceWithoutCollision(
-              b.ws,
-              candTpl,
-              nextX,
-              candY,
-              ctx.margin,
-              ctx.gap,
-              ctx.coEdge,
-              true,
-            )
-          ) {
-            const isBetter =
-              !bestNext ||
-              (sameKey && !bestNext.sameKey) ||
-              (sameKey === bestNext.sameKey && savingMm > bestNext.savingMm + 0.5);
-            if (isBetter) {
-              bestNext = {
-                part: cand,
-                tpl: candTpl,
-                x: nextX,
-                y: candY,
-                ang: nextAng,
-                savingMm,
-                sameKey,
-              };
-            }
+          const isBetter =
+            !bestNext ||
+            (sameKey && !bestNext.sameKey) ||
+            (sameKey === bestNext.sameKey && savingMm > bestNext.savingMm + 0.5);
+          if (isBetter) {
+            bestNext = {
+              part: cand,
+              tpl: candTpl,
+              dx: nextDx,
+              yRel: candYRel,
+              ang: nextAng,
+              savingMm,
+              sameKey,
+            };
           }
         }
 
         if (!bestNext) break;
 
-        addPartToBuilder(b, ctx, bestNext.part, bestNext.tpl, bestNext.x, bestNext.y);
+        commitAppendToMixedVertColumn(col, bestNext.part, true, {
+          tpl: bestNext.tpl,
+          ang: bestNext.ang,
+          dxRel: bestNext.dx,
+          yRel: bestNext.yRel,
+          newWidth: Math.max(col.width, cleanCoord(bestNext.dx + bestNext.tpl.w)),
+          newHeight: Math.max(col.height, cleanCoord(bestNext.yRel + bestNext.tpl.h)),
+        });
         used.add(bestNext.part.uid);
-        placedUids.add(bestNext.part.uid);
-        itemIds.add(bestNext.part.sourceItemId);
 
         prevPart = bestNext.part;
         prevTpl = bestNext.tpl;
-        prevX = bestNext.x;
-        prevY = bestNext.y;
+        prevDx = bestNext.dx;
+        prevYRel = bestNext.yRel;
         prevAng = bestNext.ang;
-        colRightX = Math.max(colRightX, cleanCoord(bestNext.x + bestNext.tpl.w));
-        colTopY = Math.max(colTopY, cleanCoord(bestNext.y + bestNext.tpl.h));
       }
 
-      commitBlock(b, {
-        x: colX,
-        width: cleanCoord(colRightX - colX),
-        topY: colTopY,
-        baseKind: 'vert',
-        isRectBlock: true,
-        baseSourceItemIds: itemIds,
-      });
+      plannedCols.push(col);
     }
+  }
+
+  // Khóa đơn điệu chiều cao cột từ Trái → Phải để đẩy cột lẻ/thấp ra sát mép phải X_end (0 khe ống khói giữa tấm)
+  const beforeUids = new Set(b.placedUids);
+  const sortedCols = sortVerticalColumnsMonotone(plannedCols);
+  materializeVerticalColumnsOnBuilder(b, ctx, sortedCols);
+  for (const uid of b.placedUids) {
+    if (!beforeUids.has(uid)) placedUids.add(uid);
   }
 
   return placedUids;
@@ -2933,11 +2929,16 @@ function materializeRowFirstBuilder(
   const b = createSingleSheetBuilder(ctx);
   const g = ctx.rectGap;
 
-  // Sắp thanh trong mỗi hàng dài -> ngắn (dồn dài sang trái, nối đuôi thanh ngắn sang phải)
+  // Sắp thanh trong mỗi hàng: cao hơn sang trái (khi hàng ghép đuôi hẹp hơn), cùng h thì dài -> ngắn
   const rows: RowFirstRowPlan[] = rowsInput
     .filter((r) => r.items.length > 0)
     .map((r) => {
-      const items = [...r.items].sort((a, pB) => pB.w - a.w || a.raw.sourceItemId.localeCompare(pB.raw.sourceItemId));
+      const items = [...r.items].sort(
+        (a, pB) =>
+          (Math.abs(pB.h - a.h) > 0.5 ? pB.h - a.h : 0) ||
+          pB.w - a.w ||
+          a.raw.sourceItemId.localeCompare(pB.raw.sourceItemId),
+      );
       const width = cleanCoord(items.reduce((s, it) => s + it.w, 0) + Math.max(0, items.length - 1) * g);
       const h = Math.max(...items.map((it) => it.h));
       return { h, width, items };
@@ -3140,6 +3141,59 @@ function buildRowFirstCandidates(
     const placedTotal = allRows.reduce((s, r) => s + r.items.length, 0);
     return {
       rows: allRows,
+      totalH,
+      allFit: placedTotal === entries.length && totalH <= ctx.usableW + SHEET_BOUND_EPS,
+    };
+  };
+
+  // Helper ghép xen kẽ đa băng H cho nhánh hàng ngang:
+  // Ưu tiên ghép CÙNG H trước để giữ thẳng hàng, sau đó cho phép thanh hẹp hơn (`h_thanh <= row.h + 0.5`)
+  // lấp đuôi hàng khuyết rộng hơn (tuyệt đối cấm `h_thanh > row.h`), giúp giảm số hàng và rút gọn X_end.
+  const packMultiBandWithNarrowerTailFill = (
+    targetX: number,
+  ): { rows: RowFirstRowPlan[]; totalH: number; allFit: boolean } => {
+    const allSorted: RowFirstBarEntry[] = [];
+    for (const band of bands) {
+      allSorted.push(...band.items);
+    }
+    const rows: RowFirstRowPlan[] = [];
+    for (const item of allSorted) {
+      let bestIdx = -1;
+      let bestEffRem = Infinity;
+      let bestSameItem = false;
+      for (let i = 0; i < rows.length; i++) {
+        // Cấm tuyệt đối thanh cao hơn nhét vào hàng thấp hơn
+        if (item.h > rows[i].h + 0.5) continue;
+        const nextW = cleanCoord(rows[i].width + g + item.w);
+        if (nextW > targetX + SHEET_BOUND_EPS) continue;
+        const rawRem = targetX - nextW;
+        const sameH = Math.abs(rows[i].h - item.h) <= 0.5;
+        // Ưu tiên mạnh hàng cùng H trước; chỉ lấp đuôi hàng rộng hơn khi khít hơn đáng kể
+        const effRem = sameH ? rawRem : rawRem + 45;
+        const sameItem = rows[i].items.some((it) => it.raw.sourceItemId === item.raw.sourceItemId);
+        if (
+          bestIdx < 0 ||
+          effRem < bestEffRem - 1 ||
+          (Math.abs(effRem - bestEffRem) <= 1 && sameItem && !bestSameItem)
+        ) {
+          bestIdx = i;
+          bestEffRem = effRem;
+          bestSameItem = sameItem;
+        }
+      }
+      if (bestIdx >= 0) {
+        rows[bestIdx].items.push(item);
+        rows[bestIdx].width = cleanCoord(rows[bestIdx].width + g + item.w);
+      } else if (item.w <= targetX + SHEET_BOUND_EPS) {
+        rows.push({ h: item.h, width: item.w, items: [item] });
+      }
+    }
+    const totalH = cleanCoord(
+      rows.reduce((s, r) => s + r.h, 0) + Math.max(0, rows.length - 1) * g,
+    );
+    const placedTotal = rows.reduce((s, r) => s + r.items.length, 0);
+    return {
+      rows,
       totalH,
       allFit: placedTotal === entries.length && totalH <= ctx.usableW + SHEET_BOUND_EPS,
     };
@@ -3465,6 +3519,46 @@ function buildRowFirstCandidates(
     }
   }
 
+  // 2b) Khi có >= 2 băng bề rộng H (rổ hỗn hợp / tấm cuối): thêm biến thể ghép đuôi hàng ngang bằng thanh hẹp hơn (`h_thanh <= row.h`)
+  if (bands.length >= 2 && entries.length <= 220) {
+    const tailFull = packMultiBandWithNarrowerTailFill(ctx.usableL);
+    if (tailFull.allFit) {
+      if (!hasSuspendedCoEdgeCol(tailFull.rows)) {
+        rawPlans.push(tailFull.rows);
+      }
+      let loT = maxBarW;
+      let hiT = ctx.usableL;
+      let bestTailRows = tailFull.rows;
+      for (let iter = 0; iter < 7; iter++) {
+        const midT = cleanCoord((loT + hiT) * 0.5);
+        const trialT = packMultiBandWithNarrowerTailFill(midT);
+        if (trialT.allFit) {
+          bestTailRows = trialT.rows;
+          hiT = midT;
+        } else {
+          loT = midT;
+        }
+      }
+      if (!hasSuspendedCoEdgeCol(bestTailRows)) {
+        rawPlans.push(bestTailRows);
+      }
+    } else {
+      const sortedTailRows = [...tailFull.rows].sort((a, rB) => rB.width - a.width || rB.h - a.h);
+      const partialTail: RowFirstRowPlan[] = [];
+      let usedHT = 0;
+      for (const r of sortedTailRows) {
+        const addH = partialTail.length === 0 ? r.h : g + r.h;
+        if (usedHT + addH <= ctx.usableW + SHEET_BOUND_EPS) {
+          partialTail.push(r);
+          usedHT = cleanCoord(usedHT + addH);
+        }
+      }
+      if (partialTail.length > 0 && !hasSuspendedCoEdgeCol(partialTail)) {
+        rawPlans.push(partialTail);
+      }
+    }
+  }
+
   // Khử trùng kế hoạch hàng (kèm chữ ký hàng đáy để không bỏ sót biến thể Seed hàng đáy sạch!)
   const seenSig = new Set<string>();
   const out: SingleSheetBuilder[] = [];
@@ -3632,6 +3726,17 @@ function buildLargeFirstAnchorCandidates(
     const availRoofH = cleanCoord(ctx.sheetW - ctx.margin - roofStartY);
     const roofSpanW = cleanCoord(anchorEndX - ctx.margin);
 
+    let roofEndX = 0;
+    let roofTopY = anchorTopY;
+    let roofPickedInfo: {
+      group: RectPartGroup;
+      tpl0: RotatedTemplateCache;
+      perRow: number;
+      rowsFit: number;
+      placeCount: number;
+    } | null = null;
+    let roofPlacedParts: RawNestPart[] = [];
+
     if (availRoofH >= minOtherH - SHEET_BOUND_EPS && roofSpanW > 10) {
       interface RoofPick {
         group: RectPartGroup;
@@ -3708,6 +3813,7 @@ function buildLargeFirstAnchorCandidates(
             roofSourceIds.add(rp.sourceItemId);
             placedRoof++;
             rowPlaced++;
+            roofEndX = Math.max(roofEndX, cleanCoord(curX + bestRoof.tpl0.w));
             newTopY = Math.max(newTopY, cleanCoord(curY + bestRoof.tpl0.h));
             curX = cleanCoord(curX + bestRoof.tpl0.w + g);
           }
@@ -3716,6 +3822,15 @@ function buildLargeFirstAnchorCandidates(
         }
 
         if (placedRoof > 0) {
+          roofTopY = newTopY;
+          roofPickedInfo = {
+            group: bestRoof.group,
+            tpl0: bestRoof.tpl0,
+            perRow: bestRoof.perRow,
+            rowsFit: bestRoof.rowsFit,
+            placeCount: placedRoof,
+          };
+          roofPlacedParts = pool.slice(0, placedRoof);
           unusedByKey.set(bestRoof.group.templateKey, pool.slice(placedRoof));
           for (const blk of b.blocks) {
             blk.topY = Math.max(blk.topY, newTopY);
@@ -3727,6 +3842,7 @@ function buildLargeFirstAnchorCandidates(
     // Bước 3: Lấp dải trống bên phải `[rightStartX .. sheetL - margin]` bằng ĐÚNG 1 nhóm sạch (chặn chắp vá nhiều mục)
     const rightStartX = getNextBlockX(b, ctx, true);
     const availRightW = cleanCoord(ctx.sheetL - ctx.margin - rightStartX);
+    let finalBuilder = b;
 
     if (availRightW > 20) {
       interface RightPick {
@@ -3818,13 +3934,121 @@ function buildLargeFirstAnchorCandidates(
             : placeRectPartsHorizontalClean(b, ctx, sliceToPlace, ctx.isCoilMode && sliceToPlace.length > 1);
         if (actuallyPlaced > 0) {
           unusedByKey.set(pickedRight.group.templateKey, pool.slice(actuallyPlaced));
+
+          // Chống kẹp khe giữa tấm: nếu dải trần Bước 2 chừa đuôi hở >= 40 mm ở cao độ anchorTopY
+          // và khối Bước 3 cao hơn hẳn đỉnh neo (rightColH > anchorTopY + 100 && >= roofTopY - 5),
+          // dựng bản sắp đơn điệu đặt khối Bước 3 tại X = 0 rồi dời khối Neo + Trần sang phải để đuôi hở dạt sạch ra X_end!
+          const uncoveredRoofTail = roofEndX > 0 ? cleanCoord(anchorEndX - roofEndX) : 0;
+          const rightColH = cleanCoord(
+            pickedRight.rows * pickedRight.tpl.h + Math.max(0, pickedRight.rows - 1) * g,
+          );
+          if (
+            !ctx.isCoilMode &&
+            roofPickedInfo &&
+            roofPlacedParts.length > 0 &&
+            uncoveredRoofTail >= 40 &&
+            rightColH > anchorTopY + 100 &&
+            rightColH >= roofTopY - 5 &&
+            actuallyPlaced === pickedRight.cols * pickedRight.rows
+          ) {
+            const bMono = createSingleSheetBuilder(ctx);
+            const rightPlacedMono =
+              pickedRight.orient === 90
+                ? placeRectPartsVerticalClean(bMono, ctx, sliceToPlace.slice(0, actuallyPlaced), pickedRight.cols)
+                : placeRectPartsHorizontalClean(bMono, ctx, sliceToPlace.slice(0, actuallyPlaced), false);
+
+            if (rightPlacedMono === actuallyPlaced) {
+              const anchorStartX = getNextBlockX(bMono, ctx, true);
+              let anchorMonoUsed = 0;
+              for (let c = 0; c < colsToPlace && anchorMonoUsed < anchorUsed; c++) {
+                const colX = c === 0 ? anchorStartX : getNextBlockX(bMono, ctx, true);
+                if (colX + tplAnchor0.w > ctx.sheetL - ctx.margin + SHEET_BOUND_EPS) break;
+                let curY = ctx.margin;
+                let colTopY = ctx.margin;
+                let placedInCol = 0;
+                const itemIds = new Set<string>();
+                for (let r = 0; r < rowLimit && anchorMonoUsed < anchorUsed; r++) {
+                  const rp = anchorPool[anchorMonoUsed];
+                  if (
+                    !canPlaceWithoutCollision(
+                      bMono.ws,
+                      tplAnchor0,
+                      colX,
+                      curY,
+                      ctx.margin,
+                      ctx.gap,
+                      ctx.coEdge,
+                      true,
+                    )
+                  ) {
+                    break;
+                  }
+                  addPartToBuilder(bMono, ctx, rp, tplAnchor0, colX, curY);
+                  itemIds.add(rp.sourceItemId);
+                  anchorMonoUsed++;
+                  placedInCol++;
+                  colTopY = Math.max(colTopY, cleanCoord(curY + tplAnchor0.h));
+                  curY = cleanCoord(curY + tplAnchor0.h + g);
+                }
+                if (placedInCol === 0) break;
+                commitBlock(bMono, {
+                  x: colX,
+                  width: tplAnchor0.w,
+                  topY: colTopY,
+                  baseKind: 'horiz',
+                  isRectBlock: true,
+                  baseSourceItemIds: itemIds,
+                });
+              }
+
+              let roofMonoUsed = 0;
+              if (anchorMonoUsed === anchorUsed) {
+                let curY = roofStartY;
+                let newMonoTopY = anchorTopY;
+                for (let r = 0; r < roofPickedInfo.rowsFit && roofMonoUsed < roofPlacedParts.length; r++) {
+                  let curX = anchorStartX;
+                  let rowPlaced = 0;
+                  for (let c = 0; c < roofPickedInfo.perRow && roofMonoUsed < roofPlacedParts.length; c++) {
+                    const rp = roofPlacedParts[roofMonoUsed];
+                    if (
+                      !canPlaceWithoutCollision(
+                        bMono.ws,
+                        roofPickedInfo.tpl0,
+                        curX,
+                        curY,
+                        ctx.margin,
+                        ctx.gap,
+                        ctx.coEdge,
+                        true,
+                      )
+                    ) {
+                      break;
+                    }
+                    addPartToBuilder(bMono, ctx, rp, roofPickedInfo.tpl0, curX, curY);
+                    roofMonoUsed++;
+                    rowPlaced++;
+                    newMonoTopY = Math.max(newMonoTopY, cleanCoord(curY + roofPickedInfo.tpl0.h));
+                    curX = cleanCoord(curX + roofPickedInfo.tpl0.w + g);
+                  }
+                  if (rowPlaced === 0) break;
+                  curY = cleanCoord(curY + roofPickedInfo.tpl0.h + g);
+                }
+                if (roofMonoUsed === roofPlacedParts.length) {
+                  for (const blk of bMono.blocks) {
+                    if (blk.x >= anchorStartX - 0.5) blk.topY = Math.max(blk.topY, newMonoTopY);
+                  }
+                  finalBuilder = bMono;
+                }
+              }
+            }
+          }
         }
       }
     }
 
-    placeNonRectPartsOnSheet(b, ctx, arcParts, otherParts, accessoryParts);
-    if (b.placedUids.size > 0) {
-      out.push(b);
+    placeNonRectPartsOnSheet(finalBuilder, ctx, arcParts, otherParts, accessoryParts);
+    if (finalBuilder.placedUids.size > 0) {
+      out.push(finalBuilder);
     }
   }
 
@@ -3918,6 +4142,674 @@ function buildLargeFirstAnchorCandidates(
   return out;
 }
 
+interface MixedVertColumnItem {
+  raw: RawNestPart;
+  tpl: RotatedTemplateCache;
+  ang: 90 | 270;
+  dxRel: number;
+  yRel: number;
+  w: number;
+  h: number;
+  hasNotch: boolean;
+}
+
+interface MixedVertColumnPlan {
+  width: number;
+  height: number;
+  bottomW: number;
+  topW: number;
+  isMixedWidth: boolean;
+  isMixedItem: boolean;
+  primaryKey: string;
+  bottomItemId: string;
+  upperItemIds: Set<string>;
+  items: MixedVertColumnItem[];
+}
+
+interface VertAppendPlacement {
+  tpl: RotatedTemplateCache;
+  ang: 90 | 270;
+  dxRel: number;
+  yRel: number;
+  newWidth: number;
+  newHeight: number;
+}
+
+function createMixedVertColumn(raw: RawNestPart, tpl90: RotatedTemplateCache, hasNotch: boolean): MixedVertColumnPlan {
+  return {
+    width: tpl90.w,
+    height: tpl90.h,
+    bottomW: tpl90.w,
+    topW: tpl90.w,
+    isMixedWidth: false,
+    isMixedItem: false,
+    primaryKey: makeRectGeomKey(tpl90.h, tpl90.w, hasNotch),
+    bottomItemId: raw.sourceItemId,
+    upperItemIds: new Set<string>(),
+    items: [
+      {
+        raw,
+        tpl: tpl90,
+        ang: 90,
+        dxRel: 0,
+        yRel: 0,
+        w: tpl90.w,
+        h: tpl90.h,
+        hasNotch,
+      },
+    ],
+  };
+}
+
+/**
+ * Thử chồng 1 thanh đứng (`90°` hoặc lồng ngàm `270°`) lên đỉnh 1 cột dọc:
+ * - Khóa cứng bất biến `w_trên <= w_dưới` (và không vượt bề rộng thanh ngay dưới `col.topW`).
+ * - Căn sát mép trái cột `dxRel = 0` để giữ thẳng đường cắt đứng `X = colX`.
+ * - Khi `allowNotchInterlock = true` và 2 thanh kề nhau đều có khấu ngàm cùng bề rộng, thử đảo `90° ↔ 270°`
+ *   nếu tiết kiệm chiều cao Y thực tế (>= 1.5 mm) mà không chạm thanh cách 2 tầng bên dưới.
+ */
+function tryAppendToMixedVertColumn(
+  col: MixedVertColumnPlan,
+  raw: RawNestPart,
+  tpl90: RotatedTemplateCache,
+  hasNotch: boolean,
+  ctx: SingleSheetBuildCtx,
+  allowNotchInterlock: boolean,
+): VertAppendPlacement | null {
+  if (tpl90.w > col.bottomW + 0.5 || tpl90.w > col.topW + 0.5) {
+    return null;
+  }
+
+  const g = ctx.rectGap;
+  let bestAng: 90 | 270 = 90;
+  let bestTpl = tpl90;
+  let bestYRel = cleanCoord(col.height + g);
+  let bestHeight = cleanCoord(bestYRel + tpl90.h);
+
+  if (allowNotchInterlock && hasNotch && col.items.length > 0) {
+    const prev = col.items[col.items.length - 1];
+    if (prev.hasNotch && Math.abs(tpl90.w - prev.w) <= 0.5) {
+      const nextAng: 90 | 270 = prev.ang === 90 ? 270 : 90;
+      const candTpl = getRotatedTemplate(raw, nextAng, ctx.tplCache);
+      if (candTpl.w <= col.bottomW + 0.5 && candTpl.w <= col.topW + 0.5) {
+        const pitchY = getCachedNotchPitchY(
+          prev.tpl,
+          prev.raw.templateKey,
+          candTpl,
+          raw.templateKey,
+          0,
+          g,
+          ctx.smartCache,
+        );
+        const interlockY = cleanCoord(prev.yRel + pitchY);
+        const prev2Top =
+          col.items.length >= 2
+            ? cleanCoord(col.items[col.items.length - 2].yRel + col.items[col.items.length - 2].h + g)
+            : 0;
+        const interlockH = Math.max(col.height, cleanCoord(interlockY + candTpl.h));
+        if (interlockY >= prev2Top - 0.05 && interlockH < bestHeight - 1.5) {
+          bestAng = nextAng;
+          bestTpl = candTpl;
+          bestYRel = interlockY;
+          bestHeight = interlockH;
+        }
+      }
+    }
+  }
+
+  if (bestHeight > ctx.usableW + SHEET_BOUND_EPS) {
+    return null;
+  }
+
+  return {
+    tpl: bestTpl,
+    ang: bestAng,
+    dxRel: 0,
+    yRel: bestYRel,
+    newWidth: Math.max(col.width, bestTpl.w),
+    newHeight: bestHeight,
+  };
+}
+
+function commitAppendToMixedVertColumn(
+  col: MixedVertColumnPlan,
+  raw: RawNestPart,
+  hasNotch: boolean,
+  ap: VertAppendPlacement,
+): void {
+  if (Math.abs(ap.tpl.w - col.bottomW) > 0.5) {
+    col.isMixedWidth = true;
+  }
+  if (raw.sourceItemId !== col.bottomItemId) {
+    col.isMixedItem = true;
+    col.upperItemIds.add(raw.sourceItemId);
+  }
+  col.items.push({
+    raw,
+    tpl: ap.tpl,
+    ang: ap.ang,
+    dxRel: ap.dxRel,
+    yRel: ap.yRel,
+    w: ap.tpl.w,
+    h: ap.tpl.h,
+    hasNotch,
+  });
+  col.width = ap.newWidth;
+  col.height = ap.newHeight;
+  col.topW = ap.tpl.w;
+}
+
+/**
+ * Khóa đơn điệu chiều cao cột dọc từ Trái → Phải (`colHeight[0] >= colHeight[1] >= ...`):
+ * - Triệt tiêu hoàn toàn khe ống khói giữa tấm và hốc góc trên-trái.
+ * - Trong cùng dải chiều cao sát trần (chênh <= 5 mm), ưu tiên đẩy cột thuần của mục tầng trên
+ *   ra bên TRÁI cột ghép để triệt tiêu `droppedRight` mà không vi phạm `colRiseViolationMm <= 5 mm`.
+ * - Gom cột cùng bề rộng & cùng hình học đứng liền kề để tối ưu `Cắt Trùng Đường`.
+ */
+function sortVerticalColumnsMonotone(colsInput: MixedVertColumnPlan[]): MixedVertColumnPlan[] {
+  const cols = [...colsInput];
+  if (cols.length <= 1) return cols;
+
+  cols.sort((a, b) => {
+    const hDiff = b.height - a.height;
+    if (Math.abs(hDiff) > 0.5) return hDiff;
+    if (a.isMixedItem !== b.isMixedItem) return a.isMixedItem ? 1 : -1;
+    if (Math.abs(b.width - a.width) > 0.5) return b.width - a.width;
+    return a.primaryKey.localeCompare(b.primaryKey);
+  });
+
+  // Post-pass nhẹ chống `droppedRight` trong biên đơn điệu <= 5 mm:
+  // nếu cột ghép i có mục M ở tầng trên, và phía phải có cột thuần j của mục M với chiều cao chênh <= 5 mm,
+  // dịch cột thuần j lên ngay trước i (giữ mọi bước nhảy chiều cao <= 5 mm).
+  for (let pass = 0; pass < 2; pass++) {
+    let moved = false;
+    for (let i = 0; i < cols.length; i++) {
+      const mixedCol = cols[i];
+      if (!mixedCol.isMixedItem || mixedCol.upperItemIds.size === 0) continue;
+      for (let j = i + 1; j < cols.length; j++) {
+        const cand = cols[j];
+        if (cand.isMixedItem) continue;
+        if (!mixedCol.upperItemIds.has(cand.bottomItemId)) continue;
+        if (mixedCol.height - cand.height > 5) break; // đã sắp height DESC nên các cột sau còn thấp hơn
+        cols.splice(j, 1);
+        cols.splice(i, 0, cand);
+        i++;
+        moved = true;
+      }
+    }
+    if (!moved) break;
+  }
+
+  return cols;
+}
+
+/**
+ * Hiện thực hóa danh sách cột dọc đã sắp đơn điệu lên 1 tấm tôn với kiểm định đa giác thật 100%.
+ */
+function materializeVerticalColumnsOnBuilder(
+  b: SingleSheetBuilder,
+  ctx: SingleSheetBuildCtx,
+  cols: MixedVertColumnPlan[],
+): void {
+  const g = ctx.rectGap;
+  for (const col of cols) {
+    const colX = getNextBlockX(b, ctx, true);
+    if (colX + col.width > ctx.sheetL - ctx.margin + SHEET_BOUND_EPS) continue;
+
+    let colPlaced = 0;
+    let colRightX = colX;
+    let colTopY = ctx.margin;
+    const itemIds = new Set<string>();
+
+    for (const entry of col.items) {
+      const px = cleanCoord(colX + entry.dxRel);
+      const py = cleanCoord(ctx.margin + entry.yRel);
+      if (
+        px + entry.w > ctx.sheetL - ctx.margin + SHEET_BOUND_EPS ||
+        py + entry.h > ctx.sheetW - ctx.margin + SHEET_BOUND_EPS
+      ) {
+        continue;
+      }
+      if (!canPlaceWithoutCollision(b.ws, entry.tpl, px, py, ctx.margin, ctx.gap, ctx.coEdge, true)) {
+        continue;
+      }
+      addPartToBuilder(b, ctx, entry.raw, entry.tpl, px, py);
+      itemIds.add(entry.raw.sourceItemId);
+      colPlaced++;
+      colRightX = Math.max(colRightX, cleanCoord(px + entry.w));
+      colTopY = Math.max(colTopY, cleanCoord(py + entry.h));
+    }
+
+    if (colPlaced > 0) {
+      const wActual = cleanCoord(colRightX - colX);
+      commitBlock(b, {
+        x: colX,
+        width: wActual,
+        topWidth: wActual,
+        topY: colTopY,
+        baseKind: 'vert',
+        isRectBlock: true,
+        baseSourceItemIds: itemIds,
+      });
+    }
+    if (ctx.sheetL - ctx.margin - (colRightX + g) < 15) break;
+  }
+}
+
+/**
+ * Thử dồn trọn vẹn các cột lẻ/khuyết hẹp hơn lên đầu cột khuyết rộng hơn (`w_trên <= w_dưới`)
+ * để giảm số cột tổng và xóa sạch khe ống khói / đuôi vụn.
+ */
+function mergePartialNarrowerVertColumns(
+  cols: MixedVertColumnPlan[],
+  ctx: SingleSheetBuildCtx,
+  allowNotchInterlock: boolean,
+): MixedVertColumnPlan[] {
+  if (cols.length < 2) return cols;
+  const result = cols.map((c) => ({
+    ...c,
+    upperItemIds: new Set(c.upperItemIds),
+    items: [...c.items],
+  }));
+
+  // Duyệt các cột khuyết theo thứ tự bề rộng hẹp nhất trước (bottomW ASC) -> thấp nhất trước (height ASC)
+  // để cột hẹp hơn (VD 90×391) luôn được thử dồn lên cột khuyết rộng hơn (VD 100×391) trước khi bỏ qua
+  let changed = true;
+  while (changed) {
+    changed = false;
+    const partialIndices: number[] = [];
+    for (let i = 0; i < result.length; i++) {
+      if (result[i].height < ctx.usableW - 120) {
+        partialIndices.push(i);
+      }
+    }
+    if (partialIndices.length < 2) break;
+
+    partialIndices.sort(
+      (ia, ib) =>
+        result[ia].bottomW - result[ib].bottomW ||
+        result[ia].height - result[ib].height ||
+        result[ia].items.length - result[ib].items.length,
+    );
+
+    for (const srcIdx of partialIndices) {
+      const src = result[srcIdx];
+      const trialTargets = result.map((c) => ({
+        ...c,
+        upperItemIds: new Set(c.upperItemIds),
+        items: [...c.items],
+      }));
+      const srcItemsSorted = [...src.items].sort((a, b) => b.w - a.w || b.h - a.h);
+      let allMoved = true;
+
+      for (const it of srcItemsSorted) {
+        const tpl90 = getRotatedTemplate(it.raw, 90, ctx.tplCache);
+        let pickIdx = -1;
+        let pickAp: VertAppendPlacement | null = null;
+        let pickRem = Infinity;
+        let pickSameWidth = false;
+
+        for (let j = 0; j < trialTargets.length; j++) {
+          if (j === srcIdx) continue;
+          const dst = trialTargets[j];
+          const ap = tryAppendToMixedVertColumn(dst, it.raw, tpl90, it.hasNotch, ctx, allowNotchInterlock);
+          if (!ap) continue;
+          const rem = ctx.usableW - ap.newHeight;
+          const sameW = Math.abs(dst.bottomW - tpl90.w) <= 0.5;
+          if (
+            pickIdx < 0 ||
+            (sameW && !pickSameWidth && rem <= pickRem + 60) ||
+            (sameW === pickSameWidth && rem < pickRem - 0.5)
+          ) {
+            pickIdx = j;
+            pickAp = ap;
+            pickRem = rem;
+            pickSameWidth = sameW;
+          }
+        }
+
+        if (pickIdx >= 0 && pickAp) {
+          commitAppendToMixedVertColumn(trialTargets[pickIdx], it.raw, it.hasNotch, pickAp);
+        } else {
+          allMoved = false;
+          break;
+        }
+      }
+
+      if (allMoved) {
+        trialTargets.splice(srcIdx, 1);
+        result.length = 0;
+        result.push(...trialTargets);
+        changed = true;
+        break;
+      }
+    }
+  }
+
+  return result;
+}
+
+/**
+ * Bộ sinh ứng viên **Ghép xen kẽ cột dọc (Mixed-Item Vertical Column Packing)**:
+ * - Gom toàn bộ thanh đứng được (`t90` vừa `usableL × usableW`) theo hình học (không xé `inner-1` / `inner-2`).
+ * - Vòng 1: Đóng gói 1D BFD **cùng bề rộng trước** (ưu tiên thẳng 2 mép cho `Cắt Trùng Đường` + lồng ngàm `90° ↔ 270°` không làm phình bề rộng cột).
+ * - Vòng 2: Lấp cột lẻ/khuyết cho phép **`w_trên ≤ w_dưới`** (tuyệt đối cấm `w_trên > w_dưới`, căn sát mép trái `colX`).
+ * - Vòng 3 (chế độ `0-90` / `smart`): Lai cột ngang đầy kín trần (`>= 92% usableW`, gọn X vượt trội `>= 15%` so với dựng đứng) tại `X = 0` rồi ghép xen kẽ cột dọc đơn điệu phần còn lại.
+ * - Khóa đơn điệu chiều cao cột Trái → Phải (`colHeight[0] >= colHeight[1] >= ...`), triệt tiêu khe ống khói giữa tấm & hốc góc trên-trái.
+ */
+function buildMixedVerticalColumnCandidates(
+  rectParts: RawNestPart[],
+  arcParts: RawNestPart[],
+  otherParts: RawNestPart[],
+  accessoryParts: RawNestPart[],
+  ctx: SingleSheetBuildCtx,
+): SingleSheetBuilder[] {
+  if (ctx.effectiveMode === '0' || rectParts.length < 2) return [];
+
+  interface StandEntry {
+    raw: RawNestPart;
+    tpl90: RotatedTemplateCache;
+    wKey: number;
+    hasNotch: boolean;
+  }
+
+  const standEntries: StandEntry[] = [];
+  const mustHorizParts: RawNestPart[] = [];
+  for (const raw of rectParts) {
+    const t90 = getRotatedTemplate(raw, 90, ctx.tplCache);
+    if (canFitAtAngle(t90, ctx.usableL, ctx.usableW)) {
+      const hasNotch = t90.polyAreaMm2 < t90.w * t90.h - 200;
+      standEntries.push({
+        raw,
+        tpl90: t90,
+        wKey: Math.round(t90.w * 2) / 2,
+        hasNotch,
+      });
+    } else {
+      mustHorizParts.push(raw);
+    }
+  }
+  if (standEntries.length < 2) return [];
+
+  // Chỉ kích hoạt khi có >= 2 chiều cao đứng phân biệt hoặc >= 2 bề rộng đứng phân biệt
+  const distinctWKeys = new Set(standEntries.map((e) => e.wKey));
+  const distinctHeights = new Set(standEntries.map((e) => Math.round(e.tpl90.h)));
+  if (distinctWKeys.size <= 1 && distinctHeights.size <= 1) {
+    return [];
+  }
+
+  // Bảo vệ hiệu năng cho các tấm đầu/giữa lô lớn (khi diện tích rổ đứng vượt xa 1.45 lần diện tích tấm và không ép 90°):
+  // trên các tấm đầu đầy, khối đồng nhất / Neo Lớn trước đã kín 97–100%, chỉ kích hoạt ghép cột hỗn hợp ở 1–2 tấm cuối hoặc khi ép 90°
+  const totalStandArea = standEntries.reduce((s, e) => s + e.raw.areaMm2, 0);
+  if (ctx.effectiveMode !== '90' && totalStandArea > ctx.usableL * ctx.usableW * 1.45) {
+    return [];
+  }
+
+  // Bảo vệ hiệu năng khi có cung tròn kèm nhiều phôi (VD Test #4 < 300 ms)
+  if (arcParts.length > 0 && distinctWKeys.size > 1 && standEntries.length > 40) {
+    return [];
+  }
+
+  // Khi bật Cắt Trùng Đường (coEdge = true), khóa bbox không chồng lấn để giữ đường cắt thẳng 0 mm sạch sẽ
+  const allowNotchInterlock = ctx.effectiveMode === 'smart' && !ctx.coEdge;
+
+  // Vòng 1: Đóng gói 1D BFD CÙNG BỀ RỘNG trước (giữ 2 mép cột thẳng tuyệt đối cho Cắt Trùng Đường)
+  const buildSameWidthFirstCols = (pool: StandEntry[]): MixedVertColumnPlan[] => {
+    const bucketMap = new Map<number, StandEntry[]>();
+    for (const e of pool) {
+      const list = bucketMap.get(e.wKey);
+      if (list) list.push(e);
+      else bucketMap.set(e.wKey, [e]);
+    }
+    const sortedBuckets = Array.from(bucketMap.entries()).sort((a, b) => b[0] - a[0]);
+    const allCols: MixedVertColumnPlan[] = [];
+
+    for (const [, items] of sortedBuckets) {
+      const sorted = [...items].sort(
+        (a, b) =>
+          b.tpl90.h - a.tpl90.h ||
+          (a.hasNotch === b.hasNotch ? 0 : a.hasNotch ? -1 : 1) ||
+          a.raw.sourceItemId.localeCompare(b.raw.sourceItemId),
+      );
+      const bucketCols: MixedVertColumnPlan[] = [];
+      for (const e of sorted) {
+        let bestIdx = -1;
+        let bestAp: VertAppendPlacement | null = null;
+        let bestRem = Infinity;
+        let bestSameItem = false;
+
+        for (let i = 0; i < bucketCols.length; i++) {
+          const ap = tryAppendToMixedVertColumn(
+            bucketCols[i],
+            e.raw,
+            e.tpl90,
+            e.hasNotch,
+            ctx,
+            allowNotchInterlock,
+          );
+          if (!ap) continue;
+          const rem = ctx.usableW - ap.newHeight;
+          const sameItem = bucketCols[i].bottomItemId === e.raw.sourceItemId;
+          if (
+            bestIdx < 0 ||
+            rem < bestRem - 1 ||
+            (Math.abs(rem - bestRem) <= 1 && sameItem && !bestSameItem)
+          ) {
+            bestIdx = i;
+            bestAp = ap;
+            bestRem = rem;
+            bestSameItem = sameItem;
+          }
+        }
+
+        if (bestIdx >= 0 && bestAp) {
+          commitAppendToMixedVertColumn(bucketCols[bestIdx], e.raw, e.hasNotch, bestAp);
+        } else {
+          bucketCols.push(createMixedVertColumn(e.raw, e.tpl90, e.hasNotch));
+        }
+      }
+      allCols.push(...bucketCols);
+    }
+    return allCols;
+  };
+
+  // Vòng 2: Biến thể ghép đa bề rộng toàn cục (ưu tiên cùng bề rộng trước, sau đó cho phép w_trên <= w_dưới vào cột khuyết)
+  const buildGlobalMixedWidthCols = (pool: StandEntry[]): MixedVertColumnPlan[] => {
+    const sorted = [...pool].sort(
+      (a, b) =>
+        b.wKey - a.wKey ||
+        b.tpl90.h - a.tpl90.h ||
+        (a.hasNotch === b.hasNotch ? 0 : a.hasNotch ? -1 : 1) ||
+        a.raw.sourceItemId.localeCompare(b.raw.sourceItemId),
+    );
+    const cols: MixedVertColumnPlan[] = [];
+    for (const e of sorted) {
+      let bestIdx = -1;
+      let bestAp: VertAppendPlacement | null = null;
+      let bestEffectiveRem = Infinity;
+      let bestSameItem = false;
+
+      for (let i = 0; i < cols.length; i++) {
+        const col = cols[i];
+        const ap = tryAppendToMixedVertColumn(col, e.raw, e.tpl90, e.hasNotch, ctx, allowNotchInterlock);
+        if (!ap) continue;
+        const rawRem = ctx.usableW - ap.newHeight;
+        const sameW = Math.abs(col.bottomW - e.tpl90.w) <= 0.5;
+        // Ưu tiên mạnh cột cùng bề rộng trước (tránh trộn bề rộng sớm khi cùng bề rộng vẫn khớp sát)
+        const effRem = sameW ? rawRem : rawRem + 35;
+        const sameItem = col.bottomItemId === e.raw.sourceItemId;
+        if (
+          bestIdx < 0 ||
+          effRem < bestEffectiveRem - 1 ||
+          (Math.abs(effRem - bestEffectiveRem) <= 1 && sameItem && !bestSameItem)
+        ) {
+          bestIdx = i;
+          bestAp = ap;
+          bestEffectiveRem = effRem;
+          bestSameItem = sameItem;
+        }
+      }
+
+      if (bestIdx >= 0 && bestAp) {
+        commitAppendToMixedVertColumn(cols[bestIdx], e.raw, e.hasNotch, bestAp);
+      } else {
+        cols.push(createMixedVertColumn(e.raw, e.tpl90, e.hasNotch));
+      }
+    }
+    return mergePartialNarrowerVertColumns(cols, ctx, allowNotchInterlock);
+  };
+
+  const planVariants: MixedVertColumnPlan[][] = [];
+  const baseSameW = buildSameWidthFirstCols(standEntries);
+  planVariants.push(sortVerticalColumnsMonotone(baseSameW));
+
+  if (distinctWKeys.size >= 2) {
+    const mergedPartial = mergePartialNarrowerVertColumns(baseSameW, ctx, allowNotchInterlock);
+    if (mergedPartial.length < baseSameW.length) {
+      planVariants.push(sortVerticalColumnsMonotone(mergedPartial));
+    }
+    const globalMixed = buildGlobalMixedWidthCols(standEntries);
+    planVariants.push(sortVerticalColumnsMonotone(globalMixed));
+  }
+
+  const mustHorizGroups = mustHorizParts.length > 0
+    ? groupRectParts(mustHorizParts, ctx.tplCache).sort(compareRectGroupLargeFirst)
+    : [];
+
+  const seenSig = new Set<string>();
+  const out: SingleSheetBuilder[] = [];
+  for (const plan of planVariants) {
+    const sig = plan
+      .map((c) => `${Math.round(c.width)}x${Math.round(c.height)}:${c.items.length}`)
+      .join('|');
+    if (seenSig.has(sig)) continue;
+    seenSig.add(sig);
+
+    const b = createSingleSheetBuilder(ctx);
+    materializeVerticalColumnsOnBuilder(b, ctx, plan);
+
+    for (const g of mustHorizGroups) {
+      let rem = g.parts;
+      if (ctx.effectiveMode !== '90') {
+        const onTop = tryFillTopStripHorizClean(b, ctx, rem, false);
+        if (onTop > 0) rem = rem.slice(onTop);
+      }
+      if (rem.length > 0) {
+        placeRectPartsHorizontalClean(b, ctx, rem, false);
+      }
+    }
+
+    placeNonRectPartsOnSheet(b, ctx, arcParts, otherParts, accessoryParts);
+    if (b.placedUids.size > 0) {
+      out.push(b);
+    }
+  }
+
+  // Vòng 3 (chế độ 0-90 / smart): nếu có nhóm đứng được nhưng xếp cột NGANG ĐẦY kín sát trần (`>= 92% usableW`)
+  // tiết kiệm bề rộng X >= 15% so với dựng đứng (VD 12×405×100@0 cao 1200 mm thay vì 2×100×405@90 cao 810 mm),
+  // đóng các cột ngang đầy tại X = 0 trước rồi ghép xen kẽ cột dọc đơn điệu phần dư ở bên phải (giữ đơn điệu 1200 → ...).
+  if (ctx.effectiveMode !== '90' && mustHorizParts.length === 0 && arcParts.length === 0) {
+    const gGap = ctx.rectGap;
+    const geomGroups = groupRectPartsByGeom(
+      standEntries.map((e) => e.raw),
+      ctx.tplCache,
+    );
+    const fullHorizChunks: Array<{ parts: RawNestPart[]; colHeight: number }> = [];
+    const usedForHoriz = new Set<string>();
+
+    for (const gg of geomGroups) {
+      const t0 = getRotatedTemplate(gg.sample, 0, ctx.tplCache);
+      const t90 = getRotatedTemplate(gg.sample, 90, ctx.tplCache);
+      if (!canFitAtAngle(t0, ctx.usableL, ctx.usableW)) continue;
+      const perHorizCol = Math.floor((ctx.usableW + gGap + SHEET_BOUND_EPS) / (t0.h + gGap));
+      const perVertCol = Math.max(1, Math.floor((ctx.usableW + gGap + SHEET_BOUND_EPS) / (t90.h + gGap)));
+      if (perHorizCol < 2 || gg.parts.length < perHorizCol) continue;
+      const horizColH = cleanCoord(perHorizCol * t0.h + (perHorizCol - 1) * gGap);
+      if (horizColH < ctx.usableW * 0.92) continue;
+      const horizXPerBar = (t0.w + gGap) / perHorizCol;
+      const vertXPerBar = (t90.w + gGap) / perVertCol;
+      if (horizXPerBar <= vertXPerBar + 0.05) {
+        const fullCount = Math.floor(gg.parts.length / perHorizCol) * perHorizCol;
+        const take = gg.parts.slice(0, fullCount);
+        for (const p of take) usedForHoriz.add(p.uid);
+        fullHorizChunks.push({ parts: take, colHeight: horizColH });
+      }
+    }
+
+    if (fullHorizChunks.length > 0) {
+      fullHorizChunks.sort((a, b) => b.colHeight - a.colHeight);
+      const remStand = standEntries.filter((e) => !usedForHoriz.has(e.raw.uid));
+      const remSameW = remStand.length > 0 ? buildSameWidthFirstCols(remStand) : [];
+      const remMerged =
+        remStand.length > 0
+          ? mergePartialNarrowerVertColumns(remSameW, ctx, allowNotchInterlock)
+          : [];
+
+      const hybridPlans =
+        remMerged.length < remSameW.length ? [remMerged, remSameW] : [remSameW];
+      let bHybridBestPlaced = 0;
+
+      for (const hPlan of hybridPlans) {
+        const bHybrid = createSingleSheetBuilder(ctx);
+        for (const ch of fullHorizChunks) {
+          placeRectPartsHorizontalClean(bHybrid, ctx, ch.parts, true);
+        }
+        if (hPlan.length > 0) {
+          materializeVerticalColumnsOnBuilder(bHybrid, ctx, sortVerticalColumnsMonotone(hPlan));
+        }
+        placeNonRectPartsOnSheet(bHybrid, ctx, arcParts, otherParts, accessoryParts);
+        if (bHybrid.placedUids.size > 0) {
+          if (bHybrid.placedUids.size > bHybridBestPlaced) {
+            bHybridBestPlaced = bHybrid.placedUids.size;
+          }
+          out.push(bHybrid);
+        }
+      }
+
+      // Nếu phần dư có thanh khuyết ngàm mà xếp đứng phẳng không vừa hết tấm (VD Tấm #8 inward gap=2),
+      // thử ghép cột lồng ngàm đứng 90°↔270° + phủ dải trần ngang phẳng (giữ đơn điệu 1194 → 1185 → 1083)
+      if (
+        allowNotchInterlock &&
+        !ctx.coEdge &&
+        remStand.length > 0 &&
+        bHybridBestPlaced < rectParts.length &&
+        remStand.some((e) => e.hasNotch)
+      ) {
+        const bHybridNotch = createSingleSheetBuilder(ctx);
+        for (const ch of fullHorizChunks) {
+          placeRectPartsHorizontalClean(bHybridNotch, ctx, ch.parts, true);
+        }
+        const remNotchRaw = remStand.filter((e) => e.hasNotch).map((e) => e.raw);
+        const remPlainRaw = remStand.filter((e) => !e.hasNotch).map((e) => e.raw);
+        const placedNotchSet = placeNotchChainVertBlocks(bHybridNotch, ctx, remNotchRaw);
+        const leftoverAll = [
+          ...remNotchRaw.filter((p) => !placedNotchSet.has(p.uid)),
+          ...remPlainRaw,
+        ];
+        if (leftoverAll.length > 0) {
+          const leftGroups = groupRectPartsByGeom(leftoverAll, ctx.tplCache).sort(
+            compareRectGroupLargeFirst,
+          );
+          for (const lg of leftGroups) {
+            let rem = lg.parts;
+            const onTop = tryFillTopStripHorizClean(bHybridNotch, ctx, rem, true);
+            if (onTop > 0) rem = rem.slice(onTop);
+            if (rem.length > 0) {
+              placeRectPartsVerticalClean(bHybridNotch, ctx, rem);
+            }
+          }
+        }
+        placeNonRectPartsOnSheet(bHybridNotch, ctx, arcParts, otherParts, accessoryParts);
+        if (bHybridNotch.placedUids.size > 0) {
+          out.push(bHybridNotch);
+        }
+      }
+    }
+  }
+
+  return out;
+}
+
 /**
  * Sinh các tấm ứng viên Khối Cột / Dải Sạch cho 1 tấm tôn từ rổ phôi còn lại `remaining`
  * theo đúng chế độ xoay hiệu lực `effectiveMode`.
@@ -3991,10 +4883,34 @@ function buildSingleSheetCleanCandidates(
     standable.sort(cmp);
     mustHoriz.sort(cmp);
 
-    // Đứng 90° luôn bám đáy Y = 0 trước
-    for (const g of standable) {
-      placeRectPartsVerticalClean(b, ctx, g.parts);
+    // Dựng cột đứng theo từng nhóm (gom hình học không xé inner-1/inner-2), rồi khóa đơn điệu chiều cao Trái → Phải
+    // để cột lẻ/thấp luôn dạt sát mép phải X_end (triệt tiêu khe ống khói giữa tấm & hốc góc trên-trái)
+    const pureCols: MixedVertColumnPlan[] = [];
+    const standableRaw = standable.flatMap((g) => g.parts);
+    const standGeomGroups = groupRectPartsByGeom(standableRaw, ctx.tplCache).sort(cmp);
+    for (const sg of standGeomGroups) {
+      const t90Sample = getRotatedTemplate(sg.sample, 90, ctx.tplCache);
+      const hasNotch = t90Sample.polyAreaMm2 < t90Sample.w * t90Sample.h - 200;
+      const perCol = Math.max(
+        1,
+        Math.floor((ctx.usableW + ctx.rectGap + SHEET_BOUND_EPS) / (t90Sample.h + ctx.rectGap)),
+      );
+      for (let i = 0; i < sg.parts.length; i += perCol) {
+        const chunk = sg.parts.slice(i, i + perCol);
+        const first = chunk[0];
+        const firstTpl = getRotatedTemplate(first, 90, ctx.tplCache);
+        const col = createMixedVertColumn(first, firstTpl, hasNotch);
+        for (let k = 1; k < chunk.length; k++) {
+          const rp = chunk[k];
+          const rpTpl = getRotatedTemplate(rp, 90, ctx.tplCache);
+          const ap = tryAppendToMixedVertColumn(col, rp, rpTpl, hasNotch, ctx, false);
+          if (ap) commitAppendToMixedVertColumn(col, rp, hasNotch, ap);
+        }
+        pureCols.push(col);
+      }
     }
+    materializeVerticalColumnsOnBuilder(b, ctx, sortVerticalColumnsMonotone(pureCols));
+
     // Các thanh quá dài không đứng được (> sheetW): thử đặt lên đỉnh phẳng khối đứng nếu lọt gọn, còn lại đóng khối cột ngang sạch bên phải bám đáy Y = 0
     for (const g of mustHoriz) {
       let rem = g.parts;
@@ -4508,6 +5424,20 @@ function buildSingleSheetCleanCandidates(
     );
     if (largeFirstCands.length > 0) {
       candidates.push(...largeFirstCands);
+    }
+  }
+
+  // Bổ sung chiến lược Ghép xen kẽ cột dọc đơn điệu (cùng bề rộng trước + lấp cột lẻ w_trên <= w_dưới)
+  if (mode !== '0' && hasStandable) {
+    const mixedVertCands = buildMixedVerticalColumnCandidates(
+      rectParts,
+      arcParts,
+      otherParts,
+      accessoryParts,
+      ctx,
+    );
+    if (mixedVertCands.length > 0) {
+      candidates.push(...mixedVertCands);
     }
   }
 
@@ -5087,6 +6017,22 @@ function evaluateSingleSheetCandidate(
           Math.min(p.x + p.placedWidth, other.x + other.placedWidth) - Math.max(p.x, other.x) > 1,
       );
       if (othersBelow.length === 0) return false;
+
+      // Miễn trừ cột dọc ghép phẳng kín (w_trên <= w_dưới): cả p lẫn mọi thanh đỡ bên dưới đều đặt đứng (90°/270°)
+      // và p nằm gọn trong bề rộng 1 cột của thanh đỡ bên dưới (không bắc cầu qua cột khác, không phải ngang-trên-ngang)
+      const pIsVert = Math.abs((p.rotationDeg % 180) - 90) < 1e-3;
+      if (
+        pIsVert &&
+        othersBelow.every(
+          (other) =>
+            Math.abs((other.rotationDeg % 180) - 90) < 1e-3 &&
+            p.placedWidth <= other.placedWidth + 0.5 &&
+            p.x >= other.x - 0.5 &&
+            p.x + p.placedWidth <= other.x + other.placedWidth + 0.5,
+        )
+      ) {
+        return false;
+      }
 
       // Bất kỳ thanh mục khác bên dưới chồng quá 15% bề rộng p -> chắc chắn là gác lên lưng mục khác!
       const hasHeavyOtherBelow = othersBelow.some(

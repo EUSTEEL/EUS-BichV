@@ -2560,5 +2560,255 @@ describe('TDD Chiến lược toàn lô Lớn trước – Nhỏ sau & Khóa chi
   });
 });
 
+describe('TDD Ghép Xen Kẽ Cột Dọc / Hàng Ngang & Khóa Đơn Điệu Chiều Cao Cột Trái → Phải', () => {
+  /** Đo vi phạm cột sau cao hơn cột trước & đếm khe ống khói bị kẹp giữa 2 khối cao hơn */
+  function analyzeSheetSkylineProfile(sheet: NestedSheet): {
+    colRiseViolationMm: number;
+    trappedChimneyCount: number;
+    hasTopLeftPocket: boolean;
+    trappedMidRemnantCount: number;
+  } {
+    const boxes = sheet.placements.map((pl) => ({
+      minX: pl.x,
+      maxX: pl.x + pl.placedWidth,
+      minY: pl.y,
+      maxY: pl.y + pl.placedHeight,
+    }));
+    const xEnd = boxes.length > 0 ? Math.max(...boxes.map((b) => b.maxX)) : 0;
+    const rawXs = [0, xEnd, ...boxes.flatMap((b) => [b.minX, b.maxX])].sort((a, b) => a - b);
+    const xCoords: number[] = [];
+    for (const v of rawXs) {
+      if (xCoords.length === 0 || v - xCoords[xCoords.length - 1] > 0.25) xCoords.push(v);
+    }
+
+    const strips: Array<{ minX: number; maxX: number; w: number; skyY: number }> = [];
+    for (let i = 0; i < xCoords.length - 1; i++) {
+      const w = xCoords[i + 1] - xCoords[i];
+      if (w <= 5) continue;
+      const cx = (xCoords[i] + xCoords[i + 1]) * 0.5;
+      let skyY = 0;
+      for (const b of boxes) {
+        if (cx >= b.minX - 0.05 && cx <= b.maxX + 0.05 && b.maxY > skyY) skyY = b.maxY;
+      }
+      strips.push({ minX: xCoords[i], maxX: xCoords[i + 1], w, skyY });
+    }
+
+    let colRiseViolationMm = 0;
+    let minPrevSky = Infinity;
+    for (const st of strips) {
+      if (st.skyY > minPrevSky + 5) {
+        colRiseViolationMm += st.skyY - minPrevSky;
+      }
+      if (st.skyY < minPrevSky) minPrevSky = st.skyY;
+    }
+
+    // Khe ống khói giữa tấm: dải rộng >= 40 mm nằm giữa [0..xEnd] bị lõm sâu > 100 mm so với cả bên trái lẫn bên phải
+    let trappedChimneyCount = 0;
+    for (let i = 1; i < strips.length - 1; i++) {
+      const st = strips[i];
+      if (st.w < 40) continue;
+      const leftMax = Math.max(...strips.slice(0, i).map((s) => s.skyY));
+      const rightMax = Math.max(...strips.slice(i + 1).map((s) => s.skyY));
+      if (st.skyY < leftMax - 100 && st.skyY < rightMax - 100) {
+        trappedChimneyCount++;
+      }
+    }
+
+    const remnants = sheet.remnantPlan?.remnants ?? [];
+    const maxSkyAll = strips.length > 0 ? Math.max(...strips.map((s) => s.skyY)) : 0;
+    const hasTopLeftPocket = remnants.some(
+      (r) => r.kind !== 'right-main' && r.x <= 5 && r.y < maxSkyAll - 50,
+    );
+    const trappedMidRemnantCount = remnants.filter((r) => {
+      if (r.kind === 'right-main') return false;
+      const hasTallerLeft = boxes.some((b) => b.maxX <= r.x + 5 && b.maxY > r.y + 50);
+      const hasTallerRight = boxes.some((b) => b.minX >= r.x + r.width - 5 && b.maxY > r.y + 50);
+      return hasTallerLeft && hasTallerRight;
+    }).length;
+
+    return {
+      colRiseViolationMm,
+      trappedChimneyCount,
+      hasTopLeftPocket,
+      trappedMidRemnantCount,
+    };
+  }
+
+  it('27. Kịch bản 3 mục dày 3 mm khổ 1200×6000 (V5 600×400 ×80, V8 1200×600 ×60, Bích U 800×400 ×80 — cả Quay Trong & Quay Ngoài, Cắt Trùng Đường & gap = 2 mm): 0 khe ống khói giữa tấm, 0 hốc góc trên-trái, tôn thừa gom Phải/Trên', () => {
+    const baseCfg = {
+      ...DEFAULT_NESTING_CONFIG,
+      sheetWidth: 1200,
+      sheetLength: 6000,
+      sheetSizeOverridesByThickness: { [makeThicknessSizeKey(3)]: { sheetWidth: 1200, sheetLength: 6000 } },
+      rotationMode: 'smart' as const,
+      smartRotate: true,
+      remnantCutEnabled: true,
+    };
+
+    const scenarios: Array<{
+      label: string;
+      orientation: 'inward' | 'outward';
+      coEdge: boolean;
+      gap: number;
+      maxLastSheetXEnd: number;
+    }> = [
+      { label: 'Quay Trong · Cắt Trùng Đường', orientation: 'inward', coEdge: true, gap: 0, maxLastSheetXEnd: 5760 },
+      { label: 'Quay Trong · gap = 2 mm', orientation: 'inward', coEdge: false, gap: 2, maxLastSheetXEnd: 5990 },
+      { label: 'Quay Ngoài · Cắt Trùng Đường', orientation: 'outward', coEdge: true, gap: 0, maxLastSheetXEnd: 4450 },
+      { label: 'Quay Ngoài · gap = 2 mm', orientation: 'outward', coEdge: false, gap: 2, maxLastSheetXEnd: 5560 },
+    ];
+
+    for (const sc of scenarios) {
+      const pV5 = { ...createDefaultBichVParams(), orientation: sc.orientation, L: 600, W: 400, wingA: 50, wingB: 50, thickness: 3 };
+      const pV8 = { ...createDefaultBichV8Params(), orientation: sc.orientation, L: 1200, W: 600, thickness: 3 };
+      const pU = { ...createDefaultBichUParams(), orientation: sc.orientation, L: 800, W: 400, thickness: 3 };
+
+      const items = [
+        { id: `mc-${sc.orientation}-1`, lsx: '20700', itemNo: '1', flangeType: 'bich-v-vuong' as const, thickness: 3, quantity: 80, computed: computeBichV(pV5) },
+        { id: `mc-${sc.orientation}-2`, lsx: '20700', itemNo: '2', flangeType: 'bich-v8' as const, thickness: 3, quantity: 60, computed: computeBichV8(pV8) },
+        { id: `mc-${sc.orientation}-3`, lsx: '20700', itemNo: '3', flangeType: 'bich-u-vuong' as const, thickness: 3, quantity: 80, computed: computeBichU(pU) },
+      ];
+
+      const nest = computeNestingLayout(items, {
+        ...baseCfg,
+        coEdge: sc.coEdge,
+        gap: sc.gap,
+      });
+
+      expect(nest.totalPartsPlaced, sc.label).toBe(880);
+      expect(nest.sheets.length, sc.label).toBeLessThanOrEqual(9);
+
+      for (const sh of nest.sheets) {
+        assertSheetPolygonValid(sh, sc.coEdge, sc.gap);
+        assertNoVerticalOnHorizontal(sh);
+        const prof = analyzeSheetSkylineProfile(sh);
+        expect(prof.trappedChimneyCount, `${sc.label} Tấm #${sh.sheetIndex} còn khe ống khói giữa tấm`).toBe(0);
+        expect(prof.trappedMidRemnantCount, `${sc.label} Tấm #${sh.sheetIndex} còn mảnh tôn thừa kẹp giữa`).toBe(0);
+      }
+
+      const lastSheet = nest.sheets[nest.sheets.length - 1];
+      const lastProf = analyzeSheetSkylineProfile(lastSheet);
+      expect(lastProf.hasTopLeftPocket, `${sc.label} Tấm cuối còn hốc góc trên-trái`).toBe(false);
+      expect(lastProf.colRiseViolationMm, `${sc.label} Tấm cuối cột sau cao hơn cột trước`).toBeLessThanOrEqual(5);
+      expect((lastSheet.remnantPlan?.remnants ?? []).length, `${sc.label} Tấm cuối > 2 mảnh tôn thừa`).toBeLessThanOrEqual(2);
+
+      const lastXEnd = Math.max(...lastSheet.placements.map((p) => p.x + p.placedWidth));
+      expect(lastXEnd, `${sc.label} X_end tấm cuối chưa được rút gọn`).toBeLessThanOrEqual(sc.maxLastSheetXEnd);
+    }
+  }, 15000);
+
+  it('28. Khóa rào chắn w_trên ≤ w_dưới, ưu tiên cùng bề rộng, ghép đuôi hàng ngang (h_thanh ≤ row.h) & tương thích Tôn cuộn 1.5 mm / ép xoay 90° / Gap 0.8 mm', () => {
+    // (a) Bất biến w_trên <= w_dưới & ưu tiên ghép cùng bề rộng (100×705 + 100×405) + 0 droppedRight trên hỗn hợp cột dọc
+    const pV5Out = { ...createDefaultBichVParams(), orientation: 'outward' as const, L: 600, W: 400, wingA: 50, wingB: 50, thickness: 3 };
+    const pUOut = { ...createDefaultBichUParams(), orientation: 'outward' as const, L: 800, W: 400, thickness: 3 };
+    const mixedVertItems = [
+      { id: 'mv-1', lsx: '20701', itemNo: '1', flangeType: 'bich-v-vuong' as const, thickness: 3, quantity: 3, computed: computeBichV(pV5Out) }, // 6×100×705 + 6×100×405
+      { id: 'mv-2', lsx: '20701', itemNo: '2', flangeType: 'bich-u-vuong' as const, thickness: 3, quantity: 4, computed: computeBichU(pUOut) },  // 8×90×877 + 8×90×397
+    ];
+
+    for (const coEdge of [false, true]) {
+      const gap = coEdge ? 0 : 2;
+      const nestVert = computeNestingLayout(mixedVertItems, {
+        ...DEFAULT_NESTING_CONFIG,
+        sheetWidth: 1200,
+        sheetLength: 6000,
+        sheetSizeOverridesByThickness: { [makeThicknessSizeKey(3)]: { sheetWidth: 1200, sheetLength: 6000 } },
+        gap,
+        coEdge,
+        rotationMode: '90',
+        smartRotate: false,
+        remnantCutEnabled: true,
+      });
+
+      expect(nestVert.sheets).toHaveLength(1);
+      const sh = nestVert.sheets[0];
+      assertSheetPolygonValid(sh, coEdge, gap);
+      assertNoMidSheetStepDrop(sh);
+
+      const prof = analyzeSheetSkylineProfile(sh);
+      expect(prof.colRiseViolationMm, `ép 90° coEdge=${coEdge}`).toBeLessThanOrEqual(5);
+      expect(prof.hasTopLeftPocket, `ép 90° coEdge=${coEdge}`).toBe(false);
+      expect(prof.trappedChimneyCount, `ép 90° coEdge=${coEdge}`).toBe(0);
+
+      // Mọi thanh đứng xếp trên lưng thanh đứng khác phải thỏa w_trên <= w_dưới + 0.5
+      const verts = sh.placements.filter((p) => Math.abs((p.rotationDeg % 180) - 90) < 1e-3);
+      for (const top of verts) {
+        if (top.y <= 0.5) continue;
+        const belows = verts.filter(
+          (b) =>
+            b !== top &&
+            b.y + b.placedHeight <= top.y + 0.5 &&
+            Math.min(top.x + top.placedWidth, b.x + b.placedWidth) - Math.max(top.x, b.x) > 1,
+        );
+        for (const below of belows) {
+          expect(top.placedWidth).toBeLessThanOrEqual(below.placedWidth + 0.5);
+        }
+      }
+
+      // 6 cặp cùng bề rộng 100 mm (705 + 405) phải ghép được vào cùng cột (X_end < 1900 mm thay vì 12 cột tách rời)
+      const xEndVert = Math.max(...sh.placements.map((p) => p.x + p.placedWidth));
+      expect(xEndVert, `ép 90° coEdge=${coEdge} chưa ghép cùng bề rộng 705+405`).toBeLessThanOrEqual(1900);
+    }
+
+    // (b) Nhánh hàng ngang ghép xen kẽ khác bề rộng (h_thanh <= row.h, đơn điệu từ đáy lên trên)
+    const pV8H = { ...createDefaultBichV8Params(), orientation: 'outward' as const, L: 1200, W: 600, thickness: 3 };
+    const horizMixItems = [
+      { id: 'mh-1', lsx: '20702', itemNo: '1', flangeType: 'bich-v8' as const, thickness: 3, quantity: 2, computed: computeBichV8(pV8H) },    // 4×1357×110 + 4×597×110
+      { id: 'mh-2', lsx: '20702', itemNo: '2', flangeType: 'bich-v-vuong' as const, thickness: 3, quantity: 2, computed: computeBichV(pV5Out) }, // 4×705×100 + 4×405×100
+      { id: 'mh-3', lsx: '20702', itemNo: '3', flangeType: 'bich-u-vuong' as const, thickness: 3, quantity: 2, computed: computeBichU(pUOut) },  // 4×877×90 + 4×397×90
+    ];
+    const nestHoriz = computeNestingLayout(horizMixItems, {
+      ...DEFAULT_NESTING_CONFIG,
+      sheetWidth: 1200,
+      sheetLength: 3000,
+      sheetSizeOverridesByThickness: { [makeThicknessSizeKey(3)]: { sheetWidth: 1200, sheetLength: 3000 } },
+      gap: 2,
+      coEdge: false,
+      rotationMode: '0',
+      smartRotate: false,
+      remnantCutEnabled: true,
+    });
+    expect(nestHoriz.sheets).toHaveLength(1);
+    const shH = nestHoriz.sheets[0];
+    assertSheetPolygonValid(shH, false, 2);
+    assertMonotoneNoConcavity(shH, 2, 'Hàng ngang ghép xen kẽ h_thanh <= row.h');
+    // X_end rút gọn mạnh <= 2100 mm (chừa mảng tôn thừa Phải >= 900×1200 mm)
+    const xEndH = Math.max(...shH.placements.map((p) => p.x + p.placedWidth));
+    expect(xEndH).toBeLessThanOrEqual(2100);
+
+    // (c) Tôn cuộn 1.5 mm (1200×6000) + ép xoay 90° + Gap giữ phôi 0.8 mm cho V40×40 (80 mm)
+    const pV4Coil = { ...createDefaultBichVParams(), orientation: 'inward' as const, L: 800, W: 400, wingA: 40, wingB: 40, thickness: 1.5 };
+    const pUCoil = { ...createDefaultBichUParams(), orientation: 'inward' as const, L: 800, W: 400, thickness: 1.5 };
+    const coilMix = [
+      { id: 'cm-1', lsx: '20703', itemNo: '1', flangeType: 'bich-v-vuong' as const, thickness: 1.5, quantity: 3, computed: computeBichV(pV4Coil) }, // 80 mm narrow
+      { id: 'cm-2', lsx: '20703', itemNo: '2', flangeType: 'bich-u-vuong' as const, thickness: 1.5, quantity: 3, computed: computeBichU(pUCoil) },  // 90 mm
+    ];
+    const keyCoil1 = makeSheetOrientationKey(1.5, 1);
+    const nestCoil90 = computeNestingLayout(coilMix, {
+      ...DEFAULT_NESTING_CONFIG,
+      gap: 2,
+      coEdge: false,
+      rotationMode: 'smart',
+      smartRotate: true,
+      sheetOrientationOverrides: { [keyCoil1]: '90' },
+      remnantCutEnabled: true,
+    });
+    expect(nestCoil90.sheets).toHaveLength(1);
+    const shC = nestCoil90.sheets[0];
+    expect(shC.isCoilMode).toBe(true);
+    expect(shC.effectiveRotationMode).toBe('90');
+    assertSheetPolygonValid(shC, false, 2);
+    const profC = analyzeSheetSkylineProfile(shC);
+    expect(profC.colRiseViolationMm).toBeLessThanOrEqual(5);
+    expect(profC.trappedChimneyCount).toBe(0);
+    // Kiểm chứng Gap giữ phôi 0.8 mm vẫn đúng cho mọi thanh V40×40 (80 mm) đặt đứng dọc trục Y
+    const narrowVertsC = shC.placements.filter((p) => p.placedWidth <= 80.1 && p.placedHeight > p.placedWidth);
+    expect(narrowVertsC.length).toBeGreaterThan(0);
+    const cncC = exportNestingSheetToCnc(shC, false);
+    expect(cncC.gapPartCount).toBe(narrowVertsC.length);
+  });
+});
+
+
 
 

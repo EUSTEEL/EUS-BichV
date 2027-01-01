@@ -668,7 +668,8 @@ interface SheetGapPreparation {
  */
 function prepareSheetGapPlan(sheet: NestedSheet): SheetGapPreparation {
   const isCoil = isCoilNestingSheet(sheet);
-  const mainCutX = sheet.remnantPlan?.mainCutX ?? null;
+  const maxPlacedX = sheet.placements.reduce((mx, pl) => Math.max(mx, pl.x + pl.placedWidth), 0);
+  const mainCutX = sheet.remnantPlan?.mainCutX ?? (isCoil && maxPlacedX > 0 ? maxPlacedX : null);
   const gapReplacementByContour = new Map<
     Polyline2D,
     { openPoly: Polyline2D; marker: CncGapMarker }
@@ -741,7 +742,7 @@ function prepareSheetGapPlan(sheet: NestedSheet): SheetGapPreparation {
       if (midY - 0.45 <= edge.yLow || midY + 0.45 >= edge.yHigh) continue;
 
       const isCoilCutoffEdge =
-        isCoil && mainCutX !== null && Math.abs(edge.x - mainCutX) <= 0.15;
+        isCoil && mainCutX !== null && Math.abs(edge.x - mainCutX) <= 0.25;
       const isSheetBorderEdge = edge.x <= 0.15 || edge.x >= sheet.sheetLength - 0.15;
       const overlapsOther = overlapsAnyOtherPartAt(pl.uid, edge.x, midY);
       const matchesExistingGap = gapMarkers.some(
@@ -1091,7 +1092,11 @@ export function exportNestingSheetToCnc(
     if (rc.kind === 'main-y') {
       const x = roundCnc1(rc.x1);
       if (isCoil) {
-        // Đường cắt đứt cuối tấm 6m: khóa chiều cứng Y_low → cutoffYHigh (0.0 → 1202.0 khi cắt trọn khổ)
+        // Trên Tôn cuộn, không xuất đoạn main-y bị xén cụt (VD 705 → 1202 do thanh standalone đứng sát X_end):
+        // đường cắt đứt cuộn tại mainCutX luôn được khóa chốt ở cuối thành đúng 1 nét liền mạch Y: 0.0 → cutoffYHigh (1202.0).
+        if (mainCutX !== null && Math.abs(x - mainCutX) <= 0.25) {
+          continue;
+        }
         const yStart = clampSafeY(Math.min(rc.y1, rc.y2), maxY);
         const rawYMax = Math.max(rc.y1, rc.y2);
         const yEnd = rawYMax >= sheet.sheetWidth - 1.0 ? cutoffYHigh : roundCnc1(rawYMax);
