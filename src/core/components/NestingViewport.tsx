@@ -1168,7 +1168,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
   };
 
   return (
-    <div className="flex h-full w-full flex-col bg-[#0B0E14] text-slate-100">
+    <div className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-[#0B0E14] text-slate-100">
       {/* Thanh 1: Khổ tôn & Chiến lược cắt — dồn gọn bên trái ngay sau ô Khe */}
       <div className="flex shrink-0 flex-nowrap items-center justify-start gap-2 overflow-x-auto border-b border-slate-800 bg-[#111720] px-3 py-1.5 text-xs">
         <div
@@ -1276,7 +1276,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
         {isSheetListCollapsed ? (
           <aside
             aria-label="Danh sách tấm đang thu gọn"
-            className="flex w-10 shrink-0 flex-col items-center justify-between border-r border-slate-800 bg-[#131922] py-2 text-[11px]"
+            className="flex h-full min-h-0 w-10 shrink-0 flex-col items-center justify-between overflow-hidden border-r border-slate-800 bg-[#131922] py-2 text-[11px]"
           >
             <button
               type="button"
@@ -1327,7 +1327,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
         ) : (
           <aside
             aria-label="Danh sách tấm"
-            className="flex w-[232px] shrink-0 flex-col border-r border-slate-800 bg-[#131922] text-xs"
+            className="flex h-full min-h-0 w-[232px] shrink-0 flex-col overflow-hidden border-r border-slate-800 bg-[#131922] text-xs"
           >
             {/* Đầu cột: Tiêu đề + Nút thu gọn + Tóm tắt theo từng nhóm độ dày */}
             <div className="shrink-0 space-y-2 border-b border-slate-800 bg-[#0E131B] p-2.5">
@@ -1349,7 +1349,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
               </div>
 
               {displayNesting.groupSummaries.length > 0 && (
-                <div className="space-y-1">
+                <div className="max-h-36 space-y-1 overflow-y-auto pr-0.5">
                   {displayNesting.groupSummaries.map((grp) => {
                     const grpW = grp.sheetWidth ?? config.sheetWidth;
                     const grpL = grp.sheetLength ?? config.sheetLength;
@@ -1393,7 +1393,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
             <div
               role="listbox"
               aria-label="Danh sách tấm tôn"
-              className="flex-1 space-y-1 overflow-y-auto p-1.5 scroll-py-2"
+              className="min-h-0 flex-1 space-y-1 overflow-y-auto p-1.5 scroll-py-2"
             >
               {displayNesting.sheets.length === 0 ? (
                 <div className="rounded-md border border-slate-800 bg-[#0E131B] p-2.5 text-center text-[11px] text-slate-400">
@@ -1515,11 +1515,11 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
             </div>
 
             {/* Chân cột: Bộ đếm N của M + gợi ý 4 phím mũi tên */}
-            <div className="flex shrink-0 items-center justify-between gap-2 border-t border-slate-800 bg-[#0E131B] px-2.5 py-1.5 text-[11px] text-slate-300">
-              <span aria-live="polite" className="font-semibold text-slate-100 tabular-nums">
+            <div className="flex min-h-[30px] shrink-0 items-center justify-between gap-2 border-t border-slate-800 bg-[#0E131B] px-2.5 py-1.5 text-[11px] leading-normal text-slate-300">
+              <span aria-live="polite" className="min-w-0 whitespace-nowrap font-semibold text-slate-100 tabular-nums">
                 {totalUsedSheets > 0 ? `${effectiveSheetIdx + 1} của ${totalUsedSheets}` : '0 của 0'}
               </span>
-              <span className="whitespace-nowrap text-[10px] text-slate-400">
+              <span className="shrink-0 whitespace-nowrap text-[10px] text-slate-400">
                 {isEditing2D && selectedEditUids.length > 0 ? '↑ ↓ ← → dịch phôi' : '↑ ↓ ← → đổi tấm'}
               </span>
             </div>

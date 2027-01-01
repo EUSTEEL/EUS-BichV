@@ -2364,4 +2364,201 @@ describe('TDD Row-First Bottom-Up, Chống Lõm / Gom Tôn Thừa & Cột Trái 
   });
 });
 
+describe('TDD Chiến lược toàn lô Lớn trước – Nhỏ sau & Khóa chiều cao chân cột trái', () => {
+  it('24. Kịch bản 3 mục dày 3 mm khổ 1200×6000 (V5 600×400 ×80, V8 1200×600 ×60, Bích U 800×400 ×80 — gap = 2 mm & Cắt Trùng Đường): neo V8 từ Tấm #1, không phụ thuộc số Mục, giảm xuống 9 tấm kín đều & dồn tôn thừa về tấm cuối', () => {
+    const pV5 = { ...createDefaultBichVParams(), L: 600, W: 400, wingA: 50, wingB: 50, thickness: 3 };
+    const pV8 = { ...createDefaultBichV8Params(), L: 1200, W: 600, thickness: 3 };
+    const pU = { ...createDefaultBichUParams(), L: 800, W: 400, thickness: 3 };
+
+    const itemsOrderA = [
+      { id: 'lf-1', lsx: '20600', itemNo: '1', flangeType: 'bich-v-vuong' as const, thickness: 3, quantity: 80, computed: computeBichV(pV5) },
+      { id: 'lf-2', lsx: '20600', itemNo: '2', flangeType: 'bich-v8' as const, thickness: 3, quantity: 60, computed: computeBichV8(pV8) },
+      { id: 'lf-3', lsx: '20600', itemNo: '3', flangeType: 'bich-u-vuong' as const, thickness: 3, quantity: 80, computed: computeBichU(pU) },
+    ];
+    // Đảo thứ tự Mục (#1 U, #2 V5, #3 V8) để chứng minh hoàn toàn không khóa theo số Mục
+    const itemsOrderB = [
+      { id: 'lf-b1', lsx: '20600', itemNo: '1', flangeType: 'bich-u-vuong' as const, thickness: 3, quantity: 80, computed: computeBichU(pU) },
+      { id: 'lf-b2', lsx: '20600', itemNo: '2', flangeType: 'bich-v-vuong' as const, thickness: 3, quantity: 80, computed: computeBichV(pV5) },
+      { id: 'lf-b3', lsx: '20600', itemNo: '3', flangeType: 'bich-v8' as const, thickness: 3, quantity: 60, computed: computeBichV8(pV8) },
+    ];
+
+    const baseCfg = {
+      ...DEFAULT_NESTING_CONFIG,
+      sheetWidth: 1200,
+      sheetLength: 6000,
+      sheetSizeOverridesByThickness: { [makeThicknessSizeKey(3)]: { sheetWidth: 1200, sheetLength: 6000 } },
+      rotationMode: 'smart' as const,
+      smartRotate: true,
+      remnantCutEnabled: true,
+    };
+
+    // (a) gap = 2 mm, coEdge = false
+    const nestGap2 = computeNestingLayout(itemsOrderA, { ...baseCfg, gap: 2, coEdge: false });
+    expect(nestGap2.totalPartsPlaced).toBe(880);
+    // Giảm từ 10 tấm (bẫy tham lam cũ) xuống tối đa 9 tấm (giới hạn lý thuyết = 8.60 tấm)
+    expect(nestGap2.sheets.length).toBeLessThanOrEqual(9);
+    // Nhóm phôi lớn nhất V8 (cạnh dài ~1357 mm) phải neo vững ngay từ Tấm #1..#3 (không để V5/597 chiếm trước)
+    for (let i = 0; i < 3; i++) {
+      const sh = nestGap2.sheets[i];
+      const v8LongBars = sh.placements.filter(
+        (p) => p.flangeType === 'bich-v8' && Math.max(p.placedWidth, p.placedHeight) >= 1300,
+      );
+      expect(v8LongBars.length).toBeGreaterThanOrEqual(30);
+      expect(sh.utilizationPct).toBeGreaterThanOrEqual(95);
+      expect(sh.remnantPlan?.remnants ?? []).toHaveLength(0);
+    }
+    // Các tấm đầu/giữa (#1..#8) đều kín cao (>= 94%) và 0 mảnh tôn thừa vụn
+    for (let i = 0; i < nestGap2.sheets.length - 1; i++) {
+      expect(nestGap2.sheets[i].utilizationPct).toBeGreaterThanOrEqual(94);
+      expect(nestGap2.sheets[i].remnantPlan?.remnants ?? []).toHaveLength(0);
+    }
+    for (const sh of nestGap2.sheets) {
+      assertSheetPolygonValid(sh, false, 2);
+    }
+
+    // (b) Cắt Trùng Đường (coEdge = true, gap = 0)
+    const nestCoEdge = computeNestingLayout(itemsOrderA, { ...baseCfg, gap: 0, coEdge: true });
+    expect(nestCoEdge.totalPartsPlaced).toBe(880);
+    expect(nestCoEdge.sheets.length).toBeLessThanOrEqual(9);
+    // Tấm #1..#3 neo trọn khối V8 1357×110 (40 thanh/tấm) với hiệu suất >= 98%, không để 597 cướp Tấm #1 và 0 chắp vá góc phải
+    for (let i = 0; i < 3; i++) {
+      const sh = nestCoEdge.sheets[i];
+      const v8LongBars = sh.placements.filter(
+        (p) => p.flangeType === 'bich-v8' && Math.max(p.placedWidth, p.placedHeight) >= 1300,
+      );
+      expect(v8LongBars.length).toBe(40);
+      expect(sh.utilizationPct).toBeGreaterThanOrEqual(98);
+      expect(sh.remnantPlan?.remnants ?? []).toHaveLength(0);
+    }
+    // Cả 8 tấm đầu/giữa kín đều >= 97% và 0 mảnh tôn thừa vụn; mảng tôn thừa lớn dồn sạch về Tấm cuối (#9)
+    for (let i = 0; i < nestCoEdge.sheets.length - 1; i++) {
+      expect(nestCoEdge.sheets[i].utilizationPct).toBeGreaterThanOrEqual(97);
+      expect(nestCoEdge.sheets[i].remnantPlan?.remnants ?? []).toHaveLength(0);
+    }
+    const lastCo = nestCoEdge.sheets[nestCoEdge.sheets.length - 1];
+    const rightMainLast = lastCo.remnantPlan?.remnants.find((r) => r.kind === 'right-main');
+    expect(rightMainLast).toBeDefined();
+    expect(rightMainLast!.width).toBeGreaterThanOrEqual(1000);
+    for (const sh of nestCoEdge.sheets) {
+      assertSheetPolygonValid(sh, true, 0);
+    }
+
+    // (c) Độc lập với thứ tự Mục: đảo Mục #1/#2/#3 vẫn neo V8 ở Tấm #1 và giữ nguyên số tấm <= 9
+    const nestGap2Perm = computeNestingLayout(itemsOrderB, { ...baseCfg, gap: 2, coEdge: false });
+    expect(nestGap2Perm.totalPartsPlaced).toBe(880);
+    expect(nestGap2Perm.sheets.length).toBe(nestGap2.sheets.length);
+    const permS1V8Long = nestGap2Perm.sheets[0].placements.filter(
+      (p) => p.flangeType === 'bich-v8' && Math.max(p.placedWidth, p.placedHeight) >= 1300,
+    );
+    expect(permS1V8Long.length).toBeGreaterThanOrEqual(30);
+  });
+
+  it('25. Chiến lược Lớn trước – Nhỏ sau đồng nhất trên Tôn cuộn 1.5 mm (1200×6000) & bảo toàn xoay riêng sheetOrientationOverrides (kể cả ép 90°) + Gap giữ phôi 0.8 mm', () => {
+    const pV5_15 = { ...createDefaultBichVParams(), L: 600, W: 400, wingA: 50, wingB: 50, thickness: 1.5 };
+    const pV8_15 = { ...createDefaultBichV8Params(), L: 1200, W: 600, thickness: 1.5 };
+    const pU_15 = { ...createDefaultBichUParams(), L: 800, W: 400, thickness: 1.5 };
+    const coilItems = [
+      { id: 'c-1', lsx: '20601', itemNo: '1', flangeType: 'bich-v-vuong' as const, thickness: 1.5, quantity: 40, computed: computeBichV(pV5_15) },
+      { id: 'c-2', lsx: '20601', itemNo: '2', flangeType: 'bich-v8' as const, thickness: 1.5, quantity: 30, computed: computeBichV8(pV8_15) },
+      { id: 'c-3', lsx: '20601', itemNo: '3', flangeType: 'bich-u-vuong' as const, thickness: 1.5, quantity: 40, computed: computeBichU(pU_15) },
+    ];
+
+    for (const coEdge of [false, true]) {
+      const gap = coEdge ? 0 : 2;
+      const nestCoil = computeNestingLayout(coilItems, {
+        ...DEFAULT_NESTING_CONFIG,
+        gap,
+        coEdge,
+        rotationMode: 'smart',
+        smartRotate: true,
+        remnantCutEnabled: true,
+      });
+      expect(nestCoil.totalPartsPlaced).toBe(440);
+      expect(nestCoil.sheets.every((s) => s.isCoilMode)).toBe(true);
+      // Tấm cuộn #1 phải neo nhóm phôi lớn nhất V8 (1357 mm), không để thanh ngắn 597/397/405 cướp đoạn #1
+      const s1V8Long = nestCoil.sheets[0].placements.filter(
+        (p) => p.flangeType === 'bich-v8' && Math.max(p.placedWidth, p.placedHeight) >= 1300,
+      );
+      expect(s1V8Long.length).toBeGreaterThanOrEqual(30);
+      expect(nestCoil.sheets[0].utilizationPct).toBeGreaterThanOrEqual(95);
+      // Khóa đuôi cuộn: trên Tấm #1 không có thanh xoay đứng 90° bị nhét vào đuôi sau khối ngang
+      const horizFloor = nestCoil.sheets[0].placements.filter(
+        (p) => Math.abs(p.rotationDeg % 180) < 1e-3 && p.y <= 0.5,
+      );
+      const minHorizRightX = Math.min(...horizFloor.map((p) => p.x + p.placedWidth));
+      const badTailVerts = nestCoil.sheets[0].placements.filter(
+        (p) => Math.abs((p.rotationDeg % 180) - 90) < 1e-3 && p.x >= minHorizRightX - 1,
+      );
+      expect(badTailVerts).toHaveLength(0);
+      for (const sh of nestCoil.sheets) {
+        assertSheetPolygonValid(sh, coEdge, gap);
+      }
+    }
+
+    // Bảo toàn sheetOrientationOverrides khi ép 90° trên Tấm #2 + kiểm chứng Gap giữ phôi 0.8 mm cho thanh hẹp <= 80 mm
+    const pV4 = { ...createDefaultBichVParams(), L: 800, W: 500, wingA: 40, wingB: 40, thickness: 2 };
+    const pV8_2 = { ...createDefaultBichV8Params(), L: 1200, W: 600, thickness: 2 };
+    const mixedOvItems = [
+      { id: 'ov-1', lsx: '20602', itemNo: '1', flangeType: 'bich-v-vuong' as const, thickness: 2, quantity: 10, computed: computeBichV(pV4) },
+      { id: 'ov-2', lsx: '20602', itemNo: '2', flangeType: 'bich-v8' as const, thickness: 2, quantity: 12, computed: computeBichV8(pV8_2) },
+    ];
+    const keySheet2 = makeSheetOrientationKey(2, 2);
+    const nestOv = computeNestingLayout(mixedOvItems, {
+      ...DEFAULT_NESTING_CONFIG,
+      sheetWidth: 1250,
+      sheetLength: 3200,
+      gap: 2,
+      coEdge: false,
+      rotationMode: 'smart',
+      smartRotate: true,
+      sheetOrientationOverrides: { [keySheet2]: '90' },
+    });
+    expect(nestOv.totalPartsPlaced).toBe(88);
+    expect(nestOv.sheets.length).toBeGreaterThanOrEqual(2);
+    expect(nestOv.sheets[1].effectiveRotationMode).toBe('90');
+    expect(nestOv.sheets[1].hasOrientationOverride).toBe(true);
+    // Nếu có thanh hẹp V40×40 (80 mm) đặt đứng dọc trục Y trên tấm ép 90°, xuất .CNC tự tạo đúng Gap 0.8 mm
+    const sh2NarrowVerts = nestOv.sheets[1].placements.filter(
+      (p) => p.placedWidth <= 80.1 && p.placedHeight > p.placedWidth,
+    );
+    const cnc2 = exportNestingSheetToCnc(nestOv.sheets[1], false);
+    expect(cnc2.gapPartCount).toBe(sh2NarrowVerts.length);
+  });
+
+  it('26. Khóa chiều cao flex chân cột trái Danh sách tấm (NestingViewport.tsx): đủ min-h-0, overflow-hidden, chống cắt nửa dòng và giữ luật import 1 chiều', () => {
+    const nestViewportSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/core/components/NestingViewport.tsx'),
+      'utf8',
+    );
+
+    // Khung gốc NestingViewport khóa h-full min-h-0 overflow-hidden
+    expect(nestViewportSrc).toContain(
+      'flex h-full min-h-0 w-full flex-col overflow-hidden bg-[#0B0E14] text-slate-100',
+    );
+
+    // Cột trái Danh sách tấm (cả mở rộng & thu gọn) khóa h-full min-h-0 overflow-hidden
+    expect(nestViewportSrc).toMatch(
+      /aria-label="Danh sách tấm đang thu gọn"[\s\S]{0,120}h-full min-h-0[\s\S]{0,120}overflow-hidden/,
+    );
+    expect(nestViewportSrc).toMatch(
+      /aria-label="Danh sách tấm"[\s\S]{0,120}h-full min-h-0[\s\S]{0,120}overflow-hidden/,
+    );
+
+    // Khối tóm tắt nhóm độ dày có giới hạn chiều cao cuộn & thân listbox có min-h-0 flex-1 overflow-y-auto
+    expect(nestViewportSrc).toContain('max-h-36 space-y-1 overflow-y-auto');
+    expect(nestViewportSrc).toMatch(
+      /role="listbox"[\s\S]{0,120}min-h-0 flex-1 space-y-1 overflow-y-auto/,
+    );
+
+    // Chân cột trái khóa chiều cao tối thiểu, leading-normal và chống rớt dòng
+    expect(nestViewportSrc).toMatch(
+      /Chân cột: Bộ đếm N của M[\s\S]{0,180}min-h-\[30px\] shrink-0[\s\S]{0,120}leading-normal/,
+    );
+    expect(nestViewportSrc).toContain('↑ ↓ ← → đổi tấm');
+    expect(nestViewportSrc).not.toMatch(/SeYoung|G00|\bAPI\b|\bJSON\b/);
+    expect(nestViewportSrc).not.toMatch(/from\s+['"]\.\.\/.*(flanges|batch)/);
+  });
+});
+
+
 

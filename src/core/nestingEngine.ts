@@ -845,6 +845,10 @@ interface SingleSheetScore {
   stepPocketCount: number;
   bestRemnantShortSideMm: number;
   remnantSquareQuality: number;
+  /** Tổng diện tích phôi thuộc nhóm kích thước lớn nhất hiện còn đặt trên tấm này (mm²) */
+  anchorAreaPlacedMm2: number;
+  /** Số nhóm (mục + quy cách) bị nhồi lắt nhắt (<= 5 thanh & chưa hết nhóm) gây chắp vá ở tấm giữa */
+  patchworkPenalty: number;
 }
 
 function createSingleSheetBuilder(ctx: SingleSheetBuildCtx): SingleSheetBuilder {
@@ -1001,6 +1005,140 @@ function groupRectPartsByGeom(
     });
   }
   return groups;
+}
+
+/**
+ * Sắp xếp nhóm thanh chữ nhật theo quy tắc toàn lô "Lớn trước – Nhỏ sau":
+ * ưu tiên chiều dài đơn chiếc (`w0`) → diện tích đơn chiếc (`sample.areaMm2`) → bề rộng (`h0`) → tổng diện tích nhóm.
+ * Tuyệt đối không khóa theo số Mục (`#1, #2, #3`) để tránh phôi nhỏ ở Mục #1 chiếm Tấm #1.
+ */
+function compareRectGroupLargeFirst(a: RectPartGroup, b: RectPartGroup): number {
+  if (Math.abs(b.w0 - a.w0) > 15) return b.w0 - a.w0;
+  const singleAreaDiff = b.sample.areaMm2 - a.sample.areaMm2;
+  if (Math.abs(singleAreaDiff) > 500) return singleAreaDiff;
+  if (Math.abs(b.h0 - a.h0) > 1) return b.h0 - a.h0;
+  return b.totalArea - a.totalArea;
+}
+
+interface LargeAnchorContext {
+  anchorUids: Set<string>;
+  maxW: number;
+  minW: number;
+  hasStratifiedSizes: boolean;
+  remainingCountByItemGeom: Map<string, number>;
+}
+
+/**
+ * Xác định nhóm phôi lớn nhất cần neo nền từ các tấm đầu trên rổ `remaining`:
+ * chỉ kích hoạt khi có phân tầng kích thước rõ rệt (`maxW >= minW * 1.25` và chênh `>= 150 mm`).
+ */
+function extractLargeAnchorContext(
+  remaining: RawNestPart[],
+  ctx: SingleSheetBuildCtx,
+): LargeAnchorContext {
+  let maxW = 0;
+  let minW = Infinity;
+  const rectEntries: Array<{ rp: RawNestPart; w0: number; itemGeomKey: string }> = [];
+  const remainingCountByItemGeom = new Map<string, number>();
+
+  for (const rp of remaining) {
+    if (rp.part.nestingKind !== 'rect-bar' || rp.part.coEdgeBlocked) continue;
+    const t0 = getRotatedTemplate(rp, 0, ctx.tplCache);
+    const hasNotch = t0.polyAreaMm2 < t0.w * t0.h - 200;
+    const gKey = makeRectGeomKey(t0.w, t0.h, hasNotch);
+    const itemGeomKey = `${rp.sourceItemId}|${gKey}`;
+    remainingCountByItemGeom.set(
+      itemGeomKey,
+      (remainingCountByItemGeom.get(itemGeomKey) ?? 0) + 1,
+    );
+    if (t0.w > maxW) maxW = t0.w;
+    if (t0.w < minW) minW = t0.w;
+    rectEntries.push({ rp, w0: t0.w, itemGeomKey });
+  }
+
+  const hasStratifiedSizes =
+    rectEntries.length >= 2 &&
+    Number.isFinite(minW) &&
+    maxW >= minW * 1.25 &&
+    maxW - minW >= 150;
+
+  const anchorUids = new Set<string>();
+  if (hasStratifiedSizes) {
+    const sheetArea = ctx.sheetL * ctx.sheetW;
+    // Sắp giảm dần theo w0 để tìm bậc lớn nhất có tổng diện tích tích lũy đủ mở khối neo (>= 25% tấm)
+    const sortedByW = [...rectEntries].sort((a, b) => b.w0 - a.w0);
+    let cumArea = 0;
+    let effMaxW = maxW;
+    for (const e of sortedByW) {
+      cumArea += e.rp.areaMm2;
+      effMaxW = e.w0;
+      if (cumArea >= sheetArea * 0.25) break;
+    }
+    // Chỉ giữ kỷ luật neo khi bậc hiệu lực effMaxW vẫn lớn hơn rõ rệt so với phôi nhỏ nhất còn lại
+    if (effMaxW >= minW * 1.22 && effMaxW - minW >= 120) {
+      const threshold = effMaxW * 0.88;
+      for (const e of rectEntries) {
+        if (e.w0 >= threshold) {
+          anchorUids.add(e.rp.uid);
+        }
+      }
+    }
+  }
+
+  return {
+    anchorUids,
+    maxW,
+    minW: Number.isFinite(minW) ? minW : 0,
+    hasStratifiedSizes: hasStratifiedSizes && anchorUids.size > 0,
+    remainingCountByItemGeom,
+  };
+}
+
+/**
+ * Đo mức neo phôi lớn (`anchorAreaPlacedMm2`) và mức chắp vá nhiều mẩu lẻ (`patchworkPenalty`) của 1 tấm ứng viên.
+ */
+function computeBatchSheetMetrics(
+  b: SingleSheetBuilder,
+  anchorCtx: LargeAnchorContext,
+  fitsAllRemaining: boolean,
+  ctx: SingleSheetBuildCtx,
+): { anchorAreaPlacedMm2: number; patchworkPenalty: number } {
+  let anchorAreaPlacedMm2 = 0;
+  const placedCountByItemGeom = new Map<string, number>();
+
+  for (const sp of b.ws.placementSpecs) {
+    const rp = sp.raw;
+    if (anchorCtx.anchorUids.has(rp.uid)) {
+      anchorAreaPlacedMm2 += rp.areaMm2;
+    }
+    if (!fitsAllRemaining && rp.part.nestingKind === 'rect-bar' && !rp.part.coEdgeBlocked) {
+      const t0 = getRotatedTemplate(rp, 0, ctx.tplCache);
+      const hasNotch = t0.polyAreaMm2 < t0.w * t0.h - 200;
+      const gKey = makeRectGeomKey(t0.w, t0.h, hasNotch);
+      const itemGeomKey = `${rp.sourceItemId}|${gKey}`;
+      placedCountByItemGeom.set(itemGeomKey, (placedCountByItemGeom.get(itemGeomKey) ?? 0) + 1);
+    }
+  }
+
+  let patchworkPenalty = 0;
+  if (!fitsAllRemaining) {
+    let tinyFragmentGroups = 0;
+    for (const [k, cnt] of placedCountByItemGeom.entries()) {
+      const totalRem = anchorCtx.remainingCountByItemGeom.get(k) ?? cnt;
+      // Chỉ coi là chắp vá nếu nhồi <= 5 thanh lẻ MÀ vẫn còn dư thanh cùng loại chưa xếp hết
+      if (cnt <= 5 && cnt < totalRem) {
+        tinyFragmentGroups++;
+      }
+    }
+    // Phạt mạnh khi có nhóm nhồi lẻ rời rạc (đặc biệt >= 2 nhóm lẻ chắp vá trên 1 tấm giữa)
+    if (tinyFragmentGroups >= 2) {
+      patchworkPenalty = tinyFragmentGroups * 2;
+    } else if (tinyFragmentGroups === 1 && placedCountByItemGeom.size >= 3) {
+      patchworkPenalty = 1;
+    }
+  }
+
+  return { anchorAreaPlacedMm2, patchworkPenalty };
 }
 
 function canFitAtAngle(
@@ -3306,6 +3444,25 @@ function buildRowFirstCandidates(
     if (partialRows.length > 0 && !hasSuspendedCoEdgeCol(partialRows)) {
       rawPlans.push(partialRows);
     }
+
+    // Biến thể Row-First Neo Phôi Lớn (chọn các hàng chứa thanh dài nhất trước, sau đó mới bổ sung hàng nhỏ lấp kín chiều rộng)
+    const rowMaxPartW = (r: RowFirstRowPlan) =>
+      r.items.reduce((mx, it) => (it.w > mx ? it.w : mx), 0);
+    const largeFirstRows = [...fullCheck.rows].sort(
+      (a, rB) => rowMaxPartW(rB) - rowMaxPartW(a) || rB.width - a.width || rB.h - a.h,
+    );
+    const partialLargeRows: RowFirstRowPlan[] = [];
+    let usedHLarge = 0;
+    for (const r of largeFirstRows) {
+      const addH = partialLargeRows.length === 0 ? r.h : g + r.h;
+      if (usedHLarge + addH <= ctx.usableW + SHEET_BOUND_EPS) {
+        partialLargeRows.push(r);
+        usedHLarge = cleanCoord(usedHLarge + addH);
+      }
+    }
+    if (partialLargeRows.length > 0 && !hasSuspendedCoEdgeCol(partialLargeRows)) {
+      rawPlans.push(partialLargeRows);
+    }
   }
 
   // Khử trùng kế hoạch hàng (kèm chữ ký hàng đáy để không bỏ sót biến thể Seed hàng đáy sạch!)
@@ -3321,6 +3478,440 @@ function buildRowFirstCandidates(
     const built = materializeRowFirstBuilder(plan, ctx, arcParts, otherParts, accessoryParts);
     if (built.placedUids.size > 0) {
       out.push(built);
+    }
+  }
+
+  return out;
+}
+
+/**
+ * Sinh ứng viên toàn lô "Lớn trước – Nhỏ sau" cho bài toán nhiều tấm có phân tầng kích thước rõ rệt:
+ *  - Bước 1: Neo khối cột lớn bám đáy `Y = 0` từ `X = 0` (thử đủ hàng `maxRows`, hạ 1 hàng `maxRows - 1`
+ *    khi mở thêm dải trần phẳng sạch, hoặc đóng trọn số hàng chẵn cuối của nhóm lớn nhất).
+ *  - Bước 2: Lấp dải trần phẳng liền mạch phía trên khối neo bằng ĐÚNG 1 nhóm phôi nhỏ sạch.
+ *  - Bước 3: Lấp dải trống bên phải bằng ĐÚNG 1 nhóm phôi sạch (tránh trùng `sourceItemId` của dải trần
+ *    để giữ `floorPenalty = 0`, tôn trọng tuyệt đối luật khóa đuôi Tôn cuộn và chế độ xoay hiệu lực).
+ */
+function buildLargeFirstAnchorCandidates(
+  rectParts: RawNestPart[],
+  arcParts: RawNestPart[],
+  otherParts: RawNestPart[],
+  accessoryParts: RawNestPart[],
+  ctx: SingleSheetBuildCtx,
+): SingleSheetBuilder[] {
+  if (rectParts.length < 4 || ctx.effectiveMode === '90') return [];
+
+  const geomGroups = groupRectPartsByGeom(rectParts, ctx.tplCache).sort(compareRectGroupLargeFirst);
+  if (geomGroups.length < 2) return [];
+
+  const maxW = geomGroups[0].w0;
+  const minW = geomGroups[geomGroups.length - 1].w0;
+  if (maxW < minW * 1.25 || maxW - minW < 150) return [];
+
+  const usableArea = ctx.usableL * ctx.usableW;
+  const totalRectArea = rectParts.reduce((s, p) => s + p.areaMm2, 0);
+  // Bảo vệ hiệu năng cho tấm đơn hỗn hợp kèm cung tròn (VD Test #4 < 300 ms)
+  if (totalRectArea <= usableArea * 0.92 && (arcParts.length > 0 || otherParts.length > 0)) {
+    return [];
+  }
+
+  const g = ctx.rectGap;
+  // Chọn nhóm lớn nhất theo thứ tự Lớn → Nhỏ có đủ diện tích mở khối neo (>= 15% tấm), tránh kẹt khi nhóm dài nhất chỉ còn 1–2 thanh lẻ
+  const anchorGroup =
+    geomGroups.find((gr) => gr.totalArea >= usableArea * 0.15) ?? geomGroups[0];
+  const tplAnchor0 = getRotatedTemplate(anchorGroup.sample, 0, ctx.tplCache);
+  if (!canFitAtAngle(tplAnchor0, ctx.usableL, ctx.usableW)) return [];
+
+  const maxRows = Math.max(1, Math.floor((ctx.usableW + g + SHEET_BOUND_EPS) / (tplAnchor0.h + g)));
+  const maxCols = Math.max(1, Math.floor((ctx.usableL + g + SHEET_BOUND_EPS) / (tplAnchor0.w + g)));
+  const minOtherH = Math.min(...geomGroups.slice(1).map((gr) => gr.h0));
+
+  const rowLimitSet = new Set<number>();
+  rowLimitSet.add(maxRows);
+
+  // Thử hạ 1..2 hàng khối neo khi hạ hàng giúp dải trần phẳng lấp thêm tầng nhỏ và tổng chiều cao phủ kín hơn hẳn (> 15 mm)
+  const topAtMax = cleanCoord(maxRows * tplAnchor0.h + (maxRows - 1) * g);
+  const remAtMax = cleanCoord(ctx.usableW - topAtMax - g);
+  const rowsAtMax =
+    remAtMax >= minOtherH - SHEET_BOUND_EPS
+      ? Math.floor((remAtMax + g + SHEET_BOUND_EPS) / (minOtherH + g))
+      : 0;
+  const coverAtMax =
+    rowsAtMax > 0
+      ? cleanCoord(topAtMax + g + rowsAtMax * minOtherH + (rowsAtMax - 1) * g)
+      : topAtMax;
+
+  let prevRows = rowsAtMax;
+  for (let drop = 1; drop <= 2; drop++) {
+    const candRows = maxRows - drop;
+    if (candRows < 2) break;
+    const topCand = cleanCoord(candRows * tplAnchor0.h + (candRows - 1) * g);
+    const remCand = cleanCoord(ctx.usableW - topCand - g);
+    const rowsCand =
+      remCand >= minOtherH - SHEET_BOUND_EPS
+        ? Math.floor((remCand + g + SHEET_BOUND_EPS) / (minOtherH + g))
+        : 0;
+    const coverCand =
+      rowsCand > 0
+        ? cleanCoord(topCand + g + rowsCand * minOtherH + (rowsCand - 1) * g)
+        : topCand;
+    if (rowsCand > prevRows && coverCand > coverAtMax + 15) {
+      rowLimitSet.add(candRows);
+    }
+    prevRows = rowsCand;
+  }
+
+  // Khi nhóm lớn nhất chỉ còn số thanh vừa đủ < maxRows hàng (tấm chuyển giao cuối của nhóm lớn):
+  // đóng thành băng ngang phẳng bám đáy Y = 0 rồi phủ phẳng toàn bộ dải trên bằng nhóm lớn kế tiếp!
+  const fullAnchorRowsAvail = Math.floor(anchorGroup.parts.length / maxCols);
+  if (fullAnchorRowsAvail >= 1 && fullAnchorRowsAvail < maxRows) {
+    rowLimitSet.add(fullAnchorRowsAvail);
+  }
+
+  const allow90 = ctx.effectiveMode === '0-90' || ctx.effectiveMode === 'smart';
+  const out: SingleSheetBuilder[] = [];
+
+  for (const rowLimit of rowLimitSet) {
+    const b = createSingleSheetBuilder(ctx);
+    const unusedByKey = new Map<string, RawNestPart[]>();
+    for (const gr of geomGroups) {
+      unusedByKey.set(gr.templateKey, [...gr.parts]);
+    }
+
+    // Bước 1: Đóng khối neo ngang `anchorGroup` với chiều cao `rowLimit` hàng bám đáy Y = 0
+    const anchorPool = unusedByKey.get(anchorGroup.templateKey) ?? [];
+    const colsToPlace = Math.min(maxCols, Math.floor(anchorPool.length / rowLimit));
+    if (colsToPlace <= 0) continue;
+
+    let anchorUsed = 0;
+    let anchorEndX = ctx.margin;
+    let anchorTopY = ctx.margin;
+
+    for (let c = 0; c < colsToPlace; c++) {
+      const colX = getNextBlockX(b, ctx, true);
+      if (colX + tplAnchor0.w > ctx.sheetL - ctx.margin + SHEET_BOUND_EPS) break;
+      let curY = ctx.margin;
+      let colTopY = ctx.margin;
+      const itemIds = new Set<string>();
+      let placedInCol = 0;
+
+      for (let r = 0; r < rowLimit && anchorUsed < anchorPool.length; r++) {
+        const rp = anchorPool[anchorUsed];
+        if (!canPlaceWithoutCollision(b.ws, tplAnchor0, colX, curY, ctx.margin, ctx.gap, ctx.coEdge, true)) {
+          break;
+        }
+        addPartToBuilder(b, ctx, rp, tplAnchor0, colX, curY);
+        itemIds.add(rp.sourceItemId);
+        anchorUsed++;
+        placedInCol++;
+        colTopY = Math.max(colTopY, cleanCoord(curY + tplAnchor0.h));
+        curY = cleanCoord(curY + tplAnchor0.h + g);
+      }
+
+      if (placedInCol === 0) break;
+      commitBlock(b, {
+        x: colX,
+        width: tplAnchor0.w,
+        topY: colTopY,
+        baseKind: 'horiz',
+        isRectBlock: true,
+        baseSourceItemIds: itemIds,
+      });
+      anchorEndX = Math.max(anchorEndX, cleanCoord(colX + tplAnchor0.w));
+      anchorTopY = Math.max(anchorTopY, colTopY);
+    }
+
+    if (anchorUsed === 0) continue;
+    unusedByKey.set(anchorGroup.templateKey, anchorPool.slice(anchorUsed));
+
+    const anchorSourceIds = new Set(anchorGroup.parts.map((p) => p.sourceItemId));
+    const roofSourceIds = new Set<string>();
+
+    // Bước 2: Lấp dải trần phẳng liền mạch `[margin .. anchorEndX] × [anchorTopY + g .. sheetW - margin]` bằng ĐÚNG 1 nhóm sạch
+    const roofStartY = cleanCoord(anchorTopY + g);
+    const availRoofH = cleanCoord(ctx.sheetW - ctx.margin - roofStartY);
+    const roofSpanW = cleanCoord(anchorEndX - ctx.margin);
+
+    if (availRoofH >= minOtherH - SHEET_BOUND_EPS && roofSpanW > 10) {
+      interface RoofPick {
+        group: RectPartGroup;
+        tpl0: RotatedTemplateCache;
+        perRow: number;
+        rowsFit: number;
+        placeCount: number;
+        areaMm2: number;
+        usedRoofH: number;
+      }
+      let bestRoof: RoofPick | null = null;
+
+      for (const gr of geomGroups) {
+        if (gr.templateKey === anchorGroup.templateKey) continue;
+        const pool = unusedByKey.get(gr.templateKey) ?? [];
+        if (pool.length === 0) continue;
+        const tpl0 = getRotatedTemplate(gr.sample, 0, ctx.tplCache);
+        if (tpl0.h > availRoofH + SHEET_BOUND_EPS || tpl0.w > roofSpanW + SHEET_BOUND_EPS) continue;
+
+        const perRow = Math.floor((roofSpanW + g + SHEET_BOUND_EPS) / (tpl0.w + g));
+        const rowsFit = Math.floor((availRoofH + g + SHEET_BOUND_EPS) / (tpl0.h + g));
+        if (perRow <= 0 || rowsFit <= 0) continue;
+
+        const placeCount = Math.min(pool.length, perRow * rowsFit);
+        const firstRowBars = Math.min(placeCount, perRow);
+        const coveredW = cleanCoord(firstRowBars * tpl0.w + Math.max(0, firstRowBars - 1) * g);
+        const fullExhausted = placeCount === pool.length;
+        // Chặn nhồi lắt nhắt chỉ phủ < 65% bề rộng trần nếu chưa hết nhóm đó
+        if (!fullExhausted && coveredW < roofSpanW * 0.65) continue;
+        // Trên Tôn cuộn: không xé lẻ 1 nhóm nhỏ thành (trần + 1..3 thanh lẻ rớt sang đoạn sau)
+        if (ctx.isCoilMode && !fullExhausted && pool.length - placeCount <= 3) continue;
+
+        const areaMm2 = placeCount * gr.sample.areaMm2;
+        const actualRows = Math.ceil(placeCount / perRow);
+        const usedRoofH = cleanCoord(actualRows * tpl0.h + Math.max(0, actualRows - 1) * g);
+
+        if (
+          !bestRoof ||
+          areaMm2 > bestRoof.areaMm2 + 25000 ||
+          (Math.abs(areaMm2 - bestRoof.areaMm2) <= 25000 &&
+            (usedRoofH > bestRoof.usedRoofH + 2 ||
+              (Math.abs(usedRoofH - bestRoof.usedRoofH) <= 2 && gr.w0 > bestRoof.group.w0)))
+        ) {
+          bestRoof = { group: gr, tpl0, perRow, rowsFit, placeCount, areaMm2, usedRoofH };
+        }
+      }
+
+      if (bestRoof) {
+        const pool = unusedByKey.get(bestRoof.group.templateKey) ?? [];
+        let placedRoof = 0;
+        let curY = roofStartY;
+        let newTopY = anchorTopY;
+
+        for (let r = 0; r < bestRoof.rowsFit && placedRoof < bestRoof.placeCount; r++) {
+          let curX = ctx.margin;
+          let rowPlaced = 0;
+          for (let c = 0; c < bestRoof.perRow && placedRoof < bestRoof.placeCount; c++) {
+            const rp = pool[placedRoof];
+            if (
+              !canPlaceWithoutCollision(
+                b.ws,
+                bestRoof.tpl0,
+                curX,
+                curY,
+                ctx.margin,
+                ctx.gap,
+                ctx.coEdge,
+                true,
+              )
+            ) {
+              break;
+            }
+            addPartToBuilder(b, ctx, rp, bestRoof.tpl0, curX, curY);
+            roofSourceIds.add(rp.sourceItemId);
+            placedRoof++;
+            rowPlaced++;
+            newTopY = Math.max(newTopY, cleanCoord(curY + bestRoof.tpl0.h));
+            curX = cleanCoord(curX + bestRoof.tpl0.w + g);
+          }
+          if (rowPlaced === 0) break;
+          curY = cleanCoord(curY + bestRoof.tpl0.h + g);
+        }
+
+        if (placedRoof > 0) {
+          unusedByKey.set(bestRoof.group.templateKey, pool.slice(placedRoof));
+          for (const blk of b.blocks) {
+            blk.topY = Math.max(blk.topY, newTopY);
+          }
+        }
+      }
+    }
+
+    // Bước 3: Lấp dải trống bên phải `[rightStartX .. sheetL - margin]` bằng ĐÚNG 1 nhóm sạch (chặn chắp vá nhiều mục)
+    const rightStartX = getNextBlockX(b, ctx, true);
+    const availRightW = cleanCoord(ctx.sheetL - ctx.margin - rightStartX);
+
+    if (availRightW > 20) {
+      interface RightPick {
+        group: RectPartGroup;
+        orient: 0 | 90;
+        tpl: RotatedTemplateCache;
+        cols: number;
+        rows: number;
+        placeCount: number;
+        areaMm2: number;
+        sameItemAsAnchor: boolean;
+        leavesTallCornerGap: boolean;
+      }
+
+      const evalRightOptions = (excludeRoofItems: boolean): RightPick | null => {
+        let bestRight: RightPick | null = null;
+        for (const gr of geomGroups) {
+          const pool = unusedByKey.get(gr.templateKey) ?? [];
+          if (pool.length === 0) continue;
+          if (excludeRoofItems && roofSourceIds.has(gr.sourceItemId)) continue;
+
+          const orientations: Array<0 | 90> = allow90 ? [0, 90] : [0];
+          for (const orient of orientations) {
+            // Khóa tuyệt đối luật Tôn cuộn: sau khối ngang chính CẤM nhét thanh xoay đứng 90° khi loại còn >= 2 thanh!
+            if (ctx.isCoilMode && orient === 90 && pool.length >= 2) continue;
+
+            const tpl = getRotatedTemplate(gr.sample, orient, ctx.tplCache);
+            if (tpl.w > availRightW + SHEET_BOUND_EPS || tpl.h > ctx.usableW + SHEET_BOUND_EPS) {
+              continue;
+            }
+            const colsFit = Math.floor((availRightW + g + SHEET_BOUND_EPS) / (tpl.w + g));
+            const rowsFit = Math.floor((ctx.usableW + g + SHEET_BOUND_EPS) / (tpl.h + g));
+            if (colsFit <= 0 || rowsFit <= 0) continue;
+
+            // Trên Tôn cuộn: chỉ nhận cột ngang ĐẦY (hoặc ngoại lệ đúng 1 thanh cuối)
+            if (ctx.isCoilMode && orient === 0 && pool.length < rowsFit && pool.length > 1) {
+              continue;
+            }
+
+            const maxPlace = ctx.isCoilMode && orient === 0
+              ? Math.min(pool.length, Math.floor(pool.length / rowsFit) * rowsFit) || (pool.length === 1 ? 1 : 0)
+              : Math.min(pool.length, colsFit * rowsFit);
+            if (maxPlace <= 0) continue;
+
+            const usedCols = Math.ceil(maxPlace / rowsFit);
+            const lastColBars = maxPlace - (usedCols - 1) * rowsFit;
+            const lastColH = cleanCoord(lastColBars * tpl.h + Math.max(0, lastColBars - 1) * g);
+            const leavesTallCornerGap =
+              ctx.usableW - lastColH >= 500 && tpl.w >= 100 && maxPlace < pool.length;
+
+            const areaMm2 = maxPlace * gr.sample.areaMm2;
+            const sameItemAsAnchor = anchorSourceIds.has(gr.sourceItemId);
+
+            const isBetter =
+              !bestRight ||
+              (leavesTallCornerGap !== bestRight.leavesTallCornerGap && !leavesTallCornerGap) ||
+              (leavesTallCornerGap === bestRight.leavesTallCornerGap &&
+                (areaMm2 > bestRight.areaMm2 + 15000 ||
+                  (Math.abs(areaMm2 - bestRight.areaMm2) <= 15000 &&
+                    ((sameItemAsAnchor && !bestRight.sameItemAsAnchor) ||
+                      (sameItemAsAnchor === bestRight.sameItemAsAnchor && gr.w0 > bestRight.group.w0)))));
+
+            if (isBetter) {
+              bestRight = {
+                group: gr,
+                orient,
+                tpl,
+                cols: usedCols,
+                rows: rowsFit,
+                placeCount: maxPlace,
+                areaMm2,
+                sameItemAsAnchor,
+                leavesTallCornerGap,
+              };
+            }
+          }
+        }
+        return bestRight;
+      };
+
+      // Ưu tiên tuyệt đối chọn nhóm khác `roofSourceIds` để bảo toàn `floorPenalty = 0` (không xé mục từ dải trần xuống đáy phải)
+      const pickedRight = evalRightOptions(true);
+      if (pickedRight) {
+        const pool = unusedByKey.get(pickedRight.group.templateKey) ?? [];
+        const sliceToPlace = pool.slice(0, pickedRight.placeCount);
+        const actuallyPlaced =
+          pickedRight.orient === 90
+            ? placeRectPartsVerticalClean(b, ctx, sliceToPlace, pickedRight.cols)
+            : placeRectPartsHorizontalClean(b, ctx, sliceToPlace, ctx.isCoilMode && sliceToPlace.length > 1);
+        if (actuallyPlaced > 0) {
+          unusedByKey.set(pickedRight.group.templateKey, pool.slice(actuallyPlaced));
+        }
+      }
+    }
+
+    placeNonRectPartsOnSheet(b, ctx, arcParts, otherParts, accessoryParts);
+    if (b.placedUids.size > 0) {
+      out.push(b);
+    }
+  }
+
+  // Biến thể neo ĐỨNG 90° cho nhóm phôi lớn nhất trên Tôn tấm rời (VD thanh 705×100 đứng 1 tầng cao 705 mm + 5 hàng ngang 397×90 trên đỉnh phẳng = 94%+, 0 hốc lõm)
+  if (!ctx.isCoilMode && allow90) {
+    const tplAnchor90 = getRotatedTemplate(anchorGroup.sample, 90, ctx.tplCache);
+    if (canFitAtAngle(tplAnchor90, ctx.usableL, ctx.usableW)) {
+      const tiers = Math.max(1, Math.floor((ctx.usableW + g + SHEET_BOUND_EPS) / (tplAnchor90.h + g)));
+      const anchorTopY = cleanCoord(tiers * tplAnchor90.h + Math.max(0, tiers - 1) * g);
+      const availRoofH = cleanCoord(ctx.usableW - anchorTopY - g);
+      if (availRoofH >= minOtherH - SHEET_BOUND_EPS) {
+        const bVert = createSingleSheetBuilder(ctx);
+        const unusedByKey = new Map<string, RawNestPart[]>();
+        for (const gr of geomGroups) {
+          unusedByKey.set(gr.templateKey, [...gr.parts]);
+        }
+        const anchorPool = unusedByKey.get(anchorGroup.templateKey) ?? [];
+        const placedV = placeRectPartsVerticalClean(bVert, ctx, anchorPool);
+        if (placedV > 0) {
+          unusedByKey.set(anchorGroup.templateKey, anchorPool.slice(placedV));
+          const vertSpanW = cleanCoord(bVert.curX - ctx.margin);
+          const roofStartY = cleanCoord(anchorTopY + g);
+
+          let bestRoof: {
+            group: RectPartGroup;
+            tpl0: RotatedTemplateCache;
+            perRow: number;
+            rowsFit: number;
+            placeCount: number;
+            areaMm2: number;
+          } | null = null;
+
+          for (const gr of geomGroups) {
+            if (gr.templateKey === anchorGroup.templateKey) continue;
+            const pool = unusedByKey.get(gr.templateKey) ?? [];
+            if (pool.length === 0) continue;
+            const tpl0 = getRotatedTemplate(gr.sample, 0, ctx.tplCache);
+            if (tpl0.h > availRoofH + SHEET_BOUND_EPS || tpl0.w > vertSpanW + SHEET_BOUND_EPS) continue;
+            const perRow = Math.floor((vertSpanW + g + SHEET_BOUND_EPS) / (tpl0.w + g));
+            const rowsFit = Math.floor((availRoofH + g + SHEET_BOUND_EPS) / (tpl0.h + g));
+            if (perRow <= 0 || rowsFit <= 0) continue;
+            const placeCount = Math.min(pool.length, perRow * rowsFit);
+            const areaMm2 = placeCount * gr.sample.areaMm2;
+            if (!bestRoof || areaMm2 > bestRoof.areaMm2 + 15000) {
+              bestRoof = { group: gr, tpl0, perRow, rowsFit, placeCount, areaMm2 };
+            }
+          }
+
+          if (bestRoof) {
+            const pool = unusedByKey.get(bestRoof.group.templateKey) ?? [];
+            let placedRoof = 0;
+            let curY = roofStartY;
+            for (let r = 0; r < bestRoof.rowsFit && placedRoof < bestRoof.placeCount; r++) {
+              let curX = ctx.margin;
+              let rowPlaced = 0;
+              for (let c = 0; c < bestRoof.perRow && placedRoof < bestRoof.placeCount; c++) {
+                const rp = pool[placedRoof];
+                if (
+                  !canPlaceWithoutCollision(
+                    bVert.ws,
+                    bestRoof.tpl0,
+                    curX,
+                    curY,
+                    ctx.margin,
+                    ctx.gap,
+                    ctx.coEdge,
+                    true,
+                  )
+                ) {
+                  break;
+                }
+                addPartToBuilder(bVert, ctx, rp, bestRoof.tpl0, curX, curY);
+                placedRoof++;
+                rowPlaced++;
+                curX = cleanCoord(curX + bestRoof.tpl0.w + g);
+              }
+              if (rowPlaced === 0) break;
+              curY = cleanCoord(curY + bestRoof.tpl0.h + g);
+            }
+          }
+
+          placeNonRectPartsOnSheet(bVert, ctx, arcParts, otherParts, accessoryParts);
+          if (bVert.placedUids.size > 0) {
+            out.push(bVert);
+          }
+        }
+      }
     }
   }
 
@@ -3351,14 +3942,11 @@ function buildSingleSheetCleanCandidates(
   const candidates: SingleSheetBuilder[] = [];
   const mode = ctx.effectiveMode;
 
-  const runPure0 = (sortBy: 'width' | 'area' | 'item'): SingleSheetBuilder => {
+  const runPure0 = (sortBy: 'width' | 'area'): SingleSheetBuilder => {
     const b = createSingleSheetBuilder(ctx);
     const ordered = [...groups].sort((a, gB) => {
-      if (sortBy === 'area') return gB.totalArea - a.totalArea || gB.w0 - a.w0;
-      if (sortBy === 'item') {
-        return a.sourceItemId.localeCompare(gB.sourceItemId) || gB.w0 - a.w0 || gB.h0 - a.h0;
-      }
-      return gB.w0 - a.w0 || gB.h0 - a.h0;
+      if (sortBy === 'area') return gB.totalArea - a.totalArea || compareRectGroupLargeFirst(a, gB);
+      return compareRectGroupLargeFirst(a, gB);
     });
 
     const leftovers: RectPartGroup[] = [];
@@ -3397,8 +3985,8 @@ function buildSingleSheetCleanCandidates(
 
     const cmp = (a: RectPartGroup, gB: RectPartGroup) =>
       sortBy === 'area'
-        ? gB.totalArea - a.totalArea || gB.w0 - a.w0
-        : gB.w0 - a.w0 || gB.totalArea - a.totalArea;
+        ? gB.totalArea - a.totalArea || compareRectGroupLargeFirst(a, gB)
+        : compareRectGroupLargeFirst(a, gB);
 
     standable.sort(cmp);
     mustHoriz.sort(cmp);
@@ -3433,8 +4021,8 @@ function buildSingleSheetCleanCandidates(
       else mustHoriz.push(g);
     }
 
-    mustHoriz.sort((a, gB) => gB.w0 - a.w0 || gB.totalArea - a.totalArea);
-    flexible.sort((a, gB) => gB.totalArea - a.totalArea || gB.w0 - a.w0);
+    mustHoriz.sort(compareRectGroupLargeFirst);
+    flexible.sort(compareRectGroupLargeFirst);
 
     const remMustHoriz: RectPartGroup[] = [];
     const remFlexible: RectPartGroup[] = [];
@@ -3793,7 +4381,7 @@ function buildSingleSheetCleanCandidates(
       ctx.isCoilMode
         ? groupRectPartsByGeom(remRawParts, ctx.tplCache)
         : [...plainGroups, ...groupRectParts(remNotchParts, ctx.tplCache)]
-    ).sort((a, gB) => gB.totalArea - a.totalArea || gB.w0 - a.w0);
+    ).sort(compareRectGroupLargeFirst);
 
     for (const g of remGroups) {
       let rem = g.parts;
@@ -3868,7 +4456,7 @@ function buildSingleSheetCleanCandidates(
   if (mode === '0') {
     candidates.push(runPure0('width'));
     if (groups.length > 1) {
-      candidates.push(runPure0('area'), runPure0('item'));
+      candidates.push(runPure0('area'));
     }
   } else if (mode === '90') {
     candidates.push(runPure90('height'));
@@ -3906,6 +4494,20 @@ function buildSingleSheetCleanCandidates(
       if (hasStandable) {
         candidates.push(runSmartNotchChain('vert'));
       }
+    }
+  }
+
+  // Bổ sung ứng viên Neo Khối Lớn + Dải Trần Phẳng (1 loại sạch) + Dải Phải sạch cho lô nhiều tấm đa cỡ
+  if (mode !== '90') {
+    const largeFirstCands = buildLargeFirstAnchorCandidates(
+      rectParts,
+      arcParts,
+      otherParts,
+      accessoryParts,
+      ctx,
+    );
+    if (largeFirstCands.length > 0) {
+      candidates.push(...largeFirstCands);
     }
   }
 
@@ -3972,8 +4574,8 @@ function buildCoilSheetCandidates(
     const b = createSingleSheetBuilder(ctx);
     const ordered = [...geomGroups].sort((a, gB) =>
       opts.sortBy === 'area'
-        ? gB.totalArea - a.totalArea || gB.w0 - a.w0
-        : gB.w0 - a.w0 || gB.totalArea - a.totalArea,
+        ? gB.totalArea - a.totalArea || compareRectGroupLargeFirst(a, gB)
+        : compareRectGroupLargeFirst(a, gB),
     );
 
     const notchParts: RawNestPart[] = [];
@@ -4431,6 +5033,8 @@ function evaluateSingleSheetCandidate(
       stepPocketCount: 99,
       bestRemnantShortSideMm: 0,
       remnantSquareQuality: 0,
+      anchorAreaPlacedMm2: 0,
+      patchworkPenalty: 0,
     };
   }
 
@@ -4527,6 +5131,8 @@ function evaluateSingleSheetCandidate(
     stepPocketCount: -1,
     bestRemnantShortSideMm: -1,
     remnantSquareQuality: -1,
+    anchorAreaPlacedMm2: 0,
+    patchworkPenalty: 0,
   };
 }
 
@@ -4589,35 +5195,25 @@ function isFlatScoreFragmented(s: SingleSheetScore): boolean {
   );
 }
 
-/** So sánh 3 tầng đầu (Tầng 1: Ít tôn thừa -> Tầng 2: X_end nhỏ -> Tầng 3: Bám đáy Y=0) */
-function compareSheetScoresTier1To3(a: SingleSheetScore, b: SingleSheetScore): number {
-  if (a.fitsAllRemaining !== b.fitsAllRemaining) {
-    return a.fitsAllRemaining ? -1 : 1;
-  }
-  if (Math.abs(a.wasteAreaMm2 - b.wasteAreaMm2) > 1) {
-    return a.wasteAreaMm2 - b.wasteAreaMm2;
-  }
-  if (Math.abs(a.xEndMm - b.xEndMm) > 0.5) {
-    return a.xEndMm - b.xEndMm;
-  }
-  if (a.floorPenalty !== b.floorPenalty) {
-    return a.floorPenalty - b.floorPenalty;
-  }
-  if (Math.abs(a.avgCenterYRatio - b.avgCenterYRatio) > 1e-3) {
-    return a.avgCenterYRatio - b.avgCenterYRatio;
-  }
-  return 0;
-}
-
-/** Bộ so sánh từ điển đủ 4 tầng (có phạt tôn thừa phân mảnh & biên dạng lõm — 100% bắc cầu) */
+/** Bộ so sánh từ điển đủ 4 tầng + neo phôi lớn toàn lô & chống chắp vá (100% bắc cầu) */
 function compareSheetScoresWithFrag(
   a: SingleSheetScore,
+  aAnchorRank: number,
+  aPatchRank: number,
   aFragRank: number,
   b: SingleSheetScore,
+  bAnchorRank: number,
+  bPatchRank: number,
   bFragRank: number,
 ): number {
   if (a.fitsAllRemaining !== b.fitsAllRemaining) {
     return a.fitsAllRemaining ? -1 : 1;
+  }
+  if (aAnchorRank !== bAnchorRank) {
+    return aAnchorRank - bAnchorRank;
+  }
+  if (aPatchRank !== bPatchRank) {
+    return aPatchRank - bPatchRank;
   }
   if (Math.abs(a.wasteAreaMm2 - b.wasteAreaMm2) > 1) {
     return a.wasteAreaMm2 - b.wasteAreaMm2;
@@ -4656,7 +5252,7 @@ function compareSheetScoresWithFrag(
 
 /**
  * Xếp tối ưu 1 tấm tôn trên rổ phôi còn lại `remaining` với chế độ xoay `effectiveMode`:
- * sinh các ứng viên Khối cột / Dải sạch + Row-First Bottom-Up → chấm điểm 4 tầng (kèm phạt tôn thừa phân mảnh & hốc lõm) → kiểm định đa giác thật 100%.
+ * sinh các ứng viên Khối cột / Neo Lớn trước – Nhỏ sau / Row-First Bottom-Up → chấm điểm toàn lô & 4 tầng → kiểm định đa giác thật 100%.
  */
 function packBestSingleSheet(
   remaining: RawNestPart[],
@@ -4668,26 +5264,91 @@ function packBestSingleSheet(
     (c) => c.placedUids.size > 0,
   );
 
-  const scored = rawCandidates.map((cand) => ({
-    cand,
-    score: evaluateSingleSheetCandidate(
+  const anchorCtx = extractLargeAnchorContext(remaining, ctx);
+  const sheetArea = ctx.sheetL * ctx.sheetW;
+
+  const scored = rawCandidates.map((cand) => {
+    const score = evaluateSingleSheetCandidate(
       cand,
       remaining.length,
       ctx.sheetL,
       ctx.sheetW,
       ctx.rectGap,
-    ),
-    fragRank: 0,
-  }));
-
-  scored.sort((a, b) => compareSheetScoresTier1To3(a.score, b.score));
+    );
+    const batchMetrics = computeBatchSheetMetrics(cand, anchorCtx, score.fitsAllRemaining, ctx);
+    score.anchorAreaPlacedMm2 = batchMetrics.anchorAreaPlacedMm2;
+    score.patchworkPenalty = batchMetrics.patchworkPenalty;
+    return {
+      cand,
+      score,
+      anchorRank: 0,
+      patchRank: 0,
+      fragRank: 0,
+    };
+  });
 
   if (scored.length > 0) {
+    const anyFitsAll = scored.some((e) => e.score.fitsAllRemaining);
+
+    // Kỷ luật toàn lô "Lớn trước – Nhỏ sau": chỉ kích hoạt trên bài toán nhiều tấm có phân tầng kích thước rõ rệt.
+    // Chỉ tính maxAnchorArea trên các ứng viên hợp lệ (floorPenalty tối ưu) của chế độ xoay hiện tại để không xung đột sheetOrientationOverrides!
+    if (!anyFitsAll && anchorCtx.hasStratifiedSizes && anchorCtx.anchorUids.size > 0) {
+      const minFloorAll = Math.min(...scored.map((e) => e.score.floorPenalty));
+      const eligibleForAnchor = scored.filter((e) => e.score.floorPenalty === minFloorAll);
+      const maxAnchorArea = Math.max(
+        0,
+        ...eligibleForAnchor.map((e) => e.score.anchorAreaPlacedMm2),
+      );
+      if (maxAnchorArea >= sheetArea * 0.25) {
+        const minAcceptAnchor = Math.max(maxAnchorArea * 0.45, Math.min(maxAnchorArea * 0.72, sheetArea * 0.25));
+        for (const entry of scored) {
+          entry.anchorRank =
+            entry.score.floorPenalty === minFloorAll &&
+            entry.score.anchorAreaPlacedMm2 >= minAcceptAnchor
+              ? 0
+              : 1;
+        }
+        const anchorTop = scored.filter((e) => e.anchorRank === 0);
+        if (anchorTop.length > 1) {
+          const minWasteInAnchor = Math.min(...anchorTop.map((e) => e.score.wasteAreaMm2));
+          const hasCleanNonPatch = anchorTop.some(
+            (e) =>
+              e.score.patchworkPenalty === 0 &&
+              e.score.wasteAreaMm2 <= minWasteInAnchor + sheetArea * 0.018,
+          );
+          if (hasCleanNonPatch) {
+            for (const entry of anchorTop) {
+              if (entry.score.patchworkPenalty > 0) {
+                entry.patchRank = 1;
+              }
+            }
+          }
+        }
+      }
+    }
+
+    scored.sort((a, b) =>
+      compareSheetScoresWithFrag(
+        a.score,
+        a.anchorRank,
+        a.patchRank,
+        0,
+        b.score,
+        b.anchorRank,
+        b.patchRank,
+        0,
+      ),
+    );
+
     const bestFits = scored[0].score.fitsAllRemaining;
+    const bestAnchorRank = scored[0].anchorRank;
+    const bestPatchRank = scored[0].patchRank;
     const bestWaste = scored[0].score.wasteAreaMm2;
     const topGroup = scored.filter(
       (e) =>
         e.score.fitsAllRemaining === bestFits &&
+        e.anchorRank === bestAnchorRank &&
+        e.patchRank === bestPatchRank &&
         Math.abs(e.score.wasteAreaMm2 - bestWaste) <= 1,
     );
     const minFloorPenalty = Math.min(...topGroup.map((e) => e.score.floorPenalty));
@@ -4730,7 +5391,16 @@ function packBestSingleSheet(
     }
 
     scored.sort((a, b) =>
-      compareSheetScoresWithFrag(a.score, a.fragRank, b.score, b.fragRank),
+      compareSheetScoresWithFrag(
+        a.score,
+        a.anchorRank,
+        a.patchRank,
+        a.fragRank,
+        b.score,
+        b.anchorRank,
+        b.patchRank,
+        b.fragRank,
+      ),
     );
   }
 
@@ -4759,6 +5429,8 @@ interface CoilSheetScore {
   innerRemnantCount: number;
   stepPocketCount: number;
   bestInnerRemnantShortSideMm: number;
+  anchorAreaPlacedMm2: number;
+  patchworkPenalty: number;
 }
 
 /**
@@ -4793,6 +5465,8 @@ function evaluateCoilSheetCandidate(
       innerRemnantCount: 99,
       stepPocketCount: 99,
       bestInnerRemnantShortSideMm: 0,
+      anchorAreaPlacedMm2: 0,
+      patchworkPenalty: 0,
     };
   }
 
@@ -4881,6 +5555,8 @@ function evaluateCoilSheetCandidate(
     innerRemnantCount: -1,
     stepPocketCount: -1,
     bestInnerRemnantShortSideMm: 0,
+    anchorAreaPlacedMm2: 0,
+    patchworkPenalty: 0,
   };
 }
 
@@ -4940,8 +5616,12 @@ function isCoilScoreFragmented(s: CoilSheetScore): boolean {
 /** So sánh 2 ứng viên Tôn cuộn (trả < 0 nếu a tốt hơn b — 100% bắc cầu) */
 function compareCoilSheetScores(
   a: CoilSheetScore,
+  aAnchorRank: number,
+  aPatchRank: number,
   aFragRank: number,
   b: CoilSheetScore,
+  bAnchorRank: number,
+  bPatchRank: number,
   bFragRank: number,
 ): number {
   if (a.tailVertSplitPenalty !== b.tailVertSplitPenalty) {
@@ -4988,7 +5668,13 @@ function compareCoilSheetScores(
     return b.bestInnerRemnantShortSideMm - a.bestInnerRemnantShortSideMm;
   }
 
-  // Cả 2 đều là tấm cuộn giữa: ưu tiên mật độ thực vùng cắt 0..X_end cao nhất, sau đó diện tích phôi lớn hơn (ít lần ngắt cuộn)
+  // Cả 2 đều là tấm cuộn giữa: neo nhóm phôi lớn nhất trước → chống chắp vá → mật độ vùng cắt 0..X_end cao nhất
+  if (aAnchorRank !== bAnchorRank) {
+    return aAnchorRank - bAnchorRank;
+  }
+  if (aPatchRank !== bPatchRank) {
+    return aPatchRank - bPatchRank;
+  }
   if (Math.abs(a.coilEffectiveUtil - b.coilEffectiveUtil) > 0.005) {
     return b.coilEffectiveUtil - a.coilEffectiveUtil;
   }
@@ -5019,7 +5705,7 @@ function compareCoilSheetScores(
 
 /**
  * Xếp tối ưu 1 đoạn/tấm Tôn cuộn (`t <= 1.5 mm`) trên rổ phôi còn lại `remaining`:
- * sinh các ứng viên Tôn cuộn + Row-First Bottom-Up → chấm điểm tối ưu `sum(X_end)`, mật độ vùng cắt & chống lõm/phân mảnh → kiểm định đa giác thật 100%.
+ * sinh các ứng viên Tôn cuộn + Neo Lớn trước – Nhỏ sau + Row-First Bottom-Up → chấm điểm tối ưu `sum(X_end)` → kiểm định đa giác thật 100%.
  */
 function packBestCoilSheet(
   remaining: RawNestPart[],
@@ -5041,11 +5727,22 @@ function packBestCoilSheet(
     }
   }
 
-  const scored = rawCandidates.map((cand) => ({
-    cand,
-    score: evaluateCoilSheetCandidate(cand, remaining, ctx, remainingGeomCount),
-    fragRank: 0,
-  }));
+  const anchorCtx = extractLargeAnchorContext(remaining, ctx);
+  const sheetArea = ctx.sheetL * ctx.sheetW;
+
+  const scored = rawCandidates.map((cand) => {
+    const score = evaluateCoilSheetCandidate(cand, remaining, ctx, remainingGeomCount);
+    const batchMetrics = computeBatchSheetMetrics(cand, anchorCtx, score.fitsAllRemaining, ctx);
+    score.anchorAreaPlacedMm2 = batchMetrics.anchorAreaPlacedMm2;
+    score.patchworkPenalty = batchMetrics.patchworkPenalty;
+    return {
+      cand,
+      score,
+      anchorRank: 0,
+      patchRank: 0,
+      fragRank: 0,
+    };
+  });
 
   // Đánh giá chi tiết mảng tôn thừa nội bộ cho các ứng viên sạch khóa đuôi thuộc nhóm tấm cuối (fitsAllRemaining)
   const cleanFinalGroup = scored.filter(
@@ -5075,10 +5772,60 @@ function packBestCoilSheet(
         }
       }
     }
+  } else if (anchorCtx.hasStratifiedSizes && anchorCtx.anchorUids.size > 0) {
+    // Tôn cuộn nhiều đoạn đa cỡ: chỉ tính maxAnchorArea trên các ứng viên sạch khóa đuôi của chế độ xoay hiện tại!
+    const eligibleCoil = scored.filter(
+      (e) =>
+        e.score.tailVertSplitPenalty === 0 &&
+        e.score.vertOnHorizPenalty === 0 &&
+        !e.score.fitsAllRemaining,
+    );
+    if (eligibleCoil.length > 0) {
+      const minFloorCoil = Math.min(...eligibleCoil.map((e) => e.score.floorPenalty));
+      const cleanFloorCoil = eligibleCoil.filter((e) => e.score.floorPenalty === minFloorCoil);
+      const maxAnchorArea = Math.max(
+        0,
+        ...cleanFloorCoil.map((e) => e.score.anchorAreaPlacedMm2),
+      );
+      if (maxAnchorArea >= sheetArea * 0.22) {
+        for (const entry of eligibleCoil) {
+          entry.anchorRank =
+            entry.score.floorPenalty === minFloorCoil &&
+            entry.score.anchorAreaPlacedMm2 >= maxAnchorArea * 0.7
+              ? 0
+              : 1;
+        }
+        const coilAnchorTop = eligibleCoil.filter((e) => e.anchorRank === 0);
+        if (coilAnchorTop.length > 1) {
+          const maxUtilInAnchor = Math.max(...coilAnchorTop.map((e) => e.score.coilEffectiveUtil));
+          const hasCleanNonPatch = coilAnchorTop.some(
+            (e) =>
+              e.score.patchworkPenalty === 0 &&
+              e.score.coilEffectiveUtil >= maxUtilInAnchor - 0.018,
+          );
+          if (hasCleanNonPatch) {
+            for (const entry of coilAnchorTop) {
+              if (entry.score.patchworkPenalty > 0) {
+                entry.patchRank = 1;
+              }
+            }
+          }
+        }
+      }
+    }
   }
 
   scored.sort((a, b) =>
-    compareCoilSheetScores(a.score, a.fragRank, b.score, b.fragRank),
+    compareCoilSheetScores(
+      a.score,
+      a.anchorRank,
+      a.patchRank,
+      a.fragRank,
+      b.score,
+      b.anchorRank,
+      b.patchRank,
+      b.fragRank,
+    ),
   );
 
   for (const entry of scored) {
