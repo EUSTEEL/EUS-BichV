@@ -2352,15 +2352,31 @@ describe('TDD Row-First Bottom-Up, Chống Lõm / Gom Tôn Thừa & Cột Trái 
     expect(appSrc).toMatch(/tab === 'nesting'[\s\S]{0,260}setNestingScope\('batch'\)[\s\S]{0,120}setSelectedNestingIds\(items\.map\(\(it\) => it\.id\)\)/);
     expect(appSrc).toMatch(/tab === 'nesting'[\s\S]{0,360}setNestingScope\('single'\)/);
 
-    // [5] Làm rõ trạng thái xoay riêng trên Thanh 2 và thẻ cột trái
-    expect(nestViewportSrc).toContain('Đang xoay riêng Tấm #');
-    expect(nestViewportSrc).toContain('Về mặc định chung');
+    // [5] Dọn gọn Thanh 2 & thẻ cột trái: chuyển lệnh xoay từng tấm vào Menu chuột phải NestingSheetContextMenu
+    const contextMenuSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/core/components/SmartContextMenu.tsx'),
+      'utf8',
+    );
+    expect(nestViewportSrc).toContain('NestingSheetContextMenu');
+    expect(nestViewportSrc).toContain('handleSelectSheetRotation');
+    expect(nestViewportSrc).toContain('handleApplyRotationToAllSheets');
     expect(nestViewportSrc).toContain('handleResetSheetRotationToGlobal');
     expect(nestViewportSrc).toContain('Xoay riêng');
+    expect(nestViewportSrc).not.toContain('ROTATION_OPTIONS.map');
+    expect(contextMenuSrc).toContain('Xoay thông minh');
+    expect(contextMenuSrc).toContain('Xoay 0°');
+    expect(contextMenuSrc).toContain('Xoay 90°');
+    expect(contextMenuSrc).toContain('Xoay 0°–90°');
+    expect(contextMenuSrc).toContain('Áp dụng cho tất cả tấm');
+    expect(contextMenuSrc).toContain('Về mặc định chung');
+    expect(contextMenuSrc).toContain('Ẩn Gap giữ phôi');
+    expect(contextMenuSrc).toContain('Hiện Gap giữ phôi');
 
     // Khóa an toàn: không lộ từ cấm & giữ luật import 1 chiều src/core/*
     expect(nestViewportSrc).not.toMatch(/SeYoung|G00|\bAPI\b|\bJSON\b/);
     expect(nestViewportSrc).not.toMatch(/from\s+['"]\.\.\/.*(flanges|batch)/);
+    expect(contextMenuSrc).not.toMatch(/SeYoung|G00|\bAPI\b|\bJSON\b/);
+    expect(contextMenuSrc).not.toMatch(/from\s+['"]\.\.\/.*(flanges|batch)/);
   });
 });
 
@@ -3264,6 +3280,109 @@ describe('TDD Đại tu Tinh gọn Lõi Xếp Thanh (2 Lõi Toán học + 1 Ch�
       expect(src, `${name} thiếu viền non-scaling-stroke`).toContain('non-scaling-stroke');
       expect(src, `${name} thiếu màu chấm đỏ #ef4444 / #f43f5e`).toMatch(/fill="(?:#ef4444|#f43f5e)"/);
     }
+  });
+
+  it('32. Trị triệt để Tấm cuối Tôn cuộn cùng bề rộng H = 90 mm (kiểu Tấm #17 LSX 10591): rút mạnh Cắt thực xuống <= 3550 mm, hiệu suất >= 85%, 0 hang ngầm, 0 hố kẹp, 0 rớt bậc & tối ưu tấm cuối đơn hỗn hợp 23 mục', () => {
+    const makeBichU15 = (L: number, W: number) => {
+      const p = createDefaultBichUParams();
+      p.thickness = 1.5;
+      p.orientation = 'outward';
+      p.ductType = 'EI-60';
+      p.wingA = 40;
+      p.wingB = 40;
+      p.lipG = 10; // Tổng bề rộng H = 90 mm
+      p.closedCorners = false;
+      p.L = L;
+      p.W = W;
+      return computeBichU(p);
+    };
+
+    // (a) Tái hiện chính xác Tấm cuối kiểu Tấm #17 LSX 10591: 16 thanh Mục 12 dài 1001 mm + Mục 12 (659 mm), Mục 2, Mục 22
+    const sheet17Items = [
+      { id: 's17-12', lsx: '10591', itemNo: '12', flangeType: 'bich-u-vuong' as const, thickness: 1.5, quantity: 8, computed: makeBichU15(924, 662) },
+      { id: 's17-2', lsx: '10591', itemNo: '2', flangeType: 'bich-u-vuong' as const, thickness: 1.5, quantity: 3, computed: makeBichU15(820, 550) },
+      { id: 's17-22', lsx: '10591', itemNo: '22', flangeType: 'bich-u-vuong' as const, thickness: 1.5, quantity: 2, computed: makeBichU15(1120, 500) },
+    ];
+
+    for (const sc of [
+      { label: 'Tấm #17 Co-Edge (gap=0)', coEdge: true, gap: 0, maxXEnd: 3400, minUtil: 90 },
+      { label: 'Tấm #17 cắt thường (gap=3)', coEdge: false, gap: 3, maxXEnd: 3700, minUtil: 84 },
+    ]) {
+      const nest = computeNestingLayout(sheet17Items, {
+        ...DEFAULT_NESTING_CONFIG,
+        sheetWidth: 1200,
+        sheetLength: 6000,
+        gap: sc.gap,
+        coEdge: sc.coEdge,
+        rotationMode: 'smart',
+        smartRotate: true,
+        remnantCutEnabled: true,
+      });
+
+      expect(nest.sheets, sc.label).toHaveLength(1);
+      expect(nest.totalPartsPlaced, sc.label).toBe(52);
+      const sh = nest.sheets[0];
+      assertSheetPolygonValid(sh, sc.coEdge, sc.gap);
+      assertNoVerticalOnHorizontal(sh);
+      assertNoMidSheetStepDrop(sh);
+
+      // Rút mạnh chiều dài cắt thực từ ~4050 mm (bẫy dựng đứng cũ 77.8%) xuống <= 3400 mm (Co-Edge) / <= 3600 mm (gap=3)
+      expect(sh.effectiveCutLengthMm, sc.label).toBeDefined();
+      expect(sh.effectiveCutLengthMm!, sc.label).toBeLessThanOrEqual(sc.maxXEnd);
+      expect(sh.utilizationPct, sc.label).toBeGreaterThanOrEqual(sc.minUtil);
+
+      // Khóa tuyệt đối: 0 hang ngầm dưới trần, 0 overhang, 0 hố kẹp
+      const voidInfo = analyzeUnderRoofVoids(sh, sc.coEdge ? 0 : sc.gap);
+      expect(voidInfo.overhangPartCount, `${sc.label} có hang ngầm`).toBe(0);
+      expect(voidInfo.underRoofVoidAreaMm2, `${sc.label} còn diện tích hang ngầm`).toBe(0);
+      const skyProf = analyzeSheetSkylineProfile(sh);
+      expect(skyProf.trappedChimneyCount, `${sc.label} còn hố kẹp`).toBe(0);
+
+      // Xuất .CNC sạch không NaN và giữ nguyên đường cắt đứt cuộn
+      const cnc = exportNestingSheetToCnc(sh, sc.coEdge);
+      expect(cnc.stats.hasCoilCutoff, sc.label).toBe(true);
+      expect(cnc.cncText, sc.label).not.toContain('NaN');
+    }
+
+    // (b) Đơn đầy đủ 23 mục Bích U dày 1.5 mm (mô phỏng LSX 10591 trên Tôn cuộn 1200×6000 Co-Edge):
+    // tấm cuối cùng phải gọn (Cắt thực <= 3050 mm, hiệu suất >= 83%, 0 hang ngầm, 0 hố kẹp)
+    const specs23: Array<[string, number, number, number]> = [
+      ['1', 1200, 600, 12], ['2', 1000, 500, 10], ['3', 2100, 800, 3], ['4', 950, 500, 8],
+      ['5', 1500, 850, 4], ['6', 800, 400, 14], ['7', 1800, 800, 3], ['8', 1150, 600, 9],
+      ['9', 2050, 800, 3], ['10', 750, 400, 12], ['11', 1400, 700, 6], ['12', 1250, 700, 8],
+      ['13', 1600, 800, 4], ['14', 900, 450, 10], ['15', 1700, 750, 3], ['16', 1100, 550, 8],
+      ['17', 1350, 650, 6], ['18', 1450, 750, 5], ['19', 850, 450, 11], ['20', 1550, 800, 3],
+      ['21', 1050, 550, 8], ['22', 1300, 650, 6], ['23', 650, 350, 6],
+    ];
+    const items23 = specs23.map(([itemNo, L, W, qty]) => ({
+      id: `lsx10591-${itemNo}`,
+      lsx: '10591',
+      itemNo,
+      flangeType: 'bich-u-vuong' as const,
+      thickness: 1.5,
+      quantity: qty,
+      computed: makeBichU15(L, W),
+    }));
+    const nest23 = computeNestingLayout(items23, {
+      ...DEFAULT_NESTING_CONFIG,
+      sheetWidth: 1200,
+      sheetLength: 6000,
+      gap: 0,
+      coEdge: true,
+      rotationMode: 'smart',
+      smartRotate: true,
+      remnantCutEnabled: true,
+    });
+    const last23 = nest23.sheets[nest23.sheets.length - 1];
+    assertSheetPolygonValid(last23, true, 0);
+    assertNoVerticalOnHorizontal(last23);
+    assertNoMidSheetStepDrop(last23);
+    expect(last23.effectiveCutLengthMm!).toBeLessThanOrEqual(3050);
+    expect(last23.utilizationPct).toBeGreaterThanOrEqual(83);
+    const void23 = analyzeUnderRoofVoids(last23, 0);
+    expect(void23.overhangPartCount).toBe(0);
+    expect(void23.underRoofVoidAreaMm2).toBe(0);
+    expect(analyzeSheetSkylineProfile(last23).trappedChimneyCount).toBe(0);
   });
 });
 

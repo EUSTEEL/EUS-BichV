@@ -2,17 +2,25 @@ import React, { useEffect } from 'react';
 import {
   Archive,
   ArrowLeftRight,
+  ArrowRightToLine,
   BookmarkPlus,
   Box,
+  Check,
   Circle,
   Download,
+  Eye,
+  EyeOff,
   FileText,
   GitBranchPlus,
   Maximize2,
+  Pencil,
+  RotateCcw,
   RotateCw,
   Scissors,
   Settings,
   SlidersHorizontal,
+  Sparkles,
+  X,
 } from 'lucide-react';
 import { getEusStandardOvalSpec } from '../globalSettings';
 import { DEFAULT_OVAL_HOLE, DEFAULT_ROUND_HOLE, formatCleanNumber } from '../holeDistribution';
@@ -32,6 +40,7 @@ import type {
   GlobalSettings,
   HoleSpec,
   MultiViewCount,
+  NestingRotationMode,
   NestingSheetConfig,
   OuterBarMode,
   Phase1FlangeId,
@@ -1023,7 +1032,7 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
               className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left font-medium text-sky-300 hover:bg-slate-800"
             >
               <Maximize2 className="h-3.5 w-3.5" />
-              Zoom vừa khung (Fit)
+              Vừa khung
             </button>
 
             <div className="px-1">
@@ -1040,7 +1049,7 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
                 }`}
               >
                 <Scissors className="h-3 w-3 shrink-0" />
-                <span className="truncate">Cắt Trùng Đường (0mm)</span>
+                <span className="truncate">Cắt Trùng Đường (0 mm)</span>
               </button>
             </div>
 
@@ -1049,13 +1058,13 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
                 <RotateCw className="h-3 w-3" />
                 <span>Chế độ xoay phôi</span>
               </div>
-              <div className="grid grid-cols-4 gap-1">
+              <div className="grid grid-cols-2 gap-1">
                 {(
                   [
-                    { id: '0', lbl: '0°' },
-                    { id: '90', lbl: '90°' },
-                    { id: '0-90', lbl: '0°/90°' },
-                    { id: 'smart', lbl: 'T.Minh' },
+                    { id: 'smart', lbl: 'Xoay thông minh' },
+                    { id: '0', lbl: 'Xoay 0°' },
+                    { id: '90', lbl: 'Xoay 90°' },
+                    { id: '0-90', lbl: 'Xoay 0°–90°' },
                   ] as const
                 ).map((rm) => {
                   const curMode =
@@ -1072,7 +1081,7 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
                         });
                         onClose();
                       }}
-                      className={`rounded border px-1 py-1 text-[10px] font-medium ${
+                      className={`rounded border px-1.5 py-1 text-[10px] font-medium ${
                         curMode === rm.id
                           ? 'border-sky-400 bg-sky-600 text-white'
                           : 'border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700'
@@ -1109,7 +1118,7 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
                 className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left font-semibold text-slate-200 hover:bg-slate-800"
               >
                 <Archive className="h-3.5 w-3.5 text-sky-400" />
-                Xem trước & Tải .ZIP
+                Xem trước và tải gói ZIP
               </button>
             )}
 
@@ -1139,6 +1148,438 @@ export const SmartContextMenu: React.FC<SmartContextMenuProps> = ({
               Cài đặt
             </button>
           </>
+        )}
+      </div>
+    </div>
+  );
+};
+
+export type NestingSheetContextMenuMode = 'sheet' | 'edit-part' | 'edit-canvas';
+
+export interface NestingSheetContextMenuState {
+  x: number;
+  y: number;
+  mode: NestingSheetContextMenuMode;
+  sheetIdx: number;
+}
+
+export interface NestingSheetTransferTarget {
+  idx: number;
+  label: string;
+}
+
+interface NestingSheetContextMenuProps {
+  menu: NestingSheetContextMenuState | null;
+  containerRef: React.RefObject<HTMLDivElement | null>;
+  sheetTitle: string;
+  sheetSubtitle?: string;
+  isStagingSheet: boolean;
+  isManualEdited: boolean;
+  activeRotationMode: NestingRotationMode;
+  hasOrientationOverride: boolean;
+  showGapMarkers: boolean;
+  gapPartCount: number;
+  selectedCount: number;
+  transferTargets: NestingSheetTransferTarget[];
+  onSetSheetRotationMode: (sheetIdx: number, mode: NestingRotationMode) => void;
+  onApplyRotationToAll: (sheetIdx: number) => void;
+  onResetRotationToGlobal: (sheetIdx: number) => void;
+  onEnterEdit2D: (sheetIdx: number) => void;
+  onUnlockManualSheet: (sheetIdx: number) => void;
+  onToggleGapMarkers: () => void;
+  onFit: () => void;
+  onPreviewSheetCnc?: (sheetIdx: number) => void;
+  onRotateSelection90: () => void;
+  onRotateSelection180: () => void;
+  onPushSelectionToStaging: () => void;
+  onTransferSelectionToSheet: (targetIdx: number) => void;
+  onClearSelection: () => void;
+  onClose: () => void;
+}
+
+const SHEET_ROTATION_OPTIONS: ReadonlyArray<{
+  mode: NestingRotationMode;
+  label: string;
+}> = [
+  { mode: 'smart', label: 'Xoay thông minh' },
+  { mode: '0', label: 'Xoay 0°' },
+  { mode: '90', label: 'Xoay 90°' },
+  { mode: '0-90', label: 'Xoay 0°–90°' },
+];
+
+/**
+ * Menu chuột phải chuyên dụng cho từng tấm Trải tấm (mở từ màn vẽ tấm, thẻ tấm cột trái hoặc chuột phải tĩnh trên phôi khi Chỉnh sửa 2D).
+ * 100% tiếng Việt xưởng sạch, giữ bảng màu tối #0B0E14 và mọi Hook đặt trước early return.
+ */
+export const NestingSheetContextMenu: React.FC<NestingSheetContextMenuProps> = ({
+  menu,
+  containerRef,
+  sheetTitle,
+  sheetSubtitle,
+  isStagingSheet,
+  isManualEdited,
+  activeRotationMode,
+  hasOrientationOverride,
+  showGapMarkers,
+  gapPartCount,
+  selectedCount,
+  transferTargets,
+  onSetSheetRotationMode,
+  onApplyRotationToAll,
+  onResetRotationToGlobal,
+  onEnterEdit2D,
+  onUnlockManualSheet,
+  onToggleGapMarkers,
+  onFit,
+  onPreviewSheetCnc,
+  onRotateSelection90,
+  onRotateSelection180,
+  onPushSelectionToStaging,
+  onTransferSelectionToSheet,
+  onClearSelection,
+  onClose,
+}) => {
+  useEffect(() => {
+    if (!menu) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    const onDown = () => onClose();
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('pointerdown', onDown);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('pointerdown', onDown);
+    };
+  }, [menu, onClose]);
+
+  if (!menu || !containerRef.current) return null;
+
+  const rect = containerRef.current.getBoundingClientRect();
+  const menuW = 286;
+  const approxH = menu.mode === 'sheet' ? 370 : menu.mode === 'edit-part' ? 280 : 120;
+  let left = menu.x - rect.left;
+  let top = menu.y - rect.top;
+  if (left + menuW > rect.width - 8) left = Math.max(8, rect.width - menuW - 8);
+  if (top + approxH > rect.height - 8) top = Math.max(8, rect.height - approxH - 8);
+
+  const gapButtonLabel = showGapMarkers
+    ? gapPartCount > 0
+      ? `Ẩn Gap giữ phôi (${gapPartCount})`
+      : 'Ẩn Gap giữ phôi'
+    : gapPartCount > 0
+      ? `Hiện Gap giữ phôi (${gapPartCount})`
+      : 'Hiện Gap giữ phôi';
+
+  return (
+    <div
+      role="menu"
+      aria-label="Menu thao tác tấm trải tôn"
+      style={{ left, top, width: menuW }}
+      onPointerDown={(e) => e.stopPropagation()}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      }}
+      className="absolute z-50 overflow-hidden rounded-xl border border-slate-700 bg-[#0E151F]/98 text-xs text-slate-100 shadow-2xl backdrop-blur-md"
+    >
+      <div className="flex items-center justify-between gap-2 border-b border-slate-800 bg-[#0B0E14] px-3 py-1.5">
+        <div className="min-w-0">
+          <div className="truncate text-[11px] font-bold text-sky-300">
+            {menu.mode === 'edit-part'
+              ? `Phôi đang chọn (${selectedCount})`
+              : menu.mode === 'edit-canvas'
+                ? `Khung vẽ · ${sheetTitle}`
+                : sheetTitle}
+          </div>
+          {menu.mode === 'sheet' && sheetSubtitle && (
+            <div className="truncate text-[10px] text-slate-400">{sheetSubtitle}</div>
+          )}
+        </div>
+        <span className="shrink-0 text-[10px] text-slate-500">ESC</span>
+      </div>
+
+      <div className="space-y-1.5 p-2">
+        {menu.mode === 'sheet' && (
+          <>
+            {!isStagingSheet && (
+              <div className="px-0.5">
+                <div className="mb-1 flex items-center justify-between gap-1 text-[10px] font-semibold text-slate-400">
+                  <span className="inline-flex items-center gap-1">
+                    <RotateCw className="h-3 w-3 text-sky-400" aria-hidden="true" />
+                    <span>Xoay riêng tấm này</span>
+                  </span>
+                  {hasOrientationOverride && (
+                    <span className="rounded bg-amber-500/20 px-1.5 py-0.2 text-[9.5px] font-semibold text-amber-200">
+                      Xoay riêng
+                    </span>
+                  )}
+                </div>
+                <div className="grid grid-cols-2 gap-1">
+                  {SHEET_ROTATION_OPTIONS.map((opt) => {
+                    const active = activeRotationMode === opt.mode;
+                    return (
+                      <button
+                        key={opt.mode}
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          onSetSheetRotationMode(menu.sheetIdx, opt.mode);
+                          onClose();
+                        }}
+                        className={`inline-flex items-center justify-between gap-1 rounded-md border px-2 py-1 text-left text-[11px] font-medium transition-colors ${
+                          active
+                            ? 'border-sky-400 bg-sky-600 text-white'
+                            : 'border-slate-700/90 bg-slate-800/90 text-slate-200 hover:bg-slate-700 hover:text-white'
+                        }`}
+                      >
+                        <span className="inline-flex items-center gap-1 truncate">
+                          {opt.mode === 'smart' && (
+                            <Sparkles className="h-3 w-3 shrink-0" aria-hidden="true" />
+                          )}
+                          <span className="truncate">{opt.label}</span>
+                        </span>
+                        {active && <Check className="h-3 w-3 shrink-0" aria-hidden="true" />}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="mt-1.5 space-y-1">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      onApplyRotationToAll(menu.sheetIdx);
+                      onClose();
+                    }}
+                    className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-[11px] font-medium text-slate-200 transition-colors hover:bg-slate-800 hover:text-white"
+                  >
+                    <RotateCw className="h-3.5 w-3.5 text-sky-400" aria-hidden="true" />
+                    <span>Áp dụng cho tất cả tấm</span>
+                  </button>
+
+                  {hasOrientationOverride && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        onResetRotationToGlobal(menu.sheetIdx);
+                        onClose();
+                      }}
+                      className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-[11px] font-medium text-amber-200 transition-colors hover:bg-slate-800 hover:text-white"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
+                      <span>Về mặc định chung</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            <div className="border-t border-slate-800 pt-1.5 space-y-0.5">
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  onEnterEdit2D(menu.sheetIdx);
+                  onClose();
+                }}
+                className="flex w-full items-center gap-2 rounded-md bg-emerald-600/15 px-2.5 py-1.5 text-left text-[11px] font-semibold text-emerald-200 transition-colors hover:bg-emerald-600/30 hover:text-white"
+              >
+                <Pencil className="h-3.5 w-3.5 text-emerald-300" aria-hidden="true" />
+                <span>Chỉnh sửa 2D</span>
+              </button>
+
+              {isManualEdited && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    onUnlockManualSheet(menu.sheetIdx);
+                    onClose();
+                  }}
+                  className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[11px] font-medium text-amber-200 transition-colors hover:bg-slate-800 hover:text-white"
+                >
+                  <RotateCcw className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
+                  <span>Về xếp tự động</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  onToggleGapMarkers();
+                  onClose();
+                }}
+                className="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-[11px] font-medium text-rose-200 transition-colors hover:bg-slate-800 hover:text-white"
+              >
+                <span className="inline-flex items-center gap-2">
+                  {showGapMarkers ? (
+                    <EyeOff className="h-3.5 w-3.5 text-rose-400" aria-hidden="true" />
+                  ) : (
+                    <Eye className="h-3.5 w-3.5 text-rose-400" aria-hidden="true" />
+                  )}
+                  <span>{gapButtonLabel}</span>
+                </span>
+                <span
+                  className={`h-2 w-2 rounded-full ${showGapMarkers ? 'bg-[#ef4444]' : 'bg-slate-600'}`}
+                  aria-hidden="true"
+                />
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  onFit();
+                  onClose();
+                }}
+                className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[11px] font-medium text-sky-300 transition-colors hover:bg-slate-800 hover:text-white"
+              >
+                <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Vừa khung</span>
+              </button>
+
+              {onPreviewSheetCnc && !isStagingSheet && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    onPreviewSheetCnc(menu.sheetIdx);
+                    onClose();
+                  }}
+                  className="flex w-full items-center gap-2 rounded-md border-t border-slate-800 px-2.5 py-1.5 text-left text-[11px] font-semibold text-slate-200 transition-colors hover:bg-slate-800 hover:text-white"
+                >
+                  <Download className="h-3.5 w-3.5 text-sky-400" aria-hidden="true" />
+                  <span>Xem trước CNC tấm này</span>
+                </button>
+              )}
+            </div>
+          </>
+        )}
+
+        {menu.mode === 'edit-part' && (
+          <div className="space-y-1">
+            <div className="grid grid-cols-2 gap-1">
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  onRotateSelection90();
+                  onClose();
+                }}
+                className="inline-flex items-center justify-center gap-1.5 rounded-md border border-slate-700 bg-slate-800/90 px-2 py-1.5 text-[11px] font-semibold text-slate-100 transition-colors hover:bg-slate-700"
+              >
+                <RotateCw className="h-3.5 w-3.5 text-sky-300" aria-hidden="true" />
+                <span>Xoay 90°</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  onRotateSelection180();
+                  onClose();
+                }}
+                className="inline-flex items-center justify-center gap-1.5 rounded-md border border-slate-700 bg-slate-800/90 px-2 py-1.5 text-[11px] font-semibold text-slate-100 transition-colors hover:bg-slate-700"
+              >
+                <RotateCcw className="h-3.5 w-3.5 text-sky-300" aria-hidden="true" />
+                <span>Xoay 180°</span>
+              </button>
+            </div>
+
+            {!isStagingSheet && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  onPushSelectionToStaging();
+                  onClose();
+                }}
+                className="flex w-full items-center gap-2 rounded-md border border-violet-400/50 bg-violet-500/20 px-2.5 py-1.5 text-left text-[11px] font-semibold text-violet-100 transition-colors hover:bg-violet-500/35"
+              >
+                <ArrowRightToLine className="h-3.5 w-3.5 text-violet-300" aria-hidden="true" />
+                <span>Đẩy sang tấm chờ</span>
+              </button>
+            )}
+
+            {transferTargets.length > 0 && (
+              <div className="border-t border-slate-800 pt-1">
+                <div className="mb-1 px-1 text-[10px] font-semibold text-slate-400">
+                  Chuyển sang tấm cùng độ dày
+                </div>
+                <div className="max-h-32 space-y-0.5 overflow-y-auto">
+                  {transferTargets.map((tgt) => (
+                    <button
+                      key={tgt.idx}
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        onTransferSelectionToSheet(tgt.idx);
+                        onClose();
+                      }}
+                      className="flex w-full items-center justify-between rounded-md px-2.5 py-1 text-left text-[11px] font-medium text-slate-200 transition-colors hover:bg-slate-800 hover:text-white"
+                    >
+                      <span className="truncate">{tgt.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                onClearSelection();
+                onClose();
+              }}
+              className="flex w-full items-center gap-2 rounded-md border-t border-slate-800 px-2.5 py-1.5 text-left text-[11px] font-medium text-slate-300 transition-colors hover:bg-slate-800 hover:text-white"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Bỏ chọn</span>
+            </button>
+          </div>
+        )}
+
+        {menu.mode === 'edit-canvas' && (
+          <div className="space-y-0.5">
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                onFit();
+                onClose();
+              }}
+              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[11px] font-medium text-sky-300 transition-colors hover:bg-slate-800 hover:text-white"
+            >
+              <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Vừa khung</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                onToggleGapMarkers();
+                onClose();
+              }}
+              className="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-[11px] font-medium text-rose-200 transition-colors hover:bg-slate-800 hover:text-white"
+            >
+              <span className="inline-flex items-center gap-2">
+                {showGapMarkers ? (
+                  <EyeOff className="h-3.5 w-3.5 text-rose-400" aria-hidden="true" />
+                ) : (
+                  <Eye className="h-3.5 w-3.5 text-rose-400" aria-hidden="true" />
+                )}
+                <span>{gapButtonLabel}</span>
+              </span>
+              <span
+                className={`h-2 w-2 rounded-full ${showGapMarkers ? 'bg-[#ef4444]' : 'bg-slate-600'}`}
+                aria-hidden="true"
+              />
+            </button>
+          </div>
         )}
       </div>
     </div>

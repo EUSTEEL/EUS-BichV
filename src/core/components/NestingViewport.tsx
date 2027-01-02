@@ -25,7 +25,6 @@ import {
   RotateCw,
   Save,
   Scissors,
-  Sparkles,
   SplitSquareHorizontal,
   Undo2,
   X,
@@ -40,23 +39,25 @@ import {
   buildEditedNestingResultPreviewFromSheets,
   buildManualOverridesFromSession,
   canSaveEditSession,
-  commitConstrainedRotationInSession,
+  commitCamductRotationInSession,
+  commitCamductTranslationInSession,
   commitRotateInSession,
   commitTranslateInSession,
   computeSelectionGroupBBox,
   computeSelectionPivot,
   createNestingEditSession,
+  evaluateCamductRotation,
+  evaluateCamductTranslation,
   pushSelectionToStagingSheet,
   redoEditSession,
-  resolveConstrainedRotation,
-  resolveConstrainedTranslation,
   restoreOriginalEditSession,
   selectPartsInMarquee,
   setEditorActiveSheetIdx,
   setEditorSelection,
-  snapEditorAngle45,
   transferSelectionToSheet,
   undoEditSession,
+  type CamductRotateEval,
+  type CamductTranslateEval,
   type EditorSheetDraft,
   type NestingEditSession,
 } from '../nestingEditor';
@@ -81,6 +82,10 @@ import type {
   SheetSizePreset,
 } from '../types';
 import { NumericDraftInput } from './NumericDraftInput';
+import {
+  NestingSheetContextMenu,
+  type NestingSheetContextMenuState,
+} from './SmartContextMenu';
 
 const ROTATION_SHORT_LABEL: Record<NestingRotationMode, string> = {
   '0': '0°',
@@ -128,8 +133,8 @@ type PointerInteractionState =
       latestClientX: number;
       latestClientY: number;
       selectedUids: string[];
-      lastValidDx: number;
-      lastValidDy: number;
+      lastEval: CamductTranslateEval | null;
+      altKey: boolean;
       pointerId: number;
       moved: boolean;
       scalePx: number;
@@ -147,8 +152,10 @@ type PointerInteractionState =
       baseRotationDeg: number;
       altKey: boolean;
       activated: boolean;
+      startedOnPart: boolean;
       selectedUids: string[];
-      lastValidDeltaDeg: number;
+      lastRawDeltaDeg: number;
+      lastEval: CamductRotateEval | null;
       pointerId: number;
     }
   | {
@@ -175,7 +182,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
   selectedBatchIds,
   onChangeSelectedBatchIds,
   fitSignal = 0,
-  onContextMenuTarget,
+  onContextMenuTarget: _onContextMenuTarget,
   onAutoSplitOversize,
   onDownloadSheetCnc,
   onDownloadAllZip,
@@ -190,6 +197,9 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [isPanning, setIsPanning] = useState(false);
   const [showGapMarkers, setShowGapMarkers] = useState(true);
+  const [sheetContextMenu, setSheetContextMenu] = useState<NestingSheetContextMenuState | null>(
+    null,
+  );
 
   // Trạng thái Chỉnh sửa 2D và Tấm chờ cuối nhóm độ dày
   const [editSession, setEditSession] = useState<NestingEditSession | null>(null);
@@ -198,10 +208,12 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
   );
   const [isSpaceHeld, setIsSpaceHeld] = useState(false);
 
+  const rootContainerRef = useRef<HTMLDivElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const viewportGroupRef = useRef<SVGGElement | null>(null);
   const sheetCardRefs = useRef<Record<number, HTMLButtonElement | null>>({});
   const partGroupRefs = useRef<Record<string, SVGGElement | null>>({});
+  const ghostOriginGroupRef = useRef<SVGGElement | null>(null);
   const selectionOverlayRef = useRef<SVGGElement | null>(null);
   const selectionBoxRectRef = useRef<SVGRectElement | null>(null);
   const marqueeRectRef = useRef<SVGRectElement | null>(null);
@@ -301,7 +313,21 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
 
   const clearTemporarySvgTransforms = useCallback(() => {
     for (const el of Object.values(partGroupRefs.current)) {
-      if (el) el.removeAttribute('transform');
+      if (!el) continue;
+      el.removeAttribute('transform');
+      const contours = el.querySelectorAll<SVGPathElement>('path[data-contour="1"]');
+      contours.forEach((p) => {
+        const baseStroke = p.getAttribute('data-base-stroke');
+        const baseFill = p.getAttribute('data-base-fill');
+        const baseStrokeWidth = p.getAttribute('data-base-sw');
+        if (baseStroke) p.setAttribute('stroke', baseStroke);
+        if (baseFill) p.setAttribute('fill', baseFill);
+        if (baseStrokeWidth) p.setAttribute('stroke-width', baseStrokeWidth);
+        p.removeAttribute('data-preview-state');
+      });
+    }
+    if (ghostOriginGroupRef.current) {
+      ghostOriginGroupRef.current.setAttribute('visibility', 'hidden');
     }
     if (selectionOverlayRef.current) {
       selectionOverlayRef.current.removeAttribute('transform');
@@ -317,9 +343,51 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
     }
   }, []);
 
+  /** Hàm dọn chung duy nhất cho pointerup lúc viền đỏ, pointercancel và phím Esc */
+  const cancelAndResetTransientPreview = useCallback(() => {
+    const st = interactionRef.current;
+    interactionRef.current = null;
+    if (rafIdRef.current !== null) {
+      cancelAnimationFrame(rafIdRef.current);
+      rafIdRef.current = null;
+    }
+    if (st && svgRef.current) {
+      try {
+        if (svgRef.current.hasPointerCapture(st.pointerId)) {
+          svgRef.current.releasePointerCapture(st.pointerId);
+        }
+      } catch {
+        // Ignore
+      }
+    }
+    setIsPanning(false);
+    clearTemporarySvgTransforms();
+  }, [clearTemporarySvgTransforms]);
+
+  const applyCamductContourPreviewState = useCallback((uids: string[], valid: boolean) => {
+    const stroke = valid ? '#22c55e' : '#ef4444';
+    const fill = valid ? 'rgba(34, 197, 94, 0.24)' : 'rgba(239, 68, 68, 0.28)';
+    const stateTag = valid ? 'valid' : 'invalid';
+    for (const uid of uids) {
+      const el = partGroupRefs.current[uid];
+      if (!el) continue;
+      const contours = el.querySelectorAll<SVGPathElement>('path[data-contour="1"]');
+      contours.forEach((p) => {
+        p.setAttribute('stroke', stroke);
+        p.setAttribute('fill', fill);
+        p.setAttribute('stroke-width', '2.5');
+        p.setAttribute('data-preview-state', stateTag);
+      });
+    }
+    if (selectionBoxRectRef.current) {
+      selectionBoxRectRef.current.setAttribute('stroke', stroke);
+    }
+  }, []);
+
   const selectSheetIndex = useCallback(
     (nextIdx: number) => {
-      clearTemporarySvgTransforms();
+      cancelAndResetTransientPreview();
+      setSheetContextMenu(null);
       setHoveredPart(null);
       if (editSession) {
         setEditSession((prev) => (prev ? setEditorActiveSheetIdx(prev, nextIdx) : null));
@@ -329,19 +397,31 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
         );
       }
     },
-    [clearTemporarySvgTransforms, editSession, nesting.sheets.length],
+    [cancelAndResetTransientPreview, editSession, nesting.sheets.length],
   );
 
-  const handleEnterEdit2D = useCallback(() => {
-    if (nesting.sheets.length === 0) return;
-    clearTemporarySvgTransforms();
-    setHoveredPart(null);
-    setEditorNotice(null);
-    setEditSession(createNestingEditSession(nesting, selectedSheetIdx));
-  }, [clearTemporarySvgTransforms, nesting, selectedSheetIdx]);
+  const handleEnterEdit2D = useCallback(
+    (targetIdx?: number) => {
+      if (nesting.sheets.length === 0) return;
+      const safeIdx =
+        targetIdx !== undefined
+          ? Math.max(0, Math.min(nesting.sheets.length - 1, targetIdx))
+          : selectedSheetIdx;
+      cancelAndResetTransientPreview();
+      setSheetContextMenu(null);
+      setHoveredPart(null);
+      setEditorNotice(null);
+      if (safeIdx !== selectedSheetIdx) {
+        setSelectedSheetIdx(safeIdx);
+      }
+      setEditSession(createNestingEditSession(nesting, safeIdx));
+    },
+    [cancelAndResetTransientPreview, nesting, selectedSheetIdx],
+  );
 
   const handleCancelEdit2D = useCallback(() => {
-    clearTemporarySvgTransforms();
+    cancelAndResetTransientPreview();
+    setSheetContextMenu(null);
     setEditorNotice(null);
     if (editSession) {
       const nonEmptyBefore = editSession.current.sheets
@@ -352,7 +432,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
       );
     }
     setEditSession(null);
-  }, [clearTemporarySvgTransforms, editSession, nesting.sheets.length]);
+  }, [cancelAndResetTransientPreview, editSession, nesting.sheets.length]);
 
   const handleSaveEdit2D = useCallback(() => {
     if (!editSession) return;
@@ -366,7 +446,8 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
       showNotice('error', built.reason);
       return;
     }
-    clearTemporarySvgTransforms();
+    cancelAndResetTransientPreview();
+    setSheetContextMenu(null);
     const nonEmptySheets = editSession.current.sheets.filter((sh) => sh.parts.length > 0);
     const activeDraft = editSession.current.sheets[editSession.current.activeSheetIdx];
     const keptIdx = activeDraft
@@ -383,7 +464,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
       ...config,
       manualSheetLayouts: built.overrides,
     });
-  }, [clearTemporarySvgTransforms, config, editSession, onChangeConfig, showNotice]);
+  }, [cancelAndResetTransientPreview, config, editSession, onChangeConfig, showNotice]);
 
   const handleNudgeSelection = useCallback(
     (dx: number, dy: number) => {
@@ -449,25 +530,33 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
     [editSession, showNotice],
   );
 
-  const handleUnlockCurrentSheetManual = useCallback(() => {
-    if (!activeSheet || !config.manualSheetLayouts) return;
-    const thkKey = makeThicknessSizeKey(activeSheet.thickness);
-    const grp = config.manualSheetLayouts[thkKey];
-    if (!grp) return;
-    const remainingLocked = grp.sheets.filter((s) => s.groupIndex !== activeSheet.groupIndex);
-    const nextMap: ManualSheetLayoutsByThicknessMap = { ...config.manualSheetLayouts };
-    if (remainingLocked.length > 0) {
-      nextMap[thkKey] = { ...grp, sheets: remainingLocked };
-    } else {
-      delete nextMap[thkKey];
-    }
-    onChangeConfig({
-      ...config,
-      manualSheetLayouts: Object.keys(nextMap).length > 0 ? nextMap : undefined,
-    });
-  }, [activeSheet, config, onChangeConfig]);
+  const handleUnlockManualSheetForIdx = useCallback(
+    (targetIdx?: number) => {
+      const idx = targetIdx ?? effectiveSheetIdx;
+      const targetSheet = displayNesting.sheets[idx] ?? activeSheet;
+      if (!targetSheet || !config.manualSheetLayouts) return;
+      if (targetIdx !== undefined && targetIdx !== selectedSheetIdx) {
+        setSelectedSheetIdx(targetIdx);
+      }
+      const thkKey = makeThicknessSizeKey(targetSheet.thickness);
+      const grp = config.manualSheetLayouts[thkKey];
+      if (!grp) return;
+      const remainingLocked = grp.sheets.filter((s) => s.groupIndex !== targetSheet.groupIndex);
+      const nextMap: ManualSheetLayoutsByThicknessMap = { ...config.manualSheetLayouts };
+      if (remainingLocked.length > 0) {
+        nextMap[thkKey] = { ...grp, sheets: remainingLocked };
+      } else {
+        delete nextMap[thkKey];
+      }
+      onChangeConfig({
+        ...config,
+        manualSheetLayouts: Object.keys(nextMap).length > 0 ? nextMap : undefined,
+      });
+    },
+    [activeSheet, config, displayNesting.sheets, effectiveSheetIdx, onChangeConfig, selectedSheetIdx],
+  );
 
-  // Theo dõi phím Space (kéo khung nhìn) và phím Alt sống (bật tắt hít 45° ngay khi đang giữ chuột phải xoay)
+  // Theo dõi phím Space (kéo khung nhìn) và phím Alt sống (bật tắt hít 45° và hít mép ngay khi đang kéo hoặc xoay)
   const scheduleFrameRef = useRef<() => void>(() => {});
   useEffect(() => {
     if (!isEditing2D) {
@@ -491,7 +580,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
       }
       if (e.key === 'Alt') {
         const st = interactionRef.current;
-        if (st && st.mode === 'rotate-parts') {
+        if (st && (st.mode === 'rotate-parts' || st.mode === 'drag-parts')) {
           e.preventDefault();
           if (!st.altKey) {
             st.altKey = true;
@@ -508,7 +597,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
       }
       if (e.key === 'Alt') {
         const st = interactionRef.current;
-        if (st && st.mode === 'rotate-parts') {
+        if (st && (st.mode === 'rotate-parts' || st.mode === 'drag-parts')) {
           e.preventDefault();
           if (st.altKey) {
             st.altKey = false;
@@ -521,7 +610,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
       spaceHeldRef.current = false;
       setIsSpaceHeld(false);
       const st = interactionRef.current;
-      if (st && st.mode === 'rotate-parts') {
+      if (st && (st.mode === 'rotate-parts' || st.mode === 'drag-parts')) {
         st.altKey = false;
       }
     };
@@ -561,18 +650,26 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
         }
         if (mod && lower === 'z' && !e.shiftKey) {
           e.preventDefault();
-          clearTemporarySvgTransforms();
+          cancelAndResetTransientPreview();
           setEditSession((prev) => (prev ? undoEditSession(prev) : null));
           return;
         }
         if ((mod && lower === 'y') || (mod && lower === 'z' && e.shiftKey)) {
           e.preventDefault();
-          clearTemporarySvgTransforms();
+          cancelAndResetTransientPreview();
           setEditSession((prev) => (prev ? redoEditSession(prev) : null));
           return;
         }
         if (e.key === 'Escape') {
           e.preventDefault();
+          if (interactionRef.current) {
+            cancelAndResetTransientPreview();
+            return;
+          }
+          if (sheetContextMenu) {
+            setSheetContextMenu(null);
+            return;
+          }
           if (editSession.current.selectedUids.length > 0) {
             setEditSession((prev) => (prev ? setEditorSelection(prev, []) : null));
           } else if (editSession.undoStack.length === 0) {
@@ -621,7 +718,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
-    clearTemporarySvgTransforms,
+    cancelAndResetTransientPreview,
     displayNesting.sheets.length,
     editSession,
     effectiveSheetIdx,
@@ -630,6 +727,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
     handleRotateSelection,
     handleSaveEdit2D,
     selectSheetIndex,
+    sheetContextMenu,
   ]);
 
   useEffect(() => {
@@ -671,16 +769,9 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
 
   const remnantEnabled = config.remnantCutEnabled !== false;
   const globalRotationMode = resolveNestingRotationMode(config);
-  const activeOrientationKey = activeSheet
-    ? (activeSheet.orientationKey ??
-      makeSheetOrientationKey(activeSheet.thickness, activeSheet.groupIndex))
-    : null;
   const activeRotationMode: NestingRotationMode =
     activeSheet?.effectiveRotationMode ?? globalRotationMode;
   const activeHasOverride = Boolean(activeSheet?.hasOrientationOverride);
-  const hasAnyOverride = Boolean(
-    config.sheetOrientationOverrides && Object.keys(config.sheetOrientationOverrides).length > 0,
-  );
 
   const stripManualLockForSheet = (
     currentMap: ManualSheetLayoutsByThicknessMap | undefined,
@@ -700,8 +791,16 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
     return Object.keys(nextMap).length > 0 ? nextMap : undefined;
   };
 
-  const handleSelectSheetRotation = (nextMode: NestingRotationMode) => {
-    if (!activeOrientationKey) {
+  const handleSelectSheetRotation = (sheetIdx: number, nextMode: NestingRotationMode) => {
+    const targetSheet = displayNesting.sheets[sheetIdx] ?? activeSheet;
+    if (sheetIdx !== selectedSheetIdx && !isEditing2D) {
+      setSelectedSheetIdx(sheetIdx);
+    }
+    const targetKey = targetSheet
+      ? (targetSheet.orientationKey ??
+        makeSheetOrientationKey(targetSheet.thickness, targetSheet.groupIndex))
+      : null;
+    if (!targetKey) {
       onChangeConfig({
         ...config,
         rotationMode: nextMode,
@@ -715,39 +814,62 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
       ...(config.sheetOrientationOverrides ?? {}),
     };
     if (nextMode === globalRotationMode) {
-      delete nextOverrides[activeOrientationKey];
+      delete nextOverrides[targetKey];
     } else {
-      nextOverrides[activeOrientationKey] = nextMode;
+      nextOverrides[targetKey] = nextMode;
     }
     const hasEntries = Object.keys(nextOverrides).length > 0;
     onChangeConfig({
       ...config,
       sheetOrientationOverrides: hasEntries ? nextOverrides : undefined,
-      manualSheetLayouts: stripManualLockForSheet(config.manualSheetLayouts, activeSheet),
+      manualSheetLayouts: stripManualLockForSheet(config.manualSheetLayouts, targetSheet),
     });
   };
 
-  const handleApplyRotationToAllSheets = () => {
+  const handleApplyRotationToAllSheets = (sheetIdx: number) => {
+    const targetSheet = displayNesting.sheets[sheetIdx] ?? activeSheet;
+    const targetMode: NestingRotationMode =
+      targetSheet?.effectiveRotationMode ?? globalRotationMode;
+    if (sheetIdx !== selectedSheetIdx && !isEditing2D) {
+      setSelectedSheetIdx(sheetIdx);
+    }
     onChangeConfig({
       ...config,
-      rotationMode: activeRotationMode,
-      smartRotate: activeRotationMode === 'smart',
+      rotationMode: targetMode,
+      smartRotate: targetMode === 'smart',
       sheetOrientationOverrides: undefined,
       manualSheetLayouts: undefined,
     });
   };
 
-  const handleResetSheetRotationToGlobal = () => {
-    if (!activeOrientationKey || !config.sheetOrientationOverrides) return;
+  const handleResetSheetRotationToGlobal = (sheetIdx: number) => {
+    const targetSheet = displayNesting.sheets[sheetIdx] ?? activeSheet;
+    if (sheetIdx !== selectedSheetIdx && !isEditing2D) {
+      setSelectedSheetIdx(sheetIdx);
+    }
+    const targetKey = targetSheet
+      ? (targetSheet.orientationKey ??
+        makeSheetOrientationKey(targetSheet.thickness, targetSheet.groupIndex))
+      : null;
+    if (!targetKey || !config.sheetOrientationOverrides) return;
     const nextOverrides: SheetOrientationOverridesMap = {
       ...config.sheetOrientationOverrides,
     };
-    delete nextOverrides[activeOrientationKey];
+    delete nextOverrides[targetKey];
     const hasEntries = Object.keys(nextOverrides).length > 0;
     onChangeConfig({
       ...config,
       sheetOrientationOverrides: hasEntries ? nextOverrides : undefined,
     });
+  };
+
+  const handlePreviewSheetCncForIdx = (sheetIdx: number) => {
+    const targetSheet = displayNesting.sheets[sheetIdx] ?? activeSheet;
+    if (!targetSheet) return;
+    if (sheetIdx !== selectedSheetIdx && !isEditing2D) {
+      setSelectedSheetIdx(sheetIdx);
+    }
+    onDownloadSheetCnc(targetSheet);
   };
 
   const padX = 110;
@@ -816,6 +938,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
     e: React.PointerEvent<Element>,
     targetUids: string[],
     draftSheet: EditorSheetDraft,
+    startedOnPart: boolean,
   ) => {
     const svgEl = svgRef.current;
     if (!svgEl || targetUids.length === 0) return;
@@ -839,22 +962,25 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
       baseRotationDeg,
       altKey: e.altKey,
       activated: false,
+      startedOnPart,
       selectedUids: targetUids,
-      lastValidDeltaDeg: 0,
+      lastRawDeltaDeg: 0,
+      lastEval: null,
       pointerId: e.pointerId,
     };
   };
 
   const handleCanvasPointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (sheetContextMenu) setSheetContextMenu(null);
     if (e.button === 1 || (e.button === 0 && (!isEditing2D || spaceHeldRef.current))) {
       startPanInteraction(e);
       return;
     }
     if (!isEditing2D || !editSession || !activeDraftSheet) return;
 
-    // Giữ chuột phải kéo trên vùng trống khi đã có phôi chọn -> xoay mượt quanh tâm hình học cụm
+    // Giữ chuột phải kéo (>= 5 px) trên vùng trống khi đã có phôi chọn -> xoay mượt quanh tâm cụm
     if (e.button === 2 && editSession.current.selectedUids.length > 0 && !spaceHeldRef.current) {
-      startRightDragRotate(e, editSession.current.selectedUids, activeDraftSheet);
+      startRightDragRotate(e, editSession.current.selectedUids, activeDraftSheet, false);
       return;
     }
 
@@ -882,10 +1008,11 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
   };
 
   const handlePartPointerDown = (e: React.PointerEvent<SVGGElement>, partUid: string) => {
+    if (sheetContextMenu) setSheetContextMenu(null);
     if (!isEditing2D || !editSession || !activeDraftSheet) return;
     if (e.button === 1 || spaceHeldRef.current) return;
 
-    // Giữ chuột phải trên phôi -> chuẩn bị xoay mượt (>= 5 px) quanh tâm hình học (giữ nguyên cụm nếu đã chọn)
+    // Giữ chuột phải trên phôi -> nếu kéo >= 5 px xoay mượt bóng mờ; nếu thả tĩnh < 5 px mở menu thao tác phôi
     if (e.button === 2) {
       e.stopPropagation();
       const curSel = editSession.current.selectedUids;
@@ -893,7 +1020,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
       if (!curSel.includes(partUid)) {
         setEditSession(setEditorSelection(editSession, targetUids));
       }
-      startRightDragRotate(e, targetUids, activeDraftSheet);
+      startRightDragRotate(e, targetUids, activeDraftSheet, true);
       return;
     }
 
@@ -933,8 +1060,8 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
       latestClientX: e.clientX,
       latestClientY: e.clientY,
       selectedUids: nextSel,
-      lastValidDx: 0,
-      lastValidDy: 0,
+      lastEval: null,
+      altKey: e.altKey,
       pointerId: e.pointerId,
       moved: false,
       scalePx,
@@ -978,17 +1105,20 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
         st.moved = true;
         const cadDx = screenDx / (st.scalePx * st.zoomAtStart);
         const cadDy = -screenDy / (st.scalePx * st.zoomAtStart);
-        const resolved = resolveConstrainedTranslation(
+        const evalRes = evaluateCamductTranslation(
           curDraft,
           st.selectedUids,
           cadDx,
           cadDy,
           curSession.config,
-          { dx: st.lastValidDx, dy: st.lastValidDy },
+          { disableSnap: st.altKey },
         );
-        st.lastValidDx = resolved.dx;
-        st.lastValidDy = resolved.dy;
-        const tf = `translate(${resolved.dx}, ${-resolved.dy})`;
+        st.lastEval = evalRes;
+
+        if (ghostOriginGroupRef.current) {
+          ghostOriginGroupRef.current.setAttribute('visibility', 'visible');
+        }
+        const tf = `translate(${evalRes.dx}, ${-evalRes.dy})`;
         for (const uid of st.selectedUids) {
           const el = partGroupRefs.current[uid];
           if (el) el.setAttribute('transform', tf);
@@ -996,12 +1126,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
         if (selectionOverlayRef.current) {
           selectionOverlayRef.current.setAttribute('transform', tf);
         }
-        if (selectionBoxRectRef.current) {
-          selectionBoxRectRef.current.setAttribute(
-            'stroke',
-            resolved.collided ? '#fbbf24' : '#38bdf8',
-          );
-        }
+        applyCamductContourPreviewState(st.selectedUids, evalRes.valid);
         return;
       }
 
@@ -1024,26 +1149,32 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
         const { cad, svg } = clientToSvgAndCad(st.latestClientX, st.latestClientY, svgEl);
         const curAngleDeg =
           (Math.atan2(cad.y - st.pivotCad.y, cad.x - st.pivotCad.x) * 180) / Math.PI;
-        // Giữ góc quay liên tục tránh bước nhảy 360° khi băng qua nhánh -180° / +180°
         let rawDelta = curAngleDeg - st.startAngleDeg;
-        while (rawDelta - st.lastValidDeltaDeg > 180) rawDelta -= 360;
-        while (rawDelta - st.lastValidDeltaDeg < -180) rawDelta += 360;
+        while (rawDelta - st.lastRawDeltaDeg > 180) rawDelta -= 360;
+        while (rawDelta - st.lastRawDeltaDeg < -180) rawDelta += 360;
+        st.lastRawDeltaDeg = rawDelta;
 
-        const snap = snapEditorAngle45(rawDelta, st.baseRotationDeg, st.altKey);
-        const resolved = resolveConstrainedRotation(
+        const evalRes = evaluateCamductRotation(
           curDraft,
           st.selectedUids,
-          snap.deltaDeg,
+          rawDelta,
           curSession.config,
           {
             pivot: st.pivotCad,
-            prevValidDeltaDeg: st.lastValidDeltaDeg,
-            stepDeg: 0.1,
+            disableSnap: st.altKey,
           },
         );
-        st.lastValidDeltaDeg = resolved.appliedDeltaDeg;
+        st.lastEval = evalRes;
 
-        const tf = `rotate(${-resolved.appliedDeltaDeg} ${st.pivotSvg.x} ${st.pivotSvg.y})`;
+        if (ghostOriginGroupRef.current) {
+          ghostOriginGroupRef.current.setAttribute('visibility', 'visible');
+        }
+        // Đặt translate(microDx, -microDy) bên ngoài rotate(-deltaDeg pivotSvg) để khớp tuyệt đối tọa độ chốt 0 giật
+        const rotPart = `rotate(${-evalRes.deltaDeg} ${st.pivotSvg.x} ${st.pivotSvg.y})`;
+        const tf =
+          evalRes.microDx !== 0 || evalRes.microDy !== 0
+            ? `translate(${evalRes.microDx}, ${-evalRes.microDy}) ${rotPart}`
+            : rotPart;
         for (const uid of st.selectedUids) {
           const el = partGroupRefs.current[uid];
           if (el) el.setAttribute('transform', tf);
@@ -1051,16 +1182,9 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
         if (selectionOverlayRef.current) {
           selectionOverlayRef.current.setAttribute('transform', tf);
         }
-        const hudColor = resolved.collided
-          ? '#fbbf24'
-          : snap.snapped && !resolved.collided
-            ? '#34d399'
-            : '#38bdf8';
-        if (selectionBoxRectRef.current) {
-          selectionBoxRectRef.current.setAttribute('stroke', hudColor);
-        }
+        applyCamductContourPreviewState(st.selectedUids, evalRes.valid);
 
-        // Cập nhật HUD hiển thị góc xoay trực tiếp cạnh phôi (60 FPS qua ref)
+        const hudColor = evalRes.valid ? '#22c55e' : '#ef4444';
         if (rotateHudGroupRef.current) {
           rotateHudGroupRef.current.setAttribute('visibility', 'visible');
         }
@@ -1077,10 +1201,12 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
           rotateHudLineRef.current.setAttribute('stroke', hudColor);
         }
         if (rotateHudTextRef.current && rotateHudBadgeRectRef.current) {
-          const degStr = formatCleanNumber(resolved.targetAbsDeg, 1);
-          const suffix = resolved.collided
-            ? ' · Chạm'
-            : snap.snapped
+          const degStr = formatCleanNumber(evalRes.targetAbsDeg, 1);
+          const suffix = !evalRes.valid
+            ? evalRes.outOfBounds
+              ? ' · Ngoài khổ'
+              : ' · Đè phôi'
+            : evalRes.snapped
               ? ' · Hít'
               : st.altKey
                 ? ' · Tự do'
@@ -1148,97 +1274,68 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
 
     st.latestClientX = e.clientX;
     st.latestClientY = e.clientY;
-    if (st.mode === 'rotate-parts') {
+    if (st.mode === 'rotate-parts' || st.mode === 'drag-parts') {
       st.altKey = e.altKey;
     }
     scheduleInteractionFrame();
   };
 
+  const handlePointerCancel = () => {
+    cancelAndResetTransientPreview();
+  };
+
   const handlePointerUp = (e: React.PointerEvent<SVGSVGElement>) => {
     const st = interactionRef.current;
-    interactionRef.current = null;
-    if (rafIdRef.current !== null) {
-      cancelAnimationFrame(rafIdRef.current);
-      rafIdRef.current = null;
-    }
     if (!st) return;
 
-    try {
-      if (e.currentTarget.hasPointerCapture(st.pointerId)) {
-        e.currentTarget.releasePointerCapture(st.pointerId);
-      }
-    } catch {
-      // Ignore
-    }
-
     if (st.mode === 'pan') {
-      if (st.captured) {
-        const dx = e.clientX - st.startClientX;
-        const dy = e.clientY - st.startClientY;
+      const captured = st.captured;
+      const dx = e.clientX - st.startClientX;
+      const dy = e.clientY - st.startClientY;
+      const origPanX = st.origPanX;
+      const origPanY = st.origPanY;
+      cancelAndResetTransientPreview();
+      if (captured) {
         const rect = e.currentTarget.getBoundingClientRect();
         const unitsPerPx = Math.max(
           vbW / Math.max(1, rect.width),
           vbH / Math.max(1, rect.height),
         );
         setPan({
-          x: st.origPanX + dx * unitsPerPx,
-          y: st.origPanY + dy * unitsPerPx,
+          x: origPanX + dx * unitsPerPx,
+          y: origPanY + dy * unitsPerPx,
         });
       }
-      setIsPanning(false);
       return;
     }
-
-    clearTemporarySvgTransforms();
 
     const curSession = editSessionRef.current;
     const curDraft = activeDraftSheetRef.current;
 
     if (st.mode === 'drag-parts' && curSession && curDraft) {
-      if (st.moved) {
-        const screenDx = e.clientX - st.startClientX;
-        const screenDy = e.clientY - st.startClientY;
-        const cadDx = screenDx / (st.scalePx * st.zoomAtStart);
-        const cadDy = -screenDy / (st.scalePx * st.zoomAtStart);
-        const res = commitTranslateInSession(curSession, st.selectedUids, cadDx, cadDy, {
-          dx: st.lastValidDx,
-          dy: st.lastValidDy,
-        });
-        if (res.ok) {
-          setEditSession(res.session);
-          setEditorNotice(null);
-        }
-      }
-      return;
-    }
-
-    if (st.mode === 'rotate-parts' && curSession && curDraft) {
-      if (st.activated) {
-        // Tính lại đúng lần cuối cùng tại điểm thả chuột để 0 nhảy lệch góc giữa transform tạm và tọa độ chốt
-        const { cad } = clientToSvgAndCad(e.clientX, e.clientY, e.currentTarget);
-        const curAngleDeg =
-          (Math.atan2(cad.y - st.pivotCad.y, cad.x - st.pivotCad.x) * 180) / Math.PI;
-        let rawDelta = curAngleDeg - st.startAngleDeg;
-        while (rawDelta - st.lastValidDeltaDeg > 180) rawDelta -= 360;
-        while (rawDelta - st.lastValidDeltaDeg < -180) rawDelta += 360;
-        const snap = snapEditorAngle45(rawDelta, st.baseRotationDeg, e.altKey);
-        const finalResolved = resolveConstrainedRotation(
+      const moved = st.moved;
+      const selectedUids = st.selectedUids;
+      const screenDx = e.clientX - st.startClientX;
+      const screenDy = e.clientY - st.startClientY;
+      const cadDx = screenDx / (st.scalePx * st.zoomAtStart);
+      const cadDy = -screenDy / (st.scalePx * st.zoomAtStart);
+      const disableSnap = e.altKey;
+      cancelAndResetTransientPreview();
+      if (moved) {
+        const finalEval = evaluateCamductTranslation(
           curDraft,
-          st.selectedUids,
-          snap.deltaDeg,
+          selectedUids,
+          cadDx,
+          cadDy,
           curSession.config,
-          {
-            pivot: st.pivotCad,
-            prevValidDeltaDeg: st.lastValidDeltaDeg,
-            stepDeg: 0.1,
-          },
+          { disableSnap },
         );
-        if (Math.abs(finalResolved.appliedDeltaDeg) >= 0.05) {
-          const res = commitConstrainedRotationInSession(
+        if (finalEval.valid) {
+          const res = commitCamductTranslationInSession(
             curSession,
-            st.selectedUids,
-            finalResolved.appliedDeltaDeg,
-            st.pivotCad,
+            selectedUids,
+            finalEval.dx,
+            finalEval.dy,
           );
           if (res.ok) {
             setEditSession(res.session);
@@ -1246,10 +1343,68 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
           } else if (res.reason) {
             showNotice('info', res.reason);
           }
+        } else {
+          showNotice(
+            'error',
+            finalEval.outOfBounds
+              ? 'Vị trí thả vượt khổ tôn, đã trả phôi về vị trí gốc.'
+              : 'Vị trí thả đè phôi hoặc chưa đủ khe cắt, đã trả phôi về vị trí gốc.',
+          );
         }
       }
       return;
     }
+
+    if (st.mode === 'rotate-parts' && curSession && curDraft) {
+      const activated = st.activated;
+      const selectedUids = st.selectedUids;
+      const pivotCad = st.pivotCad;
+      const startAngleDeg = st.startAngleDeg;
+      const lastRawDeltaDeg = st.lastRawDeltaDeg;
+      const disableSnap = e.altKey;
+      cancelAndResetTransientPreview();
+      if (activated) {
+        const { cad } = clientToSvgAndCad(e.clientX, e.clientY, e.currentTarget);
+        const curAngleDeg =
+          (Math.atan2(cad.y - pivotCad.y, cad.x - pivotCad.x) * 180) / Math.PI;
+        let rawDelta = curAngleDeg - startAngleDeg;
+        while (rawDelta - lastRawDeltaDeg > 180) rawDelta -= 360;
+        while (rawDelta - lastRawDeltaDeg < -180) rawDelta += 360;
+        const finalEval = evaluateCamductRotation(
+          curDraft,
+          selectedUids,
+          rawDelta,
+          curSession.config,
+          { pivot: pivotCad, disableSnap },
+        );
+        if (finalEval.valid) {
+          if (Math.abs(finalEval.deltaDeg) >= 0.05) {
+            const res = commitCamductRotationInSession(
+              curSession,
+              selectedUids,
+              finalEval.deltaDeg,
+              pivotCad,
+            );
+            if (res.ok) {
+              setEditSession(res.session);
+              setEditorNotice(null);
+            } else if (res.reason) {
+              showNotice('info', res.reason);
+            }
+          }
+        } else {
+          showNotice(
+            'error',
+            finalEval.outOfBounds
+              ? 'Góc xoay vượt khổ tôn, đã trả phôi về vị trí gốc.'
+              : 'Góc xoay đè phôi hoặc chưa đủ khe cắt, đã trả phôi về vị trí gốc.',
+          );
+        }
+      }
+      return;
+    }
+
+    cancelAndResetTransientPreview();
 
     if (st.mode === 'marquee' && curSession && curDraft) {
       const { cad } = clientToSvgAndCad(e.clientX, e.clientY, e.currentTarget);
@@ -1387,13 +1542,14 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
   };
 
   return (
-    <div className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-[#0B0E14] text-slate-100">
-      {/* Thanh 1: Khổ tôn & Chiến lược cắt — dồn gọn bên trái ngay sau ô Khe */}
+    <div
+      ref={rootContainerRef}
+      className="relative flex h-full min-h-0 w-full flex-col overflow-hidden bg-[#0B0E14] text-slate-100"
+    >
+      {/* Thanh 1: Khổ tôn & Chiến lược cắt — tự động ẩn khi bật Chỉnh sửa 2D để mở rộng tối đa khung vẽ */}
+      {!isEditing2D && (
       <div className="flex shrink-0 flex-nowrap items-center justify-start gap-2 overflow-x-auto border-b border-slate-800 bg-[#111720] px-3 py-1.5 text-xs">
-        <div
-          className={`flex shrink-0 items-center gap-2 ${isEditing2D ? 'pointer-events-none opacity-55' : ''}`}
-          title={isEditing2D ? 'Lưu hoặc hủy Chỉnh sửa 2D trước khi đổi cấu hình khổ tôn và khe cắt' : undefined}
-        >
+        <div className="flex shrink-0 items-center gap-2">
           {/* Preset khổ tôn */}
           <div className="inline-flex shrink-0 items-center gap-0.5 rounded-lg border border-slate-700/90 bg-[#0B0E14] p-0.5">
             {sheetPresets.map((preset) => {
@@ -1404,7 +1560,6 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                 <button
                   key={preset.id}
                   type="button"
-                  disabled={isEditing2D}
                   onClick={() => handleUpdateSheetSize(preset.sheetWidth, preset.sheetLength)}
                   className={`whitespace-nowrap rounded-md px-2 py-1 text-[11px] font-medium tabular-nums transition-colors ${
                     active
@@ -1426,7 +1581,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
               min={200}
               max={4000}
               ariaLabel="Bề rộng khổ tôn"
-              onCommit={(v) => !isEditing2D && v !== null && handleUpdateSheetSize(v, displaySheetLength)}
+              onCommit={(v) => v !== null && handleUpdateSheetSize(v, displaySheetLength)}
               className="w-16 rounded border border-slate-700 bg-[#0B0E14] px-1.5 py-1 text-center font-medium tabular-nums text-white focus:border-sky-400 focus:outline-none"
             />
             <span className="text-slate-500">×</span>
@@ -1435,7 +1590,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
               min={500}
               max={15000}
               ariaLabel="Chiều dài khổ tôn"
-              onCommit={(v) => !isEditing2D && v !== null && handleUpdateSheetSize(displaySheetWidth, v)}
+              onCommit={(v) => v !== null && handleUpdateSheetSize(displaySheetWidth, v)}
               className="w-20 rounded border border-slate-700 bg-[#0B0E14] px-1.5 py-1 text-center font-medium tabular-nums text-white focus:border-sky-400 focus:outline-none"
             />
           </div>
@@ -1448,7 +1603,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
               min={0}
               max={50}
               ariaLabel="Khe hở giữa các phôi"
-              onCommit={(v) => !isEditing2D && v !== null && onChangeConfig({ ...config, gap: Math.max(0, v) })}
+              onCommit={(v) => v !== null && onChangeConfig({ ...config, gap: Math.max(0, v) })}
               className="w-11 rounded border border-slate-700 bg-[#0B0E14] px-1 py-1 text-center font-semibold tabular-nums text-white focus:border-sky-400 focus:outline-none"
             />
             <span className="text-slate-400">mm</span>
@@ -1459,7 +1614,6 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
           {/* Công tắc Cắt trùng đường & Tách tôn thừa nằm liền ngay sau ô Khe */}
           <button
             type="button"
-            disabled={isEditing2D}
             onClick={() => onChangeConfig({ ...config, coEdge: !config.coEdge })}
             title="Xếp sát 0 mm cho thanh thẳng và tự khử trùng đoạn biên chung để máy laser chỉ cắt 1 lần"
             className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors ${
@@ -1474,7 +1628,6 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
 
           <button
             type="button"
-            disabled={isEditing2D}
             onClick={() => onChangeConfig({ ...config, remnantCutEnabled: !remnantEnabled })}
             title="Tự động tạo đường cắt thẳng vuông góc tách mảng tôn thừa đạt chuẩn tái sử dụng (không cắt đè 4 mép ngoài tấm tôn)"
             className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
@@ -1488,6 +1641,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
           </button>
         </div>
       </div>
+      )}
 
       {/* Khu vực chính 3 cột: Trái = Danh sách tấm | Giữa = Tấm tôn Nesting | Phải = Phạm vi Trải tấm & Xuất file */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
@@ -1656,16 +1810,27 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                         role="option"
                         aria-selected={active}
                         onClick={() => selectSheetIndex(idx)}
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          if (isEditing2D) return;
+                          setSheetContextMenu({
+                            x: e.clientX,
+                            y: e.clientY,
+                            mode: 'sheet',
+                            sheetIdx: idx,
+                          });
+                        }}
                         title={
                           isStaging
                             ? isStagingWithParts
                               ? `Tấm chờ đang chứa ${sh.placements.length} chi tiết, sẽ giữ thành tấm chính thức khi bấm Lưu chỉnh sửa`
                               : 'Tấm chờ trống cuối nhóm độ dày, tự xóa gọn khi bấm Lưu chỉnh sửa nếu còn 0 phôi'
                             : sh.isManualEdited
-                              ? `Tấm #${sh.sheetIndex} đang khóa bố trí tay từ Chỉnh sửa 2D`
+                              ? `Tấm #${sh.sheetIndex} đang khóa bố trí tay từ Chỉnh sửa 2D (chuột phải để mở tùy chọn)`
                               : sh.hasOrientationOverride
-                                ? `Tấm #${sh.sheetIndex} đang dùng chế độ xoay riêng: ${ROTATION_SHORT_LABEL[shMode]}`
-                                : `Tấm #${sh.sheetIndex} · ${sh.isCoilMode ? 'Tôn cuộn' : 'Tôn tấm'} · Xoay: ${ROTATION_SHORT_LABEL[shMode]}`
+                                ? `Tấm #${sh.sheetIndex} đang xoay riêng (${ROTATION_SHORT_LABEL[shMode]}) — chuột phải để đổi`
+                                : `Tấm #${sh.sheetIndex} · ${sh.isCoilMode ? 'Tôn cuộn' : 'Tôn tấm'} · Chuột phải để xoay riêng hoặc mở Chỉnh sửa 2D`
                         }
                         className={`w-full rounded-md border px-2 py-1.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-sky-400 ${
                           isStaging
@@ -1745,28 +1910,24 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                             {shGapCount > 0 && (
                               <span
                                 title={`${isStaging ? 'Tấm chờ' : `Tấm #${sh.sheetIndex}`} có ${shGapCount} thanh đứng gắn Gap giữ phôi 0.8 mm`}
-                                className="shrink-0 whitespace-nowrap rounded bg-rose-500/25 px-1 py-0.5 text-[9.5px] font-semibold leading-none text-rose-200 ring-1 ring-rose-400/55"
+                                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded bg-rose-500/25 px-1 py-0.5 text-[9.5px] font-semibold leading-none text-[#fb7185] ring-1 ring-rose-400/55"
                               >
                                 Gap {shGapCount}
                               </span>
                             )}
-                            <span
-                              className={`shrink-0 whitespace-nowrap rounded px-1.5 py-0.2 font-medium ${
-                                isStaging
-                                  ? 'bg-violet-500/20 text-violet-200 ring-1 ring-violet-400/45'
-                                  : sh.isManualEdited
-                                    ? 'bg-emerald-500/20 text-emerald-200 ring-1 ring-emerald-400/45'
-                                    : sh.hasOrientationOverride
-                                      ? 'bg-amber-500/20 text-amber-200 ring-1 ring-amber-400/45'
-                                      : 'bg-slate-800/90 text-slate-300'
-                              }`}
-                            >
-                              {isStaging
-                                ? `${formatCleanNumber(sh.sheetWidth)}×${formatCleanNumber(sh.sheetLength)}`
-                                : sh.isManualEdited
-                                  ? 'Bố trí tay'
-                                  : ROTATION_SHORT_LABEL[shMode]}
-                            </span>
+                            {isStaging ? (
+                              <span className="shrink-0 whitespace-nowrap rounded bg-violet-500/20 px-1.5 py-0.2 font-medium text-violet-200 ring-1 ring-violet-400/45">
+                                {formatCleanNumber(sh.sheetWidth)}×{formatCleanNumber(sh.sheetLength)}
+                              </span>
+                            ) : sh.isManualEdited ? (
+                              <span className="shrink-0 whitespace-nowrap rounded bg-emerald-500/20 px-1.5 py-0.2 font-medium text-emerald-200 ring-1 ring-emerald-400/45">
+                                Bố trí tay
+                              </span>
+                            ) : sh.hasOrientationOverride ? (
+                              <span className="shrink-0 whitespace-nowrap rounded bg-amber-500/20 px-1.5 py-0.2 font-medium text-amber-200 ring-1 ring-amber-400/45">
+                                {ROTATION_SHORT_LABEL[shMode]}
+                              </span>
+                            ) : null}
                           </div>
                         </div>
                       </button>
@@ -1833,10 +1994,10 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
             </div>
           )}
 
-          {/* Thanh 2 trên bản vẽ: chế độ Xem gọn 1 dòng có nút Chỉnh sửa 2D, hoặc Thanh công cụ 2 tầng gọn (<= 84 px) khi mở Chỉnh sửa 2D */}
+          {/* Thanh 2 trên bản vẽ: chế độ Xem siêu gọn 1 dòng (tùy chọn xoay nằm ở menu chuột phải từng tấm), hoặc 1 tầng gọn duy nhất (<= 44 px) khi mở Chỉnh sửa 2D */}
           {!isEditing2D ? (
             <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1.5 border-b border-slate-800 bg-[#0E131B] px-3 py-1.5 text-[11px]">
-              {/* Trái: Bộ chuyển tấm trước sau + nút Chỉnh sửa 2D */}
+              {/* Trái: Bộ chuyển tấm trước sau + nút Chỉnh sửa 2D + trạng thái đặc biệt */}
               <div className="flex shrink-0 items-center gap-1.5">
                 <div className="flex shrink-0 items-center gap-1">
                   <button
@@ -1881,13 +2042,23 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                 <button
                   type="button"
                   disabled={totalUsedSheets === 0}
-                  onClick={handleEnterEdit2D}
-                  title="Mở bản nháp Chỉnh sửa 2D để kéo thả, xoay mượt bằng chuột phải và dồn phôi sang Tấm chờ"
+                  onClick={() => handleEnterEdit2D(effectiveSheetIdx)}
+                  title="Mở Chỉnh sửa 2D kéo thả bóng mờ và xoay mượt bằng chuột phải"
                   className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-emerald-500/75 bg-emerald-600/20 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-200 transition-colors hover:bg-emerald-600/35 hover:text-white disabled:opacity-35"
                 >
                   <Pencil className="h-3 w-3" aria-hidden="true" />
                   <span>Chỉnh sửa 2D</span>
                 </button>
+
+                {activeSheet && activeHasOverride && !activeSheet.isManualEdited && (
+                  <span
+                    title={`Tấm #${activeSheet.sheetIndex} đang xoay riêng (${ROTATION_SHORT_LABEL[activeRotationMode]}) — chuột phải tấm để đổi hoặc về mặc định chung`}
+                    className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded border border-amber-400/60 bg-amber-500/15 px-2 py-0.5 text-[10.5px] font-semibold text-amber-200"
+                  >
+                    <span className="h-1.5 w-1.5 rounded-full bg-amber-400" aria-hidden="true" />
+                    <span>Xoay riêng · {ROTATION_SHORT_LABEL[activeRotationMode]}</span>
+                  </span>
+                )}
 
                 {activeSheet?.isManualEdited && (
                   <>
@@ -1897,7 +2068,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                     </span>
                     <button
                       type="button"
-                      onClick={handleUnlockCurrentSheetManual}
+                      onClick={() => handleUnlockManualSheetForIdx(effectiveSheetIdx)}
                       title="Gỡ khóa bố trí tay cho tấm đang xem để xếp lại tự động"
                       className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded border border-slate-700 bg-slate-800/90 px-2 py-0.5 text-[10.5px] font-medium text-slate-200 transition-colors hover:bg-slate-700 hover:text-white"
                     >
@@ -1908,146 +2079,12 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                 )}
               </div>
 
-              {/* Phải: Xoay Tấm #N + Về mặc định chung + Áp dụng tất cả + Gap giữ phôi + Phóng to Thu nhỏ Vừa khung */}
-              <div className="flex flex-wrap items-center gap-1.5">
-                <div
-                  className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-0.5 transition-colors ${
-                    activeHasOverride
-                      ? 'border-amber-400/90 bg-amber-950/35 ring-1 ring-amber-400/40'
-                      : 'border-slate-700/90 bg-[#131B26]'
-                  }`}
-                >
-                  {activeSheet && (
-                    <span
-                      title={
-                        activeHasOverride
-                          ? `Tấm #${activeSheet.sheetIndex} đang dùng chế độ xoay riêng (${ROTATION_SHORT_LABEL[activeRotationMode]})`
-                          : `Đang chỉnh chế độ xoay cho Tấm #${activeSheet.sheetIndex}`
-                      }
-                      className={`inline-flex items-center gap-1 whitespace-nowrap rounded px-1.5 py-0.5 text-[10.5px] font-semibold ${
-                        activeHasOverride
-                          ? 'bg-amber-500/25 text-amber-100 ring-1 ring-amber-400/60'
-                          : 'text-slate-300'
-                      }`}
-                    >
-                      {activeHasOverride && (
-                        <span
-                          className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400"
-                          aria-hidden="true"
-                        />
-                      )}
-                      <span>
-                        {activeHasOverride
-                          ? `Đang xoay riêng Tấm #${activeSheet.sheetIndex}`
-                          : `Xoay Tấm #${activeSheet.sheetIndex}`}
-                      </span>
-                    </span>
-                  )}
-
-                  <div className="inline-flex items-center rounded border border-slate-700 bg-[#0B0E14] p-0.5">
-                    {(
-                      [
-                        { id: '0', lbl: '0°', title: 'Xếp thẳng 0° theo chiều dài tấm tôn cho tấm đang xem' },
-                        {
-                          id: '90',
-                          lbl: '90°',
-                          title: 'Xoay phôi đứng 90° theo bề rộng tấm tôn cho tấm đang xem',
-                        },
-                        {
-                          id: '0-90',
-                          lbl: '0°–90°',
-                          title: 'Tự chọn 0° hoặc 90° thẳng hàng gọn nhất cho tấm đang xem',
-                        },
-                      ] as Array<{ id: NestingRotationMode; lbl: string; title: string }>
-                    ).map((rm) => {
-                      const active = activeRotationMode === rm.id;
-                      return (
-                        <button
-                          key={rm.id}
-                          type="button"
-                          title={rm.title}
-                          onClick={() => handleSelectSheetRotation(rm.id)}
-                          className={`inline-flex items-center gap-0.5 whitespace-nowrap rounded px-1.5 py-0.5 text-[10.5px] font-medium transition-colors ${
-                            active
-                              ? 'bg-sky-600 text-white shadow-xs'
-                              : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                          }`}
-                        >
-                          {rm.id === '90' && <RotateCw className="h-3 w-3" aria-hidden="true" />}
-                          <span>{rm.lbl}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() =>
-                      handleSelectSheetRotation(activeRotationMode === 'smart' ? '0' : 'smart')
-                    }
-                    title="Xoay thông minh tối ưu tôn thừa cho tấm đang xem: tự chọn 0° hoặc 90°, lồng ngược 180° ăn khớp ngàm và đầu vát, xếp chéo Vành tròn và điền Tai Treo vào khe trống."
-                    className={`inline-flex items-center gap-1 whitespace-nowrap rounded border px-1.5 py-0.5 text-[10.5px] font-semibold transition-colors ${
-                      activeRotationMode === 'smart'
-                        ? 'border-amber-400 bg-amber-500/20 text-amber-200 shadow-xs'
-                        : 'border-slate-700 bg-[#0B0E14] text-slate-300 hover:bg-slate-800'
-                    }`}
-                  >
-                    <Sparkles className="h-3 w-3 text-amber-300" aria-hidden="true" />
-                    <span>Thông minh</span>
-                  </button>
-
-                  {displayNesting.sheets.length > 0 && activeHasOverride && (
-                    <button
-                      type="button"
-                      onClick={handleResetSheetRotationToGlobal}
-                      title={`Bỏ xoay riêng Tấm #${activeSheet?.sheetIndex ?? ''} và dùng lại chế độ chung (${ROTATION_SHORT_LABEL[globalRotationMode]})`}
-                      className="inline-flex items-center gap-1 whitespace-nowrap rounded border border-amber-400/75 bg-amber-500/20 px-1.5 py-0.5 text-[10.5px] font-semibold text-amber-100 transition-colors hover:bg-amber-500/30"
-                    >
-                      <RotateCcw className="h-3 w-3" aria-hidden="true" />
-                      <span>Về mặc định chung</span>
-                    </button>
-                  )}
-
-                  {displayNesting.sheets.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={handleApplyRotationToAllSheets}
-                      title={`Áp dụng chế độ xoay "${ROTATION_SHORT_LABEL[activeRotationMode]}" của tấm đang xem cho tất cả các tấm`}
-                      className={`whitespace-nowrap rounded border px-1.5 py-0.5 text-[10.5px] font-medium transition-colors ${
-                        activeHasOverride || hasAnyOverride
-                          ? 'border-sky-400/70 bg-sky-500/20 text-sky-200 hover:bg-sky-500/30'
-                          : 'border-slate-700 bg-[#0B0E14] text-slate-300 hover:bg-slate-800 hover:text-white'
-                      }`}
-                    >
-                      Áp dụng tất cả
-                    </button>
-                  )}
-                </div>
-
+              {/* Phải: Gợi ý chuột phải + Thu phóng Vừa khung */}
+              <div className="flex shrink-0 items-center gap-1.5">
+                <span className="hidden text-[10.5px] text-slate-400 lg:inline">
+                  Chuột phải tấm để xoay và tùy chọn
+                </span>
                 <div className="flex shrink-0 items-center gap-1">
-                  {activeGapSummary.gapPartCount > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setShowGapMarkers((v) => !v)}
-                      aria-pressed={showGapMarkers}
-                      title={
-                        showGapMarkers
-                          ? `Đang hiện ${activeGapSummary.gapPartCount} điểm Gap giữ phôi 0.8 mm — bấm để ẩn`
-                          : `Đang ẩn ${activeGapSummary.gapPartCount} điểm Gap giữ phôi 0.8 mm — bấm để hiện`
-                      }
-                      className={`inline-flex items-center gap-1 whitespace-nowrap rounded border px-1.5 py-0.5 text-[10.5px] font-semibold transition-colors ${
-                        showGapMarkers
-                          ? 'border-rose-400/75 bg-rose-500/20 text-rose-100 hover:bg-rose-500/30'
-                          : 'border-slate-700 bg-[#0B0E14] text-slate-400 hover:bg-slate-800 hover:text-slate-200'
-                      }`}
-                    >
-                      <span
-                        className={`h-1.5 w-1.5 rounded-full ${showGapMarkers ? 'bg-[#fb7185]' : 'bg-slate-500'}`}
-                        aria-hidden="true"
-                      />
-                      <span>Gap giữ phôi ({activeGapSummary.gapPartCount})</span>
-                    </button>
-                  )}
                   <button
                     type="button"
                     onClick={() => setZoom((z) => Math.min(12, z * 1.25))}
@@ -2082,294 +2119,140 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
               </div>
             </div>
           ) : (
-            /* Thanh công cụ 2 tầng gọn (khóa tối đa 84 px) chuẩn Rebuild CNC cho chế độ Chỉnh sửa 2D */
-            <div className="max-h-[84px] shrink-0 overflow-hidden border-b border-emerald-500/40 bg-[#0E151D] text-[11px]">
-              {/* Tầng 1 (36 px): Chuyển tấm + trạng thái Chỉnh sửa 2D + thông báo gọn | Hoàn tác, Làm lại, Khôi phục gốc, Hủy, Lưu chỉnh sửa */}
-              <div className="flex h-9 flex-nowrap items-center justify-between gap-2 overflow-x-auto border-b border-slate-800/90 px-3">
-                <div className="flex min-w-0 shrink-0 items-center gap-1.5">
-                  <div className="flex shrink-0 items-center gap-1">
-                    <button
-                      type="button"
-                      disabled={effectiveSheetIdx <= 0}
-                      onClick={() => selectSheetIndex(Math.max(0, effectiveSheetIdx - 1))}
-                      aria-label="Tấm trước"
-                      className="inline-flex items-center gap-0.5 rounded border border-slate-700 bg-slate-800/90 px-1.5 py-0.5 font-medium text-slate-200 transition-colors hover:bg-slate-700 hover:text-white disabled:opacity-35"
-                    >
-                      <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Trước</span>
-                    </button>
-                    <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded border border-slate-700/80 bg-[#0B0E14] px-2 py-0.5 font-semibold text-slate-100 tabular-nums">
-                      {activeSheet ? (
-                        <>
-                          <span className={activeSheet.isStagingSheet ? 'text-violet-300' : 'text-emerald-300'}>
-                            {activeSheet.isStagingSheet ? 'Tấm chờ' : `Tấm #${activeSheet.sheetIndex}`}
-                          </span>
-                          <span className="text-slate-500">·</span>
-                          <span className="font-normal text-slate-300">
-                            {effectiveSheetIdx + 1} của {totalUsedSheets}
-                          </span>
-                        </>
-                      ) : (
-                        <span className="font-normal text-slate-400">0 của 0</span>
-                      )}
-                    </span>
-                    <button
-                      type="button"
-                      disabled={effectiveSheetIdx >= totalUsedSheets - 1}
-                      onClick={() => selectSheetIndex(Math.min(totalUsedSheets - 1, effectiveSheetIdx + 1))}
-                      aria-label="Tấm sau"
-                      className="inline-flex items-center gap-0.5 rounded border border-slate-700 bg-slate-800/90 px-1.5 py-0.5 font-medium text-slate-200 transition-colors hover:bg-slate-700 hover:text-white disabled:opacity-35"
-                    >
-                      <span>Sau</span>
-                      <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
-                    </button>
-                  </div>
-
-                  <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-emerald-400/60 bg-emerald-500/20 px-2 py-0.5 text-[10.5px] font-semibold text-emerald-200">
-                    <Pencil className="h-3 w-3" aria-hidden="true" />
-                    <span>Đang chỉnh sửa 2D</span>
-                  </span>
-
-                  {editorNotice && (
-                    <span
-                      role="status"
-                      className={`max-w-[260px] truncate whitespace-nowrap text-[10.5px] font-semibold ${
-                        editorNotice.kind === 'error' ? 'text-rose-300' : 'text-emerald-300'
-                      }`}
-                    >
-                      {editorNotice.text}
-                    </span>
-                  )}
-                </div>
-
-                <div className="flex shrink-0 items-center gap-1.5">
-                  <button
-                    type="button"
-                    disabled={editSession.undoStack.length === 0}
-                    onClick={() => {
-                      clearTemporarySvgTransforms();
-                      setEditSession((prev) => (prev ? undoEditSession(prev) : null));
-                    }}
-                    title="Hoàn tác bước trước (Ctrl+Z)"
-                    className="inline-flex items-center gap-1 whitespace-nowrap rounded border border-slate-700 bg-slate-800/90 px-2 py-0.5 font-medium text-slate-200 transition-colors hover:bg-slate-700 disabled:opacity-35"
-                  >
-                    <Undo2 className="h-3 w-3" aria-hidden="true" />
-                    <span>Hoàn tác</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={editSession.redoStack.length === 0}
-                    onClick={() => {
-                      clearTemporarySvgTransforms();
-                      setEditSession((prev) => (prev ? redoEditSession(prev) : null));
-                    }}
-                    title="Làm lại bước vừa hoàn tác (Ctrl+Y)"
-                    className="inline-flex items-center gap-1 whitespace-nowrap rounded border border-slate-700 bg-slate-800/90 px-2 py-0.5 font-medium text-slate-200 transition-colors hover:bg-slate-700 disabled:opacity-35"
-                  >
-                    <Redo2 className="h-3 w-3" aria-hidden="true" />
-                    <span>Làm lại</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={editSession.current === editSession.original}
-                    onClick={() => {
-                      clearTemporarySvgTransforms();
-                      setEditSession((prev) => (prev ? restoreOriginalEditSession(prev) : null));
-                    }}
-                    title="Trả toàn bộ bản nháp về đúng vị trí ban đầu lúc mới mở Chỉnh sửa 2D"
-                    className="inline-flex items-center gap-1 whitespace-nowrap rounded border border-slate-700 bg-slate-800/90 px-2 py-0.5 font-medium text-amber-200 transition-colors hover:bg-slate-700 disabled:opacity-35"
-                  >
-                    <RotateCcw className="h-3 w-3" aria-hidden="true" />
-                    <span>Khôi phục gốc</span>
-                  </button>
-
-                  <span className="h-4 w-px shrink-0 bg-slate-700/90" aria-hidden="true" />
-
-                  <button
-                    type="button"
-                    onClick={handleCancelEdit2D}
-                    title="Hủy bản nháp hiện tại"
-                    className="inline-flex items-center gap-1 whitespace-nowrap rounded border border-slate-700 bg-slate-900 px-2 py-0.5 font-medium text-slate-300 transition-colors hover:bg-slate-800 hover:text-white"
-                  >
-                    <X className="h-3 w-3" aria-hidden="true" />
-                    <span>Hủy</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleSaveEdit2D}
-                    title="Lưu khóa bố trí tay độc lập cho các tấm đã sửa và tự xóa Tấm chờ rỗng (Ctrl+S)"
-                    className="inline-flex items-center gap-1 whitespace-nowrap rounded bg-emerald-600 px-2.5 py-0.5 font-semibold text-white shadow-xs transition-colors hover:bg-emerald-500"
-                  >
-                    <Save className="h-3 w-3" aria-hidden="true" />
-                    <span>Lưu chỉnh sửa</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* Tầng 2 (36 px): Trạng thái chọn + Xoay 90° 180° + Đẩy tinh 1 mm (4 nút ↑ ↓ ← →) + Đẩy sang tấm chờ + Chuyển tấm + Thu phóng */}
-              <div className="flex h-9 flex-nowrap items-center justify-between gap-1.5 overflow-x-auto bg-[#0B1018] px-2.5">
+            /* Chế độ Chỉnh sửa 2D: đúng 1 tầng gọn duy nhất (<= 44 px) để mở rộng tối đa khung vẽ */
+            <div className="flex h-10 max-h-[44px] shrink-0 flex-nowrap items-center justify-between gap-2 overflow-x-auto border-b border-emerald-500/40 bg-[#0E151D] px-3 text-[11px]">
+              <div className="flex min-w-0 shrink-0 items-center gap-1.5">
                 <div className="flex shrink-0 items-center gap-1">
+                  <button
+                    type="button"
+                    disabled={effectiveSheetIdx <= 0}
+                    onClick={() => selectSheetIndex(Math.max(0, effectiveSheetIdx - 1))}
+                    aria-label="Tấm trước"
+                    className="inline-flex items-center gap-0.5 rounded border border-slate-700 bg-slate-800/90 px-1.5 py-0.5 font-medium text-slate-200 transition-colors hover:bg-slate-700 hover:text-white disabled:opacity-35"
+                  >
+                    <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Trước</span>
+                  </button>
+                  <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded border border-slate-700/80 bg-[#0B0E14] px-2 py-0.5 font-semibold text-slate-100 tabular-nums">
+                    {activeSheet ? (
+                      <>
+                        <span className={activeSheet.isStagingSheet ? 'text-violet-300' : 'text-emerald-300'}>
+                          {activeSheet.isStagingSheet ? 'Tấm chờ' : `Tấm #${activeSheet.sheetIndex}`}
+                        </span>
+                        <span className="text-slate-500">·</span>
+                        <span className="font-normal text-slate-300">
+                          {effectiveSheetIdx + 1} của {totalUsedSheets}
+                        </span>
+                      </>
+                    ) : (
+                      <span className="font-normal text-slate-400">0 của 0</span>
+                    )}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={effectiveSheetIdx >= totalUsedSheets - 1}
+                    onClick={() => selectSheetIndex(Math.min(totalUsedSheets - 1, effectiveSheetIdx + 1))}
+                    aria-label="Tấm sau"
+                    className="inline-flex items-center gap-0.5 rounded border border-slate-700 bg-slate-800/90 px-1.5 py-0.5 font-medium text-slate-200 transition-colors hover:bg-slate-700 hover:text-white disabled:opacity-35"
+                  >
+                    <span>Sau</span>
+                    <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+
+                <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-emerald-400/60 bg-emerald-500/20 px-2 py-0.5 text-[10.5px] font-semibold text-emerald-200">
+                  <Pencil className="h-3 w-3" aria-hidden="true" />
+                  <span>Đang chỉnh sửa 2D</span>
+                </span>
+
+                {editorNotice && (
                   <span
-                    className={`inline-flex shrink-0 items-center whitespace-nowrap rounded border px-1.5 py-0.5 text-[10.5px] font-semibold tabular-nums ${
-                      selectedEditUids.length > 0
-                        ? 'border-sky-400/70 bg-sky-500/20 text-sky-200'
-                        : 'border-slate-800 bg-slate-900 text-slate-400'
+                    role="status"
+                    className={`max-w-[300px] truncate whitespace-nowrap text-[10.5px] font-semibold ${
+                      editorNotice.kind === 'error' ? 'text-rose-300' : 'text-emerald-300'
                     }`}
                   >
-                    {selectedEditUids.length > 0
-                      ? `Đã chọn ${selectedEditUids.length} phôi`
-                      : 'Chưa chọn phôi'}
+                    {editorNotice.text}
                   </span>
+                )}
+              </div>
 
-                  <button
-                    type="button"
-                    disabled={selectedEditUids.length === 0}
-                    onClick={() => handleRotateSelection(90)}
-                    title="Xoay 90° quanh tâm nhóm đang chọn (phím R)"
-                    className="inline-flex items-center gap-1 whitespace-nowrap rounded border border-slate-700 bg-slate-800/90 px-1.5 py-0.5 font-medium text-slate-100 transition-colors hover:bg-slate-700 disabled:opacity-35"
-                  >
-                    <RotateCw className="h-3 w-3 text-sky-300" aria-hidden="true" />
-                    <span>Xoay 90°</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={selectedEditUids.length === 0}
-                    onClick={() => handleRotateSelection(180)}
-                    title="Xoay 180° quanh tâm nhóm đang chọn"
-                    className="inline-flex items-center gap-1 whitespace-nowrap rounded border border-slate-700 bg-slate-800/90 px-1.5 py-0.5 font-medium text-slate-100 transition-colors hover:bg-slate-700 disabled:opacity-35"
-                  >
-                    <RotateCcw className="h-3 w-3 text-sky-300" aria-hidden="true" />
-                    <span>Xoay 180°</span>
-                  </button>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={editSession.undoStack.length === 0}
+                  onClick={() => {
+                    cancelAndResetTransientPreview();
+                    setEditSession((prev) => (prev ? undoEditSession(prev) : null));
+                  }}
+                  title="Hoàn tác bước trước (Ctrl+Z)"
+                  className="inline-flex items-center gap-1 whitespace-nowrap rounded border border-slate-700 bg-slate-800/90 px-2 py-0.5 font-medium text-slate-200 transition-colors hover:bg-slate-700 disabled:opacity-35"
+                >
+                  <Undo2 className="h-3 w-3" aria-hidden="true" />
+                  <span>Hoàn tác</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={editSession.redoStack.length === 0}
+                  onClick={() => {
+                    cancelAndResetTransientPreview();
+                    setEditSession((prev) => (prev ? redoEditSession(prev) : null));
+                  }}
+                  title="Làm lại bước vừa hoàn tác (Ctrl+Y)"
+                  className="inline-flex items-center gap-1 whitespace-nowrap rounded border border-slate-700 bg-slate-800/90 px-2 py-0.5 font-medium text-slate-200 transition-colors hover:bg-slate-700 disabled:opacity-35"
+                >
+                  <Redo2 className="h-3 w-3" aria-hidden="true" />
+                  <span>Làm lại</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={editSession.current === editSession.original}
+                  onClick={() => {
+                    cancelAndResetTransientPreview();
+                    setEditSession((prev) => (prev ? restoreOriginalEditSession(prev) : null));
+                  }}
+                  title="Trả toàn bộ bản nháp về đúng vị trí ban đầu lúc mới mở Chỉnh sửa 2D"
+                  className="inline-flex items-center gap-1 whitespace-nowrap rounded border border-slate-700 bg-slate-800/90 px-2 py-0.5 font-medium text-amber-200 transition-colors hover:bg-slate-700 disabled:opacity-35"
+                >
+                  <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                  <span>Khôi phục gốc</span>
+                </button>
 
-                  {/* Cụm đẩy tinh 1 mm bằng 4 nút mũi tên */}
-                  <div className="inline-flex shrink-0 items-center gap-0.5 rounded border border-slate-700 bg-[#0B0E14] px-1 py-0.5">
-                    <span className="px-0.5 text-[10px] font-medium text-slate-400 tabular-nums">Đẩy 1 mm</span>
-                    <button
-                      type="button"
-                      disabled={selectedEditUids.length === 0}
-                      onClick={() => handleNudgeSelection(-1, 0)}
-                      aria-label="Đẩy trái 1 mm"
-                      title="Đẩy trái 1 mm (Mũi tên trái)"
-                      className="inline-flex h-5 w-5 items-center justify-center rounded border border-slate-700/80 bg-slate-800/90 text-slate-100 transition-colors hover:bg-slate-700 disabled:opacity-35"
-                    >
-                      <ArrowLeft className="h-3 w-3" aria-hidden="true" />
-                    </button>
-                    <button
-                      type="button"
-                      disabled={selectedEditUids.length === 0}
-                      onClick={() => handleNudgeSelection(0, 1)}
-                      aria-label="Đẩy lên 1 mm"
-                      title="Đẩy lên 1 mm (Mũi tên lên)"
-                      className="inline-flex h-5 w-5 items-center justify-center rounded border border-slate-700/80 bg-slate-800/90 text-slate-100 transition-colors hover:bg-slate-700 disabled:opacity-35"
-                    >
-                      <ArrowUp className="h-3 w-3" aria-hidden="true" />
-                    </button>
-                    <button
-                      type="button"
-                      disabled={selectedEditUids.length === 0}
-                      onClick={() => handleNudgeSelection(0, -1)}
-                      aria-label="Đẩy xuống 1 mm"
-                      title="Đẩy xuống 1 mm (Mũi tên xuống)"
-                      className="inline-flex h-5 w-5 items-center justify-center rounded border border-slate-700/80 bg-slate-800/90 text-slate-100 transition-colors hover:bg-slate-700 disabled:opacity-35"
-                    >
-                      <ArrowDown className="h-3 w-3" aria-hidden="true" />
-                    </button>
-                    <button
-                      type="button"
-                      disabled={selectedEditUids.length === 0}
-                      onClick={() => handleNudgeSelection(1, 0)}
-                      aria-label="Đẩy phải 1 mm"
-                      title="Đẩy phải 1 mm (Mũi tên phải)"
-                      className="inline-flex h-5 w-5 items-center justify-center rounded border border-slate-700/80 bg-slate-800/90 text-slate-100 transition-colors hover:bg-slate-700 disabled:opacity-35"
-                    >
-                      <ArrowRight className="h-3 w-3" aria-hidden="true" />
-                    </button>
-                  </div>
+                <span className="h-4 w-px shrink-0 bg-slate-700/90" aria-hidden="true" />
 
-                  {/* Đẩy sang tấm chờ (khi đang ở tấm chính thức) */}
-                  {!activeDraftSheet?.isStagingSheet && (
-                    <button
-                      type="button"
-                      disabled={selectedEditUids.length === 0}
-                      onClick={handlePushSelectionToStaging}
-                      title="Đẩy các phôi đang chọn sang Tấm chờ cuối nhóm độ dày để tự kéo thả và xoay như tấm thật"
-                      className="inline-flex items-center gap-1 whitespace-nowrap rounded border border-violet-400/75 bg-violet-500/20 px-1.5 py-0.5 font-semibold text-violet-100 transition-colors hover:bg-violet-500/35 disabled:opacity-35"
-                    >
-                      <ArrowRightToLine className="h-3 w-3" aria-hidden="true" />
-                      <span>Đẩy sang tấm chờ</span>
-                    </button>
-                  )}
+                <button
+                  type="button"
+                  onClick={handleCancelEdit2D}
+                  title="Hủy bản nháp hiện tại"
+                  className="inline-flex items-center gap-1 whitespace-nowrap rounded border border-slate-700 bg-slate-900 px-2 py-0.5 font-medium text-slate-300 transition-colors hover:bg-slate-800 hover:text-white"
+                >
+                  <X className="h-3 w-3" aria-hidden="true" />
+                  <span>Hủy</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSaveEdit2D}
+                  title="Lưu khóa bố trí tay độc lập cho các tấm đã sửa và tự xóa Tấm chờ rỗng (Ctrl+S)"
+                  className="inline-flex items-center gap-1 whitespace-nowrap rounded bg-emerald-600 px-2.5 py-0.5 font-semibold text-white shadow-xs transition-colors hover:bg-emerald-500"
+                >
+                  <Save className="h-3 w-3" aria-hidden="true" />
+                  <span>Lưu chỉnh sửa</span>
+                </button>
 
-                  {/* Chuyển nhanh sang tấm bất kỳ cùng độ dày (bao gồm chuyển ngược từ Tấm chờ về tấm chính) */}
-                  {sameThicknessTransferTargets.length > 0 && (
-                    <select
-                      aria-label="Chuyển phôi sang tấm cùng độ dày"
-                      disabled={selectedEditUids.length === 0}
-                      value=""
-                      onChange={(e) => {
-                        const raw = e.target.value;
-                        if (raw === '') return;
-                        handleTransferSelectionToSheet(Number(raw));
-                      }}
-                      className="max-w-[122px] rounded border border-slate-700 bg-[#0B0E14] px-1.5 py-0.5 text-[10.5px] font-medium text-slate-200 focus:border-sky-400 focus:outline-none disabled:opacity-35"
-                    >
-                      <option value="">
-                        {activeDraftSheet?.isStagingSheet ? 'Chuyển về tấm...' : 'Chuyển tấm...'}
-                      </option>
-                      {sameThicknessTransferTargets.map(({ sh, idx }) => (
-                        <option key={sh.draftId} value={idx}>
-                          {sh.isStagingSheet
-                            ? `Tấm chờ (${sh.parts.length} phôi)`
-                            : `Tấm #${sh.sheetIndex} (${sh.parts.length} phôi)`}
-                        </option>
-                      ))}
-                    </select>
-                  )}
+                <span className="h-4 w-px shrink-0 bg-slate-700/90" aria-hidden="true" />
 
-                  {selectedEditUids.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setEditSession((prev) => (prev ? setEditorSelection(prev, []) : null))}
-                      className="whitespace-nowrap rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-medium text-slate-300 hover:bg-slate-800 hover:text-white"
-                    >
-                      Bỏ chọn
-                    </button>
-                  )}
-                </div>
-
-                <div className="flex shrink-0 items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => setZoom((z) => Math.min(12, z * 1.25))}
-                    className="rounded border border-slate-700 bg-slate-800/90 p-1 text-slate-200 transition-colors hover:bg-slate-700"
-                    title="Phóng to"
-                    aria-label="Phóng to"
-                  >
-                    <ZoomIn className="h-3.5 w-3.5" aria-hidden="true" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setZoom((z) => Math.max(0.4, z * 0.8))}
-                    className="rounded border border-slate-700 bg-slate-800/90 p-1 text-slate-200 transition-colors hover:bg-slate-700"
-                    title="Thu nhỏ"
-                    aria-label="Thu nhỏ"
-                  >
-                    <ZoomOut className="h-3.5 w-3.5" aria-hidden="true" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setZoom(1);
-                      setPan({ x: 0, y: 0 });
-                    }}
-                    className="inline-flex items-center gap-1 whitespace-nowrap rounded border border-sky-500/60 bg-sky-600 px-1.5 py-0.5 text-[11px] font-semibold text-white transition-colors hover:bg-sky-500"
-                    title="Vừa khung nhìn"
-                  >
-                    <Maximize2 className="h-3 w-3" aria-hidden="true" />
-                    <span>Vừa khung</span>
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setZoom(1);
+                    setPan({ x: 0, y: 0 });
+                  }}
+                  className="inline-flex items-center gap-1 whitespace-nowrap rounded border border-sky-500/60 bg-sky-600 px-2 py-0.5 text-[11px] font-semibold text-white transition-colors hover:bg-sky-500"
+                  title="Vừa khung nhìn"
+                >
+                  <Maximize2 className="h-3 w-3" aria-hidden="true" />
+                  <span>Vừa khung</span>
+                </button>
               </div>
             </div>
           )}
@@ -2379,13 +2262,139 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
         className="relative flex-1 overflow-hidden"
         onContextMenu={(e) => {
           e.preventDefault();
+          e.stopPropagation();
           if (suppressNextContextMenuRef.current) {
             suppressNextContextMenuRef.current = false;
             return;
           }
-          onContextMenuTarget?.(e.clientX, e.clientY, 'nesting');
+          if (!activeSheet) return;
+          setSheetContextMenu({
+            x: e.clientX,
+            y: e.clientY,
+            mode: isEditing2D ? 'edit-canvas' : 'sheet',
+            sheetIdx: effectiveSheetIdx,
+          });
         }}
       >
+        {/* Nhóm thao tác phôi chỉ hiện gọn khi đã chọn phôi trong Chỉnh sửa 2D */}
+        {isEditing2D && selectedEditUids.length > 0 && (
+          <div
+            role="toolbar"
+            aria-label="Thao tác phôi đang chọn"
+            onPointerDown={(e) => e.stopPropagation()}
+            className="absolute left-1/2 top-2.5 z-30 flex -translate-x-1/2 flex-nowrap items-center gap-1.5 rounded-lg border border-sky-500/50 bg-[#0E151F]/95 px-2.5 py-1 text-[11px] text-slate-100 shadow-2xl backdrop-blur-md"
+          >
+            <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded border border-sky-400/70 bg-sky-500/20 px-1.5 py-0.5 text-[10.5px] font-semibold text-sky-200 tabular-nums">
+              Đã chọn {selectedEditUids.length} phôi
+            </span>
+
+            <button
+              type="button"
+              onClick={() => handleRotateSelection(90)}
+              title="Xoay 90° quanh tâm nhóm đang chọn (phím R)"
+              className="inline-flex items-center gap-1 whitespace-nowrap rounded border border-slate-700 bg-slate-800/90 px-1.5 py-0.5 font-medium text-slate-100 transition-colors hover:bg-slate-700"
+            >
+              <RotateCw className="h-3 w-3 text-sky-300" aria-hidden="true" />
+              <span>Xoay 90°</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleRotateSelection(180)}
+              title="Xoay 180° quanh tâm nhóm đang chọn"
+              className="inline-flex items-center gap-1 whitespace-nowrap rounded border border-slate-700 bg-slate-800/90 px-1.5 py-0.5 font-medium text-slate-100 transition-colors hover:bg-slate-700"
+            >
+              <RotateCcw className="h-3 w-3 text-sky-300" aria-hidden="true" />
+              <span>Xoay 180°</span>
+            </button>
+
+            <div className="inline-flex shrink-0 items-center gap-0.5 rounded border border-slate-700 bg-[#0B0E14] px-1 py-0.5">
+              <span className="px-0.5 text-[10px] font-medium text-slate-400 tabular-nums">
+                Đẩy 1 mm
+              </span>
+              <button
+                type="button"
+                onClick={() => handleNudgeSelection(-1, 0)}
+                aria-label="Đẩy trái 1 mm"
+                title="Đẩy trái 1 mm (Mũi tên trái)"
+                className="inline-flex h-5 w-5 items-center justify-center rounded border border-slate-700/80 bg-slate-800/90 text-slate-100 transition-colors hover:bg-slate-700"
+              >
+                <ArrowLeft className="h-3 w-3" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                onClick={() => handleNudgeSelection(0, 1)}
+                aria-label="Đẩy lên 1 mm"
+                title="Đẩy lên 1 mm (Mũi tên lên)"
+                className="inline-flex h-5 w-5 items-center justify-center rounded border border-slate-700/80 bg-slate-800/90 text-slate-100 transition-colors hover:bg-slate-700"
+              >
+                <ArrowUp className="h-3 w-3" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                onClick={() => handleNudgeSelection(0, -1)}
+                aria-label="Đẩy xuống 1 mm"
+                title="Đẩy xuống 1 mm (Mũi tên xuống)"
+                className="inline-flex h-5 w-5 items-center justify-center rounded border border-slate-700/80 bg-slate-800/90 text-slate-100 transition-colors hover:bg-slate-700"
+              >
+                <ArrowDown className="h-3 w-3" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                onClick={() => handleNudgeSelection(1, 0)}
+                aria-label="Đẩy phải 1 mm"
+                title="Đẩy phải 1 mm (Mũi tên phải)"
+                className="inline-flex h-5 w-5 items-center justify-center rounded border border-slate-700/80 bg-slate-800/90 text-slate-100 transition-colors hover:bg-slate-700"
+              >
+                <ArrowRight className="h-3 w-3" aria-hidden="true" />
+              </button>
+            </div>
+
+            {!activeDraftSheet?.isStagingSheet && (
+              <button
+                type="button"
+                onClick={handlePushSelectionToStaging}
+                title="Đẩy các phôi đang chọn sang Tấm chờ cuối nhóm độ dày để tự kéo thả và xoay như tấm thật"
+                className="inline-flex items-center gap-1 whitespace-nowrap rounded border border-violet-400/75 bg-violet-500/20 px-1.5 py-0.5 font-semibold text-violet-100 transition-colors hover:bg-violet-500/35"
+              >
+                <ArrowRightToLine className="h-3 w-3" aria-hidden="true" />
+                <span>Đẩy sang tấm chờ</span>
+              </button>
+            )}
+
+            {sameThicknessTransferTargets.length > 0 && (
+              <select
+                aria-label="Chuyển phôi sang tấm cùng độ dày"
+                value=""
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  if (raw === '') return;
+                  handleTransferSelectionToSheet(Number(raw));
+                }}
+                className="max-w-[126px] rounded border border-slate-700 bg-[#0B0E14] px-1.5 py-0.5 text-[10.5px] font-medium text-slate-200 focus:border-sky-400 focus:outline-none"
+              >
+                <option value="">
+                  {activeDraftSheet?.isStagingSheet ? 'Chuyển về tấm...' : 'Chuyển tấm...'}
+                </option>
+                {sameThicknessTransferTargets.map(({ sh, idx }) => (
+                  <option key={sh.draftId} value={idx}>
+                    {sh.isStagingSheet
+                      ? `Tấm chờ (${sh.parts.length} phôi)`
+                      : `Tấm #${sh.sheetIndex} (${sh.parts.length} phôi)`}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setEditSession((prev) => (prev ? setEditorSelection(prev, []) : null))}
+              className="whitespace-nowrap rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-medium text-slate-300 hover:bg-slate-800 hover:text-white"
+            >
+              Bỏ chọn
+            </button>
+          </div>
+        )}
+
         {!activeSheet ? (
           <div className="flex h-full flex-col items-center justify-center p-6 text-center text-slate-400">
             <p className="text-sm font-medium text-slate-200">Chưa có phôi nào vừa khổ tôn hiện tại</p>
@@ -2405,7 +2414,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
             onPointerDown={handleCanvasPointerDown}
             onPointerMove={handlePointerMove}
             onPointerUp={handlePointerUp}
-            onPointerCancel={handlePointerUp}
+            onPointerCancel={handlePointerCancel}
             onWheel={handleWheel}
             onContextMenu={(e) => {
               e.preventDefault();
@@ -2414,7 +2423,12 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                 suppressNextContextMenuRef.current = false;
                 return;
               }
-              onContextMenuTarget?.(e.clientX, e.clientY, 'nesting');
+              setSheetContextMenu({
+                x: e.clientX,
+                y: e.clientY,
+                mode: isEditing2D ? 'edit-canvas' : 'sheet',
+                sheetIdx: effectiveSheetIdx,
+              });
             }}
           >
             <g
@@ -2553,6 +2567,34 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                 {formatCleanNumber(sheetW)}
               </text>
 
+              {/* 2a. Bóng mờ nhạt tại vị trí gốc khi kéo hoặc xoay 60 FPS kiểu CAMduct (bật qua ref) */}
+              <g
+                ref={ghostOriginGroupRef}
+                visibility="hidden"
+                className="pointer-events-none select-none"
+              >
+                {isEditing2D &&
+                  selectedEditUids.length > 0 &&
+                  activeSheet.placements
+                    .filter((pl) => selectedEditUids.includes(pl.uid))
+                    .map((pl) => (
+                      <g key={`ghost-${pl.uid}`}>
+                        {pl.contours.map((poly, ci) => (
+                          <path
+                            key={`gc-${ci}`}
+                            d={polylineToSvgPath(poly, mapPt)}
+                            fill="rgba(148, 163, 184, 0.08)"
+                            stroke="#94a3b8"
+                            strokeOpacity={0.55}
+                            strokeWidth={1.3}
+                            strokeDasharray="6 4"
+                            vectorEffect="non-scaling-stroke"
+                          />
+                        ))}
+                      </g>
+                    ))}
+              </g>
+
               {/* 2. Các phôi cắt CNC trên tấm tôn */}
               {activeSheet.placements.map((pl) => {
                 const isSelected = isEditing2D && selectedEditUids.includes(pl.uid);
@@ -2562,6 +2604,13 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                   pl.pdfLabelClearRadius ?? Math.min(pl.placedWidth, pl.placedHeight) * 0.35;
                 const maxByRadius = (clearR * 1.45) / Math.max(1, pl.pdfLabel.length * 0.52);
                 const lblFont = Math.max(8, Math.min(30, maxByRadius));
+                const baseFill = isSelected
+                  ? 'rgba(56, 189, 248, 0.32)'
+                  : isHovered
+                    ? 'rgba(56, 189, 248, 0.24)'
+                    : 'rgba(56, 189, 248, 0.10)';
+                const baseStroke = isSelected ? '#38bdf8' : isHovered ? '#7dd3fc' : '#f8fafc';
+                const baseSw = isSelected ? 2.4 : isHovered ? 2.0 : 1.3;
                 return (
                   <g
                     key={pl.uid}
@@ -2570,6 +2619,32 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                     }}
                     className={isEditing2D && !isSpaceHeld ? 'cursor-move' : undefined}
                     onPointerDown={(e) => handlePartPointerDown(e, pl.uid)}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      if (suppressNextContextMenuRef.current) {
+                        suppressNextContextMenuRef.current = false;
+                        return;
+                      }
+                      if (isEditing2D) {
+                        if (editSession && !editSession.current.selectedUids.includes(pl.uid)) {
+                          setEditSession(setEditorSelection(editSession, [pl.uid]));
+                        }
+                        setSheetContextMenu({
+                          x: e.clientX,
+                          y: e.clientY,
+                          mode: 'edit-part',
+                          sheetIdx: effectiveSheetIdx,
+                        });
+                      } else {
+                        setSheetContextMenu({
+                          x: e.clientX,
+                          y: e.clientY,
+                          mode: 'sheet',
+                          sheetIdx: effectiveSheetIdx,
+                        });
+                      }
+                    }}
                     onMouseEnter={() => setHoveredPart(pl)}
                     onMouseLeave={() => setHoveredPart((cur) => (cur?.uid === pl.uid ? null : cur))}
                   >
@@ -2577,16 +2652,14 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                     {pl.contours.map((poly, ci) => (
                       <path
                         key={`c-${ci}`}
+                        data-contour="1"
+                        data-base-fill={baseFill}
+                        data-base-stroke={baseStroke}
+                        data-base-sw={String(baseSw)}
                         d={polylineToSvgPath(poly, mapPt)}
-                        fill={
-                          isSelected
-                            ? 'rgba(56, 189, 248, 0.32)'
-                            : isHovered
-                              ? 'rgba(56, 189, 248, 0.24)'
-                              : 'rgba(56, 189, 248, 0.10)'
-                        }
-                        stroke={isSelected ? '#38bdf8' : isHovered ? '#7dd3fc' : '#f8fafc'}
-                        strokeWidth={isSelected ? 2.4 : isHovered ? 2.0 : 1.3}
+                        fill={baseFill}
+                        stroke={baseStroke}
+                        strokeWidth={baseSw}
                         vectorEffect="non-scaling-stroke"
                       />
                     ))}
@@ -2829,17 +2902,17 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
         <div className="pointer-events-none absolute bottom-2.5 left-3 flex flex-wrap items-center gap-2.5 rounded-md border border-slate-700/80 bg-slate-900/90 px-2.5 py-1 text-[11px] text-slate-300">
           {isEditing2D ? (
             <>
-              <span className="font-medium text-emerald-300">Kéo trái di chuyển</span>
+              <span className="font-medium text-emerald-300">Kéo trái di chuyển (viền xanh hợp lệ, viền đỏ đè phôi)</span>
               <span className="text-slate-600">·</span>
               <span className="font-medium text-sky-300">
                 Giữ chuột phải xoay hít 45° (giữ phím Alt tự do)
               </span>
               <span className="text-slate-600">·</span>
-              <span className="text-slate-200">Phím Ctrl bấm hoặc quét nền chọn cụm</span>
+              <span className="text-slate-200">Chuột phải trên phôi mở thao tác nhanh</span>
               <span className="text-slate-600">·</span>
               <span className="text-slate-200">Mũi tên đẩy 1 mm</span>
               <span className="text-slate-600">·</span>
-              <span className="text-slate-400">Giữ phím cách hoặc chuột giữa kéo khung nhìn</span>
+              <span className="text-slate-400">Phím Esc hủy kéo hoặc bỏ chọn</span>
             </>
           ) : (
             <>
@@ -2893,264 +2966,301 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
       </div>
         </div>
 
-        {/* Cột dọc cố định bên phải: Phạm vi + Bộ lọc + Danh sách mục + Nút xuất ghim đáy */}
-        <aside className="flex w-[280px] shrink-0 flex-col border-l border-slate-800 bg-[#131922] text-xs">
-          {/* Chọn chế độ 1 mục hoặc Hàng loạt */}
-          <div className="shrink-0 border-b border-slate-800 bg-[#0E131B] p-2.5">
-            <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold text-slate-200">
-              <Filter className="h-3.5 w-3.5 text-sky-400" aria-hidden="true" />
-              <span>Phạm vi Trải tấm</span>
-            </div>
-            <div className="grid grid-cols-2 gap-1 rounded-lg border border-slate-700/90 bg-[#0B0E14] p-0.5">
-              <button
-                type="button"
-                disabled={isEditing2D}
-                onClick={() => onChangeScope('single')}
-                className={`rounded-md px-2 py-1 text-[11px] font-medium transition-colors disabled:opacity-50 ${
-                  scope === 'single'
-                    ? 'bg-sky-600 text-white shadow-xs'
-                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                }`}
-              >
-                1 mục hiện tại
-              </button>
-              <button
-                type="button"
-                disabled={isEditing2D}
-                onClick={() => onChangeScope('batch')}
-                className={`rounded-md px-2 py-1 text-[11px] font-medium transition-colors disabled:opacity-50 ${
-                  scope === 'batch'
-                    ? 'bg-sky-600 text-white shadow-xs'
-                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                }`}
-              >
-                Hàng loạt ({batchItems.length})
-              </button>
-            </div>
-          </div>
-
-          {/* Nội dung cuộn dọc: Bộ lọc + Danh sách mục */}
-          <div
-            className={`flex min-h-0 flex-1 flex-col overflow-hidden ${isEditing2D ? 'pointer-events-none opacity-60' : ''}`}
-          >
-            {scope === 'batch' ? (
-              <>
-                {batchItems.length > 0 && (
-                  <div className="shrink-0 space-y-1.5 border-b border-slate-800 bg-[#0E131B]/80 p-2.5 text-[11px]">
-                    <div className="flex items-center justify-between text-slate-300">
-                      <span>Đã chọn xếp tấm</span>
-                      <span className="font-semibold text-emerald-300 tabular-nums">
-                        {selectedBatchIds.length} trong {batchItems.length}
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-2 gap-1.5">
-                      <select
-                        value={filterLsx}
-                        onChange={(e) => setFilterLsx(e.target.value)}
-                        aria-label="Lọc theo LSX"
-                        className="rounded border border-slate-700 bg-[#0B0E14] px-1.5 py-1 text-[11px] font-medium text-slate-200 focus:border-sky-400 focus:outline-none"
-                      >
-                        <option value="ALL">Tất cả LSX</option>
-                        {uniqueLsxList.map((code) => (
-                          <option key={code} value={code}>
-                            LSX {code}
-                          </option>
-                        ))}
-                        <option value="__EMPTY__">(Không LSX)</option>
-                      </select>
-                      <select
-                        value={filterThickness}
-                        onChange={(e) => setFilterThickness(e.target.value)}
-                        aria-label="Lọc theo Độ Dày"
-                        className="rounded border border-slate-700 bg-[#0B0E14] px-1.5 py-1 text-[11px] font-medium text-slate-200 focus:border-sky-400 focus:outline-none"
-                      >
-                        <option value="ALL">Mọi Độ Dày</option>
-                        {uniqueThicknessList.map((thk) => (
-                          <option key={thk} value={String(thk)}>
-                            {formatCleanNumber(thk)} mm
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div className="grid grid-cols-2 gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const next = new Set(selectedBatchIds);
-                          filteredBatchItems.forEach((it) => next.add(it.id));
-                          onChangeSelectedBatchIds(Array.from(next));
-                        }}
-                        className="rounded border border-sky-500/50 bg-sky-500/15 px-2 py-1 text-[10.5px] font-medium text-sky-200 transition-colors hover:bg-sky-500/25"
-                      >
-                        Chọn lọc ({filteredBatchItems.length})
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const removeSet = new Set(filteredBatchItems.map((it) => it.id));
-                          onChangeSelectedBatchIds(
-                            selectedBatchIds.filter((id) => !removeSet.has(id)),
-                          );
-                        }}
-                        className="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[10.5px] font-medium text-slate-200 transition-colors hover:bg-slate-700"
-                      >
-                        Bỏ chọn
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                <div className="flex-1 space-y-1.5 overflow-y-auto p-2">
-                  {batchItems.length === 0 ? (
-                    <div className="rounded-lg border border-amber-500/40 bg-amber-950/35 p-2.5 text-[11px] leading-relaxed text-amber-200">
-                      Vẽ Hàng Loạt đang trống — hãy chọn thông số ở cột trái và bấm{' '}
-                      <strong>&ldquo;Lưu vẽ hàng loạt&rdquo;</strong>, hoặc nhập Excel tại Vẽ Hàng Loạt.
-                    </div>
-                  ) : filteredBatchItems.length === 0 ? (
-                    <div className="p-2 text-center text-[11px] text-slate-400">
-                      Không có mục nào khớp bộ lọc LSX và Độ Dày hiện tại.
-                    </div>
-                  ) : (
-                    filteredBatchItems.map((it) => {
-                      const checked = selectedBatchIds.includes(it.id);
-                      const code = (it.meta.lsx ?? defaultLsx).trim();
-                      const productLbl = getProductDisplayLabel(it.flangeType, it.params);
-                      const dimText =
-                        'L' in it.params && 'W' in it.params
-                          ? `${formatCleanNumber(it.params.L)}×${formatCleanNumber(it.params.W)}`
-                          : 'L' in it.params
-                            ? `L=${formatCleanNumber(it.params.L)}`
-                            : 'dIn' in it.params
-                              ? `Ø${formatCleanNumber(it.params.dIn)}`
-                              : `L1=${formatCleanNumber(it.params.L1)}`;
-                      return (
-                        <label
-                          key={it.id}
-                          className={`flex cursor-pointer items-center gap-2 rounded-lg border px-2 py-1.5 text-[11px] transition-colors ${
-                            checked
-                              ? 'border-emerald-500/55 bg-emerald-950/35 text-emerald-100'
-                              : 'border-slate-800 bg-[#0E131B] text-slate-400 hover:border-slate-700'
-                          }`}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={(e) => {
-                              if (e.target.checked) {
-                                onChangeSelectedBatchIds([...selectedBatchIds, it.id]);
-                              } else {
-                                onChangeSelectedBatchIds(
-                                  selectedBatchIds.filter((id) => id !== it.id),
-                                );
-                              }
-                            }}
-                            className="shrink-0 accent-emerald-500"
-                          />
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center justify-between gap-1">
-                              <div className="flex min-w-0 items-center gap-1">
-                                {it.meta.itemNo && (
-                                  <span className="shrink-0 rounded bg-amber-500/20 px-1 py-0.2 font-mono text-[10px] font-bold text-amber-200">
-                                    {it.meta.itemNo}
-                                  </span>
-                                )}
-                                <span className="truncate font-semibold text-slate-100">
-                                  {productLbl}
-                                </span>
-                              </div>
-                              <span className="shrink-0 rounded bg-slate-800 px-1.5 py-0.2 text-[10.5px] font-semibold text-emerald-300 tabular-nums">
-                                ×{it.meta.quantity}
-                              </span>
-                            </div>
-                            <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10.5px] text-slate-300 tabular-nums">
-                              {code && <span className="font-mono text-sky-300">{code}</span>}
-                              <span>{dimText}</span>
-                              <span className="text-slate-400">t{formatCleanNumber(it.params.thickness)}</span>
-                            </div>
-                          </div>
-                        </label>
-                      );
-                    })
-                  )}
-                </div>
-              </>
-            ) : (
-              <div className="p-3 text-[11.5px] text-slate-300">
-                <p className="leading-relaxed">
-                  Đang trải tấm cho <strong className="text-white">1 mục hiện tại</strong> trên Bản Vẽ.
-                </p>
-                {batchItems.length > 0 && (
-                  <button
-                    type="button"
-                    disabled={isEditing2D}
-                    onClick={() => onChangeScope('batch')}
-                    className="mt-2.5 w-full rounded-md border border-sky-500/50 bg-sky-500/15 px-2.5 py-1.5 text-[11px] font-medium text-sky-200 transition-colors hover:bg-sky-500/25 disabled:opacity-45"
-                  >
-                    Chuyển sang Hàng loạt ({batchItems.length} mục)
-                  </button>
-                )}
+        {/* Cột dọc cố định bên phải: tự động ẩn hoàn toàn khi vào Chỉnh sửa 2D để mở rộng tối đa khung vẽ */}
+        {!isEditing2D && (
+          <aside className="flex w-[280px] shrink-0 flex-col border-l border-slate-800 bg-[#131922] text-xs">
+            {/* Chọn chế độ 1 mục hoặc Hàng loạt */}
+            <div className="shrink-0 border-b border-slate-800 bg-[#0E131B] p-2.5">
+              <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold text-slate-200">
+                <Filter className="h-3.5 w-3.5 text-sky-400" aria-hidden="true" />
+                <span>Phạm vi Trải tấm</span>
               </div>
-            )}
-          </div>
-
-          {/* Cụm nút Xuất ZIP, CNC và PDF ghim đáy cột phải */}
-          <div className="shrink-0 space-y-1.5 border-t border-slate-800 bg-[#0E131B] p-2.5">
-            {isEditing2D && (
-              <div className="rounded-md border border-emerald-500/45 bg-emerald-950/40 px-2 py-1.5 text-[10.5px] leading-snug text-emerald-200">
-                Đang mở <strong>Chỉnh sửa 2D</strong> — bấm <strong>Lưu chỉnh sửa</strong> để chốt bố trí mới trước khi xuất file cắt hoặc PDF.
-              </div>
-            )}
-            <button
-              type="button"
-              disabled={nonEmptySheetCount === 0 || isEditing2D}
-              onClick={onDownloadAllZip}
-              className="flex w-full items-center justify-center gap-1.5 rounded-md bg-sky-600 px-2.5 py-2 text-[11.5px] font-semibold text-white shadow-xs transition-colors hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-40"
-              title={
-                isEditing2D
-                  ? 'Hãy bấm Lưu chỉnh sửa trước khi xuất gói ZIP'
-                  : 'Xem trước tất cả tấm và tải gói ZIP chứa file CNC từng tấm tôn'
-              }
-            >
-              <Archive className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Tải gói ZIP cắt CNC ({nonEmptySheetCount} tấm)</span>
-            </button>
-            <div className={`grid gap-1.5 ${activeSheet ? 'grid-cols-2' : 'grid-cols-1'}`}>
-              {activeSheet && (
+              <div className="grid grid-cols-2 gap-1 rounded-lg border border-slate-700/90 bg-[#0B0E14] p-0.5">
                 <button
                   type="button"
-                  disabled={isEditing2D}
-                  onClick={() => onDownloadSheetCnc(activeSheet)}
-                  className="flex items-center justify-center gap-1 whitespace-nowrap rounded-md border border-slate-700 bg-slate-800 px-2 py-1.5 text-[11px] font-medium text-slate-100 transition-colors hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
-                  title={
-                    isEditing2D
-                      ? 'Hãy bấm Lưu chỉnh sửa trước khi xuất file cắt'
-                      : 'Xem trước và tải file cắt CNC cho tấm đang xem'
-                  }
+                  onClick={() => onChangeScope('single')}
+                  className={`rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
+                    scope === 'single'
+                      ? 'bg-sky-600 text-white shadow-xs'
+                      : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                  }`}
                 >
-                  <Download className="h-3.5 w-3.5 text-sky-400" aria-hidden="true" />
-                  <span>
-                    {activeSheet.isStagingSheet ? 'CNC Tấm chờ' : `CNC Tấm #${activeSheet.sheetIndex}`}
-                  </span>
+                  1 mục hiện tại
                 </button>
+                <button
+                  type="button"
+                  onClick={() => onChangeScope('batch')}
+                  className={`rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
+                    scope === 'batch'
+                      ? 'bg-sky-600 text-white shadow-xs'
+                      : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                  }`}
+                >
+                  Hàng loạt ({batchItems.length})
+                </button>
+              </div>
+            </div>
+
+            {/* Nội dung cuộn dọc: Bộ lọc + Danh sách mục */}
+            <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+              {scope === 'batch' ? (
+                <>
+                  {batchItems.length > 0 && (
+                    <div className="shrink-0 space-y-1.5 border-b border-slate-800 bg-[#0E131B]/80 p-2.5 text-[11px]">
+                      <div className="flex items-center justify-between text-slate-300">
+                        <span>Đã chọn xếp tấm</span>
+                        <span className="font-semibold text-emerald-300 tabular-nums">
+                          {selectedBatchIds.length} trong {batchItems.length}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <select
+                          value={filterLsx}
+                          onChange={(e) => setFilterLsx(e.target.value)}
+                          aria-label="Lọc theo LSX"
+                          className="rounded border border-slate-700 bg-[#0B0E14] px-1.5 py-1 text-[11px] font-medium text-slate-200 focus:border-sky-400 focus:outline-none"
+                        >
+                          <option value="ALL">Tất cả LSX</option>
+                          {uniqueLsxList.map((code) => (
+                            <option key={code} value={code}>
+                              LSX {code}
+                            </option>
+                          ))}
+                          <option value="__EMPTY__">(Không LSX)</option>
+                        </select>
+                        <select
+                          value={filterThickness}
+                          onChange={(e) => setFilterThickness(e.target.value)}
+                          aria-label="Lọc theo Độ Dày"
+                          className="rounded border border-slate-700 bg-[#0B0E14] px-1.5 py-1 text-[11px] font-medium text-slate-200 focus:border-sky-400 focus:outline-none"
+                        >
+                          <option value="ALL">Mọi Độ Dày</option>
+                          {uniqueThicknessList.map((thk) => (
+                            <option key={thk} value={String(thk)}>
+                              {formatCleanNumber(thk)} mm
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = new Set(selectedBatchIds);
+                            filteredBatchItems.forEach((it) => next.add(it.id));
+                            onChangeSelectedBatchIds(Array.from(next));
+                          }}
+                          className="rounded border border-sky-500/50 bg-sky-500/15 px-2 py-1 text-[10.5px] font-medium text-sky-200 transition-colors hover:bg-sky-500/25"
+                        >
+                          Chọn lọc ({filteredBatchItems.length})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const removeSet = new Set(filteredBatchItems.map((it) => it.id));
+                            onChangeSelectedBatchIds(
+                              selectedBatchIds.filter((id) => !removeSet.has(id)),
+                            );
+                          }}
+                          className="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[10.5px] font-medium text-slate-200 transition-colors hover:bg-slate-700"
+                        >
+                          Bỏ chọn
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex-1 space-y-1.5 overflow-y-auto p-2">
+                    {batchItems.length === 0 ? (
+                      <div className="rounded-lg border border-amber-500/40 bg-amber-950/35 p-2.5 text-[11px] leading-relaxed text-amber-200">
+                        Vẽ Hàng Loạt đang trống — hãy chọn thông số ở cột trái và bấm{' '}
+                        <strong>&ldquo;Lưu vẽ hàng loạt&rdquo;</strong>, hoặc nhập Excel tại Vẽ Hàng Loạt.
+                      </div>
+                    ) : filteredBatchItems.length === 0 ? (
+                      <div className="p-2 text-center text-[11px] text-slate-400">
+                        Không có mục nào khớp bộ lọc LSX và Độ Dày hiện tại.
+                      </div>
+                    ) : (
+                      filteredBatchItems.map((it) => {
+                        const checked = selectedBatchIds.includes(it.id);
+                        const code = (it.meta.lsx ?? defaultLsx).trim();
+                        const productLbl = getProductDisplayLabel(it.flangeType, it.params);
+                        const dimText =
+                          'L' in it.params && 'W' in it.params
+                            ? `${formatCleanNumber(it.params.L)}×${formatCleanNumber(it.params.W)}`
+                            : 'L' in it.params
+                              ? `L=${formatCleanNumber(it.params.L)}`
+                              : 'dIn' in it.params
+                                ? `Ø${formatCleanNumber(it.params.dIn)}`
+                                : `L1=${formatCleanNumber(it.params.L1)}`;
+                        return (
+                          <label
+                            key={it.id}
+                            className={`flex cursor-pointer items-center gap-2 rounded-lg border px-2 py-1.5 text-[11px] transition-colors ${
+                              checked
+                                ? 'border-emerald-500/55 bg-emerald-950/35 text-emerald-100'
+                                : 'border-slate-800 bg-[#0E131B] text-slate-400 hover:border-slate-700'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={(e) => {
+                                if (e.target.checked) {
+                                  onChangeSelectedBatchIds([...selectedBatchIds, it.id]);
+                                } else {
+                                  onChangeSelectedBatchIds(
+                                    selectedBatchIds.filter((id) => id !== it.id),
+                                  );
+                                }
+                              }}
+                              className="shrink-0 accent-emerald-500"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center justify-between gap-1">
+                                <div className="flex min-w-0 items-center gap-1">
+                                  {it.meta.itemNo && (
+                                    <span className="shrink-0 rounded bg-amber-500/20 px-1 py-0.2 font-mono text-[10px] font-bold text-amber-200">
+                                      {it.meta.itemNo}
+                                    </span>
+                                  )}
+                                  <span className="truncate font-semibold text-slate-100">
+                                    {productLbl}
+                                  </span>
+                                </div>
+                                <span className="shrink-0 rounded bg-slate-800 px-1.5 py-0.2 text-[10.5px] font-semibold text-emerald-300 tabular-nums">
+                                  ×{it.meta.quantity}
+                                </span>
+                              </div>
+                              <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10.5px] text-slate-300 tabular-nums">
+                                {code && <span className="font-mono text-sky-300">{code}</span>}
+                                <span>{dimText}</span>
+                                <span className="text-slate-400">t{formatCleanNumber(it.params.thickness)}</span>
+                              </div>
+                            </div>
+                          </label>
+                        );
+                      })
+                    )}
+                  </div>
+                </>
+              ) : (
+                <div className="p-3 text-[11.5px] text-slate-300">
+                  <p className="leading-relaxed">
+                    Đang trải tấm cho <strong className="text-white">1 mục hiện tại</strong> trên Bản Vẽ.
+                  </p>
+                  {batchItems.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => onChangeScope('batch')}
+                      className="mt-2.5 w-full rounded-md border border-sky-500/50 bg-sky-500/15 px-2.5 py-1.5 text-[11px] font-medium text-sky-200 transition-colors hover:bg-sky-500/25"
+                    >
+                      Chuyển sang Hàng loạt ({batchItems.length} mục)
+                    </button>
+                  )}
+                </div>
               )}
+            </div>
+
+            {/* Cụm nút Xuất ZIP, CNC và PDF ghim đáy cột phải */}
+            <div className="shrink-0 space-y-1.5 border-t border-slate-800 bg-[#0E131B] p-2.5">
               <button
                 type="button"
-                disabled={nonEmptySheetCount === 0 || isEditing2D}
-                onClick={onExportNestingPdf}
-                className="flex items-center justify-center gap-1 whitespace-nowrap rounded-md border border-slate-700 bg-slate-800 px-2 py-1.5 text-[11px] font-medium text-amber-200 transition-colors hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
-                title={
-                  isEditing2D
-                    ? 'Hãy bấm Lưu chỉnh sửa trước khi xuất PDF'
-                    : 'Xem trước bản vẽ Trải tấm PDF A4 Đen-Trắng và tải file'
-                }
+                disabled={nonEmptySheetCount === 0}
+                onClick={onDownloadAllZip}
+                className="flex w-full items-center justify-center gap-1.5 rounded-md bg-sky-600 px-2.5 py-2 text-[11.5px] font-semibold text-white shadow-xs transition-colors hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-40"
+                title="Xem trước tất cả tấm và tải gói ZIP chứa file CNC từng tấm tôn"
               >
-                <FileText className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
-                <span>Xuất PDF</span>
+                <Archive className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Tải gói ZIP cắt CNC ({nonEmptySheetCount} tấm)</span>
               </button>
+              <div className={`grid gap-1.5 ${activeSheet ? 'grid-cols-2' : 'grid-cols-1'}`}>
+                {activeSheet && (
+                  <button
+                    type="button"
+                    onClick={() => onDownloadSheetCnc(activeSheet)}
+                    className="flex items-center justify-center gap-1 whitespace-nowrap rounded-md border border-slate-700 bg-slate-800 px-2 py-1.5 text-[11px] font-medium text-slate-100 transition-colors hover:bg-slate-700"
+                    title="Xem trước và tải file cắt CNC cho tấm đang xem"
+                  >
+                    <Download className="h-3.5 w-3.5 text-sky-400" aria-hidden="true" />
+                    <span>
+                      {activeSheet.isStagingSheet ? 'CNC Tấm chờ' : `CNC Tấm #${activeSheet.sheetIndex}`}
+                    </span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={nonEmptySheetCount === 0}
+                  onClick={onExportNestingPdf}
+                  className="flex items-center justify-center gap-1 whitespace-nowrap rounded-md border border-slate-700 bg-slate-800 px-2 py-1.5 text-[11px] font-medium text-amber-200 transition-colors hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
+                  title="Xem trước bản vẽ Trải tấm PDF A4 Đen-Trắng và tải file"
+                >
+                  <FileText className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
+                  <span>Xuất PDF</span>
+                </button>
+              </div>
             </div>
-          </div>
-        </aside>
+          </aside>
+        )}
       </div>
+
+      {/* Menu chuột phải chuyên dụng từng tấm (mở từ màn vẽ tấm, thẻ tấm cột trái hoặc chuột phải tĩnh trên phôi) */}
+      {(() => {
+        const menuTargetSheet = sheetContextMenu
+          ? (displayNesting.sheets[sheetContextMenu.sheetIdx] ?? activeSheet)
+          : activeSheet;
+        const menuGapCount = sheetContextMenu
+          ? (gapSummariesBySheet[sheetContextMenu.sheetIdx]?.gapPartCount ?? 0)
+          : activeGapSummary.gapPartCount;
+        const menuTitle = menuTargetSheet
+          ? menuTargetSheet.isStagingSheet
+            ? 'Tấm chờ'
+            : `Tấm #${menuTargetSheet.sheetIndex}`
+          : 'Tấm tôn';
+        const menuSubtitle = menuTargetSheet
+          ? `Dày ${formatCleanNumber(menuTargetSheet.thickness)} mm · ${menuTargetSheet.placements.length} chi tiết · ${menuTargetSheet.utilizationPct}%`
+          : undefined;
+        return (
+          <NestingSheetContextMenu
+            menu={sheetContextMenu}
+            containerRef={rootContainerRef}
+            sheetTitle={menuTitle}
+            sheetSubtitle={menuSubtitle}
+            isStagingSheet={Boolean(menuTargetSheet?.isStagingSheet)}
+            isManualEdited={Boolean(menuTargetSheet?.isManualEdited)}
+            activeRotationMode={menuTargetSheet?.effectiveRotationMode ?? globalRotationMode}
+            hasOrientationOverride={Boolean(menuTargetSheet?.hasOrientationOverride)}
+            showGapMarkers={showGapMarkers}
+            gapPartCount={menuGapCount}
+            selectedCount={selectedEditUids.length}
+            transferTargets={sameThicknessTransferTargets.map(({ sh, idx }) => ({
+              idx,
+              label: sh.isStagingSheet
+                ? `Tấm chờ (${sh.parts.length} phôi)`
+                : `Tấm #${sh.sheetIndex} (${sh.parts.length} phôi)`,
+            }))}
+            onSetSheetRotationMode={handleSelectSheetRotation}
+            onApplyRotationToAll={handleApplyRotationToAllSheets}
+            onResetRotationToGlobal={handleResetSheetRotationToGlobal}
+            onEnterEdit2D={handleEnterEdit2D}
+            onUnlockManualSheet={handleUnlockManualSheetForIdx}
+            onToggleGapMarkers={() => setShowGapMarkers((v) => !v)}
+            onFit={() => {
+              setZoom(1);
+              setPan({ x: 0, y: 0 });
+            }}
+            onPreviewSheetCnc={handlePreviewSheetCncForIdx}
+            onRotateSelection90={() => handleRotateSelection(90)}
+            onRotateSelection180={() => handleRotateSelection(180)}
+            onPushSelectionToStaging={handlePushSelectionToStaging}
+            onTransferSelectionToSheet={handleTransferSelectionToSheet}
+            onClearSelection={() =>
+              setEditSession((prev) => (prev ? setEditorSelection(prev, []) : null))
+            }
+            onClose={() => setSheetContextMenu(null)}
+          />
+        );
+      })()}
     </div>
   );
 };

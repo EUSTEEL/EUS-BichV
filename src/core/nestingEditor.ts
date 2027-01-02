@@ -26,7 +26,7 @@ import type {
 } from './types';
 
 /** Dung sai kẹp biên khổ tôn (chặt hơn SHEET_BOUND_EPS = 1e-3 của lõi xếp tấm để đảm bảo 100% lưu sạch) */
-const EDITOR_BOUND_EPS = 5e-4;
+export const EDITOR_BOUND_EPS = 5e-4;
 /** Số bước lịch sử Hoàn tác tối đa trong 1 phiên Chỉnh sửa 2D */
 const MAX_UNDO_STEPS = 60;
 /** Các mốc góc tự động hít chuẩn Rebuild CNC (bội 45°) */
@@ -129,6 +129,31 @@ export interface ConstrainedRotateResult {
   pivot: { x: number; y: number };
   collided: boolean;
   clampedToBounds: boolean;
+}
+
+/** Kết quả đánh giá kéo thả bóng mờ chuẩn CAMduct (xanh = hợp lệ chốt 100%, đỏ = đè phôi hoặc vượt khổ) */
+export interface CamductTranslateEval {
+  dx: number;
+  dy: number;
+  valid: boolean;
+  outOfBounds: boolean;
+  collidingPartUids: string[];
+  snappedEdgeX: boolean;
+  snappedEdgeY: boolean;
+}
+
+/** Kết quả đánh giá xoay mượt bóng mờ chuẩn CAMduct (xoay qua vật cản, 1 nguồn chân lý với commit) */
+export interface CamductRotateEval {
+  deltaDeg: number;
+  targetAbsDeg: number;
+  snapped: boolean;
+  snappedMarkDeg: number | null;
+  pivot: { x: number; y: number };
+  valid: boolean;
+  outOfBounds: boolean;
+  collidingPartUids: string[];
+  microDx: number;
+  microDy: number;
 }
 
 export interface RotatePreviewResult {
@@ -1639,6 +1664,483 @@ export function commitConstrainedRotationInSession(
     session.config,
   );
 
+  const nextSheets = session.current.sheets.map((s, idx) =>
+    idx === session.current.activeSheetIdx ? updatedSheet : s,
+  );
+  const nextSession = pushUndoSnapshot(session, {
+    ...session.current,
+    sheets: nextSheets,
+  });
+  return { ok: true, session: nextSession };
+}
+
+/** Kiểm tra chi tiết 1 nhóm phôi đã đặt tại (dx, dy) có vượt khổ hay đè phôi tĩnh nào không (dùng đúng 1 nguồn chân lý EDITOR_BOUND_EPS) */
+function inspectGroupPlacementValidity(
+  sheetLength: number,
+  sheetWidth: number,
+  movingParts: EditorPartState[],
+  staticParts: EditorPartState[],
+  dx: number,
+  dy: number,
+  config: Pick<NestingSheetConfig, 'gap' | 'coEdge'>,
+): { valid: boolean; outOfBounds: boolean; collidingPartUids: string[] } {
+  let outOfBounds = false;
+  const collidingSet = new Set<string>();
+  for (const mp of movingParts) {
+    const mBox = translateBBox(mp.bbox, dx, dy);
+    if (
+      mBox.minX < -EDITOR_BOUND_EPS ||
+      mBox.minY < -EDITOR_BOUND_EPS ||
+      mBox.maxX > sheetLength + EDITOR_BOUND_EPS ||
+      mBox.maxY > sheetWidth + EDITOR_BOUND_EPS
+    ) {
+      outOfBounds = true;
+    }
+    for (const sp of staticParts) {
+      if (pairCollidesWithGap(mp, dx, dy, mBox, sp, config)) {
+        collidingSet.add(sp.placement.uid);
+      }
+    }
+  }
+  return {
+    valid: !outOfBounds && collidingSet.size === 0,
+    outOfBounds,
+    collidingPartUids: Array.from(collidingSet),
+  };
+}
+
+/**
+ * Đánh giá kéo thả bóng mờ chuẩn CAMduct (60 FPS):
+ * - Cho phép kéo tự do qua vật cản để đi tới vùng trống đích (không khựng cứng giữa đường).
+ * - Tự hít nhẹ (`snapToleranceMm`, mặc định `10 mm`) vào 4 mép tấm và mép các phôi tĩnh lân cận đúng khe (`0 mm` hoặc `gap`).
+ * - Dùng đúng 1 phép làm tròn `cleanCoord` và 1 nguồn chân lý `EDITOR_BOUND_EPS` với `commitCamductTranslationInSession`
+ *   nên hễ `valid === true` (viền xanh) thì thả chuột chốt thành công 100%, không bao giờ bật mất.
+ */
+export function evaluateCamductTranslation(
+  sheet: EditorSheetDraft,
+  selectedUids: string[],
+  desiredDx: number,
+  desiredDy: number,
+  config: Pick<NestingSheetConfig, 'gap' | 'coEdge'>,
+  options?: { snapToleranceMm?: number; disableSnap?: boolean },
+): CamductTranslateEval {
+  if (selectedUids.length === 0) {
+    return {
+      dx: 0,
+      dy: 0,
+      valid: true,
+      outOfBounds: false,
+      collidingPartUids: [],
+      snappedEdgeX: false,
+      snappedEdgeY: false,
+    };
+  }
+
+  const selSet = new Set(selectedUids);
+  const movingParts: EditorPartState[] = [];
+  const staticParts: EditorPartState[] = [];
+  let gMinX = Infinity;
+  let gMinY = Infinity;
+  let gMaxX = -Infinity;
+  let gMaxY = -Infinity;
+
+  for (const p of sheet.parts) {
+    if (selSet.has(p.placement.uid)) {
+      movingParts.push(p);
+      if (p.bbox.minX < gMinX) gMinX = p.bbox.minX;
+      if (p.bbox.minY < gMinY) gMinY = p.bbox.minY;
+      if (p.bbox.maxX > gMaxX) gMaxX = p.bbox.maxX;
+      if (p.bbox.maxY > gMaxY) gMaxY = p.bbox.maxY;
+    } else {
+      staticParts.push(p);
+    }
+  }
+
+  if (movingParts.length === 0) {
+    return {
+      dx: 0,
+      dy: 0,
+      valid: true,
+      outOfBounds: false,
+      collidingPartUids: [],
+      snappedEdgeX: false,
+      snappedEdgeY: false,
+    };
+  }
+
+  let curDx = cleanCoord(desiredDx);
+  let curDy = cleanCoord(desiredDy);
+  let snappedEdgeX = false;
+  let snappedEdgeY = false;
+
+  const snapTol = options?.disableSnap ? 0 : Math.max(0, options?.snapToleranceMm ?? 10);
+  if (snapTol > 1e-4) {
+    const minDx = cleanCoord(-gMinX);
+    const maxDx = cleanCoord(sheet.sheetLength - gMaxX);
+    const minDy = cleanCoord(-gMinY);
+    const maxDy = cleanCoord(sheet.sheetWidth - gMaxY);
+
+    const xCands = new Set<number>([minDx, maxDx]);
+    const yCands = new Set<number>([minDy, maxDy]);
+    for (const mp of movingParts) {
+      for (const sp of staticParts) {
+        const reqGap = resolveEditorPartGap(mp.placement, sp.placement, config);
+        // Ứng viên hít trục X khi dải Y sát nhau hoặc trùng chiếu
+        if (
+          mp.bbox.maxY + curDy + reqGap + snapTol + 2 >= sp.bbox.minY &&
+          sp.bbox.maxY + reqGap + snapTol + 2 >= mp.bbox.minY + curDy
+        ) {
+          xCands.add(cleanCoord(sp.bbox.maxX + reqGap - mp.bbox.minX));
+          xCands.add(cleanCoord(sp.bbox.minX - reqGap - mp.bbox.maxX));
+          xCands.add(cleanCoord(sp.bbox.minX - mp.bbox.minX));
+          xCands.add(cleanCoord(sp.bbox.maxX - mp.bbox.maxX));
+        }
+        // Ứng viên hít trục Y khi dải X sát nhau hoặc trùng chiếu
+        if (
+          mp.bbox.maxX + curDx + reqGap + snapTol + 2 >= sp.bbox.minX &&
+          sp.bbox.maxX + reqGap + snapTol + 2 >= mp.bbox.minX + curDx
+        ) {
+          yCands.add(cleanCoord(sp.bbox.maxY + reqGap - mp.bbox.minY));
+          yCands.add(cleanCoord(sp.bbox.minY - reqGap - mp.bbox.maxY));
+          yCands.add(cleanCoord(sp.bbox.minY - mp.bbox.minY));
+          yCands.add(cleanCoord(sp.bbox.maxY - mp.bbox.maxY));
+        }
+      }
+    }
+
+    const nearXs = Array.from(xCands)
+      .filter((cx) => Math.abs(cx - curDx) <= snapTol)
+      .sort((a, b) => Math.abs(a - curDx) - Math.abs(b - curDx))
+      .slice(0, 6);
+    const nearYs = Array.from(yCands)
+      .filter((cy) => Math.abs(cy - curDy) <= snapTol)
+      .sort((a, b) => Math.abs(a - curDy) - Math.abs(b - curDy))
+      .slice(0, 6);
+
+    // Ưu tiên hít đồng thời cả 2 trục (X, Y) hợp lệ trước khi xét hít 1 trục (tránh đã sát X=0 làm bỏ qua hít mép Y)
+    let bestValid: { x: number; y: number; sx: boolean; sy: boolean; rank: number; dist: number } | null = null;
+    const xOpts = [{ val: curDx, sn: false }, ...nearXs.map((val) => ({ val, sn: true }))];
+    const yOpts = [{ val: curDy, sn: false }, ...nearYs.map((val) => ({ val, sn: true }))];
+    for (const xo of xOpts) {
+      for (const yo of yOpts) {
+        if (!xo.sn && !yo.sn) continue;
+        if (
+          isEditorGroupPositionValid(
+            sheet.sheetLength,
+            sheet.sheetWidth,
+            movingParts,
+            staticParts,
+            xo.val,
+            yo.val,
+            config,
+          )
+        ) {
+          const rank = xo.sn && yo.sn ? 0 : 1;
+          const dist = Math.hypot(xo.val - curDx, yo.val - curDy);
+          if (
+            !bestValid ||
+            rank < bestValid.rank ||
+            (rank === bestValid.rank && dist < bestValid.dist - 1e-4)
+          ) {
+            bestValid = { x: xo.val, y: yo.val, sx: xo.sn, sy: yo.sn, rank, dist };
+          }
+        }
+      }
+    }
+
+    if (bestValid) {
+      curDx = cleanCoord(bestValid.x);
+      curDy = cleanCoord(bestValid.y);
+      snappedEdgeX = bestValid.sx;
+      snappedEdgeY = bestValid.sy;
+    } else {
+      if (nearXs.length > 0 && Math.abs(nearXs[0] - curDx) <= Math.min(3, snapTol)) {
+        curDx = cleanCoord(nearXs[0]);
+        snappedEdgeX = true;
+      }
+      if (nearYs.length > 0 && Math.abs(nearYs[0] - curDy) <= Math.min(3, snapTol)) {
+        curDy = cleanCoord(nearYs[0]);
+        snappedEdgeY = true;
+      }
+    }
+  }
+
+  const check = inspectGroupPlacementValidity(
+    sheet.sheetLength,
+    sheet.sheetWidth,
+    movingParts,
+    staticParts,
+    curDx,
+    curDy,
+    config,
+  );
+  return {
+    dx: curDx,
+    dy: curDy,
+    valid: check.valid,
+    outOfBounds: check.outOfBounds,
+    collidingPartUids: check.collidingPartUids,
+    snappedEdgeX,
+    snappedEdgeY,
+  };
+}
+
+/**
+ * Chốt phép kéo thả bóng mờ chuẩn CAMduct theo đúng tọa độ `(dx, dy)` đã đánh giá:
+ * - Dùng chung 1 nguồn kiểm định với `evaluateCamductTranslation` → viền xanh chốt thành công 100%, viền đỏ trả về gốc.
+ */
+export function commitCamductTranslationInSession(
+  session: NestingEditSession,
+  selectedUids: string[],
+  dx: number,
+  dy: number,
+): EditorActionResult {
+  const sheet = session.current.sheets[session.current.activeSheetIdx];
+  if (!sheet || selectedUids.length === 0) {
+    return { ok: false, session, reason: 'Chưa chọn phôi nào để dịch chuyển.' };
+  }
+
+  const cleanDx = cleanCoord(dx);
+  const cleanDy = cleanCoord(dy);
+  if (Math.hypot(cleanDx, cleanDy) < 1e-4) {
+    return { ok: false, session };
+  }
+
+  const selSet = new Set(selectedUids);
+  const movingParts: EditorPartState[] = [];
+  const staticParts: EditorPartState[] = [];
+  for (const p of sheet.parts) {
+    if (selSet.has(p.placement.uid)) movingParts.push(p);
+    else staticParts.push(p);
+  }
+  if (movingParts.length === 0) {
+    return { ok: false, session, reason: 'Chưa chọn phôi nào để dịch chuyển.' };
+  }
+
+  const check = inspectGroupPlacementValidity(
+    sheet.sheetLength,
+    sheet.sheetWidth,
+    movingParts,
+    staticParts,
+    cleanDx,
+    cleanDy,
+    session.config,
+  );
+  if (!check.valid) {
+    return {
+      ok: false,
+      session,
+      reason: check.outOfBounds
+        ? 'Vị trí thả vượt khổ tôn, đã trả phôi về vị trí gốc.'
+        : 'Vị trí thả đè phôi hoặc chưa đủ khe cắt, đã trả phôi về vị trí gốc.',
+    };
+  }
+
+  const movedParts = sheet.parts.map((p) =>
+    selSet.has(p.placement.uid) ? translateEditorPartState(p, cleanDx, cleanDy) : p,
+  );
+  const updatedSheet = recomputeEditorSheetMetrics(
+    {
+      ...sheet,
+      parts: movedParts,
+      dirty: true,
+      isManualEdited: true,
+    },
+    session.config,
+  );
+  const nextSheets = session.current.sheets.map((s, idx) =>
+    idx === session.current.activeSheetIdx ? updatedSheet : s,
+  );
+  const nextSession = pushUndoSnapshot(session, {
+    ...session.current,
+    sheets: nextSheets,
+  });
+  return { ok: true, session: nextSession };
+}
+
+/** Dựng trực tiếp nhóm phôi xoay ở góc `deltaDeg` quanh `pivot` kèm kẹp vi sai `<= 0.05 mm` (1 nguồn chân lý cho preview & commit CAMduct) */
+function buildCamductRotatedGroup(
+  sheet: EditorSheetDraft,
+  movingParts: EditorPartState[],
+  pivot: { x: number; y: number },
+  deltaDeg: number,
+): { finalRotated: EditorPartState[]; microDx: number; microDy: number } {
+  const rawRotated = movingParts.map((p) =>
+    rotateEditorPartStateAround(p, pivot.x, pivot.y, deltaDeg),
+  );
+  let microDx = 0;
+  let microDy = 0;
+  for (const rp of rawRotated) {
+    if (rp.bbox.minX < 0 && -rp.bbox.minX <= 0.05) microDx = Math.max(microDx, -rp.bbox.minX);
+    if (rp.bbox.maxX > sheet.sheetLength && rp.bbox.maxX - sheet.sheetLength <= 0.05) {
+      microDx = Math.min(microDx, sheet.sheetLength - rp.bbox.maxX);
+    }
+    if (rp.bbox.minY < 0 && -rp.bbox.minY <= 0.05) microDy = Math.max(microDy, -rp.bbox.minY);
+    if (rp.bbox.maxY > sheet.sheetWidth && rp.bbox.maxY - sheet.sheetWidth <= 0.05) {
+      microDy = Math.min(microDy, sheet.sheetWidth - rp.bbox.maxY);
+    }
+  }
+  const cMicroDx = Math.abs(microDx) > 1e-6 ? cleanCoord(microDx) : 0;
+  const cMicroDy = Math.abs(microDy) > 1e-6 ? cleanCoord(microDy) : 0;
+  const finalRotated =
+    cMicroDx !== 0 || cMicroDy !== 0
+      ? rawRotated.map((rp) => translateEditorPartState(rp, cMicroDx, cMicroDy))
+      : rawRotated;
+  return { finalRotated, microDx: cMicroDx, microDy: cMicroDy };
+}
+
+/**
+ * Đánh giá xoay mượt bóng mờ chuẩn CAMduct (60 FPS):
+ * - Tự hít các mốc bội `45°` trong vùng `±5°` (tắt khi giữ `Alt` sống).
+ * - Cho phép xoay mượt xuyên qua vật cản tới góc đích hợp lệ (không khựng giữa đường).
+ * - Dựng trực tiếp bằng đúng hàm `buildCamductRotatedGroup` và kiểm bằng `EDITOR_BOUND_EPS` → đồng bộ tuyệt đối với `commitCamductRotationInSession`.
+ */
+export function evaluateCamductRotation(
+  sheet: EditorSheetDraft,
+  selectedUids: string[],
+  rawDeltaDeg: number,
+  config: Pick<NestingSheetConfig, 'gap' | 'coEdge'>,
+  options?: {
+    pivot?: { x: number; y: number };
+    disableSnap?: boolean;
+  },
+): CamductRotateEval {
+  const pivot = options?.pivot ?? computeSelectionPivot(sheet, selectedUids) ?? { x: 0, y: 0 };
+  if (selectedUids.length === 0) {
+    return {
+      deltaDeg: 0,
+      targetAbsDeg: 0,
+      snapped: false,
+      snappedMarkDeg: null,
+      pivot,
+      valid: true,
+      outOfBounds: false,
+      collidingPartUids: [],
+      microDx: 0,
+      microDy: 0,
+    };
+  }
+
+  const selSet = new Set(selectedUids);
+  const movingParts: EditorPartState[] = [];
+  const staticParts: EditorPartState[] = [];
+  for (const p of sheet.parts) {
+    if (selSet.has(p.placement.uid)) movingParts.push(p);
+    else staticParts.push(p);
+  }
+  if (movingParts.length === 0) {
+    return {
+      deltaDeg: 0,
+      targetAbsDeg: 0,
+      snapped: false,
+      snappedMarkDeg: null,
+      pivot,
+      valid: true,
+      outOfBounds: false,
+      collidingPartUids: [],
+      microDx: 0,
+      microDy: 0,
+    };
+  }
+
+  const baseAngle = movingParts[0].placement.rotationDeg;
+  const snap = snapEditorAngle45(rawDeltaDeg, baseAngle, Boolean(options?.disableSnap));
+  const { finalRotated, microDx, microDy } = buildCamductRotatedGroup(
+    sheet,
+    movingParts,
+    pivot,
+    snap.deltaDeg,
+  );
+  const check = inspectGroupPlacementValidity(
+    sheet.sheetLength,
+    sheet.sheetWidth,
+    finalRotated,
+    staticParts,
+    0,
+    0,
+    config,
+  );
+
+  return {
+    deltaDeg: snap.deltaDeg,
+    targetAbsDeg: snap.targetAbsDeg,
+    snapped: snap.snapped,
+    snappedMarkDeg: snap.snappedMarkDeg,
+    pivot,
+    valid: check.valid,
+    outOfBounds: check.outOfBounds,
+    collidingPartUids: check.collidingPartUids,
+    microDx,
+    microDy,
+  };
+}
+
+/**
+ * Chốt phép xoay mượt bóng mờ chuẩn CAMduct tại góc `deltaDeg` quanh `pivot`:
+ * - Dùng CHUNG `buildCamductRotatedGroup` + `inspectGroupPlacementValidity` với `evaluateCamductRotation`
+ *   nên viền xanh cam kết chốt thành công 100% (0 nhảy góc, 0 bật mất), viền đỏ trả êm về vị trí gốc.
+ */
+export function commitCamductRotationInSession(
+  session: NestingEditSession,
+  selectedUids: string[],
+  deltaDeg: number,
+  pivotOverride?: { x: number; y: number },
+): EditorActionResult {
+  const sheet = session.current.sheets[session.current.activeSheetIdx];
+  if (!sheet || selectedUids.length === 0) {
+    return { ok: false, session, reason: 'Chưa chọn phôi nào để xoay.' };
+  }
+  const pivot = pivotOverride ?? computeSelectionPivot(sheet, selectedUids);
+  if (!pivot) {
+    return { ok: false, session, reason: 'Chưa chọn phôi nào để xoay.' };
+  }
+  const cleanDelta = roundAngle01(deltaDeg);
+  if (Math.abs(cleanDelta) < 0.05) {
+    return { ok: false, session };
+  }
+
+  const selSet = new Set(selectedUids);
+  const movingParts: EditorPartState[] = [];
+  const staticParts: EditorPartState[] = [];
+  for (const p of sheet.parts) {
+    if (selSet.has(p.placement.uid)) movingParts.push(p);
+    else staticParts.push(p);
+  }
+  if (movingParts.length === 0) {
+    return { ok: false, session, reason: 'Chưa chọn phôi nào để xoay.' };
+  }
+
+  const { finalRotated } = buildCamductRotatedGroup(sheet, movingParts, pivot, cleanDelta);
+  const check = inspectGroupPlacementValidity(
+    sheet.sheetLength,
+    sheet.sheetWidth,
+    finalRotated,
+    staticParts,
+    0,
+    0,
+    session.config,
+  );
+  if (!check.valid) {
+    return {
+      ok: false,
+      session,
+      reason: check.outOfBounds
+        ? 'Góc xoay vượt khổ tôn, đã trả phôi về vị trí gốc.'
+        : 'Góc xoay đè phôi hoặc chưa đủ khe cắt, đã trả phôi về vị trí gốc.',
+    };
+  }
+
+  const rotMap = new Map(finalRotated.map((rp) => [rp.placement.uid, rp]));
+  const nextParts = sheet.parts.map((p) => rotMap.get(p.placement.uid) ?? p);
+  const updatedSheet = recomputeEditorSheetMetrics(
+    {
+      ...sheet,
+      parts: nextParts,
+      dirty: true,
+      isManualEdited: true,
+    },
+    session.config,
+  );
   const nextSheets = session.current.sheets.map((s, idx) =>
     idx === session.current.activeSheetIdx ? updatedSheet : s,
   );

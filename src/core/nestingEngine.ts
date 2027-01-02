@@ -2255,21 +2255,36 @@ interface Strip1DRowPlan {
 }
 
 /** Chuẩn hóa tập hàng ngang thành Biểu đồ Young đơn điệu 2 chiều (`rowWidth[0] >= rowWidth[1] >= ...`, 0 overhang) */
-function materializeHorizontalStrip(rowsInput: Strip1DRowPlan[], ctx: SingleSheetBuildCtx): SingleSheetBuilder {
+function materializeHorizontalStrip(
+  rowsInput: Strip1DRowPlan[],
+  ctx: SingleSheetBuildCtx,
+  preserveRowOrder = false,
+): SingleSheetBuilder {
   const b = createSingleSheetBuilder(ctx);
   const g = ctx.rectGap;
-  const rows: Strip1DRowPlan[] = rowsInput
+  const normalizedRows: Strip1DRowPlan[] = rowsInput
     .filter((r) => r.items.length > 0)
     .map((r) => {
-      const items = [...r.items].sort(
-        (a, pB) => (Math.abs(pB.h - a.h) > 0.5 ? pB.h - a.h : 0) || pB.w - a.w || a.raw.sourceItemId.localeCompare(pB.raw.sourceItemId),
-      );
-      return { h: Math.max(...items.map((it) => it.h)), width: cleanCoord(items.reduce((s, it) => s + it.w, 0) + Math.max(0, items.length - 1) * g), items };
-    })
-    .sort((a, rB) => rB.width - a.width || rB.h - a.h);
+      const items = preserveRowOrder
+        ? [...r.items]
+        : [...r.items].sort(
+            (a, pB) =>
+              (Math.abs(pB.h - a.h) > 0.5 ? pB.h - a.h : 0) ||
+              pB.w - a.w ||
+              a.raw.sourceItemId.localeCompare(pB.raw.sourceItemId),
+          );
+      return {
+        h: Math.max(...items.map((it) => it.h)),
+        width: cleanCoord(items.reduce((s, it) => s + it.w, 0) + Math.max(0, items.length - 1) * g),
+        items,
+      };
+    });
+  const rows: Strip1DRowPlan[] = preserveRowOrder
+    ? normalizedRows
+    : normalizedRows.sort((a, rB) => rB.width - a.width || rB.h - a.h);
   if (rows.length === 0) return b;
 
-  if (rows.length >= 2) {
+  if (!preserveRowOrder && rows.length >= 2) {
     let tied = 1;
     while (tied < rows.length && rows[0].width - rows[tied].width <= 5) tied++;
     if (tied > 1) {
@@ -2650,6 +2665,274 @@ function buildStrip1DHorizCandidates(rectParts: RawNestPart[], ctx: SingleSheetB
           }
         }
         seedBest.push();
+      }
+    }
+    // 3a.2) Gom Mục đáy liên khối từ Y = 0 lên (không giới hạn <= 45 thanh) -> toán học khóa droppedRight = 0 & đơn điệu width[i] >= width[i+1] - 0.5
+    const byItemAll = groupByKey(band.items, (it) => it.raw.sourceItemId);
+    if (byItemAll.size >= 2 && maxRows >= 2) {
+      const itemEntries = Array.from(byItemAll.entries()).map(([id, items]) => ({
+        id,
+        items: [...items].sort((a, pB) => pB.w - a.w),
+        totalLen: items.reduce((s, it) => s + it.w, 0),
+        maxW: Math.max(...items.map((it) => it.w)),
+      }));
+      if (band.items.length > 30 || itemEntries.some((it) => it.items.length >= 6)) {
+      const byTotalDesc = [...itemEntries].sort((a, bI) => bI.totalLen - a.totalLen || bI.maxW - a.maxW);
+      const byTotalAsc = [...itemEntries].sort((a, bI) => a.totalLen - bI.totalLen || bI.maxW - a.maxW);
+      const byMaxDesc = [...itemEntries].sort((a, bI) => bI.maxW - a.maxW || bI.totalLen - a.totalLen);
+      const bottomSeedMap = new Map<string, (typeof itemEntries)[number]>();
+      for (const list of [byTotalDesc.slice(0, 2), byTotalAsc.slice(0, 2), byMaxDesc.slice(0, 2)]) {
+        for (const it of list) {
+          if (bottomSeedMap.size < 6) bottomSeedMap.set(it.id, it);
+        }
+      }
+      const bottomSeeds = Array.from(bottomSeedMap.values());
+
+      const totalBandLen = band.items.reduce((s, it) => s + it.w, 0);
+      const idealRowW = Math.max(maxBarW, totalBandLen / maxRows);
+      const groupedBest = trackBest();
+
+      for (const seed of bottomSeeds) {
+        const restItems = band.items
+          .filter((it) => it.raw.sourceItemId !== seed.id)
+          .sort((a, pB) => pB.w - a.w || a.raw.sourceItemId.localeCompare(pB.raw.sourceItemId));
+        if (restItems.length === 0) continue;
+
+        const maxBotRows = Math.min(maxRows - 1, seed.items.length);
+        const minBotRows = Math.max(
+          1,
+          Math.min(maxBotRows, Math.ceil(seed.totalLen / Math.max(1, ctx.usableL))),
+        );
+        const trialLimits = new Set<number>([ctx.usableL]);
+        for (const slack of [0, 80, 180, 320, 520, 760]) {
+          const candW = cleanCoord(Math.min(ctx.usableL, Math.max(maxBarW, idealRowW + slack)));
+          if (candW <= ctx.usableL + SHEET_BOUND_EPS) trialLimits.add(candW);
+        }
+
+        const packSeedFfd = (pool: Strip1DBarEntry[], maxW: number): Strip1DRowPlan[] | null => {
+          const rows: Strip1DRowPlan[] = [];
+          for (const item of pool) {
+            if (item.w > maxW + SHEET_BOUND_EPS) return null;
+            let placed = false;
+            for (const r of rows) {
+              const nw = cleanCoord(r.width + g + item.w);
+              if (nw <= maxW + SHEET_BOUND_EPS) {
+                r.items.push(item);
+                r.width = nw;
+                placed = true;
+                break;
+              }
+            }
+            if (!placed) {
+              rows.push({ h: band.maxH, width: item.w, items: [item], itemIds: new Set([seed.id]) });
+            }
+          }
+          return rows.length <= maxBotRows ? rows : null;
+        };
+
+        const minRestW = Math.min(...restItems.map((it) => it.w));
+        const packSeedWithRoom = (pool: Strip1DBarEntry[], maxW: number): Strip1DRowPlan[] | null => {
+          const partialCap = cleanCoord(maxW - minRestW - g);
+          if (partialCap < seed.maxW - SHEET_BOUND_EPS) return null;
+          const rows: Strip1DRowPlan[] = [];
+          let rem = [...pool];
+          while (rem.length > 0 && rows.length < maxBotRows) {
+            const rItems: Strip1DBarEntry[] = [];
+            let rW = 0;
+            const nextRem: Strip1DBarEntry[] = [];
+            for (const it of rem) {
+              const nw = rItems.length === 0 ? it.w : cleanCoord(rW + g + it.w);
+              if (nw <= maxW + SHEET_BOUND_EPS) {
+                rItems.push(it);
+                rW = nw;
+              } else {
+                nextRem.push(it);
+              }
+            }
+            if (rItems.length === 0) return null;
+            // Nếu hàng >= 1 rơi vào vùng chết (partialCap < rW < maxW - 140) làm không thanh khác nào lấp đuôi được,
+            // nhả bớt thanh cuối về hàng sau để chừa chỗ >= minRestW cho restItems lấp kín ngang hàng
+            if (rows.length > 0 && rW < maxW - 140 && rW > partialCap + SHEET_BOUND_EPS && rItems.length >= 2) {
+              while (rItems.length >= 2 && rW > partialCap + SHEET_BOUND_EPS) {
+                const popped = rItems.pop()!;
+                nextRem.unshift(popped);
+                rW = cleanCoord(rW - g - popped.w);
+              }
+            }
+            rows.push({ h: band.maxH, width: rW, items: rItems, itemIds: new Set([seed.id]) });
+            rem = nextRem;
+          }
+          return rem.length === 0 && rows.length <= maxBotRows ? rows : null;
+        };
+
+        for (const wLim of trialLimits) {
+          const botCandidates: Strip1DRowPlan[][] = [];
+          const ffdRows = packSeedFfd(seed.items, wLim);
+          if (ffdRows && ffdRows.length > 0) botCandidates.push(ffdRows);
+          const roomRows = packSeedWithRoom(seed.items, wLim);
+          if (roomRows && roomRows.length > 0) botCandidates.push(roomRows);
+          for (let botR = minBotRows; botR <= maxBotRows; botR++) {
+            const botRes = runLpt(seed.items, botR, wLim);
+            if (botRes.placed === seed.items.length) botCandidates.push(botRes.rows);
+          }
+
+          for (const rawBotRows of botCandidates) {
+            // Sắp các hàng đáy giảm dần theo width: hàng 0 (Y = 0) rộng nhất và 100% thuần seed.id
+            const bRows: Strip1DRowPlan[] = rawBotRows
+              .map((r) => ({
+                h: band.maxH,
+                width: r.width,
+                items: [...r.items].sort((a, pB) => pB.w - a.w),
+                itemIds: new Set([seed.id]),
+              }))
+              .sort((a, rB) => rB.width - a.width);
+            if (bRows.length === 0) continue;
+
+            const row0W = bRows[0].width;
+            const remRest = [...restItems];
+            // Hàng 1..botR-1 nằm ở y > 0: lấp thêm đuôi phải bằng tổ hợp 1 hoặc 2 thanh khác sát capW nhất (O(U²) theo chiều dài duy nhất, seed nằm trái từ x=0 -> 0 droppedRight)
+            for (let ri = 1; ri < bRows.length; ri++) {
+              const capW = Math.min(row0W, bRows[ri - 1].width);
+              let pickedAny = true;
+              while (pickedAny && remRest.length > 0) {
+                pickedAny = false;
+                const remSpace = cleanCoord(capW - bRows[ri].width - g);
+                if (remSpace < 50) break;
+                const uniq: Array<{ idx1: number; idx2: number; w: number }> = [];
+                for (let k = 0; k < remRest.length; k++) {
+                  const w = remRest[k].w;
+                  if (w > remSpace + SHEET_BOUND_EPS) continue;
+                  const lastU = uniq[uniq.length - 1];
+                  if (lastU && Math.abs(lastU.w - w) <= 0.25) {
+                    if (lastU.idx2 < 0) lastU.idx2 = k;
+                  } else {
+                    uniq.push({ idx1: k, idx2: -1, w });
+                  }
+                }
+                let bestSpan = 0;
+                let bestPick: number[] = [];
+                for (let a = 0; a < uniq.length; a++) {
+                  const ua = uniq[a];
+                  if (ua.w > bestSpan + 0.25) {
+                    bestSpan = ua.w;
+                    bestPick = [ua.idx1];
+                  }
+                  if (ua.idx2 >= 0) {
+                    const sp2 = cleanCoord(ua.w + g + ua.w);
+                    if (sp2 <= remSpace + SHEET_BOUND_EPS && sp2 > bestSpan + 0.25) {
+                      bestSpan = sp2;
+                      bestPick = [ua.idx1, ua.idx2];
+                    }
+                  }
+                  for (let bI = a + 1; bI < uniq.length; bI++) {
+                    const sp2 = cleanCoord(ua.w + g + uniq[bI].w);
+                    if (sp2 <= remSpace + SHEET_BOUND_EPS && sp2 > bestSpan + 0.25) {
+                      bestSpan = sp2;
+                      bestPick = [ua.idx1, uniq[bI].idx1];
+                    }
+                  }
+                }
+                if (bestPick.length > 0) {
+                  bestPick.sort((iA, iB) => iB - iA);
+                  const chosenList = bestPick.map((idx) => remRest.splice(idx, 1)[0]).reverse();
+                  for (const chosen of chosenList) {
+                    bRows[ri].items.push(chosen);
+                    bRows[ri].itemIds!.add(chosen.raw.sourceItemId);
+                    bRows[ri].width = cleanCoord(bRows[ri].width + g + chosen.w);
+                  }
+                  pickedAny = true;
+                }
+              }
+            }
+
+            const lastBotW = bRows[bRows.length - 1].width;
+            const maxUpRows = maxRows - bRows.length;
+            if (remRest.length === 0) {
+              let mono = true;
+              for (let i = 0; i < bRows.length - 1; i++) {
+                if (bRows[i].width < bRows[i + 1].width - 0.5) {
+                  mono = false;
+                  break;
+                }
+              }
+              if (mono) groupedBest.offer(bRows);
+              continue;
+            }
+            if (maxUpRows <= 0) continue;
+
+            const upperCapW = Math.min(row0W, lastBotW);
+            const minUpRows = Math.max(
+              1,
+              Math.min(
+                maxUpRows,
+                Math.ceil(remRest.reduce((s, it) => s + it.w, 0) / Math.max(1, upperCapW)),
+              ),
+            );
+            const offerUpperRows = (rawUpRows: Strip1DRowPlan[]) => {
+              const upRows: Strip1DRowPlan[] = rawUpRows
+                .map((r) => ({
+                  h: band.maxH,
+                  width: r.width,
+                  items: [...r.items].sort((a, pB) => pB.w - a.w),
+                }))
+                .sort((a, rB) => rB.width - a.width);
+              const combined = [...bRows, ...upRows];
+              // Khóa chặt đơn điệu width[i] >= width[i + 1] - 0.5 trước khi đẩy vào bộ chấm điểm
+              for (let i = 0; i < combined.length - 1; i++) {
+                if (combined[i].width < combined[i + 1].width - 0.5) return;
+              }
+              groupedBest.offer(combined);
+            };
+
+            // Thử FFD (First-Fit-Decreasing) cho nhóm hàng trên trước (chặt hơn LPT khi trần upperCapW sít)
+            {
+              const ffdUp: Strip1DRowPlan[] = [];
+              let ffdOk = true;
+              for (const it of remRest) {
+                if (it.w > upperCapW + SHEET_BOUND_EPS) {
+                  ffdOk = false;
+                  break;
+                }
+                let put = false;
+                for (const r of ffdUp) {
+                  const nw = cleanCoord(r.width + g + it.w);
+                  if (nw <= upperCapW + SHEET_BOUND_EPS) {
+                    r.items.push(it);
+                    r.width = nw;
+                    put = true;
+                    break;
+                  }
+                }
+                if (!put) {
+                  if (ffdUp.length >= maxUpRows) {
+                    ffdOk = false;
+                    break;
+                  }
+                  ffdUp.push({ h: band.maxH, width: it.w, items: [it] });
+                }
+              }
+              if (ffdOk && ffdUp.length > 0) offerUpperRows(ffdUp);
+            }
+
+            for (let ur = maxUpRows; ur >= minUpRows; ur--) {
+              const upRes = runLpt(remRest, ur, upperCapW);
+              if (upRes.placed !== remRest.length) continue;
+              offerUpperRows(upRes.rows);
+            }
+          }
+        }
+      }
+
+      const groupedRaw: Strip1DRowPlan[][] = [];
+      const prevLen = rawPlans.length;
+      groupedBest.push();
+      while (rawPlans.length > prevLen) {
+        groupedRaw.push(rawPlans.pop()!);
+      }
+      for (const gPlan of groupedRaw) {
+        const builtG = materializeHorizontalStrip(gPlan, ctx, true);
+        if (builtG.placedUids.size > 0) out.push(builtG);
+      }
       }
     }
   }
@@ -3145,12 +3428,24 @@ function buildStrip1DVertCandidates(rectParts: RawNestPart[], ctx: SingleSheetBu
   }
 
   const seenSig = new Set<string>();
+  let triedPlainFlatRoof = false;
   for (const plan of plans) {
     const sig = plan.map((c) => `${Math.round(c.width)}x${Math.round(c.height)}:${c.items.length}`).join('|');
     if (seenSig.has(sig)) continue;
     seenSig.add(sig);
     const b = createSingleSheetBuilder(ctx);
     materializeVerticalColumnsOnBuilder(b, ctx, plan);
+    if (
+      !triedPlainFlatRoof &&
+      !hasNonRect &&
+      ctx.effectiveMode !== '90' &&
+      b.blocks.length >= 2 &&
+      b.blocks[0].baseKind === 'vert' &&
+      ctx.sheetW - ctx.margin - b.blocks[0].topY - ctx.rectGap >= 50
+    ) {
+      appendVertNotchRoofCandidates(b, rectParts, ctx, out);
+      triedPlainFlatRoof = true;
+    }
     if (mustGroups.length > 0) placeHorizGroupsCleanColumns(b, ctx, mustGroups, { allowPartialHorizIfFitsAll: true });
     if (b.placedUids.size > 0) out.push(b);
   }

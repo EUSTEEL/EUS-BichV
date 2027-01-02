@@ -16,11 +16,16 @@ import { buildSheetCutPlan, exportNestingSheetToDxf } from '../src/core/dxfExpor
 import {
   buildManualOverridesFromSession,
   canSaveEditSession,
+  commitCamductRotationInSession,
+  commitCamductTranslationInSession,
   commitConstrainedRotationInSession,
   commitRotateInSession,
   commitTranslateInSession,
   computeSelectionPivot,
   createNestingEditSession,
+  EDITOR_BOUND_EPS,
+  evaluateCamductRotation,
+  evaluateCamductTranslation,
   findStagingSheetIndexForActive,
   pushSelectionToStagingSheet,
   redoEditSession,
@@ -941,10 +946,228 @@ describe('TDD Đợt mới — Gap giữ phôi 0.8 mm (.CNC) & Đại tu Chỉnh
     ).toEqual(expectedSheet2);
   });
 
-  it('[ARCH-UI] Kiểm định kiến trúc 1 chiều src/core/*, bỏ sạch Khay tạm, khóa thanh Chỉnh sửa 2D <= 84 px, đủ 4 nút đẩy 1 mm, xoay chuột phải hít 45° và tiếng Việt xưởng sạch', () => {
+  it('[EDIT-1B] Bóng mờ CAMduct kéo thả: kéo vượt qua vật cản sang khoảng trống hợp lệ cho viền xanh & chốt 100% không bật mất (đồng bộ EDITOR_BOUND_EPS), kéo đè phôi hoặc vượt khổ cho viền đỏ & trả vị trí gốc, tự hít mép tấm và khe cắt (giữ Alt tắt hít)', () => {
+    expect(EDITOR_BOUND_EPS).toBeCloseTo(5e-4, 6);
+    const item = makeBichVItem({
+      id: 'camduct-drag',
+      itemNo: '15',
+      L: 800,
+      W: 500,
+      wing: 40,
+      thickness: 2,
+      quantity: 1,
+    });
+
+    // (a) Cắt thường gap = 3 mm: đặt 2 phôi cách nhau, kéo phôi dưới xuyên qua vật cản lên trên cùng
+    const nestGap = computeNestingLayout([item], {
+      ...DEFAULT_NESTING_CONFIG,
+      sheetWidth: 1250,
+      sheetLength: 3200,
+      gap: 3,
+      coEdge: false,
+      rotationMode: '0',
+      smartRotate: false,
+    });
+    const s0 = createNestingEditSession(nestGap, 0);
+    const sh0 = s0.current.sheets[0];
+    const sorted = [...sh0.parts].sort((a, b) => a.placement.y - b.placement.y);
+    const bottomUid = sorted[0].placement.uid;
+    const secondPart = sorted[1];
+
+    // Kéo đè trực tiếp lên phôi thứ 2 -> viền đỏ (valid=false, collidingPartUids có phôi bị đè) -> commit từ chối, không đổi gốc
+    const overlapEval = evaluateCamductTranslation(
+      sh0,
+      [bottomUid],
+      0,
+      secondPart.bbox.minY - sorted[0].bbox.minY + 15,
+      s0.config,
+    );
+    expect(overlapEval.valid).toBe(false);
+    expect(overlapEval.collidingPartUids.length).toBeGreaterThan(0);
+    expect(overlapEval.outOfBounds).toBe(false);
+
+    // Kéo vượt quá mép trái tấm -> viền đỏ (outOfBounds=true)
+    const oobEval = evaluateCamductTranslation(sh0, [bottomUid], -200, 0, s0.config);
+    expect(oobEval.valid).toBe(false);
+    expect(oobEval.outOfBounds).toBe(true);
+
+    // Kéo xuyên qua các phôi phía trên tới khoảng trống cao (dy = +550 mm) -> viền xanh (valid=true) & chốt thành công 100%!
+    const jumpOverEval = evaluateCamductTranslation(sh0, [bottomUid], 0, 550, s0.config);
+    expect(jumpOverEval.valid).toBe(true);
+    const commitJump = commitCamductTranslationInSession(
+      s0,
+      [bottomUid],
+      jumpOverEval.dx,
+      jumpOverEval.dy,
+    );
+    expect(commitJump.ok).toBe(true);
+    const movedP = commitJump.session.current.sheets[0].parts.find(
+      (p) => p.placement.uid === bottomUid,
+    )!;
+    expect(movedP.placement.y).toBeCloseTo(sorted[0].placement.y + jumpOverEval.dy, 3);
+
+    // Kéo lại gần mép trên phôi cao nhất trong vùng hít (cách đúng khe 3 mm + 4 mm) -> tự hít về đúng khe 3.000 mm & chốt 100%!
+    const shAfterJump = commitJump.session.current.sheets[0];
+    const topStatic = shAfterJump.parts
+      .filter((p) => p.placement.uid !== bottomUid)
+      .sort((a, b) => b.bbox.maxY - a.bbox.maxY)[0];
+    const rawDyNearSnap = topStatic.bbox.maxY + 3 + 4 - movedP.bbox.minY;
+    const snappedEval = evaluateCamductTranslation(
+      shAfterJump,
+      [bottomUid],
+      0,
+      rawDyNearSnap,
+      commitJump.session.config,
+    );
+    expect(snappedEval.valid).toBe(true);
+    expect(snappedEval.snappedEdgeY).toBe(true);
+    expect(movedP.bbox.minY + snappedEval.dy - topStatic.bbox.maxY).toBeCloseTo(3, 3);
+    const commitSnapped = commitCamductTranslationInSession(
+      commitJump.session,
+      [bottomUid],
+      snappedEval.dx,
+      snappedEval.dy,
+    );
+    expect(commitSnapped.ok).toBe(true);
+
+    // Giữ Alt (disableSnap=true) -> không hít, giữ nguyên tọa độ tự do
+    const freeEval = evaluateCamductTranslation(
+      shAfterJump,
+      [bottomUid],
+      0,
+      rawDyNearSnap,
+      commitJump.session.config,
+      { disableSnap: true },
+    );
+    expect(freeEval.valid).toBe(true);
+    expect(freeEval.snappedEdgeY).toBe(false);
+    expect(freeEval.dy).toBeCloseTo(rawDyNearSnap, 3);
+
+    // (b) Cắt Trùng Đường (gap = 0 mm): kéo sát mép tấm & sát mép phôi -> hít chính xác 0.000 mm & chốt 100% không bật mất!
+    const nestCo = computeNestingLayout([item], {
+      ...DEFAULT_NESTING_CONFIG,
+      sheetWidth: 1250,
+      sheetLength: 3200,
+      gap: 0,
+      coEdge: true,
+      rotationMode: '0',
+      smartRotate: false,
+    });
+    const sCo = createNestingEditSession(nestCo, 0);
+    const coTop = [...sCo.current.sheets[0].parts].sort((a, b) => b.bbox.maxY - a.bbox.maxY)[0];
+    const coBelow = [...sCo.current.sheets[0].parts].sort((a, b) => b.bbox.maxY - a.bbox.maxY)[1];
+    const sCoLifted = commitCamductTranslationInSession(sCo, [coTop.placement.uid], 0, 200);
+    expect(sCoLifted.ok).toBe(true);
+    const shCoLifted = sCoLifted.session.current.sheets[0];
+    const curCoTop = shCoLifted.parts.find((p) => p.placement.uid === coTop.placement.uid)!;
+    const snapCoEval = evaluateCamductTranslation(
+      shCoLifted,
+      [coTop.placement.uid],
+      0,
+      coBelow.bbox.maxY + 3 - curCoTop.bbox.minY,
+      sCoLifted.session.config,
+    );
+    expect(snapCoEval.valid).toBe(true);
+    expect(curCoTop.bbox.minY + snapCoEval.dy - coBelow.bbox.maxY).toBeCloseTo(0, 3);
+    expect(
+      commitCamductTranslationInSession(
+        sCoLifted.session,
+        [coTop.placement.uid],
+        snapCoEval.dx,
+        snapCoEval.dy,
+      ).ok,
+    ).toBe(true);
+  });
+
+  it('[EDIT-2B] Bóng mờ CAMduct xoay mượt chuột phải: xoay xuyên qua góc bị cản (viền đỏ) sang góc hợp lệ (viền xanh), hít 45° (±5°), giữ Alt xoay tự do & chốt 100% 0 nhảy lệch', () => {
+    const item = makeBichVItem({
+      id: 'camduct-rot',
+      itemNo: '16',
+      L: 800,
+      W: 500,
+      wing: 40,
+      thickness: 2,
+      quantity: 1,
+    });
+    const nest = computeNestingLayout([item], {
+      ...DEFAULT_NESTING_CONFIG,
+      sheetWidth: 1250,
+      sheetLength: 3200,
+      gap: 3,
+      coEdge: false,
+      rotationMode: '0',
+      smartRotate: false,
+    });
+
+    const s0 = createNestingEditSession(nest, 0);
+    const uid = s0.current.sheets[0].parts[0].placement.uid;
+    // Đưa phôi ra vùng trống thoáng ở giữa tấm (x≈1400, y≈550) để thử hít 45°, Alt tự do và 0 nhảy lệch
+    const mv = commitCamductTranslationInSession(s0, [uid], 1400, 550);
+    expect(mv.ok).toBe(true);
+    const shMid = mv.session.current.sheets[0];
+    const pivot = computeSelectionPivot(shMid, [uid])!;
+
+    // Xoay tới 42.2° -> tự hít về đúng 45.0° (viền xanh) & chốt thành công 100% với 0 nhảy lệch giữa preview và commit
+    const rotSnap45 = evaluateCamductRotation(shMid, [uid], 42.2, mv.session.config, { pivot });
+    expect(rotSnap45.valid).toBe(true);
+    expect(rotSnap45.snapped).toBe(true);
+    expect(rotSnap45.targetAbsDeg).toBe(45);
+    const commit45 = commitCamductRotationInSession(
+      mv.session,
+      [uid],
+      rotSnap45.deltaDeg,
+      pivot,
+    );
+    expect(commit45.ok).toBe(true);
+    const partAfter45 = commit45.session.current.sheets[0].parts.find(
+      (p) => p.placement.uid === uid,
+    )!;
+    expect(partAfter45.placement.rotationDeg).toBeCloseTo(45, 2);
+
+    // Giữ Alt (disableSnap=true) tại 42.2° -> không hít, giữ nguyên góc lẻ 42.2°
+    const rotFreeAlt = evaluateCamductRotation(shMid, [uid], 42.2, mv.session.config, {
+      pivot,
+      disableSnap: true,
+    });
+    expect(rotFreeAlt.valid).toBe(true);
+    expect(rotFreeAlt.snapped).toBe(false);
+    expect(rotFreeAlt.targetAbsDeg).toBeCloseTo(42.2, 1);
+
+    // Xoay sát mép dưới (y = 100 mm): góc 90° vượt mép dưới -> viền đỏ (outOfBounds=true), còn xoay tiếp sang 180° lại hợp lệ (viền xanh)!
+    const orig0 = s0.current.sheets[0].parts[0];
+    const mvLow = commitCamductTranslationInSession(s0, [uid], 1400, 100 - orig0.placement.y);
+    expect(mvLow.ok).toBe(true);
+    const shLow = mvLow.session.current.sheets[0];
+    const pivotLow = computeSelectionPivot(shLow, [uid])!;
+
+    const rot90Blocked = evaluateCamductRotation(shLow, [uid], 90, mvLow.session.config, {
+      pivot: pivotLow,
+    });
+    expect(rot90Blocked.valid).toBe(false);
+    expect(rot90Blocked.outOfBounds).toBe(true);
+
+    const rot180PassThrough = evaluateCamductRotation(shLow, [uid], 180, mvLow.session.config, {
+      pivot: pivotLow,
+    });
+    expect(rot180PassThrough.valid).toBe(true);
+    const commit180 = commitCamductRotationInSession(
+      mvLow.session,
+      [uid],
+      rot180PassThrough.deltaDeg,
+      pivotLow,
+    );
+    expect(commit180.ok).toBe(true);
+    expect(
+      commit180.session.current.sheets[0].parts.find((p) => p.placement.uid === uid)!.placement
+        .rotationDeg,
+    ).toBeCloseTo(180, 1);
+  });
+
+  it('[ARCH-UI] Kiểm định kiến trúc 1 chiều src/core/*, dọn gọn Chỉnh sửa 2D 1 tầng <= 44 px, ẩn Thanh 1 & cột phải, bóng mờ CAMduct xanh/đỏ, Menu chuột phải sạch tiếng Việt xưởng', () => {
     const readSrc = (rel: string) => fs.readFileSync(path.resolve(process.cwd(), rel), 'utf8');
     const editorSrc = readSrc('src/core/nestingEditor.ts');
     const viewportSrc = readSrc('src/core/components/NestingViewport.tsx');
+    const menuSrc = readSrc('src/core/components/SmartContextMenu.tsx');
     const previewSrc = readSrc('src/core/components/DxfPreviewModal.tsx');
 
     // nestingEditor.ts thuần TS: 0 phụ thuộc React/DOM, không import flanges/batch, bỏ sạch Khay tạm
@@ -952,31 +1175,42 @@ describe('TDD Đợt mới — Gap giữ phôi 0.8 mm (.CNC) & Đại tu Chỉnh
     expect(editorSrc).not.toMatch(/\b(window|document|HTMLElement|SVGElement)\b/);
     expect(editorSrc).not.toMatch(/from\s+['"]\.\.\/.*(flanges|batch)/);
     expect(editorSrc).not.toMatch(/Khay tạm|moveSelectionToTray|EditorTrayItem/);
+    expect(editorSrc).toContain('evaluateCamductTranslation');
+    expect(editorSrc).toContain('evaluateCamductRotation');
 
-    // NestingViewport.tsx: bỏ sạch Khay tạm, khóa max-h-[84px], đủ nút & cơ chế chuẩn Rebuild CNC
+    // NestingViewport.tsx: bỏ sạch Khay tạm, thanh Chỉnh sửa 2D đúng 1 tầng <= 44 px, tự ẩn Thanh 1 & cột phải
     expect(viewportSrc).not.toContain('Khay tạm');
     expect(viewportSrc).toContain('Chỉnh sửa 2D');
     expect(viewportSrc).toContain('Lưu chỉnh sửa');
     expect(viewportSrc).toContain('Khôi phục gốc');
     expect(viewportSrc).toContain('Tấm chờ');
     expect(viewportSrc).toContain('Đẩy sang tấm chờ');
-    expect(viewportSrc).toContain('max-h-[84px]');
+    expect(viewportSrc).toContain('max-h-[44px]');
     expect(viewportSrc).toContain('Đẩy trái 1 mm');
     expect(viewportSrc).toContain('Đẩy lên 1 mm');
     expect(viewportSrc).toContain('Đẩy xuống 1 mm');
     expect(viewportSrc).toContain('Đẩy phải 1 mm');
-    expect(viewportSrc).toContain('resolveConstrainedTranslation');
-    expect(viewportSrc).toContain('resolveConstrainedRotation');
-    expect(viewportSrc).toContain('snapEditorAngle45');
-    expect(viewportSrc).toContain('computeSelectionPivot');
+    expect(viewportSrc).toContain('ghostOriginGroupRef');
+    expect(viewportSrc).toContain('evaluateCamductTranslation');
+    expect(viewportSrc).toContain('evaluateCamductRotation');
+    expect(viewportSrc).toContain('cancelAndResetTransientPreview');
+    expect(viewportSrc).toContain('#22c55e');
+    expect(viewportSrc).toContain('#ef4444');
+    // translate(microDx, -microDy) đặt NGOÀI rotate(-deltaDeg pivotSvg.x pivotSvg.y) để 0 giật khi thả chuột
+    expect(viewportSrc).toContain(
+      'const rotPart = `rotate(${-evalRes.deltaDeg} ${st.pivotSvg.x} ${st.pivotSvg.y})`;',
+    );
+    expect(viewportSrc).toContain(
+      '`translate(${evalRes.microDx}, ${-evalRes.microDy}) ${rotPart}`',
+    );
     expect(viewportSrc).toContain('#0B0E14');
     expect(viewportSrc).toContain('Giữ chuột phải xoay hít 45° (giữ phím Alt tự do)');
     expect(viewportSrc).not.toMatch(/SeYoung|G00|\bAPI\b|\bJSON\b/);
     expect(viewportSrc).not.toMatch(/from\s+['"]\.\.\/.*(flanges|batch)/);
 
-    // Kiểm tra sạch tuyệt đối không có dấu `/` hay `_` trong các nhãn tiếng Việt của thanh Chỉnh sửa 2D
-    const editBarStart = viewportSrc.indexOf('max-h-[84px]');
-    const editBarEnd = viewportSrc.indexOf('Vùng vẽ tấm tôn tương tác', editBarStart);
+    // Kiểm tra sạch tuyệt đối không có dấu `/` hay `_` trong nhãn tiếng Việt thanh Chỉnh sửa 2D + thanh nổi chọn phôi
+    const editBarStart = viewportSrc.indexOf('max-h-[44px]');
+    const editBarEnd = viewportSrc.indexOf('!activeSheet ?', editBarStart);
     expect(editBarStart).toBeGreaterThan(-1);
     expect(editBarEnd).toBeGreaterThan(editBarStart);
     const editBarSrc = viewportSrc.slice(editBarStart, editBarEnd);
@@ -985,7 +1219,23 @@ describe('TDD Đợt mới — Gap giữ phôi 0.8 mm (.CNC) & Đại tu Chỉnh
     );
     expect(visibleSpans.length).toBeGreaterThan(5);
     for (const lbl of visibleSpans) {
-      expect(lbl, `Nhãn "${lbl}" trong thanh Chỉnh sửa 2D không được chứa "/" hoặc "_"`).not.toMatch(/[/_]/);
+      expect(lbl, `Nhãn "${lbl}" trong Chỉnh sửa 2D không được chứa "/" hoặc "_"`).not.toMatch(/[/_]/);
+    }
+
+    // SmartContextMenu.tsx (NestingSheetContextMenu): mọi Hook đặt trước early return, nhãn 0 "/" hoặc "_"
+    const menuCompStart = menuSrc.indexOf('export const NestingSheetContextMenu');
+    expect(menuCompStart).toBeGreaterThan(-1);
+    const menuCompSrc = menuSrc.slice(menuCompStart);
+    const idxMenuHook = menuCompSrc.indexOf('useEffect(');
+    const idxMenuEarlyReturn = menuCompSrc.indexOf('if (!menu || !containerRef.current) return null;');
+    expect(idxMenuHook).toBeGreaterThan(-1);
+    expect(idxMenuEarlyReturn).toBeGreaterThan(idxMenuHook);
+    const menuSpans = Array.from(menuCompSrc.matchAll(/<span[^>]*>([^<{}]+)<\/span>/g)).map((m) =>
+      m[1].trim(),
+    );
+    expect(menuSpans.length).toBeGreaterThan(5);
+    for (const lbl of menuSpans) {
+      expect(lbl, `Nhãn "${lbl}" trong NestingSheetContextMenu không được chứa "/" hoặc "_"`).not.toMatch(/[/_]/);
     }
 
     // DxfPreviewModal.tsx giữ nguyên hiển thị chấm & đếm Gap giữ phôi, đặt Hook trước early return
@@ -999,7 +1249,7 @@ describe('TDD Đợt mới — Gap giữ phôi 0.8 mm (.CNC) & Đại tu Chỉnh
     expect(previewSrc).not.toMatch(/SeYoung|G00|\bAPI\b|\bJSON\b/);
   });
 
-  it('[GAP-UI] Một nguồn chân lý computeSheetGapSummary khớp 100% exportNestingSheetToCnc & NestingViewport.tsx hiển thị chấm #fb7185, nút ẩn/hiện Thanh 2, đếm đáy và badge Gap cột trái sạch tiếng Việt', () => {
+  it('[GAP-UI] Một nguồn chân lý computeSheetGapSummary khớp 100% exportNestingSheetToCnc, chấm đỏ #ef4444 gọn trên bản vẽ, badge Gap cột trái & nút động Ẩn/Hiện Gap giữ phôi trong Menu chuột phải', () => {
     const itemV40 = makeBichVItem({
       id: 'gap-ui-v40',
       itemNo: '1',
@@ -1031,13 +1281,18 @@ describe('TDD Đợt mới — Gap giữ phôi 0.8 mm (.CNC) & Đại tu Chỉnh
       path.resolve(process.cwd(), 'src/core/components/NestingViewport.tsx'),
       'utf8',
     );
+    const menuSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/core/components/SmartContextMenu.tsx'),
+      'utf8',
+    );
     expect(viewportSrc).toContain('computeSheetGapSummary');
     expect(viewportSrc).toContain("from '../cncExporter'");
-    expect(viewportSrc).toContain('#fb7185');
-    expect(viewportSrc).toContain('Gap giữ phôi (');
+    expect(viewportSrc).toContain('fill="#ef4444"');
     expect(viewportSrc).toContain('Gap giữ phôi:');
     expect(viewportSrc).toContain('showGapMarkers');
     expect(viewportSrc).toContain('bg-rose-500/25');
+    expect(menuSrc).toContain('Ẩn Gap giữ phôi');
+    expect(menuSrc).toContain('Hiện Gap giữ phôi');
     expect(viewportSrc).not.toMatch(/SeYoung|G00|\bAPI\b|\bJSON\b/);
     expect(viewportSrc).not.toMatch(/from\s+['"]\.\.\/.*(flanges|batch)/);
   });
