@@ -4,6 +4,7 @@ import JSZip from 'jszip';
 import { describe, expect, it } from 'vitest';
 import {
   buildNestingSheetCncPreviewData,
+  computeSheetGapSummary,
   exportNestingSheetToCnc,
   exportNestingToCncZip,
   isNarrowVerticalGapPart,
@@ -311,6 +312,33 @@ describe('TDD Đợt mới — Tự động Gap giữ phôi 0.8 mm (.CNC) & Ch�
       );
       expect(totalSegLen).toBeGreaterThanOrEqual(0.2);
     }
+
+    // Kiểm chứng bổ sung: lô THUẦN V40×40 (80 mm) trên Tôn cuộn 1.5 mm bật Cắt Trùng Đường (thanh ngoài cùng chạm đúng mainCutX)
+    const nestPureV40Coil = computeNestingLayout([itemV40Coil], {
+      ...DEFAULT_NESTING_CONFIG,
+      sheetWidth: 1200,
+      sheetLength: 6000,
+      gap: 0,
+      coEdge: true,
+      rotationMode: '90',
+      smartRotate: false,
+      remnantCutEnabled: true,
+    });
+    expect(nestPureV40Coil.sheets).toHaveLength(1);
+    const pureSheet = nestPureV40Coil.sheets[0];
+    expect(pureSheet.isCoilMode).toBe(true);
+    const pureCnc = exportNestingSheetToCnc(pureSheet, true);
+    const pureCutoff = pureCnc.contours[pureCnc.contours.length - 1];
+    expect(pureCutoff.isCoilCutoff).toBe(true);
+    expect(pureCutoff.startPoint.y).toBe(0);
+    expect(pureCutoff.endPoint.y).toBe(1202);
+    const cutoffX = pureCutoff.startPoint.x;
+    // Mọi thanh hẹp (kể cả thanh ngoài cùng chạm mainCutX) tuyệt đối KHÔNG đặt Gap lên đường cắt đứt cuộn
+    for (const gm of pureCnc.gapMarkers) {
+      expect(gm.x).toBeLessThan(cutoffX - 0.5);
+    }
+    // Khóa duy nhất 1 contour isCoilCutoff trên tấm cuộn (không rớt mảnh main-y xén cụt)
+    expect(pureCnc.contours.filter((c) => c.isCoilCutoff)).toHaveLength(1);
   });
 
   it('[EDIT-1] Lõi nestingEditor.ts: chọn nhiều phôi, kéo va chạm cứng theo config.gap & coEdge, kẹp khổ tôn và tự cập nhật X_end & tôn thừa', () => {
@@ -807,4 +835,51 @@ describe('TDD Đợt mới — Tự động Gap giữ phôi 0.8 mm (.CNC) & Ch�
     expect(idxEarlyReturn).toBeGreaterThan(idxHookGap);
     expect(previewSrc).not.toMatch(/SeYoung|G00|\bAPI\b|\bJSON\b/);
   });
+
+  it('[GAP-UI] Một nguồn chân lý computeSheetGapSummary khớp 100% exportNestingSheetToCnc & NestingViewport.tsx hiển thị chấm #fb7185, nút ẩn/hiện Thanh 2, đếm đáy và badge Gap cột trái sạch tiếng Việt', () => {
+    const itemV40 = makeBichVItem({
+      id: 'gap-ui-v40',
+      itemNo: '1',
+      L: 800,
+      W: 500,
+      wing: 40,
+      thickness: 2,
+      quantity: 2,
+    });
+    const nest = computeNestingLayout([itemV40], {
+      ...DEFAULT_NESTING_CONFIG,
+      sheetWidth: 1250,
+      sheetLength: 3200,
+      gap: 2,
+      coEdge: false,
+      rotationMode: '90',
+      smartRotate: false,
+    });
+    expect(nest.sheets.length).toBeGreaterThanOrEqual(1);
+    const sh = nest.sheets[0];
+    const summary = computeSheetGapSummary(sh);
+    const cnc = exportNestingSheetToCnc(sh, false);
+
+    // 100% khớp 1 nguồn chân lý giữa NestingViewport và file cắt .CNC
+    expect(summary.gapPartCount).toBe(cnc.gapPartCount);
+    expect(summary.gapPartCount).toBeGreaterThan(0);
+    expect(summary.gapMarkers).toEqual(cnc.gapMarkers);
+
+    // Kiểm chứng mã nguồn NestingViewport.tsx: tái sử dụng computeSheetGapSummary, chấm #fb7185, nút Thanh 2, trạng thái đáy & badge cột trái
+    const viewportSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/core/components/NestingViewport.tsx'),
+      'utf8',
+    );
+    expect(viewportSrc).toContain('computeSheetGapSummary');
+    expect(viewportSrc).toContain("from '../cncExporter'");
+    expect(viewportSrc).toContain('#fb7185');
+    expect(viewportSrc).toContain('Gap giữ phôi (');
+    expect(viewportSrc).toContain('Gap giữ phôi:');
+    expect(viewportSrc).toContain('showGapMarkers');
+    expect(viewportSrc).toContain('bg-rose-500/25');
+    // Không chạm luật import 1 chiều & không lộ từ cấm
+    expect(viewportSrc).not.toMatch(/SeYoung|G00|\bAPI\b|\bJSON\b/);
+    expect(viewportSrc).not.toMatch(/from\s+['"]\.\.\/.*(flanges|batch)/);
+  });
 });
+

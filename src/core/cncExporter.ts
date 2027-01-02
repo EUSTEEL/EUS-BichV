@@ -658,6 +658,100 @@ interface SheetGapPreparation {
   gapPartCount: number;
 }
 
+/** Xác định hoành độ X cắt đứt cuộn hiệu lực trên tấm Tôn cuộn (`t <= 1.5 mm` & dài `>= 6000 mm`) */
+function resolveCoilMainCutX(sheet: NestedSheet): number | null {
+  if (sheet.remnantPlan?.mainCutX !== undefined && sheet.remnantPlan.mainCutX !== null) {
+    return sheet.remnantPlan.mainCutX;
+  }
+  if (!isCoilNestingSheet(sheet) || sheet.placements.length === 0) return null;
+  let maxX = 0;
+  for (const pl of sheet.placements) {
+    const rightX = pl.x + pl.placedWidth;
+    if (rightX > maxX) maxX = rightX;
+  }
+  return maxX > 0 ? roundCnc1(maxX) : null;
+}
+
+/**
+ * Chọn cạnh dài đứng tối ưu để đặt đúng 1 điểm `Gap giữ phôi 0.8 mm` cho 1 thanh hẹp (`<= 80 mm`):
+ * - Khóa cứng `[GAP-3]`: trên Tôn cuộn (`isCoil`), nếu thanh nằm sát mép phải `X_end` (`mainCutX`),
+ *   tuyệt đối loại cạnh chạm `mainCutX` (`edge.x >= mainCutX - 0.25`) khỏi tập ứng viên để luôn đặt Gap ở cạnh trái (`x < mainCutX`),
+ *   đảm bảo đường cắt đứt cuộn `main-y` (`Y: 0 → sheetWidth + 2`) không bao giờ cắt đứt mối giữ.
+ */
+function selectBestGapEdgeForPart(
+  pl: NestedPartPlacement,
+  outer: Polyline2D,
+  isCoil: boolean,
+  mainCutX: number | null,
+  sheetLength: number,
+  overlapsAnyOtherPartAt: (selfUid: string, xE: number, midY: number) => boolean,
+  existingGapMarkers: CncGapMarker[],
+): { edge: VerticalOuterEdge; midY: number } | null {
+  const allVerts = extractStraightVerticalEdges(outer, 4.0);
+  if (allVerts.length === 0) return null;
+  const maxLen = Math.max(...allVerts.map((e) => e.length));
+  const longVerts = allVerts.filter((e) => e.length >= maxLen * 0.5);
+
+  interface ScoredCandidate {
+    edge: VerticalOuterEdge;
+    midY: number;
+    rank: number;
+    isCoilCutoffEdge: boolean;
+  }
+
+  const rawCandidates: ScoredCandidate[] = [];
+  for (const edge of longVerts) {
+    const midY = roundCnc1((edge.yLow + edge.yHigh) / 2);
+    if (midY - 0.45 <= edge.yLow || midY + 0.45 >= edge.yHigh) continue;
+
+    const isCoilCutoffEdge =
+      isCoil && mainCutX !== null && edge.x >= mainCutX - 0.25;
+    const isSheetBorderEdge = edge.x <= 0.15 || edge.x >= sheetLength - 0.15;
+    const overlapsOther = overlapsAnyOtherPartAt(pl.uid, edge.x, midY);
+    const matchesExistingGap = existingGapMarkers.some(
+      (g) => Math.abs(g.x - edge.x) <= 0.15 && Math.abs(g.y - midY) <= 0.05,
+    );
+    const oppositeTouchesExistingGap = longVerts.some(
+      (other) =>
+        other !== edge &&
+        existingGapMarkers.some(
+          (g) =>
+            Math.abs(g.x - other.x) <= 0.15 &&
+            g.y >= other.yLow - 0.6 &&
+            g.y <= other.yHigh + 0.6,
+        ),
+    );
+
+    let rank = 6;
+    if (!isCoilCutoffEdge && !isSheetBorderEdge && !overlapsOther && !oppositeTouchesExistingGap) {
+      rank = 1;
+    } else if (!isCoilCutoffEdge && !isSheetBorderEdge && matchesExistingGap) {
+      rank = 2;
+    } else if (!isCoilCutoffEdge && !isSheetBorderEdge && !overlapsOther) {
+      rank = 3;
+    } else if (!isCoilCutoffEdge && !isSheetBorderEdge) {
+      rank = 4;
+    } else if (!isCoilCutoffEdge) {
+      rank = 5;
+    }
+
+    rawCandidates.push({ edge, midY, rank, isCoilCutoffEdge });
+  }
+
+  if (rawCandidates.length === 0) return null;
+  // Khóa cứng cạnh trái khi còn ít nhất 1 cạnh không chạm đường cắt đứt cuộn `mainCutX`
+  const nonCutoffCandidates = rawCandidates.filter((c) => !c.isCoilCutoffEdge);
+  const pool = nonCutoffCandidates.length > 0 ? nonCutoffCandidates : rawCandidates;
+
+  pool.sort(
+    (a, b) =>
+      a.rank - b.rank ||
+      b.edge.length - a.edge.length ||
+      b.edge.x - a.edge.x,
+  );
+  return { edge: pool[0].edge, midY: pool[0].midY };
+}
+
 /**
  * Chuẩn bị kế hoạch Gap giữ phôi cho 1 tấm tôn:
  * - Tách mọi thanh hẹp đứng trục Y (`<= 80 mm`) ra khỏi `Cắt Trùng Đường` (`coEdgeEligible = false`)
@@ -668,8 +762,7 @@ interface SheetGapPreparation {
  */
 function prepareSheetGapPlan(sheet: NestedSheet): SheetGapPreparation {
   const isCoil = isCoilNestingSheet(sheet);
-  const maxPlacedX = sheet.placements.reduce((mx, pl) => Math.max(mx, pl.x + pl.placedWidth), 0);
-  const mainCutX = sheet.remnantPlan?.mainCutX ?? (isCoil && maxPlacedX > 0 ? maxPlacedX : null);
+  const mainCutX = resolveCoilMainCutX(sheet);
   const gapReplacementByContour = new Map<
     Polyline2D,
     { openPoly: Polyline2D; marker: CncGapMarker }
@@ -725,64 +818,17 @@ function prepareSheetGapPlan(sheet: NestedSheet): SheetGapPreparation {
   for (const pl of sortedGapPlacements) {
     const outer = getOuterContour(pl);
     if (!outer) continue;
-    const allVerts = extractStraightVerticalEdges(outer, 4.0);
-    if (allVerts.length === 0) continue;
-    const maxLen = Math.max(...allVerts.map((e) => e.length));
-    const longVerts = allVerts.filter((e) => e.length >= maxLen * 0.5);
-
-    interface ScoredCandidate {
-      edge: VerticalOuterEdge;
-      midY: number;
-      rank: number;
-    }
-
-    const candidates: ScoredCandidate[] = [];
-    for (const edge of longVerts) {
-      const midY = roundCnc1((edge.yLow + edge.yHigh) / 2);
-      if (midY - 0.45 <= edge.yLow || midY + 0.45 >= edge.yHigh) continue;
-
-      const isCoilCutoffEdge =
-        isCoil && mainCutX !== null && Math.abs(edge.x - mainCutX) <= 0.25;
-      const isSheetBorderEdge = edge.x <= 0.15 || edge.x >= sheet.sheetLength - 0.15;
-      const overlapsOther = overlapsAnyOtherPartAt(pl.uid, edge.x, midY);
-      const matchesExistingGap = gapMarkers.some(
-        (g) => Math.abs(g.x - edge.x) <= 0.15 && Math.abs(g.y - midY) <= 0.05,
-      );
-      const oppositeTouchesExistingGap = longVerts.some(
-        (other) =>
-          other !== edge &&
-          gapMarkers.some(
-            (g) =>
-              Math.abs(g.x - other.x) <= 0.15 &&
-              g.y >= other.yLow - 0.6 &&
-              g.y <= other.yHigh + 0.6,
-          ),
-      );
-
-      let rank = 6;
-      if (!isCoilCutoffEdge && !isSheetBorderEdge && !overlapsOther && !oppositeTouchesExistingGap) {
-        rank = 1;
-      } else if (!isCoilCutoffEdge && !isSheetBorderEdge && matchesExistingGap) {
-        rank = 2;
-      } else if (!isCoilCutoffEdge && !isSheetBorderEdge && !overlapsOther) {
-        rank = 3;
-      } else if (!isCoilCutoffEdge && !isSheetBorderEdge) {
-        rank = 4;
-      } else if (!isCoilCutoffEdge) {
-        rank = 5;
-      }
-
-      candidates.push({ edge, midY, rank });
-    }
-
-    if (candidates.length === 0) continue;
-    candidates.sort(
-      (a, b) =>
-        a.rank - b.rank ||
-        b.edge.length - a.edge.length ||
-        b.edge.x - a.edge.x,
+    const chosen = selectBestGapEdgeForPart(
+      pl,
+      outer,
+      isCoil,
+      mainCutX,
+      sheet.sheetLength,
+      overlapsAnyOtherPartAt,
+      gapMarkers,
     );
-    const chosen = candidates[0];
+    if (!chosen) continue;
+
     const builtGap = applyMicroJointGapToPolyline(
       outer,
       chosen.edge.edgeIdx,
@@ -799,6 +845,21 @@ function prepareSheetGapPlan(sheet: NestedSheet): SheetGapPreparation {
     gapReplacementByContour,
     gapMarkers,
     gapPartCount: gapMarkers.length,
+  };
+}
+
+/**
+ * Tính nhanh danh sách điểm `Gap giữ phôi 0.8 mm` & số thanh có Gap cho 1 tấm tôn (1 nguồn chân lý chung với `.CNC`).
+ * Không sinh chuỗi G-code nên chạy rất nhẹ, dùng trực tiếp cho giao diện Trải tấm & thẻ danh sách tấm.
+ */
+export function computeSheetGapSummary(sheet: NestedSheet): {
+  gapMarkers: CncGapMarker[];
+  gapPartCount: number;
+} {
+  const prep = prepareSheetGapPlan(sheet);
+  return {
+    gapMarkers: prep.gapMarkers,
+    gapPartCount: prep.gapPartCount,
   };
 }
 
@@ -989,7 +1050,7 @@ export function exportNestingSheetToCnc(
   const plan = buildSheetCutPlan(gapPrep.effectiveSheet, coEdge);
   const maxY = roundCnc1(sheet.sheetWidth);
   const isCoil = isCoilNestingSheet(sheet);
-  const mainCutX = sheet.remnantPlan?.mainCutX ?? null;
+  const mainCutX = resolveCoilMainCutX(sheet);
   const cutoffYHigh = isCoil ? resolveCoilCutoffYHigh(sheet.sheetWidth) : maxY;
 
   let contours: CncContour[] = [];

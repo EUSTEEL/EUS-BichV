@@ -30,6 +30,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
+import { computeSheetGapSummary } from '../cncExporter';
 import { getProductDisplayLabel } from '../drawingWizard';
 import { polylineToSvgPath } from '../geometry2d';
 import { formatCleanNumber } from '../holeDistribution';
@@ -179,6 +180,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [isPanning, setIsPanning] = useState(false);
+  const [showGapMarkers, setShowGapMarkers] = useState(true);
 
   // Trạng thái Chỉnh sửa 2D + Khay tạm liên tấm
   const [editSession, setEditSession] = useState<NestingEditSession | null>(null);
@@ -220,6 +222,18 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
   const selectedEditUids = editSession ? editSession.current.selectedUids : [];
   const trayItems = editSession ? editSession.current.tray : [];
   const hasTrayBlocking = isEditing2D && trayItems.length > 0;
+
+  // Một nguồn chân lý từ cncExporter — chỉ tính lại khi state tấm thay đổi (không gọi trong vòng rAF kéo phôi)
+  const gapSummariesBySheet = useMemo(
+    () => displayNesting.sheets.map((sh) => computeSheetGapSummary(sh)),
+    [displayNesting.sheets],
+  );
+  const activeGapSummary = useMemo(() => {
+    if (!activeSheet) return { gapMarkers: [], gapPartCount: 0 };
+    const cached = gapSummariesBySheet[effectiveSheetIdx];
+    if (cached && displayNesting.sheets[effectiveSheetIdx] === activeSheet) return cached;
+    return computeSheetGapSummary(activeSheet);
+  }, [activeSheet, displayNesting.sheets, effectiveSheetIdx, gapSummariesBySheet]);
 
   const showNotice = useCallback((kind: 'info' | 'error', text: string) => {
     setEditorNotice({ kind, text });
@@ -1418,6 +1432,8 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                         ? 'text-amber-200'
                         : 'text-slate-300';
 
+                  const shGapCount = gapSummariesBySheet[idx]?.gapPartCount ?? 0;
+
                   return (
                     <React.Fragment key={`${sh.thickness}-${sh.sheetIndex}`}>
                       {showGroupDivider && (
@@ -1469,7 +1485,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                                 />
                               )
                             )}
-                            <span className="truncate text-[11.5px] font-semibold">
+                            <span className="shrink-0 whitespace-nowrap text-[11.5px] font-semibold">
                               Tấm #{sh.sheetIndex}
                             </span>
                             {sh.isManualEdited ? (
@@ -1495,17 +1511,27 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                               ? `Cắt thực ${formatCleanNumber(shCoilCut)} mm`
                               : `${sh.placements.length} chi tiết`}
                           </span>
-                          <span
-                            className={`shrink-0 whitespace-nowrap rounded px-1.5 py-0.2 font-medium ${
-                              sh.isManualEdited
-                                ? 'bg-emerald-500/20 text-emerald-200 ring-1 ring-emerald-400/45'
-                                : sh.hasOrientationOverride
-                                  ? 'bg-amber-500/20 text-amber-200 ring-1 ring-amber-400/45'
-                                  : 'bg-slate-800/90 text-slate-300'
-                            }`}
-                          >
-                            {sh.isManualEdited ? 'Bố trí tay' : ROTATION_SHORT_LABEL[shMode]}
-                          </span>
+                          <div className="flex shrink-0 items-center gap-1">
+                            {shGapCount > 0 && (
+                              <span
+                                title={`Tấm #${sh.sheetIndex} có ${shGapCount} thanh đứng gắn Gap giữ phôi 0.8 mm`}
+                                className="shrink-0 whitespace-nowrap rounded bg-rose-500/25 px-1 py-0.5 text-[9.5px] font-semibold leading-none text-rose-200 ring-1 ring-rose-400/55"
+                              >
+                                Gap {shGapCount}
+                              </span>
+                            )}
+                            <span
+                              className={`shrink-0 whitespace-nowrap rounded px-1.5 py-0.2 font-medium ${
+                                sh.isManualEdited
+                                  ? 'bg-emerald-500/20 text-emerald-200 ring-1 ring-emerald-400/45'
+                                  : sh.hasOrientationOverride
+                                    ? 'bg-amber-500/20 text-amber-200 ring-1 ring-amber-400/45'
+                                    : 'bg-slate-800/90 text-slate-300'
+                              }`}
+                            >
+                              {sh.isManualEdited ? 'Bố trí tay' : ROTATION_SHORT_LABEL[shMode]}
+                            </span>
+                          </div>
                         </div>
                       </button>
                     </React.Fragment>
@@ -1573,7 +1599,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
 
           {/* Thanh 2 trên bản vẽ: chế độ Xem gọn 1 dòng có nút Chỉnh sửa 2D, hoặc Thanh công cụ 2 tầng gọn (kiểu Rebuild CNC) khi mở Chỉnh sửa 2D */}
           {!isEditing2D ? (
-            <div className="flex shrink-0 flex-nowrap items-center justify-between gap-2 overflow-x-auto border-b border-slate-800 bg-[#0E131B] px-3 py-1.5 text-[11px]">
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1.5 border-b border-slate-800 bg-[#0E131B] px-3 py-1.5 text-[11px]">
               {/* Trái: Bộ chuyển tấm trước sau + nút Chỉnh sửa 2D */}
               <div className="flex shrink-0 items-center gap-1.5">
                 <div className="flex shrink-0 items-center gap-1">
@@ -1646,8 +1672,8 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                 )}
               </div>
 
-              {/* Phải: Xoay Tấm #N + Về mặc định chung + Áp dụng tất cả + Phóng to Thu nhỏ Vừa khung */}
-              <div className="flex shrink-0 items-center gap-1.5">
+              {/* Phải: Xoay Tấm #N + Về mặc định chung + Áp dụng tất cả + Gap giữ phôi + Phóng to Thu nhỏ Vừa khung */}
+              <div className="flex flex-wrap items-center gap-1.5">
                 <div
                   className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-0.5 transition-colors ${
                     activeHasOverride
@@ -1763,6 +1789,29 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                 </div>
 
                 <div className="flex shrink-0 items-center gap-1">
+                  {activeGapSummary.gapPartCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowGapMarkers((v) => !v)}
+                      aria-pressed={showGapMarkers}
+                      title={
+                        showGapMarkers
+                          ? `Đang hiện ${activeGapSummary.gapPartCount} điểm Gap giữ phôi 0.8 mm — bấm để ẩn`
+                          : `Đang ẩn ${activeGapSummary.gapPartCount} điểm Gap giữ phôi 0.8 mm — bấm để hiện`
+                      }
+                      className={`inline-flex items-center gap-1 whitespace-nowrap rounded border px-1.5 py-0.5 text-[10.5px] font-semibold transition-colors ${
+                        showGapMarkers
+                          ? 'border-rose-400/75 bg-rose-500/20 text-rose-100 hover:bg-rose-500/30'
+                          : 'border-slate-700 bg-[#0B0E14] text-slate-400 hover:bg-slate-800 hover:text-slate-200'
+                      }`}
+                    >
+                      <span
+                        className={`h-1.5 w-1.5 rounded-full ${showGapMarkers ? 'bg-[#fb7185]' : 'bg-slate-500'}`}
+                        aria-hidden="true"
+                      />
+                      <span>Gap giữ phôi ({activeGapSummary.gapPartCount})</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => setZoom((z) => Math.min(12, z * 1.25))}
@@ -2378,6 +2427,43 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                 );
               })}
 
+              {/* 2a. Chấm đánh dấu vị trí Gap giữ phôi 0.8 mm cho thanh hẹp đặt đứng trục Y (đồng bộ 100% với .CNC) */}
+              {showGapMarkers && activeGapSummary.gapMarkers.length > 0 && (() => {
+                const markerR = Math.max(5, Math.min(18, Math.max(vbW, vbH) * 0.0046));
+                return (
+                  <g className="pointer-events-none select-none">
+                    {activeGapSummary.gapMarkers.map((gm, gi) => {
+                      const pt = mapPt(gm.x, gm.y);
+                      return (
+                        <g key={`nest-gap-${gi}`}>
+                          <title>
+                            {`Gap giữ phôi ${formatCleanNumber(gm.gapMm, 1)} mm · X ${formatCleanNumber(gm.x, 1)} · Y ${formatCleanNumber(gm.y, 1)} mm`}
+                          </title>
+                          <circle
+                            cx={pt.x}
+                            cy={pt.y}
+                            r={markerR * 1.9}
+                            fill="rgba(244, 63, 94, 0.22)"
+                            stroke="#fb7185"
+                            strokeWidth={1.3}
+                            vectorEffect="non-scaling-stroke"
+                          />
+                          <circle
+                            cx={pt.x}
+                            cy={pt.y}
+                            r={markerR * 0.85}
+                            fill="#f43f5e"
+                            stroke="#090D12"
+                            strokeWidth={1.1}
+                            vectorEffect="non-scaling-stroke"
+                          />
+                        </g>
+                      );
+                    })}
+                  </g>
+                );
+              })()}
+
               {/* 2b. Khung chọn nhóm & tay cầm xoay tự do 60 FPS (chỉ hiện trong Chỉnh sửa 2D) */}
               {isEditing2D && selectionGroupBBox && (() => {
                 const topLeft = mapPt(selectionGroupBBox.minX, selectionGroupBBox.maxY);
@@ -2552,6 +2638,14 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
               <span className="text-teal-300">
                 Tôn thừa: {activeSheet.remnantPlan.remnants.length} mảng (
                 {(activeSheet.remnantPlan.totalRemnantAreaMm2 / 1_000_000).toFixed(2)} m²)
+              </span>
+            </>
+          )}
+          {activeGapSummary.gapPartCount > 0 && (
+            <>
+              <span className="text-slate-600">·</span>
+              <span className="font-semibold text-rose-300">
+                Gap giữ phôi: {activeGapSummary.gapPartCount} thanh
               </span>
             </>
           )}

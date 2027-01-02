@@ -2807,7 +2807,78 @@ describe('TDD Ghép Xen Kẽ Cột Dọc / Hàng Ngang & Khóa Đơn Điệu Chi
     const cncC = exportNestingSheetToCnc(shC, false);
     expect(cncC.gapPartCount).toBe(narrowVertsC.length);
   });
+
+  it('29. Tinh gọn 3 tầng: ca 4 mục t = 2 mm khổ 1200×6000 (V8 1200×600, Bích U 800×400, V5 600×400, V4 400×300 — gap = 2 mm & Cắt Trùng Đường) + ca tấm cuối V8 1357×110 kèm tường đứng: 0 hố kẹp giữa (kể cả khi remnantCount === 2), lấp trần liên tục & đơn điệu', () => {
+    const baseCfg = {
+      ...DEFAULT_NESTING_CONFIG,
+      sheetWidth: 1200,
+      sheetLength: 6000,
+      sheetSizeOverridesByThickness: { [makeThicknessSizeKey(2)]: { sheetWidth: 1200, sheetLength: 6000 } },
+      rotationMode: 'smart' as const,
+      smartRotate: true,
+      remnantCutEnabled: true,
+    };
+
+    const pV8_2 = { ...createDefaultBichV8Params(), orientation: 'outward' as const, L: 1200, W: 600, thickness: 2 };
+    const pU_2 = { ...createDefaultBichUParams(), orientation: 'outward' as const, L: 800, W: 400, thickness: 2 };
+    const pV5_2 = { ...createDefaultBichVParams(), orientation: 'outward' as const, L: 600, W: 400, wingA: 50, wingB: 50, thickness: 2 };
+    const pV4_2 = { ...createDefaultBichVParams(), orientation: 'outward' as const, L: 400, W: 300, wingA: 40, wingB: 40, thickness: 2 };
+
+    const batch4Items = [
+      { id: 't29-1', lsx: '20900', itemNo: '1', flangeType: 'bich-v8' as const, thickness: 2, quantity: 50, computed: computeBichV8(pV8_2) },
+      { id: 't29-2', lsx: '20900', itemNo: '2', flangeType: 'bich-u-vuong' as const, thickness: 2, quantity: 60, computed: computeBichU(pU_2) },
+      { id: 't29-3', lsx: '20900', itemNo: '3', flangeType: 'bich-v-vuong' as const, thickness: 2, quantity: 60, computed: computeBichV(pV5_2) },
+      { id: 't29-4', lsx: '20900', itemNo: '4', flangeType: 'bich-v-vuong' as const, thickness: 2, quantity: 50, computed: computeBichV(pV4_2) },
+    ];
+
+    for (const coEdge of [false, true]) {
+      const gap = coEdge ? 0 : 2;
+      const label = `4 mục t=2mm coEdge=${coEdge}`;
+      const nest = computeNestingLayout(batch4Items, { ...baseCfg, coEdge, gap });
+      expect(nest.totalPartsPlaced, label).toBe(880);
+
+      for (const sh of nest.sheets) {
+        assertSheetPolygonValid(sh, coEdge, gap);
+        assertNoVerticalOnHorizontal(sh);
+        const prof = analyzeSheetSkylineProfile(sh);
+        expect(prof.trappedChimneyCount, `${label} Tấm #${sh.sheetIndex} còn hố kẹp giữa 2 tường cao`).toBe(0);
+        expect(prof.trappedMidRemnantCount, `${label} Tấm #${sh.sheetIndex} còn mảng tôn thừa kẹp giữa`).toBe(0);
+      }
+
+      const lastSh = nest.sheets[nest.sheets.length - 1];
+      const lastProf = analyzeSheetSkylineProfile(lastSh);
+      expect(lastProf.hasTopLeftPocket, `${label} Tấm cuối còn hốc góc trên-trái`).toBe(false);
+      expect(lastProf.colRiseViolationMm, `${label} Tấm cuối cột sau cao hơn cột trước`).toBeLessThanOrEqual(5);
+      expect((lastSh.remnantPlan?.remnants ?? []).length, `${label} Tấm cuối > 2 mảng tôn thừa`).toBeLessThanOrEqual(2);
+    }
+
+    // Ca tấm cuối trực tiếp: 7 thanh V8 dài 1357×110 (cao ~770..782) + cụm thanh đứng kín 1190..1200 (tránh kẹp hố 1357×434 giữa 2 tường cao kể cả khi remnantCount === 2)
+    const v8OuterOnly = {
+      ...computeBichV8(pV8_2),
+      cncParts: computeBichV8(pV8_2).cncParts.filter((p) => p.width >= 1300).slice(0, 1),
+    };
+    const lastPitItems = [
+      { id: 'pit-v8', lsx: '20901', itemNo: '1', flangeType: 'bich-v8' as const, thickness: 2, quantity: 7, computed: v8OuterOnly },
+      { id: 'pit-v5', lsx: '20901', itemNo: '2', flangeType: 'bich-v-vuong' as const, thickness: 2, quantity: 10, computed: computeBichV(pV5_2) },
+      { id: 'pit-v4', lsx: '20901', itemNo: '3', flangeType: 'bich-v-vuong' as const, thickness: 2, quantity: 12, computed: computeBichV(pV4_2) },
+    ];
+    for (const coEdge of [false, true]) {
+      const gap = coEdge ? 0 : 2;
+      const nestPit = computeNestingLayout(lastPitItems, { ...baseCfg, coEdge, gap });
+      expect(nestPit.sheets).toHaveLength(1);
+      const sh = nestPit.sheets[0];
+      assertSheetPolygonValid(sh, coEdge, gap);
+      assertNoVerticalOnHorizontal(sh);
+      const prof = analyzeSheetSkylineProfile(sh);
+      expect(prof.trappedChimneyCount, `Tấm cuối V8 1357 coEdge=${coEdge} còn hố kẹp giữa`).toBe(0);
+      expect(prof.trappedMidRemnantCount, `Tấm cuối V8 1357 coEdge=${coEdge} còn mảng tôn thừa kẹp giữa`).toBe(0);
+      expect(prof.hasTopLeftPocket, `Tấm cuối V8 1357 coEdge=${coEdge} còn hốc góc trên-trái`).toBe(false);
+      expect(prof.colRiseViolationMm, `Tấm cuối V8 1357 coEdge=${coEdge} còn cột dâng`).toBeLessThanOrEqual(5);
+      expect((sh.remnantPlan?.remnants ?? []).length).toBeLessThanOrEqual(2);
+    }
+  }, 15000);
 });
+
 
 
 
