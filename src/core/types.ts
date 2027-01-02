@@ -761,6 +761,7 @@ export interface ManualPartPlacementOverride {
   partSignature?: string;
   x: number;
   y: number;
+  /** Góc xoay CCW bất kỳ trong [0, 360) chính xác tới 0.1° (khóa nguyên ở bội 90°) */
   rotationDeg: number;
 }
 
@@ -938,6 +939,8 @@ export interface NestedSheet {
   hasOrientationOverride?: boolean;
   /** true nếu tấm này đang khóa bố trí tay từ Chỉnh sửa 2D */
   isManualEdited?: boolean;
+  /** true nếu đây là Tấm chờ đệm ở cuối nhóm độ dày đang mở trong Chỉnh sửa 2D (tự xóa khi lưu nếu 0 phôi) */
+  isStagingSheet?: boolean;
 }
 
 export interface OversizePartAlert {

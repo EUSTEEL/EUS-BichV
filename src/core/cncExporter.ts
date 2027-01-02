@@ -247,7 +247,7 @@ function buildOvalSegments(
   pushArc90(p3, mid2);
   pushArc90(mid2, p0);
 
-  return { start: p0, segments };
+  return { start: segments[0]?.from ?? p0, segments };
 }
 
 /**
@@ -301,6 +301,13 @@ function buildPolylineSegments(
     const theta = 4 * Math.atan(bulge);
     const sinHalf = Math.sin(theta / 2);
     const radiusRaw = Math.abs(chordRaw / (2 * sinHalf));
+    if (!Number.isFinite(radiusRaw) || radiusRaw > 1e5) {
+      if (Math.hypot(p2.x - curPt.x, p2.y - curPt.y) >= 0.05) {
+        segments.push({ type: 'G01', from: curPt, to: p2 });
+        curPt = p2;
+      }
+      continue;
+    }
     const mx = (v1.x + v2.x) / 2;
     const my = (v1.y + v2.y) / 2;
     const nx = -dy / chordRaw;
@@ -564,14 +571,23 @@ function extractStraightVerticalEdges(poly: Polyline2D, minLength = 4.0): Vertic
   return edges;
 }
 
+/** Kiểm tra góc xoay có phải góc trực giao (0° / 90° / 180° / 270°) hay không */
+export function isOrthogonalCncAngle(rotationDeg: number): boolean {
+  if (!Number.isFinite(rotationDeg)) return true;
+  const norm = ((rotationDeg % 360) + 360) % 360;
+  const rem = norm % 90;
+  return rem <= 0.05 || Math.abs(rem - 90) <= 0.05;
+}
+
 /**
  * Kiểm tra 1 phôi trên tấm tôn có thuộc diện tự động tạo `Gap giữ phôi 0.8 mm` hay không:
  * - Áp dụng cho mọi thanh thẳng có bề rộng thực trên tấm `<= 80 mm` (gồm cả `V40×40` khổ 80 mm & `V30×30` khổ 60 mm)
- *   khi đặt đứng song song trục Y (`placedHeight > placedWidth`) và có cạnh dọc thẳng dài `>= 4 mm`.
- * - Không áp dụng cho thanh nằm ngang, `V50×50` (100 mm), `V80×30` (110 mm) hay vành tròn `vanh-v-tron`.
+ *   khi đặt đứng trực giao song song trục Y (`90° / 270°`, `placedHeight > placedWidth`) và có cạnh dọc chính dài.
+ * - Tự động TẮT với mọi thanh xoay góc chéo (không trực giao), thanh nằm ngang, `V50×50` (100 mm), `V80×30` (110 mm) hay vành tròn.
  */
 export function isNarrowVerticalGapPart(pl: NestedPartPlacement): boolean {
   if (pl.flangeType === 'vanh-v-tron') return false;
+  if (!isOrthogonalCncAngle(pl.rotationDeg)) return false;
   const outer = getOuterContour(pl);
   if (!outer || !outer.closed || outer.vertices.length < 4) return false;
   const bbox = computePolylinesBBox([outer]);
@@ -580,7 +596,10 @@ export function isNarrowVerticalGapPart(pl: NestedPartPlacement): boolean {
   if (actualW > NARROW_BAR_GAP_MAX_WIDTH_MM + 0.05) return false;
   if (pl.placedWidth > NARROW_BAR_GAP_MAX_WIDTH_MM + 0.05) return false;
   if (actualH <= actualW + 0.5) return false;
-  return extractStraightVerticalEdges(outer, 4.0).length > 0;
+  const vertEdges = extractStraightVerticalEdges(outer, 4.0);
+  if (vertEdges.length === 0) return false;
+  const maxVertLen = Math.max(...vertEdges.map((e) => e.length));
+  return maxVertLen >= Math.max(4.0, actualH * 0.35);
 }
 
 /**

@@ -1859,10 +1859,28 @@ function drawNestingSheetPage(
     if (labelStr.length > 0) {
       const lx = mapX(pl.pdfLabelPos.x);
       const ly = mapY(pl.pdfLabelPos.y);
+      let fallbackClearMm = Math.min(pl.placedWidth, pl.placedHeight) * 0.25;
+      if (!(pl.pdfLabelClearRadius && pl.pdfLabelClearRadius > 0) && pl.contours[0]) {
+        const outerPts = samplePolylinePoints(pl.contours[0], 10);
+        if (outerPts.length >= 3) {
+          let area2 = 0;
+          let perim = 0;
+          for (let i = 0; i < outerPts.length; i++) {
+            const a = outerPts[i];
+            const b = outerPts[(i + 1) % outerPts.length];
+            area2 += a.x * b.y - b.x * a.y;
+            perim += Math.hypot(b.x - a.x, b.y - a.y);
+          }
+          const inradiusApprox = perim > 1e-3 ? Math.abs(area2) / perim : fallbackClearMm;
+          if (Number.isFinite(inradiusApprox) && inradiusApprox > 0) {
+            fallbackClearMm = Math.max(4, Math.min(fallbackClearMm, inradiusApprox * 0.65));
+          }
+        }
+      }
       const clearRadiusMmPdf =
         (pl.pdfLabelClearRadius && pl.pdfLabelClearRadius > 0
           ? pl.pdfLabelClearRadius
-          : Math.min(pl.placedWidth, pl.placedHeight) * 0.25) * scale;
+          : fallbackClearMm) * scale;
       const charCount = Math.max(1, labelStr.length);
       const maxByRadius = (clearRadiusMmPdf * 1.45) / (0.55 + charCount * 0.42);
       const fontSize = Math.min(10.5, Math.max(3.8, maxByRadius));

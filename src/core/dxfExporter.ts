@@ -25,6 +25,7 @@ import type {
   DxfExportOptions,
   DxfLayerColors,
   FlatPart2D,
+  NestedPartPlacement,
   NestedSheet,
   NestingResult,
   Polyline2D,
@@ -555,20 +556,42 @@ function getPolylineStartEnd(poly: Polyline2D): {
   };
 }
 
+function isOrthogonalDxfAngle(rotationDeg: number): boolean {
+  if (!Number.isFinite(rotationDeg)) return true;
+  const norm = ((rotationDeg % 360) + 360) % 360;
+  const rem = norm % 90;
+  return rem <= 0.05 || Math.abs(rem - 90) <= 0.05;
+}
+
 /**
- * Sắp xếp trọn bộ lỗ của ĐÚNG 1 THANH theo chiều dài thanh (zíc-zắc `Trái ↔ Phải` cho thanh ngang
- * hoặc `Dưới ↔ Lên` cho thanh đứng) để không bao giờ nhảy xuyên nhiều thanh theo cột X.
+ * Sắp xếp trọn bộ lỗ của ĐÚNG 1 THANH theo chiều dài thanh (zíc-zắc `Trái ↔ Phải` cho thanh ngang,
+ * `Dưới ↔ Lên` cho thanh đứng, hoặc dọc trục góc quay cho thanh chéo) để không nhảy xuyên thanh.
  */
 function sortBarHolesZigZag(
   holes: Polyline2D[],
   reverse: boolean,
   isVerticalBar: boolean,
+  rotationDeg?: number,
 ): Polyline2D[] {
   if (holes.length <= 1) return [...holes];
   const tagged = holes.map((poly) => {
     const b = computePolylinesBBox([poly]);
     return { poly, cx: (b.minX + b.maxX) / 2, cy: (b.minY + b.maxY) / 2 };
   });
+  if (rotationDeg !== undefined && !isOrthogonalDxfAngle(rotationDeg)) {
+    const rad = (rotationDeg * Math.PI) / 180;
+    const ux = Math.cos(rad);
+    const uy = Math.sin(rad);
+    tagged.sort((a, b) => {
+      const pa = a.cx * ux + a.cy * uy;
+      const pb = b.cx * ux + b.cy * uy;
+      if (Math.abs(pa - pb) > 1e-2) return reverse ? pb - pa : pa - pb;
+      const qa = -a.cx * uy + a.cy * ux;
+      const qb = -b.cx * uy + b.cy * ux;
+      return qa - qb;
+    });
+    return tagged.map((t) => t.poly);
+  }
   tagged.sort((a, b) => {
     if (isVerticalBar) {
       if (Math.abs(a.cy - b.cy) > 1e-2) return reverse ? b.cy - a.cy : a.cy - b.cy;
@@ -715,9 +738,11 @@ export function buildSheetCutPlan(sheet: NestedSheet, coEdge: boolean): SheetCut
   const deferredFinalMainReleaseChains: Polyline2D[] = [];
 
   if (coEdge) {
-    const coEdgePlacements = sheet.placements.filter((pl) => pl.coEdgeEligible);
+    const isCoEdgeReady = (pl: NestedPartPlacement) =>
+      pl.coEdgeEligible && isOrthogonalDxfAngle(pl.rotationDeg);
+    const coEdgePlacements = sheet.placements.filter(isCoEdgeReady);
     const regularPlacements = sheet.placements
-      .filter((pl) => !pl.coEdgeEligible)
+      .filter((pl) => !isCoEdgeReady(pl))
       .sort((a, b) => a.x - b.x || a.y - b.y);
 
     const coEdgeContours: Polyline2D[] = [];
@@ -752,7 +777,7 @@ export function buildSheetCutPlan(sheet: NestedSheet, coEdge: boolean): SheetCut
         // 1. Cắt trọn bộ lỗ của từng thanh trong cột từ Dưới → Lên (zíc-zắc Trái ↔ Phải)
         colBars.forEach((bar, barIdx) => {
           const isVertBar = bar.placedHeight > bar.placedWidth + 1;
-          const barHoles = sortBarHolesZigZag(bar.holes, barIdx % 2 === 1, isVertBar);
+          const barHoles = sortBarHolesZigZag(bar.holes, barIdx % 2 === 1, isVertBar, bar.rotationDeg);
           for (const h of barHoles) {
             orderedHoles.push(h);
             orderedOps.push({ kind: 'hole', poly: h });
@@ -783,7 +808,7 @@ export function buildSheetCutPlan(sheet: NestedSheet, coEdge: boolean): SheetCut
       const soloSorted = [...coEdgePlacements].sort((a, b) => a.x - b.x || a.y - b.y);
       soloSorted.forEach((bar, idx) => {
         const isVertBar = bar.placedHeight > bar.placedWidth + 1;
-        const barHoles = sortBarHolesZigZag(bar.holes, idx % 2 === 1, isVertBar);
+        const barHoles = sortBarHolesZigZag(bar.holes, idx % 2 === 1, isVertBar, bar.rotationDeg);
         for (const h of barHoles) {
           orderedHoles.push(h);
           orderedOps.push({ kind: 'hole', poly: h });
@@ -801,10 +826,10 @@ export function buildSheetCutPlan(sheet: NestedSheet, coEdge: boolean): SheetCut
       });
     }
 
-    // Biên độc lập còn lại (nếu có chi tiết cong/không Co-Edge)
+    // Biên độc lập còn lại (phôi cong, thanh chéo góc bất kỳ, hoặc thanh không Co-Edge)
     regularPlacements.forEach((pl, idx) => {
       const isVertBar = pl.placedHeight > pl.placedWidth + 1;
-      const barHoles = sortBarHolesZigZag(pl.holes, idx % 2 === 1, isVertBar);
+      const barHoles = sortBarHolesZigZag(pl.holes, idx % 2 === 1, isVertBar, pl.rotationDeg);
       for (const h of barHoles) {
         orderedHoles.push(h);
         orderedOps.push({ kind: 'hole', poly: h });
@@ -838,7 +863,7 @@ export function buildSheetCutPlan(sheet: NestedSheet, coEdge: boolean): SheetCut
       // 1. Trọn bộ lỗ của từng thanh trong cột (zíc-zắc Dưới → Lên)
       col.bars.forEach((pl, barIdx) => {
         const isVertBar = pl.placedHeight > pl.placedWidth + 1;
-        const barHoles = sortBarHolesZigZag(pl.holes, barIdx % 2 === 1, isVertBar);
+        const barHoles = sortBarHolesZigZag(pl.holes, barIdx % 2 === 1, isVertBar, pl.rotationDeg);
         for (const h of barHoles) {
           orderedHoles.push(h);
           orderedOps.push({ kind: 'hole', poly: h });
