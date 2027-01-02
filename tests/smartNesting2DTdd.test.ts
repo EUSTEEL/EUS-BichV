@@ -2560,14 +2560,13 @@ describe('TDD Chiến lược toàn lô Lớn trước – Nhỏ sau & Khóa chi
   });
 });
 
-describe('TDD Ghép Xen Kẽ Cột Dọc / Hàng Ngang & Khóa Đơn Điệu Chiều Cao Cột Trái → Phải', () => {
-  /** Đo vi phạm cột sau cao hơn cột trước & đếm khe ống khói bị kẹp giữa 2 khối cao hơn */
-  function analyzeSheetSkylineProfile(sheet: NestedSheet): {
-    colRiseViolationMm: number;
-    trappedChimneyCount: number;
-    hasTopLeftPocket: boolean;
-    trappedMidRemnantCount: number;
-  } {
+/** Đo vi phạm cột sau cao hơn cột trước & đếm khe ống khói bị kẹp giữa 2 khối cao hơn */
+function analyzeSheetSkylineProfile(sheet: NestedSheet): {
+  colRiseViolationMm: number;
+  trappedChimneyCount: number;
+  hasTopLeftPocket: boolean;
+  trappedMidRemnantCount: number;
+} {
     const boxes = sheet.placements.map((pl) => ({
       minX: pl.x,
       maxX: pl.x + pl.placedWidth,
@@ -2634,6 +2633,7 @@ describe('TDD Ghép Xen Kẽ Cột Dọc / Hàng Ngang & Khóa Đơn Điệu Chi
     };
   }
 
+describe('TDD Ghép Xen Kẽ Cột Dọc / Hàng Ngang & Khóa Đơn Điệu Chiều Cao Cột Trái → Phải', () => {
   it('27. Kịch bản 3 mục dày 3 mm khổ 1200×6000 (V5 600×400 ×80, V8 1200×600 ×60, Bích U 800×400 ×80 — cả Quay Trong & Quay Ngoài, Cắt Trùng Đường & gap = 2 mm): 0 khe ống khói giữa tấm, 0 hốc góc trên-trái, tôn thừa gom Phải/Trên', () => {
     const baseCfg = {
       ...DEFAULT_NESTING_CONFIG,
@@ -2878,6 +2878,245 @@ describe('TDD Ghép Xen Kẽ Cột Dọc / Hàng Ngang & Khóa Đơn Điệu Chi
     }
   }, 15000);
 });
+
+describe('TDD Đại tu Tinh gọn Lõi Xếp Thanh (2 Lõi Toán học + 1 Chấm Điểm Trung Thực — LSX 10591 23 mục Bích U 1.5 mm)', () => {
+  /**
+   * Đo hang ngầm dưới trần (`underRoofVoid`) trực tiếp trên tập phôi thanh chữ nhật (`coEdgeEligible`):
+   * - Chỉ tính khoảng trống dọc thật >= 40 mm bị kẹp phía dưới một thanh tầng trên (bỏ qua chênh bậc băng nhỏ <= 25 mm & phôi phi chữ nhật).
+   */
+  function analyzeUnderRoofVoids(
+    sheet: NestedSheet,
+    effGap: number,
+  ): {
+    underRoofVoidAreaMm2: number;
+    maxOverhangMm: number;
+    overhangPartCount: number;
+  } {
+    const rects = sheet.placements.filter((p) => p.coEdgeEligible);
+    if (rects.length === 0) {
+      return { underRoofVoidAreaMm2: 0, maxOverhangMm: 0, overhangPartCount: 0 };
+    }
+    const boxes = rects.map((pl) => ({
+      pl,
+      minX: pl.x,
+      maxX: pl.x + pl.placedWidth,
+      minY: pl.y,
+      maxY: pl.y + pl.placedHeight,
+    }));
+    const xEnd = Math.max(...boxes.map((b) => b.maxX));
+    const rawXs = [0, xEnd, ...boxes.flatMap((b) => [b.minX, b.maxX])].sort((a, b) => a - b);
+    const xCoords: number[] = [];
+    for (const v of rawXs) {
+      if (xCoords.length === 0 || v - xCoords[xCoords.length - 1] > 0.25) xCoords.push(v);
+    }
+
+    const minStripW = Math.max(5, effGap + 1);
+    const VOID_GAP_MIN_MM = 40;
+    let underRoofVoidAreaMm2 = 0;
+    const unsupportedByUid = new Map<string, number>();
+
+    for (let i = 0; i < xCoords.length - 1; i++) {
+      const w = xCoords[i + 1] - xCoords[i];
+      if (w <= minStripW) continue;
+      const cx = (xCoords[i] + xCoords[i + 1]) * 0.5;
+      const active = boxes
+        .filter((b) => cx >= b.minX - 0.05 && cx <= b.maxX + 0.05)
+        .sort((a, b) => a.minY - b.minY);
+      if (active.length === 0) continue;
+
+      let curTopY = 0;
+      for (const seg of active) {
+        const airGap = seg.minY - curTopY;
+        if (airGap >= VOID_GAP_MIN_MM) {
+          underRoofVoidAreaMm2 += (airGap - effGap) * w;
+          unsupportedByUid.set(seg.pl.uid, (unsupportedByUid.get(seg.pl.uid) ?? 0) + w);
+        }
+        if (seg.maxY > curTopY) curTopY = seg.maxY;
+      }
+    }
+
+    let maxOverhangMm = 0;
+    let overhangPartCount = 0;
+    for (const uW of unsupportedByUid.values()) {
+      if (uW > maxOverhangMm) maxOverhangMm = uW;
+      if (uW > 5) overhangPartCount++;
+    }
+
+    return {
+      underRoofVoidAreaMm2: Math.round(underRoofVoidAreaMm2),
+      maxOverhangMm: Math.round(maxOverhangMm * 10) / 10,
+      overhangPartCount,
+    };
+  }
+
+  it('30. Ca thực tế LSX 10591 — 23 mục Bích U cùng dày 1.5 mm (1200×6000, Cắt Trùng Đường & gap = 3 mm, ~648 chi tiết): 0 hang ngầm dưới trần, 0 hố kẹp giữa, không tấm giữa tụt mật độ kiểu 79.6%, rút gọn tổng mét cuộn & chạy mượt < 1500 ms', () => {
+    const makeBichU15 = (L: number, W: number) => {
+      const p = createDefaultBichUParams();
+      p.thickness = 1.5;
+      p.orientation = 'outward';
+      p.ductType = 'EI-60';
+      p.wingA = 40;
+      p.wingB = 40;
+      p.lipG = 10; // Tổng khổ trải phẳng H = 90 mm
+      p.closedCorners = false;
+      p.L = L;
+      p.W = W;
+      return computeBichU(p);
+    };
+
+    // 23 mục Bích U 1.5 mm với số lượng đa dạng thực tế xưởng (162 bộ × 4 thanh = 648 chi tiết:
+    // gồm cỡ lớn số lượng nhỏ 2–5 bộ xen kẽ cỡ trung/nhỏ 7–15 bộ, xáo trộn thứ tự Mục, mục 20 = 1550×800)
+    const specs23: Array<[string, number, number, number]> = [
+      ['1', 1200, 600, 12],
+      ['2', 1000, 500, 10],
+      ['3', 2100, 800, 3],
+      ['4', 950, 500, 8],
+      ['5', 1500, 850, 4],
+      ['6', 800, 400, 14],
+      ['7', 1800, 800, 3],
+      ['8', 1150, 600, 9],
+      ['9', 2050, 800, 3],
+      ['10', 750, 400, 12],
+      ['11', 1400, 700, 6],
+      ['12', 1250, 700, 8],
+      ['13', 1600, 800, 4],
+      ['14', 900, 450, 10],
+      ['15', 1700, 750, 3],
+      ['16', 1100, 550, 8],
+      ['17', 1350, 650, 6],
+      ['18', 1450, 750, 5],
+      ['19', 850, 450, 11],
+      ['20', 1550, 800, 3],
+      ['21', 1050, 550, 8],
+      ['22', 1300, 650, 6],
+      ['23', 650, 350, 6],
+    ];
+
+    const items23 = specs23.map(([itemNo, L, W, qty]) => ({
+      id: `lsx10591-u-${itemNo}`,
+      lsx: '10591',
+      itemNo,
+      flangeType: 'bich-u-vuong' as const,
+      thickness: 1.5,
+      quantity: qty,
+      computed: makeBichU15(L, W),
+    }));
+
+    const totalBars = specs23.reduce((s, [, , , qty]) => s + qty * 4, 0);
+    expect(totalBars).toBe(648);
+    const totalPartAreaMm2 = items23.reduce(
+      (sum, it) =>
+        sum +
+        it.quantity *
+          it.computed.cncParts.reduce((s, cp) => s + cp.quantity * cp.width * cp.height, 0),
+      0,
+    );
+
+    const scenarios: Array<{
+      label: string;
+      coEdge: boolean;
+      gap: number;
+      minMidUtilPct: number;
+      minAvgUtilPct: number;
+      rowsPerCoil: number;
+      maxLengthOverheadRatio: number;
+    }> = [
+      {
+        label: '23 mục Bích U 1.5mm · Cắt Trùng Đường',
+        coEdge: true,
+        gap: 0,
+        minMidUtilPct: 93,
+        minAvgUtilPct: 93,
+        rowsPerCoil: 13, // 13 × 90 = 1170 / 1200 = 97.5% trần lý thuyết
+        maxLengthOverheadRatio: 1.05,
+      },
+      {
+        label: '23 mục Bích U 1.5mm · gap = 3 mm',
+        coEdge: false,
+        gap: 3,
+        minMidUtilPct: 85,
+        minAvgUtilPct: 84,
+        rowsPerCoil: 12, // 12 × 90 + 11 × 3 = 1113 / 1200 = 90.0% trần lý thuyết
+        maxLengthOverheadRatio: 1.06,
+      },
+    ];
+
+    for (const sc of scenarios) {
+      const t0 = performance.now();
+      const nest = computeNestingLayout(items23, {
+        ...DEFAULT_NESTING_CONFIG,
+        sheetWidth: 1200,
+        sheetLength: 6000,
+        gap: sc.gap,
+        coEdge: sc.coEdge,
+        rotationMode: 'smart',
+        smartRotate: true,
+        remnantCutEnabled: true,
+      });
+      const elapsedMs = performance.now() - t0;
+
+      expect(nest.totalPartsPlaced, sc.label).toBe(648);
+      expect(nest.groupSummaries).toHaveLength(1);
+      const grp = nest.groupSummaries[0];
+      expect(grp.isCoilMode, sc.label).toBe(true);
+      expect(grp.sheetWidth, sc.label).toBe(1200);
+      expect(grp.sheetLength, sc.label).toBe(6000);
+
+      const effGap = sc.coEdge ? 0 : sc.gap;
+      for (let i = 0; i < nest.sheets.length; i++) {
+        const sh = nest.sheets[i];
+        const isLast = i === nest.sheets.length - 1;
+        const shTag = `${sc.label} Tấm #${sh.sheetIndex}/${nest.sheets.length} (util=${sh.effectiveUtilizationPct}%, X_end=${sh.effectiveCutLengthMm})`;
+
+        assertSheetPolygonValid(sh, sc.coEdge, sc.gap);
+        assertNoVerticalOnHorizontal(sh);
+
+        // 0 hang ngầm dưới trần (underRoofVoid) trên MỌI tấm!
+        const voidInfo = analyzeUnderRoofVoids(sh, effGap);
+        expect(
+          voidInfo.overhangPartCount,
+          `${shTag} còn ${voidInfo.overhangPartCount} thanh tạo hang ngầm (maxOverhang=${voidInfo.maxOverhangMm} mm, voidArea=${voidInfo.underRoofVoidAreaMm2} mm²)`,
+        ).toBe(0);
+        expect(voidInfo.underRoofVoidAreaMm2, `${shTag} còn diện tích hang ngầm dưới trần`).toBe(0);
+
+        // 0 hố kẹp giữa 2 tường cao trên MỌI tấm!
+        const skyProf = analyzeSheetSkylineProfile(sh);
+        expect(skyProf.trappedChimneyCount, `${shTag} còn hố kẹp giữa`).toBe(0);
+        expect(skyProf.trappedMidRemnantCount, `${shTag} còn tôn thừa kẹp giữa`).toBe(0);
+
+        if (!isLast) {
+          // Không có bất kỳ tấm giữa nào tụt mật độ kiểu 79.6%
+          expect(sh.effectiveUtilizationPct, `${shTag} tụt mật độ bất thường`).toBeGreaterThanOrEqual(
+            sc.minMidUtilPct,
+          );
+          // Khóa đuôi Tôn cuộn: 0 thanh đứng lẻ ở đuôi sau khối ngang trên tấm giữa
+          const horizFloor = sh.placements.filter(
+            (p) => Math.abs(p.rotationDeg % 180) < 1e-3 && p.y <= 0.5,
+          );
+          if (horizFloor.length > 0) {
+            const minHorizRightX = Math.min(...horizFloor.map((p) => p.x + p.placedWidth));
+            const badTailVerts = sh.placements.filter(
+              (p) => Math.abs((p.rotationDeg % 180) - 90) < 1e-3 && p.x >= minHorizRightX - 1,
+            );
+            expect(badTailVerts, `${shTag} vi phạm khóa đuôi Tôn cuộn`).toHaveLength(0);
+          }
+        }
+      }
+
+      expect(grp.avgUtilizationPct, sc.label).toBeGreaterThanOrEqual(sc.minAvgUtilPct);
+
+      // Cận dưới toán học tổng chiều dài cuộn (mm) = tổng diện tích phôi / (số hàng × 90 mm)
+      const theoreticalMinCoilMm = totalPartAreaMm2 / (sc.rowsPerCoil * 90);
+      expect(
+        grp.totalCoilLengthMm ?? Infinity,
+        `${sc.label} tổng mét cuộn quá dài (${((grp.totalCoilLengthMm ?? 0) / 1000).toFixed(2)} m vs lý thuyết ${(theoreticalMinCoilMm / 1000).toFixed(2)} m)`,
+      ).toBeLessThanOrEqual(theoreticalMinCoilMm * sc.maxLengthOverheadRatio);
+
+      expect(elapsedMs, `${sc.label} quá chậm (${elapsedMs.toFixed(0)} ms)`).toBeLessThan(1500);
+    }
+  }, 15000);
+});
+
 
 
 
