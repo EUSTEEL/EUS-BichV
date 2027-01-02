@@ -3008,6 +3008,98 @@ function packVertColumnsUnified(
   return sortVerticalColumnsMonotone(mergePartialNarrowerVertColumns(allCols, ctx, allowInterlock));
 }
 
+/**
+ * Bổ sung ứng viên giữ nguyên khối cột đứng lồng ngàm so le `90°↔270°` từ `bBase`
+ * kết hợp `fillGravityRoofStrip` (`0 mm` overhang, `floorPenalty = 0`) lấp thanh lẻ rộng `80–100 mm` nằm ngang lên trần.
+ */
+function appendVertNotchRoofCandidates(
+  bBase: SingleSheetBuilder,
+  rectParts: RawNestPart[],
+  ctx: SingleSheetBuildCtx,
+  out: SingleSheetBuilder[],
+): void {
+  const g = ctx.rectGap;
+  const firstVertIdx = bBase.blocks.findIndex((blk) => blk.baseKind === 'vert');
+  if (firstVertIdx < 0) return;
+
+  const flatStartX = bBase.blocks[firstVertIdx].x;
+  const flatTopY = bBase.blocks[firstVertIdx].topY;
+  let flatEndX = cleanCoord(flatStartX + bBase.blocks[firstVertIdx].width);
+  let lastFullIdx = firstVertIdx;
+  const baseVertIds = new Set<string>(bBase.blocks[firstVertIdx].baseSourceItemIds);
+  for (let i = firstVertIdx + 1; i < bBase.blocks.length; i++) {
+    const blk = bBase.blocks[i];
+    if (blk.baseKind === 'vert' && Math.abs(blk.topY - flatTopY) <= 1.0 && blk.x <= flatEndX + g + 0.5) {
+      flatEndX = cleanCoord(blk.x + blk.width);
+      lastFullIdx = i;
+      for (const id of blk.baseSourceItemIds) baseVertIds.add(id);
+    } else {
+      break;
+    }
+  }
+  const roofStartY = cleanCoord(flatTopY + g);
+  const availRoofH = cleanCoord(ctx.sheetW - ctx.margin - roofStartY);
+  if (lastFullIdx - firstVertIdx + 1 < 2 || flatEndX - flatStartX < 100 || availRoofH < 50) return;
+
+  const rawByUid = new Map<string, RawNestPart>(rectParts.map((rp) => [rp.uid, rp]));
+  const buildVariant = (excludeSrcIds: Set<string>): { builder: SingleSheetBuilder; partialRoofSrcIds: Set<string> } | null => {
+    const bRoof = createSingleSheetBuilder(ctx);
+    const keepEndX = flatEndX;
+    for (const sp of bBase.ws.placementSpecs) {
+      if (sp.x + sp.tpl.w <= keepEndX + 0.1) addPartToBuilder(bRoof, ctx, sp.raw, sp.tpl, sp.x, sp.y);
+    }
+    for (let i = 0; i <= lastFullIdx; i++) {
+      const blk = bBase.blocks[i];
+      commitBlock(bRoof, { ...blk, baseSourceItemIds: new Set(blk.baseSourceItemIds) });
+    }
+
+    const remParts = rectParts.filter((p) => !bRoof.placedUids.has(p.uid));
+    if (remParts.length === 0) return null;
+    const remGroups = groupRectPartsByGeom(remParts, ctx.tplCache).sort(compareRectGroupLargeFirst);
+    const excludeKeys = new Set(remGroups.filter((gr) => excludeSrcIds.has(gr.sourceItemId)).map((gr) => gr.templateKey));
+    const canAnyFitRoof = remGroups.some((gr) => {
+      if (excludeKeys.has(gr.templateKey)) return false;
+      const t0 = getRotatedTemplate(gr.sample, 0, ctx.tplCache);
+      return t0.h <= availRoofH + SHEET_BOUND_EPS && t0.w <= flatEndX - flatStartX + SHEET_BOUND_EPS;
+    });
+    if (!canAnyFitRoof) return null;
+
+    const unused = new Map<string, RawNestPart[]>(remGroups.map((gr) => [gr.templateKey, [...gr.parts]]));
+    const roofSrcIds = new Set<string>();
+    const rRes = fillGravityRoofStrip(bRoof, ctx, flatStartX, flatEndX, roofStartY, remGroups, unused, excludeKeys, roofSrcIds, 0.35, true);
+    if (rRes.placedCount === 0) return null;
+
+    for (let i = firstVertIdx; i <= lastFullIdx; i++) {
+      if (bRoof.blocks[i].x < rRes.roofEndX - 0.1) bRoof.blocks[i].topY = Math.max(bRoof.blocks[i].topY, rRes.roofTopY);
+    }
+
+    const leftover = remGroups.flatMap((gr) => unused.get(gr.templateKey) ?? []);
+    const partialRoofSrcIds = new Set<string>();
+    for (const lp of leftover) {
+      if (roofSrcIds.has(lp.sourceItemId) && !(baseVertIds.size === 1 && baseVertIds.has(lp.sourceItemId))) {
+        partialRoofSrcIds.add(lp.sourceItemId);
+      }
+    }
+
+    const leftStand: RawNestPart[] = [];
+    const leftMust: RawNestPart[] = [];
+    for (const lp of leftover) (canFitAtAngle(getRotatedTemplate(lp, 90, ctx.tplCache), ctx.usableL, ctx.usableW) ? leftStand : leftMust).push(lp);
+    if (leftStand.length > 0) materializeVerticalColumnsOnBuilder(bRoof, ctx, packVertColumnsUnified(leftStand, ctx, 'same-width'));
+    if (leftMust.length > 0) {
+      placeHorizGroupsCleanColumns(bRoof, ctx, groupRectPartsByGeom(leftMust, ctx.tplCache).sort(compareRectGroupLargeFirst), { allowPartialHorizIfFitsAll: true });
+    }
+    return { builder: orderSuperBlocksMonotone(bRoof, rawByUid, ctx), partialRoofSrcIds };
+  };
+
+  const v1 = buildVariant(new Set<string>());
+  if (!v1 || v1.builder.placedUids.size === 0) return;
+  out.push(v1.builder);
+  if (countDroppedRightPenalty(v1.builder.ws.placements) > 0 && v1.partialRoofSrcIds.size > 0) {
+    const v2 = buildVariant(v1.partialRoofSrcIds);
+    if (v2 && v2.builder.placedUids.size > 0) out.push(v2.builder);
+  }
+}
+
 /** **LÕI 1B — Xếp dải đứng 1D BFD (`90°` & lồng ngàm `90°↔270°`)** */
 function buildStrip1DVertCandidates(rectParts: RawNestPart[], ctx: SingleSheetBuildCtx, hasNonRect: boolean): SingleSheetBuilder[] {
   if (ctx.effectiveMode === '0' || rectParts.length === 0) return [];
@@ -3032,6 +3124,7 @@ function buildStrip1DVertCandidates(rectParts: RawNestPart[], ctx: SingleSheetBu
       const bNV = createSingleSheetBuilder(ctx);
       const placedN = placeNotchChainVertBlocks(bNV, ctx, notchStand);
       if (placedN.size > 0) {
+        appendVertNotchRoofCandidates(bNV, rectParts, ctx, out);
         const remS = standParts.filter((p) => !placedN.has(p.uid));
         if (remS.length > 0) materializeVerticalColumnsOnBuilder(bNV, ctx, packVertColumnsUnified(remS, ctx, 'same-width'));
         if (mustGroups.length > 0) placeHorizGroupsCleanColumns(bNV, ctx, mustGroups, { allowPartialHorizIfFitsAll: true });
@@ -3610,16 +3703,17 @@ function buildMixed2DGravityCandidates(rectParts: RawNestPart[], ctx: SingleShee
           if (bH.placedUids.size > bestPlaced) bestPlaced = bH.placedUids.size;
           if (bH.placedUids.size > 0) out.push(bH);
         }
-        if (allowInterlock && remS.length > 0 && bestPlaced < rectParts.length) {
+        if (ctx.effectiveMode === 'smart' && remS.length > 0 && (bestPlaced < rectParts.length || remS.length <= 160)) {
           const remNotch = remS.filter((p) => {
             const t90 = getRotatedTemplate(p, 90, ctx.tplCache);
             return t90.polyAreaMm2 < t90.w * t90.h - 200;
           });
-          if (remNotch.length > 0) {
+          if (remNotch.length >= 2) {
             const bHN = createSingleSheetBuilder(ctx);
             for (const ch of fullHChunks) placeRectPartsHorizontalClean(bHN, ctx, ch.parts, true);
             const pN = placeNotchChainVertBlocks(bHN, ctx, remNotch);
             if (pN.size > 0) {
+              appendVertNotchRoofCandidates(bHN, rectParts, ctx, out);
               const left = remS.filter((p) => !pN.has(p.uid));
               if (left.length > 0) materializeVerticalColumnsOnBuilder(bHN, ctx, packVertColumnsUnified(left, ctx, 'same-width'));
               if (bHN.placedUids.size > 0) out.push(bHN);

@@ -3115,7 +3115,158 @@ describe('TDD Đại tu Tinh gọn Lõi Xếp Thanh (2 Lõi Toán học + 1 Ch�
       expect(elapsedMs, `${sc.label} quá chậm (${elapsedMs.toFixed(0)} ms)`).toBeLessThan(1500);
     }
   }, 15000);
+
+  it('31. Tấm cuối lồng ngàm đứng 3 tầng (90°↔270°, cao ~1065 mm, hở trần ~135 mm) + thanh lẻ rộng 80–100 mm: giữ lồng ngàm so le + lấp ngang lên trần (0 mm overhang, floorPenalty = 0) rút X_end & gom tôn thừa + chấm Gap 1 lớp gọn không vòng halo', () => {
+    // Khối thanh có ngàm V50×50 Quay Trong (W = 394, t = 2 -> thanh ngàm 387×100, ngàm 48 mm):
+    // 3 tầng lồng ngàm 90°↔270° cao đúng 1065 mm (coEdge) / 1069 mm (gap = 2 mm), hở trần ~131–135 mm trên khổ 1200 mm!
+    const pV5Notch = {
+      ...createDefaultBichVParams(),
+      orientation: 'inward' as const,
+      L: 600,
+      W: 394,
+      wingA: 50,
+      wingB: 50,
+      thickness: 2,
+    };
+    const compV5 = computeBichV(pV5Notch);
+    const innerNotchCnc = compV5.cncParts.filter((cp) => cp.width < 450);
+    expect(innerNotchCnc.length).toBeGreaterThanOrEqual(1);
+
+    // Thanh lẻ rộng 80–100 mm trên cùng tấm cuối (2 thanh Bích U rộng 90 mm + 2 thanh Bích V4 rộng 80 mm)
+    const pU90 = {
+      ...createDefaultBichUParams(),
+      orientation: 'inward' as const,
+      L: 800,
+      W: 450,
+      wingA: 40,
+      wingB: 40,
+      lipG: 10, // rộng 90 mm
+      thickness: 2,
+    };
+    const compU90 = computeBichU(pU90);
+    const pV480 = {
+      ...createDefaultBichVParams(),
+      orientation: 'inward' as const,
+      L: 520,
+      W: 400,
+      wingA: 40,
+      wingB: 40, // rộng 80 mm
+      thickness: 2,
+    };
+    const compV480 = computeBichV(pV480);
+
+    // Kịch bản (a): Tấm cuối gồm 36 thanh có ngàm 387×100 (12 cột × 3 tầng lồng ngàm ~1065 mm, rộng ~1246 mm)
+    // + 2 thanh lẻ Bích U 797×90 + 2 thanh lẻ Bích V4 517×80 (vừa trọn trần 131–135 mm!)
+    const lastSheetItems = [
+      {
+        id: 't31-notch',
+        lsx: '31001',
+        itemNo: '1',
+        flangeType: 'bich-v-vuong' as const,
+        thickness: 2,
+        quantity: 18, // 18 × 2 = 36 thanh có ngàm
+        computed: { ...compV5, cncParts: innerNotchCnc },
+      },
+      {
+        id: 't31-u90',
+        lsx: '31001',
+        itemNo: '2',
+        flangeType: 'bich-u-vuong' as const,
+        thickness: 2,
+        quantity: 1, // 2 thanh 797×90
+        computed: { ...compU90, cncParts: compU90.cncParts.filter((cp) => cp.width > 600) },
+      },
+      {
+        id: 't31-v480',
+        lsx: '31001',
+        itemNo: '3',
+        flangeType: 'bich-v-vuong' as const,
+        thickness: 2,
+        quantity: 1, // 2 thanh 517×80
+        computed: { ...compV480, cncParts: compV480.cncParts.filter((cp) => cp.width > 450) },
+      },
+    ];
+
+    // Kịch bản (a1): 12 cột × 3 tầng lồng ngàm (~1248 mm) + 2 thanh lẻ 797×90 (1596 mm > 1248 mm) + 2 thanh lẻ 517×80 (1036 mm <= 1248 mm)
+    // -> 2 thanh 517×80 lấp trọn lên trần (floorPenalty = 0), 2 thanh 797×90 đứng gọn bên phải -> rút X_end xuống ~1432 mm (gap=2) / ~1380 mm (coEdge)
+    // Kịch bản (a2): 16 cột × 3 tầng lồng ngàm (~1665 mm / 1600 mm) + 2 thanh lẻ 797×90 (1596 mm <= 1600 mm)
+    // -> 100% thanh lẻ nằm ngang gọn trên trần (0 cột phát sinh bên phải!), X_end = đúng bề rộng 16 cột ngàm (~1665 / 1600 mm) & còn đúng 1 mảng tôn thừa Phải
+    const fullRoofItems = [
+      { ...lastSheetItems[0], quantity: 24 }, // 48 thanh ngàm = 16 cột × 3 tầng
+      lastSheetItems[1], // 2 thanh 797×90 (tổng 1596 mm vừa khít trần 16 cột)
+    ];
+
+    for (const sc of [
+      { label: '(a1) 12 cột 3 tầng ngàm + 4 thanh lẻ · gap = 2 mm', items: lastSheetItems, totalParts: 40, coEdge: false, gap: 2, maxXEnd: 1440, maxRems: 2 },
+      { label: '(a1) 12 cột 3 tầng ngàm + 4 thanh lẻ · Cắt Trùng Đường', items: lastSheetItems, totalParts: 40, coEdge: true, gap: 0, maxXEnd: 1390, maxRems: 2 },
+      { label: '(a2) 16 cột 3 tầng ngàm + 2 thanh lẻ 90mm vừa trọn trần · gap = 2 mm', items: fullRoofItems, totalParts: 50, coEdge: false, gap: 2, maxXEnd: 1670, maxRems: 1 },
+      { label: '(a2) 16 cột 3 tầng ngàm + 2 thanh lẻ 90mm vừa trọn trần · Cắt Trùng Đường', items: fullRoofItems, totalParts: 50, coEdge: true, gap: 0, maxXEnd: 1605, maxRems: 1 },
+    ]) {
+      const nest = computeNestingLayout(sc.items, {
+        ...DEFAULT_NESTING_CONFIG,
+        sheetWidth: 1200,
+        sheetLength: 6000,
+        sheetSizeOverridesByThickness: { [makeThicknessSizeKey(2)]: { sheetWidth: 1200, sheetLength: 6000 } },
+        gap: sc.gap,
+        coEdge: sc.coEdge,
+        rotationMode: 'smart',
+        smartRotate: true,
+        remnantCutEnabled: true,
+      });
+
+      expect(nest.sheets, sc.label).toHaveLength(1);
+      expect(nest.totalPartsPlaced, sc.label).toBe(sc.totalParts);
+      const sh = nest.sheets[0];
+      assertSheetPolygonValid(sh, sc.coEdge, sc.gap);
+      assertNoVerticalOnHorizontal(sh);
+      assertNoMidSheetStepDrop(sh);
+
+      // Giữ lồng ngàm so le 90°↔270° trên khối đứng 3 tầng
+      const has270 = sh.placements.some((p) => Math.abs(p.rotationDeg - 270) < 1e-3);
+      expect(has270, `${sc.label} mất lồng ngàm 270°`).toBe(true);
+
+      // Phải có thanh lẻ nằm ngang trên trần khối đứng 3 tầng (y >= 1050 mm)
+      const roofHoriz = sh.placements.filter(
+        (p) => Math.abs(p.rotationDeg % 180) < 1e-3 && p.y >= 1050,
+      );
+      expect(roofHoriz.length, `${sc.label} chưa lấp thanh lẻ nằm ngang lên trần ~135 mm`).toBeGreaterThanOrEqual(2);
+
+      // 0 mm overhang / 0 hang ngầm dưới trần, 0 hố kẹp giữa, gom tôn thừa sạch
+      const voidInfo = analyzeUnderRoofVoids(sh, sc.coEdge ? 0 : sc.gap);
+      expect(voidInfo.overhangPartCount, `${sc.label} có hang ngầm dưới trần`).toBe(0);
+      expect(voidInfo.underRoofVoidAreaMm2, `${sc.label} còn diện tích hang ngầm`).toBe(0);
+      const skyProf = analyzeSheetSkylineProfile(sh);
+      expect(skyProf.trappedChimneyCount, `${sc.label} còn hố kẹp giữa`).toBe(0);
+      expect(skyProf.colRiseViolationMm, `${sc.label} mất đơn điệu cột`).toBeLessThanOrEqual(5);
+      expect((sh.remnantPlan?.remnants ?? []).length, `${sc.label} tôn thừa bị chia vụn`).toBeLessThanOrEqual(sc.maxRems);
+
+      const xEnd = Math.max(...sh.placements.map((p) => p.x + p.placedWidth));
+      expect(xEnd, `${sc.label} X_end=${xEnd} chưa rút gọn nhờ lấp trần`).toBeLessThanOrEqual(sc.maxXEnd);
+    }
+
+    // Kịch bản (b): Rà soát UI chấm Gap giữ phôi — bỏ vòng halo lớn (rgba(244, 63, 94, 0.22) / r={markerR * 1.9}),
+    // chỉ còn 1 chấm đỏ nhỏ gọn có viền tối mảnh non-scaling-stroke ở cả NestingViewport.tsx & DxfPreviewModal.tsx
+    const viewportSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/core/components/NestingViewport.tsx'),
+      'utf8',
+    );
+    const previewSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/core/components/DxfPreviewModal.tsx'),
+      'utf8',
+    );
+    for (const [name, src] of [
+      ['NestingViewport.tsx', viewportSrc],
+      ['DxfPreviewModal.tsx', previewSrc],
+    ] as const) {
+      expect(src, `${name} vẫn còn vòng halo mờ cỡ lớn`).not.toContain('rgba(244, 63, 94, 0.22)');
+      expect(src, `${name} vẫn còn bán kính halo * 1.9`).not.toContain('markerR * 1.9');
+      expect(src, `${name} thiếu nền tối chuẩn #0B0E14`).toContain('#0B0E14');
+      expect(src, `${name} thiếu viền non-scaling-stroke`).toContain('non-scaling-stroke');
+      expect(src, `${name} thiếu màu chấm đỏ #ef4444 / #f43f5e`).toMatch(/fill="(?:#ef4444|#f43f5e)"/);
+    }
+  });
 });
+
 
 
 

@@ -2427,9 +2427,9 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                 );
               })}
 
-              {/* 2a. Chấm đánh dấu vị trí Gap giữ phôi 0.8 mm cho thanh hẹp đặt đứng trục Y (đồng bộ 100% với .CNC) */}
+              {/* 2a. Chấm đỏ nhỏ gọn đánh dấu vị trí Gap giữ phôi 0.8 mm cho thanh hẹp đặt đứng trục Y (đồng bộ 100% với .CNC) */}
               {showGapMarkers && activeGapSummary.gapMarkers.length > 0 && (() => {
-                const markerR = Math.max(5, Math.min(18, Math.max(vbW, vbH) * 0.0046));
+                const dotR = Math.max(3.5, Math.min(11, Math.max(vbW, vbH) * 0.0028));
                 return (
                   <g className="pointer-events-none select-none">
                     {activeGapSummary.gapMarkers.map((gm, gi) => {
@@ -2442,18 +2442,9 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                           <circle
                             cx={pt.x}
                             cy={pt.y}
-                            r={markerR * 1.9}
-                            fill="rgba(244, 63, 94, 0.22)"
-                            stroke="#fb7185"
-                            strokeWidth={1.3}
-                            vectorEffect="non-scaling-stroke"
-                          />
-                          <circle
-                            cx={pt.x}
-                            cy={pt.y}
-                            r={markerR * 0.85}
-                            fill="#f43f5e"
-                            stroke="#090D12"
+                            r={dotR}
+                            fill="#ef4444"
+                            stroke="#0B0E14"
                             strokeWidth={1.1}
                             vectorEffect="non-scaling-stroke"
                           />

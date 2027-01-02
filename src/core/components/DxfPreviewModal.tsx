@@ -544,9 +544,9 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
                   </g>
                 )}
 
-                {/* Chấm đánh dấu vị trí Gap giữ phôi 0.8 mm cho thanh hẹp đặt đứng trục Y */}
+                {/* Chấm đỏ nhỏ gọn đánh dấu vị trí Gap giữ phôi 0.8 mm cho thanh hẹp đặt đứng trục Y */}
                 {isCncMode && showGapMarkers && gapMarkers.length > 0 && (() => {
-                  const markerR = Math.max(4.5, Math.min(16, Math.max(spanX, spanY) * 0.0052));
+                  const dotR = Math.max(3.5, Math.min(11, Math.max(spanX, spanY) * 0.0028));
                   return (
                     <g>
                       {gapMarkers.map((gm, gi) => {
@@ -559,18 +559,9 @@ export const DxfPreviewModal: React.FC<DxfPreviewModalProps> = ({
                             <circle
                               cx={pt.x}
                               cy={pt.y}
-                              r={markerR * 1.9}
-                              fill="rgba(244, 63, 94, 0.22)"
-                              stroke="#fb7185"
-                              strokeWidth={1.3}
-                              vectorEffect="non-scaling-stroke"
-                            />
-                            <circle
-                              cx={pt.x}
-                              cy={pt.y}
-                              r={markerR * 0.85}
-                              fill="#f43f5e"
-                              stroke="#090D12"
+                              r={dotR}
+                              fill="#ef4444"
+                              stroke="#0B0E14"
                               strokeWidth={1.1}
                               vectorEffect="non-scaling-stroke"
                             />
